@@ -16,6 +16,7 @@ import {
   resetResumeChatStore,
   runComposerTask,
   setDraft,
+  setResumeChatState,
   sourceMatchesForgotten,
   startResumeChatStream,
   stopComposerTask,
@@ -797,6 +798,62 @@ test('TurnTrace reducer & privacy: sequences NDJSON trace, strips raw thinking b
     streamCtrl.enqueue(encoder.encode(`${JSON.stringify({ v: 1, turnId: 'turn-timing', seq: 6, type: 'done', outcome: 'ok', elapsedMs: 900 })}\n`))
     streamCtrl.close()
     await timingPromise
+  } finally {
+    resetDraftStoreForTests()
+    storage.restore()
+  }
+})
+
+test('setResumeChatState skips streaming sessionStorage writes while persisting revertedResume/revertedAppearance toggles', () => {
+  resetDraftStoreForTests()
+  const storage = installMockSessionStorage()
+  try {
+    let setItemCalls = 0
+    const origSetItem = globalThis.sessionStorage.setItem
+    globalThis.sessionStorage.setItem = (k, v) => {
+      if (String(k).includes('resumeChat.v2:')) setItemCalls += 1
+      return origSetItem(k, v)
+    }
+
+    const userMsg = { id: 'u-1', role: 'user', content: '润色经历' }
+    const assistantMsg = { id: 'a-1', role: 'assistant', content: '初版', afterMarkdown: '# New', prevAppearance: { template: 'onyx' }, streaming: true }
+    setResumeChatState('res-revert', () => ({ messages: [userMsg, assistantMsg], streaming: true }))
+    const afterUserSettledCalls = setItemCalls
+    assert.equal(afterUserSettledCalls, 1)
+
+    // Streaming deltas must not rewrite sessionStorage
+    setResumeChatState('res-revert', prev => ({
+      messages: prev.messages.map(m => (m.id === 'a-1' ? { ...m, content: '初版 + delta1' } : m)),
+      streaming: true,
+    }))
+    setResumeChatState('res-revert', prev => ({
+      messages: prev.messages.map(m => (m.id === 'a-1' ? { ...m, content: '初版 + delta1 + delta2' } : m)),
+      streaming: true,
+    }))
+    assert.equal(setItemCalls, afterUserSettledCalls)
+
+    // Settling the assistant message persists immediately
+    setResumeChatState('res-revert', prev => ({
+      messages: prev.messages.map(m => (m.id === 'a-1' ? { ...m, streaming: false } : m)),
+      streaming: false,
+    }))
+    assert.equal(setItemCalls, afterUserSettledCalls + 1)
+
+    // Toggling revertedResume / revertedAppearance must persist to sessionStorage and survive reload
+    setResumeChatState('res-revert', prev => ({
+      messages: prev.messages.map(m => (m.id === 'a-1' ? { ...m, revertedResume: true } : m)),
+    }))
+    assert.equal(setItemCalls, afterUserSettledCalls + 2)
+
+    setResumeChatState('res-revert', prev => ({
+      messages: prev.messages.map(m => (m.id === 'a-1' ? { ...m, revertedAppearance: true } : m)),
+    }))
+    assert.equal(setItemCalls, afterUserSettledCalls + 3)
+
+    resetDraftStoreForTests()
+    const reloaded = getResumeChatState('res-revert').messages.find(m => m.id === 'a-1')
+    assert.equal(reloaded?.revertedResume, true)
+    assert.equal(reloaded?.revertedAppearance, true)
   } finally {
     resetDraftStoreForTests()
     storage.restore()

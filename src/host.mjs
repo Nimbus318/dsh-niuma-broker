@@ -711,7 +711,6 @@ export async function apply(ctx) {
 
     const derivedKey = [
       controlEpoch,
-      Math.floor(Date.now() / 60_000),
       locale,
       stateCurrentModel,
       core.mode,
@@ -721,6 +720,7 @@ export async function apply(ctx) {
       core.resumes.map(r => `${r.id}:${r.status}:${r.archivedAt || ''}:${r.trackTitle || ''}:${r.updatedAt || r.reviewedAt || r.createdAt || ''}`).join('|'),
       core.evidence.map(e => `${e.id}:${e.status}:${e.shareable ? 1 : 0}:${e.title || ''}:${e.updatedAt || e.reviewedAt || ''}`).join('|'),
     ].join('::')
+    const marketKey = `${derivedKey}::${Math.floor(Date.now() / 60_000)}`
 
     let view = cachedView?.key === derivedKey ? cachedView : null
     if (!view) {
@@ -833,7 +833,7 @@ export async function apply(ctx) {
     })
     const stripCohort = ({ cohort: _drop, ...rest }) => rest
     const computeMarketSnapshot = () => {
-      if (cachedMarket?.key === derivedKey) return cachedMarket
+      if (cachedMarket?.key === marketKey) return cachedMarket
       const rawTarget = analyzeMarketCorpus({
         opportunities: visibleOpportunities,
         allRawOpportunities: control.opportunities,
@@ -869,12 +869,12 @@ export async function apply(ctx) {
       return cachedMarket
     }
 
-    let marketEntry = cachedMarket?.key === derivedKey ? cachedMarket : null
+    let marketEntry = cachedMarket?.key === marketKey ? cachedMarket : null
     if (!marketEntry && deferMarket) {
       if (!marketWarmupTimer && !closed) {
         marketWarmupTimer = setImmediate(() => {
           marketWarmupTimer = null
-          if (!closed && cachedMarket?.key !== derivedKey) {
+          if (!closed && cachedMarket?.key !== marketKey) {
             try { computeMarketSnapshot() } catch {}
           }
         })
@@ -3452,7 +3452,7 @@ ${uiLanguageDirective(loc)}`, {
           headers: {
             'content-type': hit.contentType,
             'content-length': String(hit.buffer.length),
-            'cache-control': 'private, max-age=86400',
+            'cache-control': 'private, max-age=604800',
             'x-content-type-options': 'nosniff',
           },
         })

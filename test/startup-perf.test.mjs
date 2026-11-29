@@ -132,4 +132,15 @@ test('BM25F first-char anchor indexing matches full-scan results deterministical
   assert.equal(res.ranked[0].id, 'j1')
   assert.ok(res.byId.get('j1').recallScore > res.byId.get('j2').recallScore)
   assert.equal(res.byId.get('j3').recallScore, 0)
+
+  // Switching vocab preserves exact ranking deterministically without losing cached entries
+  const res2 = rankOpportunitiesBm25f(jobs, { ...profile, searchTerms: ['合规'] }, {
+    hasExplicitOutsourceLabel: () => false,
+    isOutsourceAvoidHint: () => false,
+    hasTerm: (s, t) => s.includes(t),
+    matchesCity: (l, c) => l.includes(c.toLowerCase()),
+    locationMarkets: [],
+    jobContentFingerprint: j => `${j.id}:${j.title.length}:${j.jd.length}`,
+  })
+  assert.ok(res2.ranked.some(j => j.id === 'j2' && res2.byId.get('j2').recallScore > 0))
 })
