@@ -638,13 +638,13 @@ export function canFetchOpportunityDetail(opportunity) {
   return resolveOpportunityDetailTarget(opportunity) !== null;
 }
 
-export async function fetchOpportunityDetail(opportunity, { fetchImpl = fetch, mokaRenderer } = {}) {
+export async function fetchOpportunityDetail(opportunity, { fetchImpl = fetch, mokaRenderer, signal } = {}) {
   const target = resolveOpportunityDetailTarget(opportunity);
   if (!target) return { jd: '' };
   const { provider, externalId, slug } = target;
 
   if (provider === 'moka' && isValidBoardSlug(provider, slug)) {
-    return { jd: plainText(await readMokaDetail(slug, externalId, fetchImpl, mokaRenderer), MAX_DESCRIPTION) };
+    return { jd: plainText(await readMokaDetail(slug, externalId, fetchImpl, mokaRenderer, signal), MAX_DESCRIPTION) };
   }
   if (provider === 'mihoyo') {
     const detail = await fetchJsonBody('https://ats.openout.mihoyo.com/ats-portal/v1/job/info', fetchImpl, {
@@ -885,13 +885,13 @@ async function completeStudentCandidates(rows, source, fetchImpl, checkedAt) {
   return rows.map(row => details.get(row) || row);
 }
 
-async function collectBoard(source, fetchImpl, checkedAt, keywords = [], existingJdIds = undefined, mokaRenderer, feeds) {
+async function collectBoard(source, fetchImpl, checkedAt, keywords = [], existingJdIds = undefined, mokaRenderer, feeds, signal) {
   const sourceId = boardSourceId(source);
   try {
     let postings;
     let coverage;
     if (source.provider === 'moka') {
-      const page = await readMokaJobs(source.slug, pickSearchQueries(keywords), fetchImpl, mokaRenderer);
+      const page = await readMokaJobs(source.slug, pickSearchQueries(keywords), fetchImpl, mokaRenderer, signal);
       postings = page.jobs;
       coverage = page.coverage;
     } else if (CHINESE_PROVIDERS.has(source.provider)) {
@@ -934,7 +934,7 @@ async function collectBoard(source, fetchImpl, checkedAt, keywords = [], existin
   }
 }
 
-export async function collectOpportunities(sources, { fetchImpl = fetch, now = () => new Date(), keywords = [], existingJdIds, mokaRenderer } = {}) {
+export async function collectOpportunities(sources, { fetchImpl = fetch, now = () => new Date(), keywords = [], existingJdIds, mokaRenderer, signal } = {}) {
   if (!Array.isArray(sources) || sources.length > MAX_SOURCES) {
     throw new TypeError(`Configure at most ${MAX_SOURCES} public job boards.`);
   }
@@ -946,7 +946,7 @@ export async function collectOpportunities(sources, { fetchImpl = fetch, now = (
   }
   const checkedAt = new Date(now()).toISOString();
   const feeds = new Map();
-  const boards = await Promise.all([...unique.values()].map(source => collectBoard(source, fetchImpl, checkedAt, keywords, existingJdIds, mokaRenderer, feeds)));
+  const boards = await Promise.all([...unique.values()].map(source => collectBoard(source, fetchImpl, checkedAt, keywords, existingJdIds, mokaRenderer, feeds, signal)));
   return { opportunities: boards.flatMap(board => board.opportunities), results: boards.map(board => board.result) };
 }
 

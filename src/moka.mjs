@@ -15,9 +15,9 @@ export function mokaBoardUrl(slug) {
   return websiteHost + '/' + [kind, org, project].join('/')
 }
 
-async function renderPublicPage(input) {
+async function renderPublicPage(input, signal) {
   const { stdout } = await runFile('/usr/bin/osascript', ['-l', 'JavaScript', readerPath, JSON.stringify(input)], {
-    timeout: 45000, killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024,
+    timeout: 45000, killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024, ...(signal ? { signal } : {}),
   })
   return JSON.parse(stdout)
 }
@@ -39,9 +39,14 @@ async function limitedHtml(response) {
 
 // Moka bootstraps its public homepage with a first page of jobs. This narrower
 // feed is usable on hosts without WebKit and must never invalidate older jobs.
-async function readHomepage(slug, fetchImpl) {
+async function readHomepage(slug, fetchImpl, signal) {
   const base = mokaBoardUrl(slug)
-  const settings = { redirect: 'manual', signal: AbortSignal.timeout(10000), headers: { Accept: 'text/html' } }
+  const timeoutSignal = AbortSignal.timeout(10000)
+  const settings = {
+    redirect: 'manual',
+    signal: signal ? AbortSignal.any([timeoutSignal, signal]) : timeoutSignal,
+    headers: { Accept: 'text/html' },
+  }
   let response = await fetchImpl(base, settings)
   if (response.status === 302 && new URL(response.headers.get('location') || '/', base).href === base) {
     const cookies = response.headers.getSetCookie().map(cookie => cookie.split(';')[0])
@@ -66,35 +71,35 @@ async function readHomepage(slug, fetchImpl) {
   }))
 }
 
-export async function readMokaJobs(slug, queries, fetchImpl, render = defaultRenderer(fetchImpl)) {
+export async function readMokaJobs(slug, queries, fetchImpl, render = defaultRenderer(fetchImpl), signal) {
   const base = mokaBoardUrl(slug)
   const hasSearchQueries = slug !== 'deepseek-campus'
     && Array.isArray(queries)
     && queries.some(q => String(q || '').trim() !== '')
   if (render) {
     try {
-      const page = await render({ base, queries: slug === 'deepseek-campus' ? [''] : queries })
+      const page = await render({ base, queries: slug === 'deepseek-campus' ? [''] : queries }, signal)
       // A SPA may paint a zero counter before populating its first page. The
       // employer's server-rendered first page can independently confirm that state.
       if (Array.isArray(page.jobs) && (page.jobs.length > 0 || hasSearchQueries)) {
         return { jobs: filterMokaHiringRows(slug, page.jobs), coverage: 'searched-pages' }
       }
     } catch (err) {
-      if (hasSearchQueries) throw err
+      if (err?.name === 'AbortError' || signal?.aborted || hasSearchQueries) throw err
       // The native renderer is optional when browsing without search terms. A failed render still
       // has a public index fallback, with its limited coverage carried into the scan result.
     }
   } else if (hasSearchQueries) {
     throw new Error('Moka search renderer unavailable')
   }
-  const home = await readHomepage(slug, fetchImpl)
+  const home = await readHomepage(slug, fetchImpl, signal)
   if (slug === 'deepseek-campus' && !home.some(row => row.jd)) throw new Error('Official graduate eligibility requires the full posting descriptions')
   return { jobs: filterMokaHiringRows(slug, home), coverage: 'homepage-only' }
 }
 
-export async function readMokaDetail(slug, id, fetchImpl, render = defaultRenderer(fetchImpl)) {
+export async function readMokaDetail(slug, id, fetchImpl, render = defaultRenderer(fetchImpl), signal) {
   if (!render) return ''
-  const data = await render({ base: mokaBoardUrl(slug), detailId: id })
+  const data = await render({ base: mokaBoardUrl(slug), detailId: id }, signal)
   return data.jd || ''
 }
 
