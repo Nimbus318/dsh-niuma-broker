@@ -9,9 +9,9 @@ import { dirname, join } from 'node:path'
 
 const PLUGIN_VERSION = (() => {
   try {
-    return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version || '0.12.14'
+    return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version || '0.0.0'
   } catch {
-    return '0.12.14'
+    return '0.0.0'
   }
 })()
 
@@ -861,7 +861,7 @@ export async function apply(ctx) {
         basisResume,
       })
       cachedMarket = {
-        key: derivedKey,
+        key: marketKey,
         rawTarget,
         target: stripCohort(rawTarget),
         all: stripCohort(rawAll),
@@ -1957,9 +1957,10 @@ ${uiLanguageDirective(loc)}`, {
   }
 
   async function analyzeJobIntel(id, model, operationId, locale, { auto = false } = {}) {
-    if (auto && (!control.config.sendToModel || control.config.autoJobIntel === false || currentMode === 'off')) {
+    if (auto && (!control.config.sendToModel || pendingSendToModelOff > 0 || control.config.autoJobIntel === false || currentMode === 'off')) {
       return null
     }
+    const atRevision = revision
     const loc = normalizeLocale(locale || activeLocale(), 'zh')
     const isEn = loc === 'en'
     const existingFlight = inFlightJobIntel.get(id)
@@ -1971,9 +1972,11 @@ ${uiLanguageDirective(loc)}`, {
       return existingFlight.promise
     }
     const tracker = createActivityTracker(operationId, 'job-intel', { opportunityId: id })
+    const abortCtrl = auto ? new AbortController() : null
+    if (abortCtrl) activeChatAborts.add(abortCtrl)
     const promise = (async () => {
     try {
-      const hydrated = await ensureOpportunityJd(id)
+      const hydrated = await ensureOpportunityJd(id, { signal: abortCtrl?.signal ?? null })
       const job = hydrated.opportunity
       if (job.jdPreview || !job.jd || !String(job.jd).trim()) throw new Error(isEn ? 'This role lacks a full JD for deep analysis.' : '该岗位缺少完整岗位描述，暂无法深度拆解。')
       const core = await store.summary()
@@ -1983,30 +1986,39 @@ ${uiLanguageDirective(loc)}`, {
       const baseRow = resumeFor(core.resumes, id, core.defaultMasterTrackId)
       const baseId = baseRow?.id
       const resumeText = baseId ? (await store.exportResume(baseId).catch(() => '')).slice(0, 8000) : ''
-      // Strict privacy boundary: NEVER send private (`shareable === false`) or pending/unapproved evidence to the model!
+      // Strict privacy boundary: NEVER send private (`shareable === false`) or pending/unapproved evidence/reflections to the model!
       const approvedShareableEvidence = (core.evidence ?? [])
         .filter(e => e.status === 'approved' && e.shareable === true)
+      const shareableEvIds = new Set(approvedShareableEvidence.map(e => e.id))
       const usedEvidence = approvedShareableEvidence.slice(-12)
       const evidenceHighlights = usedEvidence
         .map(e => ({ title: e.title, text: e.text?.slice(0, 300), impact: e.impact?.slice(0, 160) }))
       const approvedReflections = (core.reflections ?? [])
-        .filter(r => r.status === 'approved')
-      const reflectionHighlights = approvedReflections
-        .slice(-6)
+        .filter(r => isShareableReflection(r, shareableEvIds))
+      const usedReflections = approvedReflections.slice(-6)
+      const reflectionHighlights = usedReflections
         .map(r => ({ dimension: r.dimension, text: r.text?.slice(0, 220) }))
       const baseEvidenceIds = baseRow ? [...resumeEvidenceIds(core.resumes, baseRow.id)] : []
       const evidenceById = new Map((core.evidence ?? []).map(e => [e.id, e]))
-      const intelEvidenceIds = [...new Set([...usedEvidence.map(e => e.id), ...baseEvidenceIds])]
+      const intelEvidenceIds = [...new Set([
+        ...usedEvidence.map(e => e.id),
+        ...baseEvidenceIds,
+        ...usedReflections.flatMap(r => r.evidenceIds ?? []),
+      ])]
       const intelSourceIds = [...new Set([
         ...intelEvidenceIds.map(eid => evidenceById.get(eid)?.sourceId),
-        ...approvedReflections.flatMap(r => [r.sourceId, ...(r.evidenceIds ?? []).map(eid => evidenceById.get(eid)?.sourceId)]),
+        ...usedReflections.flatMap(r => [r.sourceId, ...(r.evidenceIds ?? []).map(eid => evidenceById.get(eid)?.sourceId)]),
       ].filter(Boolean))]
       const signals = buildUserJdSignals({
         resumes: core.resumes, evidence: approvedShareableEvidence, reflections: approvedReflections,
         config: control.config, job, locale: loc,
       })
       const annotated = annotateJd(job.jd, signals)
-      const atRevision = revision
+      if (closed || atRevision !== revision || pendingSendToModelOff > 0
+        || (auto && (!control.config.sendToModel || control.config.autoJobIntel === false || currentMode === 'off'))) {
+        if (auto) return null
+        throw new Error(isEn ? 'Career settings changed; please re-analyze.' : '求职设置已变化，请重新拆解。')
+      }
       const config = llmCallConfig(control.config, resolvedModel, { sendToModel: true })
       tracker.update('verdict', {
         model: shortModelName(resolvedModel),
@@ -2037,6 +2049,7 @@ ${uiLanguageDirective(loc)}`, {
         candidateReflections: reflectionHighlights,
         detectedMatches: annotated.summary.matched.slice(0, 12).map(m => m.term),
       }, undefined, {
+        ...(abortCtrl ? { signal: abortCtrl.signal } : {}),
         onProgress: ({ text: raw, reasoning, chars, reasoningChars }) => {
           const phase = /"diligence"\s*:/u.test(raw) ? 'diligence'
             : /"riskNotes"\s*:/u.test(raw) ? 'risks' : 'verdict'
@@ -2044,7 +2057,7 @@ ${uiLanguageDirective(loc)}`, {
             ? (isEn ? 'Preparing company diligence questions…' : '正在整理该公司最该核查的背调问题…')
             : phase === 'risks'
               ? (isEn ? 'Checking JD jargon and hidden team risks…' : '正在排查黑话与隐性团队风险…')
-              : (isEn ? 'Assessing whether this role is worth applying to…' : '正在结合你的核心经历做投递价值判断…')
+              : (isEn ? 'Reading behind JD boilerplate and checking decision-changing clues…' : '正在剥离套话，拆解真正影响决策的信息…')
           tracker.update(phase, { chars, reasoningChars, detail, preview: extractReadableExcerpt(raw, reasoning, loc) })
         },
       })
@@ -2073,9 +2086,11 @@ ${uiLanguageDirective(loc)}`, {
       tracker.update('ready', { detail: isEn ? 'Role breakdown complete' : '已完成岗位深度拆解' })
       return saved
     } catch (error) {
+      if (auto && (closed || atRevision !== revision || abortCtrl?.signal?.aborted)) return null
       tracker.update('error', { error: error?.message || (isEn ? 'Analysis failed' : '拆解失败') })
       throw error
     } finally {
+      if (abortCtrl) activeChatAborts.delete(abortCtrl)
       inFlightJobIntel.delete(id)
     }
     })()

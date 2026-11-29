@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -1440,6 +1440,65 @@ test('fetchCompanyLogo prioritizes direct domain (no google favicon), uses manua
   }
 })
 
+test('fetchCompanyLogo serves stale disk cache immediately, rejects corrupt ICO files, and probes candidates in parallel', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-logo-swr-'))
+  const pngBytes = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40, 2)])
+  const corruptIco = Buffer.alloc(64, 0)
+  corruptIco[2] = 0x01
+  corruptIco.writeUInt16LE(1, 4)
+  corruptIco.writeUInt32LE(1441792, 6 + 12) // out-of-bounds directory offset (e.g. UTF-8 U+FFFD corruption)
+  try {
+    // 1. Corrupt .ico is skipped in favor of valid cached .png, and >30d stale cache returns immediately
+    const pngPath = join(dir, 'stale-aliyun.example.png')
+    const icoPath = join(dir, 'stale-aliyun.example.ico')
+    await writeFile(pngPath, pngBytes)
+    await writeFile(icoPath, corruptIco)
+    const staleTime = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000)
+    await utimes(pngPath, staleTime, staleTime)
+
+    let releaseRefresh
+    const refreshPending = new Promise(resolve => { releaseRefresh = resolve })
+    let refreshFetchCalled = false
+    const swrHit = await fetchCompanyLogo('stale-aliyun.example', dir, {
+      fetchImpl: async () => {
+        refreshFetchCalled = true
+        await refreshPending
+        return new Response(null, { status: 404 })
+      },
+    })
+    assert.equal(swrHit?.contentType, 'image/png')
+    assert.deepEqual(swrHit?.buffer, pngBytes)
+    assert.equal(refreshFetchCalled, true, 'should trigger background refresh without blocking stale return')
+    releaseRefresh()
+    await new Promise(resolve => setTimeout(resolve, 10))
+
+    // 2. Cold miss dispatches candidate probes concurrently instead of serially blocking each URL
+    const seenAt = []
+    let releaseFirst
+    const firstGate = new Promise(resolve => { releaseFirst = resolve })
+    const parallelPromise = fetchCompanyLogo('parallel-probe.example', dir, {
+      fetchImpl: async url => {
+        seenAt.push(url)
+        if (url.endsWith('/apple-touch-icon.png')) {
+          await firstGate
+          return new Response(null, { status: 404 })
+        }
+        if (url === 'https://parallel-probe.example/favicon.ico') {
+          releaseFirst()
+          return new Response(pngBytes, { status: 200, headers: { 'content-type': 'image/png' } })
+        }
+        return new Response(null, { status: 404 })
+      },
+    })
+    const parallelHit = await parallelPromise
+    assert.equal(parallelHit?.contentType, 'image/png')
+    assert.ok(seenAt.includes('https://parallel-probe.example/apple-touch-icon.png'))
+    assert.ok(seenAt.includes('https://parallel-probe.example/favicon.ico'))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('F03 regression: Panel calls all running-indicator Hooks unconditionally without short-circuit operators', async () => {
   const { readFile } = await import('node:fs/promises')
   const indexSrc = await readFile(new URL('../client/index.jsx', import.meta.url), 'utf8')
@@ -2284,6 +2343,207 @@ test('jd-study-chat streams versioned NDJSON frames, scrubs thinking from persis
       await disposeHost?.()
     }
   } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('fetchCompanyLogo aborts oversized chunked response exceeding 256 KiB without Content-Length', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-logo-stream-'))
+  let cancelled = false
+  let aborted = false
+  try {
+    const res = await fetchCompanyLogo('oversized-stream.example', dir, {
+      fetchImpl: async (url, init) => {
+        if (url === 'https://oversized-stream.example/apple-touch-icon.png') {
+          init?.signal?.addEventListener?.('abort', () => { aborted = true })
+          const stream = new ReadableStream({
+            pull(controller) {
+              controller.enqueue(new Uint8Array(64 * 1024))
+            },
+            cancel() {
+              cancelled = true
+            },
+          })
+          return new Response(stream, { status: 200, headers: { 'content-type': 'image/png' } })
+        }
+        return new Response(null, { status: 404 })
+      },
+    })
+    assert.equal(res, null)
+    assert.equal(cancelled || aborted, true, 'oversized stream must abort instead of buffering unbounded bytes')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('job-intel honors mid-flight sendToModel revocation, blocks private-evidence reflections, and passes alreadyShownOnCard', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-intel-boundaries-'))
+  let disposeHost = null
+  try {
+    const privMark = 'PRIV_REF_BOUNDARY_MARKER_991'
+    const shareMark = 'SHARE_REF_MARKER_442'
+    const store = new CareerStore({ file: join(dir, 'career-broker', 'career.json') })
+    await store.setMode('observe')
+    await store.setPreferences({ allowReflections: true })
+    await store.authorizeSource({ id: 'dsh-session', projects: ['proj'] })
+    const ing = await store.ingestEvents([{
+      id: 'ev-turn-intel',
+      sourceId: 'dsh-session',
+      projectId: 'proj',
+      kind: 'work',
+      occurredAt: '2026-11-28T03:00:00.000Z',
+      evidence: [
+        { title: 'Private win', text: `Shipped ${privMark}`, confidentiality: 'private' },
+        { title: 'Public win', text: `Shipped ${shareMark}` },
+      ],
+    }])
+    const privEvId = ing.evidence[0].id
+    const shareEvId = ing.evidence[1].id
+    await store.reviewEvidence(privEvId, { action: 'approve', shareable: false })
+    await store.reviewEvidence(shareEvId, { action: 'approve', shareable: true })
+
+    await store.ingestEvents([{
+      id: 'ref-turn-priv',
+      sourceId: 'dsh-session',
+      projectId: 'proj',
+      kind: 'reflection',
+      occurredAt: '2026-11-28T03:05:00.000Z',
+      reflection: { dimension: 'strengths', text: `Private refl ${privMark}`, evidenceIds: [privEvId] },
+    }, {
+      id: 'ref-turn-share',
+      sourceId: 'dsh-session',
+      projectId: 'proj',
+      kind: 'reflection',
+      occurredAt: '2026-11-28T03:06:00.000Z',
+      reflection: { dimension: 'strengths', text: `Shareable refl ${shareMark}`, evidenceIds: [shareEvId] },
+    }])
+    const sumBefore = await store.summary()
+    for (const r of sumBefore.reflections) {
+      await store.reviewReflection(r.id, { action: 'approve' })
+    }
+
+    const baseResume = await store.proposeResume({
+      title: 'Base Resume',
+      items: [{ text: `Built ${shareMark} cluster`, evidenceIds: [shareEvId] }],
+    })
+    await store.reviewResume(baseResume.id, { action: 'approve' })
+
+    const llmRequests = []
+    const makeHostOpts = connection => ({
+      profileContext: { dir },
+      connection,
+      sessionQuery: { listSessions: async () => [], readSession: async () => ({ events: [] }) },
+      llm: {
+        listProviders: () => [{ id: 'mock', name: 'Mock' }],
+        listModels: async () => [{ id: 'fast', name: 'Fast' }],
+        async *stream(req) {
+          llmRequests.push(`${req.system || ''}\n${JSON.stringify(req.messages || [])}`)
+          yield {
+            type: 'text-delta',
+            text: JSON.stringify({
+              roleRealism: '偏底层推理系统研发。',
+              insights: [{ kind: 'edge', basis: 'stated', quote: 'RDMA', reading: '网络方向明确匹配。' }],
+              riskNotes: [],
+              lookupTerms: ['Triton'],
+              diligence: [],
+            }),
+          }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      },
+      provide: () => {},
+      get: () => null,
+      logger: { warn: () => {}, info: () => {}, error: () => {} },
+      on: () => {},
+      effect: fn => { disposeHost = fn() },
+    })
+
+    const harness1 = createFetchHarness()
+    await apply(makeHostOpts(harness1.connection))
+    await harness1.call('POST', '/api/career-agent/action', {
+      action: 'configure',
+      config: { mode: 'observe', sendToModel: true, autoJobIntel: true, model: 'mock:fast' },
+    })
+    const addRes = await harness1.call('POST', '/api/career-agent/action', {
+      action: 'job-add',
+      job: { company: 'TestCorp', title: 'AI Infra', location: '上海', jd: '负责 RDMA 通信与 Triton 内核调优。' },
+    })
+    const jobId = addRes.data.result.id
+
+    // Seed a valid rubric_v2 match into control.json directly on jobMatches[jobId] (no `.zone` persisted)
+    const { readFile } = await import('node:fs/promises')
+    const controlPath = join(dir, 'career-broker', 'watchdog.json')
+    const ctrl = JSON.parse(await readFile(controlPath, 'utf8'))
+    ctrl.jobMatches ||= {}
+    ctrl.jobMatches[jobId] = {
+      opportunityId: jobId,
+      mode: 'llm',
+      protocolVersion: 'rubric-v2',
+      tier: 'top',
+      reason: '已有卡片短评理由 CARD_SHOWN_99',
+      caution: '需确认团队规模',
+      rubric: { D: 3, E: 3, L: 1, jdEvidence: [{ id: 'J1', text: 'RDMA' }], resumeEvidence: [{ id: 'R1', text: 'RDMA' }] },
+    }
+    await disposeHost?.()
+    await writeFile(controlPath, JSON.stringify(ctrl, null, 2))
+    const harness = createFetchHarness()
+    await apply(makeHostOpts(harness.connection))
+
+    // 1. Turn off sendToModel while auto job-intel is awaiting exportResume -> 0 LLM calls & null result
+    const origExportResume = CareerStore.prototype.exportResume
+    let pauseExportResolve
+    let enteredExportResolve
+    const enteredExport = new Promise(resolve => { enteredExportResolve = resolve })
+    const pauseExportGate = new Promise(resolve => { pauseExportResolve = resolve })
+    CareerStore.prototype.exportResume = async function patchedExport(...args) {
+      enteredExportResolve()
+      await pauseExportGate
+      return origExportResume.apply(this, args)
+    }
+    let autoOutcome
+    try {
+      const inFlightAuto = harness.call('POST', '/api/career-agent/action', {
+        action: 'job-intel',
+        id: jobId,
+        model: 'mock:fast',
+        auto: true,
+      })
+      await enteredExport
+      await harness.call('POST', '/api/career-agent/action', {
+        action: 'configure',
+        config: { sendToModel: false },
+      })
+      pauseExportResolve()
+      autoOutcome = await inFlightAuto
+    } finally {
+      CareerStore.prototype.exportResume = origExportResume
+    }
+    assert.equal(autoOutcome.status, 200)
+    assert.equal(autoOutcome.data.result, null)
+    assert.equal(llmRequests.length, 0)
+
+    // 2. Manual job-intel excludes reflection citing private evidence, includes shareable reflection, and passes alreadyShownOnCard
+    const manualRes = await harness.call('POST', '/api/career-agent/action', {
+      action: 'job-intel',
+      id: jobId,
+      model: 'mock:fast',
+    })
+    assert.equal(manualRes.status, 200, JSON.stringify(manualRes.data))
+    assert.equal(llmRequests.length, 1)
+    assert.equal(llmRequests[0].includes(privMark), false, 'private-evidence reflection must not leak to LLM')
+    assert.equal(llmRequests[0].includes(shareMark), true)
+    assert.equal(llmRequests[0].includes('CARD_SHOWN_99'), true, 'alreadyShownOnCard must be forwarded from jobMatches')
+
+    // 3. Flipping the shareable evidence cited by the reflection to private must invalidate cached intel
+    await harness.call('POST', '/api/career-agent/action', {
+      action: 'evidence-update',
+      id: shareEvId,
+      changes: { shareable: false },
+    })
+    const stateAfterPriv = await harness.call('GET', '/api/career-agent/state')
+    assert.equal(stateAfterPriv.data.opportunities.find(o => o.id === jobId)?.intel, null)
+  } finally {
+    await disposeHost?.()
     await rm(dir, { recursive: true, force: true })
   }
 })

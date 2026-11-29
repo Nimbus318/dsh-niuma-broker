@@ -5,6 +5,7 @@ import Composer, { resolveDefaultModelRoute, useModels } from './Composer.jsx'
 import { CopyButton, SideSheet } from './Motion.jsx'
 import { bucketIdOf, StageLogo } from './LifecycleMachine.jsx'
 import CompanyAvatar from './CompanyAvatar.jsx'
+import { PinStarButton } from './JobsSpotlightDeck.jsx'
 import { boardForSourceId, contextualBoardChannelLabel, extractCustomReceiptEvidence, localizeChangeLabel, opportunityOriginLabel, readableDate, receiptLabel, stageLabel } from './shared.js'
 import { resolveDefaultHiringScope } from '../src/job-view-scope.mjs'
 import { useI18n } from './i18n.jsx'
@@ -635,7 +636,7 @@ function DebriefSourceViewer({ note }) {
   </div>
 }
 
-const JD_HYDRATE_ATTEMPTED = new Set()
+export const JD_HYDRATE_ATTEMPTED = new Set()
 
 function canHydrateJobJd(job) {
   return Boolean((job?.detailProvider && job.detailProvider !== 'manual') || (job?.provider && job.provider !== 'manual'))
@@ -984,7 +985,23 @@ export default function JobDetailSheet({
             )}
             {job.closedAt && <Tag tone="danger">{t('jobs.closedTag')}</Tag>}
           </div>
-          {url && <a className="ca-detail-ext-link" href={url} target="_blank" rel="noopener noreferrer">{t('jobDetail.officialPage')}</a>}
+          <div className="ca-inline">
+            {job.feedback?.status !== 'dismissed' && (() => {
+              const pinned = job.feedback?.status === 'pinned'
+              return (
+                <PinStarButton
+                  pinned={pinned}
+                  disabled={!!busy}
+                  onToggle={() => void act(
+                    'job-feedback',
+                    { id: job.id, status: pinned ? 'clear' : 'pinned' },
+                    pinned ? t('jobs.feedbackUnpinnedToast') : t('jobs.feedbackPinnedToast'),
+                  )}
+                />
+              )
+            })()}
+            {url && <a className="ca-detail-ext-link" href={url} target="_blank" rel="noopener noreferrer">{t('jobDetail.officialPage')}</a>}
+          </div>
         </div>
         <div
           className="ca-detail-journey-track"
