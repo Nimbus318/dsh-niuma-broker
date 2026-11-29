@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { annotateJd, buildDiligencePrompt, buildStudyPrompt, buildUserJdSignals, mergeJdRiskItems } from '../src/jd-highlight.mjs'
+import { annotateJd, buildDiligencePrompt, buildStudyPrompt, buildUserJdSignals, mergeJdRiskItems, normalizeJobIntelOutput } from '../src/jd-highlight.mjs'
 import { normalizeDomain, resolveCompanyDomain } from '../src/company-domains.mjs'
 
 test('JD highlighter matches resume/evidence/search terms cleanly with strict ASCII boundaries and translates JD black-talk', () => {
@@ -67,7 +67,7 @@ test('buildDiligencePrompt prepares DSH-native web diligence briefs without sear
   assert.match(prompt, /Kubernetes/)
 })
 
-test('JD highlighter flags uncovered technical skills and bonus items as learnable topics and resolves cross-industry domains', () => {
+test('JD highlighter renders AI-curated lookupTerms with bonus metadata and resolves cross-industry domains', () => {
   const jd = [
     '岗位职责：',
     '- 负责基于 Kubernetes 与 SGLang 的大模型推理集群建设。',
@@ -77,7 +77,7 @@ test('JD highlighter flags uncovered technical skills and bonus items as learnab
   const signals = buildUserJdSignals({
     resumes: [{ status: 'approved', text: '# 林予安\n熟悉 Kubernetes 与 Go。' }],
     config: { searchTerms: ['大模型'] },
-    job: { company: '宇树科技', title: 'AI 基础设施工程师', jd },
+    job: { company: '宇树科技', title: 'AI 基础设施工程师', jd, intel: { lookupTerms: ['SGLang', 'FP8'] } },
   })
   const res = annotateJd(jd, signals)
   const learnTerms = res.summary.learn
@@ -148,4 +148,80 @@ test('mergeJdRiskItems reflects AI-detected context risks cleanly without noisy 
   assert.equal(merged.length, 1)
   assert.equal(merged[0].term, '多业务线协同落地')
   assert.equal(merged[0].locateTerm, '多业务线协同落地')
+})
+
+test('JD highlighter emits zero static learn guesses before AI runs, binds AI lookupTerms & insight quotes onto JD spans, and deduplicates verdict', () => {
+  const jd = [
+    '岗位职责：',
+    '- 基于 Kubernetes、Docker、Linux 与微服务架构搭建大模型推理服务。',
+    '- 调优 Go 网关，优化 KV-Cache 内存与 RDMA 通信延迟，涉及 Triton 算子融合。',
+    '任职要求：',
+    '- 熟悉 SQL、Python、H800 GPU 集群及夜间变更值班。',
+  ].join('\n')
+
+  // Before AI job-intel runs: NO hardcoded static learn guesses
+  const preSignals = buildUserJdSignals({
+    resumes: [{ status: 'approved', text: '# 候选人\n精通 K8s 容器编排、Golang 与 KV Cache 调度。' }],
+    job: { company: '测试厂', title: 'AI Infra', jd },
+  })
+  const preAnnotated = annotateJd(jd, preSignals)
+  assert.deepEqual(preAnnotated.summary.learn, [])
+
+  // normalizeJobIntelOutput validates lookupTerms against JD text, strips hallucinations, and deduplicates verdict
+  const normalized = normalizeJobIntelOutput(
+    {
+      roleRealism: '偏底层推理底座与显存调度研发。',
+      verdict: '擅长高并发调度，核心匹配分布式经验。',
+      insights: [
+        { kind: 'edge', basis: 'stated', quote: 'KV-Cache 内存', reading: '直接对应你的显存优化经验。' },
+        { kind: 'gap', basis: 'inferred', quote: '不存在的引用语', reading: '多半需承担低频夜间变更值守。' },
+      ],
+      lookupTerms: ['Triton 算子融合', 'Triton 算子融合', '不存在于JD的虚构词'],
+    },
+    { jdText: jd, alreadyShownReason: '擅长高并发调度，核心匹配分布式经验。' },
+  )
+  assert.equal(normalized.verdict, '')
+  assert.equal(normalized.insights[0].quote, 'KV-Cache 内存')
+  assert.equal(normalized.insights[1].quote, '')
+  assert.deepEqual(normalized.lookupTerms, ['Triton 算子融合'])
+
+  // Verified lookupTerms & insight quotes bind directly onto annotated JD marks
+  const postSignals = buildUserJdSignals({
+    resumes: [{ status: 'approved', text: '# 候选人\n熟悉 K8s。' }],
+    job: { company: '测试厂', title: 'AI Infra', jd, intel: normalized },
+  })
+  const postAnnotated = annotateJd(jd, postSignals)
+  assert.deepEqual(postAnnotated.summary.learn.map(l => l.term), ['Triton 算子融合'])
+  const allSegs = postAnnotated.blocks.flatMap(b => b.type === 'list' ? b.items.flat() : (b.segments ?? []))
+  assert.ok(allSegs.some(s => s?.kind && s.text.includes('KV-Cache 内存')))
+  assert.ok(allSegs.some(s => s?.kind === 'learn' && s.text === 'Triton 算子融合'))
+})
+
+test('normalizeJobIntelOutput preserves >=33-char exact JD spans and downgrades unverified conjunction-split quotes to inferred', () => {
+  const longSpan = '负责大模型分布式训练架构及千卡集群弹性调度核心研发工作'
+  assert.ok(longSpan.length < 33)
+  const exactLong = '负责千卡集群异构算力调度引擎及跨机通信性能优化的核心架构研发与稳定性治理落地'
+  assert.ok(exactLong.length >= 33)
+  const jd = [
+    '岗位职责：',
+    `- ${exactLong}。`,
+    '- 熟悉 RDMA 网络协议与容器调度。',
+  ].join('\n')
+
+  const res = normalizeJobIntelOutput(
+    {
+      roleRealism: '偏底层大规模异构集群与通信架构研发。',
+      insights: [
+        { kind: 'scope', basis: 'stated', quote: exactLong, reading: '核心围绕千卡集群调度与跨机通信性能。' },
+        { kind: 'gap', basis: 'stated', quote: 'RDMA和必须凌晨值班', reading: '需要长期承担高频夜间值班。' },
+      ],
+      lookupTerms: [exactLong],
+    },
+    { jdText: jd },
+  )
+  assert.equal(res.insights[0].quote, exactLong)
+  assert.equal(res.insights[0].basis, 'stated')
+  assert.equal(res.insights[1].quote, '', 'must not anchor hallucinated requirement via conjunction splitting')
+  assert.equal(res.insights[1].basis, 'inferred', 'unverified quote must downgrade stated to inferred')
+  assert.deepEqual(res.lookupTerms, [exactLong])
 })

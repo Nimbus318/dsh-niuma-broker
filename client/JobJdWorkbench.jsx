@@ -28,7 +28,7 @@ function buildEscalatedStudyPrompt({ job, term, isBonus, matched, probe, locale,
   return `${base}\n\n${t('jobDetail.studyContextPrefix')}\n${digest}`
 }
 
-const AUTO_INTEL_ATTEMPTED = new Set()
+export const AUTO_INTEL_ATTEMPTED = new Set()
 
 export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, onStartSession }) {
   const { t, locale } = useI18n()
@@ -129,8 +129,22 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
   }, [state.resumes, state.evidence, state.reflections, state.config, job, tailoredGaps, locale])
 
   const { matched, focused, learn = [], gaps, risks } = annotated.summary
+  const learnItems = React.useMemo(() => {
+    const base = Array.isArray(learn) ? learn : []
+    const seen = new Set(base.map(item => String(item?.term || '').toLowerCase()).filter(Boolean))
+    const savedExtra = []
+    for (const p of Array.isArray(job.probes) ? job.probes : []) {
+      const term = String(p?.term || '').trim()
+      if (!term) continue
+      const key = term.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      savedExtra.push({ term, isBonus: Boolean(p.isBonus), reason: '' })
+    }
+    return savedExtra.length > 0 ? [...base, ...savedExtra] : base
+  }, [learn, job.probes])
   const matchCount = matched.length + focused.length
-  const learnCount = learn.length + gaps.length
+  const learnCount = learnItems.length + gaps.length
   const riskCount = risks.length
   const hasAny = matchCount + learnCount + riskCount > 0
 
@@ -147,7 +161,7 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
   const activeStudyTurn = liveStudyTurn && liveStudyTurn.probeKey === activeProbeKey ? liveStudyTurn : null
   const studyStreaming = Boolean(activeStudyTurn?.streaming)
   const activeLearnItem = activeProbeTerm
-    ? learn.find(l => l.term.toLowerCase() === activeProbeTerm.toLowerCase())
+    ? learnItems.find(l => l.term.toLowerCase() === activeProbeTerm.toLowerCase())
     : null
   const studyUserTurns = (activeProbe?.messages ?? []).filter(m => m.role === 'user').length
   const showEscalateBanner = studyOpen && studyUserTurns >= 3
@@ -544,7 +558,7 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
     } else {
       parts.push(t('jobDetail.jdMatchedNone'))
     }
-    if (learn.length > 0) parts.push(t('jobDetail.jdLearnNote', { count: learn.length }))
+    if (learnItems.length > 0) parts.push(t('jobDetail.jdLearnNote', { count: learnItems.length }))
     if (riskItems.length > 0) parts.push(t('jobDetail.jdRiskNote', { count: riskItems.length }))
     return locale === 'en' ? `${parts.join('; ')}.` : `${parts.join('，')}。`
   })()
@@ -632,11 +646,53 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
       </div>
 
       <div className="ca-jd-summary-copy">
-        <p className="ca-jd-verdict-line">{intel?.verdict || instantVerdict}</p>
-        {intel?.highlights?.length > 0 && (
-          <ul className="ca-jd-verdict-points">
-            {intel.highlights.map((pt, idx) => <li key={idx}>{pt}</li>)}
-          </ul>
+        {intel ? <>
+          {intel.roleRealism && (
+            <p className="ca-jd-realism-line">{intel.roleRealism}</p>
+          )}
+          {intel.verdict && (
+            <p className={intel.roleRealism ? 'ca-jd-verdict-sub' : 'ca-jd-verdict-line'}>{intel.verdict}</p>
+          )}
+          {Array.isArray(intel.insights) && intel.insights.length > 0 ? (
+            <ul className="ca-jd-insights">
+              {intel.insights.map((item, idx) => {
+                const kind = ['edge', 'gap', 'scope'].includes(item?.kind) ? item.kind : 'scope'
+                const kindLabel = kind === 'edge'
+                  ? t('jobDetail.intelKindEdge')
+                  : kind === 'gap'
+                    ? t('jobDetail.intelKindGap')
+                    : t('jobDetail.intelKindScope')
+                return (
+                  <li key={idx} className="ca-jd-insight-row">
+                    <span className="ca-jd-insight-label">
+                      <i className={`ca-jd-insight-dot is-${kind}`} aria-hidden="true" />
+                      <span>{kindLabel}</span>
+                    </span>
+                    <div className="ca-jd-insight-body">
+                      <span className="ca-jd-insight-text">{item.reading}</span>
+                      {item.quote && (
+                        <button
+                          type="button"
+                          className="ca-jd-quote-btn"
+                          title={t('jobDetail.intelQuoteTitle', { quote: item.quote })}
+                          onClick={() => focusTermInJd(item.quote)}
+                        >
+                          <span>{item.quote}</span>
+                          <span className="ca-jd-quote-arrow" aria-hidden="true">↘</span>
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : intel.highlights?.length > 0 && (
+            <ul className="ca-jd-verdict-points">
+              {intel.highlights.map((pt, idx) => <li key={idx}>{pt}</li>)}
+            </ul>
+          )}
+        </> : (
+          <p className="ca-jd-verdict-line">{instantVerdict}</p>
         )}
       </div>
 
@@ -658,7 +714,13 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
           onClick={() => toggleLens('learn')}
         >
           <span>{t('jobDetail.lensLearn')}</span>
-          <span className="ca-jd-lens-count">{learn.length}</span>
+          <span className="ca-jd-lens-count">
+            {intelOp.running
+              ? t('jobDetail.riskAnalyzing')
+              : (!intel && learnItems.length === 0)
+                ? t('jobDetail.riskPending')
+                : learnItems.length}
+          </span>
         </button>
 
         <button
@@ -707,15 +769,14 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
           <div className="ca-jd-panel">
             <div className="ca-jd-panel-head">
               <div className="ca-inline">
-                <strong>{t('jobDetail.learnHeading')}</strong>
-                <span className="ca-meta">{t('jobDetail.learnSub')}</span>
+                <strong title={t('jobDetail.learnSub')}>{t('jobDetail.learnHeading')}</strong>
               </div>
               <button type="button" className="ca-text-button" onClick={closeInspector}>{t('common.collapse')}</button>
             </div>
 
-            {learn.length > 0 ? (
+            {learnItems.length > 0 ? (
               <div className="ca-jd-topic-list">
-                {learn.slice(0, 10).map(item => {
+                {learnItems.slice(0, 12).map(item => {
                   const isSelected = activeProbeTerm.toLowerCase() === item.term.toLowerCase()
                   const cached = probesByKey.has(item.term.toLowerCase())
                   return <button
@@ -732,7 +793,24 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
                 })}
               </div>
             ) : !activeProbeTerm ? (
-              <p className="ca-meta">{t('jobDetail.learnEmpty')}</p>
+              intelOp.running ? (
+                <div className="ca-jd-empty-lens">
+                  <p className="ca-meta">{t('jobDetail.riskAnalyzing')}</p>
+                </div>
+              ) : !intel ? (
+                <div className="ca-jd-empty-lens">
+                  <Button variant="outline" size="sm" disabled={intelOp.running} onClick={() => {
+                    AUTO_INTEL_ATTEMPTED.add(job.id)
+                    void intelOp.run('job-intel', { id: job.id }, {
+                      kind: 'job-intel',
+                      label: `${job.company} · ${job.title}`,
+                      toast: t('jobDetail.toastIntelDone'),
+                    })
+                  }}>{t('jobDetail.intelTrigger')}</Button>
+                </div>
+              ) : (
+                <p className="ca-meta">{t('jobDetail.learnEmpty')}</p>
+              )
             ) : null}
 
             {activeProbeTerm && (
