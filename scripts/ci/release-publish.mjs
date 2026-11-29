@@ -20,7 +20,10 @@ const { notesPath } = await requireReleaseNotesFile(pkg.version, process.env.NIU
 const { archive, checksum, bytes } = await readVerifiedArchive(process.argv[2])
 const ref = `refs/tags/${tag}`
 const expectedIntegrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`
-const DEFAULT_POLL_DELAYS_MS = Object.freeze([0, 3_000, 5_000, 10_000, 15_000, 30_000, 30_000, 45_000, 45_000])
+const DEFAULT_POLL_DELAYS_MS = Object.freeze([
+  0, 3_000, 5_000, 10_000, 15_000, 30_000, 30_000, 45_000, 45_000,
+  60_000, 60_000, 60_000, 60_000, 60_000,
+])
 
 function parsePollDelays(raw) {
   if (!raw || !String(raw).trim()) return DEFAULT_POLL_DELAYS_MS

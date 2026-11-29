@@ -5,13 +5,13 @@ import {
   resolveSessionProjects, SESSION_SOURCE, WORKSPACE_SCOPE_PREFIX,
 } from './watch.mjs'
 import { companyHiringBoards, findNamedCompanyBoards, hiringScopesFromText, parseBoardInput } from './company-boards.mjs'
-import { buildPatrolSearchProfile } from './job-triage.mjs'
+import { buildPatrolSearchProfile, rankPendingOpportunitiesBm25f } from './job-triage.mjs'
 import { analyzeMarketCorpus, recordMarketHistorySnapshot, shouldAutoRefreshMarketInsight } from './market-insights.mjs'
 import {
   normalizeRecordingList, normalizeRecordingNotice, normalizeRecordingSource,
   normalizeTranscript, RECORDING_PREFIX, RECORDING_PROJECT, workRecordingInputs,
 } from './recordings.mjs'
-import { isShareableEvidence } from './host-provenance.mjs'
+import { CN_PROVIDERS, isShareableEvidence } from './host-provenance.mjs'
 
 const MINUTE = 60_000
 export const RUN_SCOPES = new Set(['all', 'boards', 'sessions'])
@@ -710,4 +710,106 @@ export function createHostWatch(deps) {
     tick,
     ingest,
   }
+}
+
+/** Groups opportunity-scoped rows by `opportunityId`. */
+export function indexByOpportunity(rows = []) {
+  const map = new Map()
+  for (const row of rows ?? []) {
+    if (!row?.opportunityId) continue
+    const bucket = map.get(row.opportunityId)
+    if (bucket) bucket.push(row)
+    else map.set(row.opportunityId, [row])
+  }
+  return map
+}
+
+const DOMESTIC_STALE_MS = 14 * 24 * 60 * 60 * 1000
+
+/** Merges harvested board snapshots into `next.opportunities` while guarding protected/active items. */
+export function mergeBoards(next, board) {
+  const linked = new Set((next.receipts ?? []).map(row => row.opportunityId))
+  const isProtectedOpportunity = job => Boolean(job) && (
+    job.provider === 'manual'
+    || job.oneOff === true
+    || linked.has(job.id)
+    || Boolean(next.jobFeedback?.[job.id])
+    || (next.jobMatches?.[job.id]?.mode === 'llm'
+      && next.jobMatches[job.id]?.tier !== 'skip'
+      && next.jobMatches[job.id]?.rubric?.D !== 0)
+  )
+  const existingIds = new Set((next.opportunities ?? []).map(job => job?.id).filter(Boolean))
+  const rawIncoming = board.opportunities ?? []
+  let admittedIncoming = rawIncoming
+  if (board.patrolProfile?.effectiveQueries?.length > 0 && rawIncoming.length > 0) {
+    const newCandidates = rawIncoming.filter(job => job?.id && !existingIds.has(job.id) && !isProtectedOpportunity(job))
+    if (newCandidates.length > 0) {
+      const bm25f = rankPendingOpportunitiesBm25f(newCandidates, board.patrolProfile, { feedbackMap: next.jobFeedback ?? {} })
+      const dropIds = new Set()
+      for (const job of newCandidates) {
+        const rawScore = bm25f.byId.get(job.id)?.bm25fRaw ?? 0
+        if (!job.jdPreview && rawScore <= 0) dropIds.add(job.id)
+      }
+      if (dropIds.size > 0) {
+        admittedIncoming = rawIncoming.filter(job => !dropIds.has(job?.id))
+      }
+    }
+  }
+
+  const existingOpenIds = new Set(
+    (next.opportunities ?? []).filter(job => job && !job.closedAt).map(job => job.id),
+  )
+  let newCount = 0
+  for (const job of admittedIncoming) {
+    if (job?.id && !existingOpenIds.has(job.id)) {
+      existingOpenIds.add(job.id)
+      newCount += 1
+    }
+  }
+  const seen = new Map(admittedIncoming.map(job => [job.id, job]))
+  const okSources = new Set((board.results ?? []).filter(row => row.status === 'ok').map(row => row.sourceId))
+  // Domestic adapters return keyword/page samples. An omitted job may still be open until stale TTL expires.
+  const complete = new Set((board.results ?? []).filter(row => row.status === 'ok' && !row.rejected
+    && row.complete !== false && (!CN_PROVIDERS.has(row.sourceId.split(':')[0]) || row.complete === true))
+    .map(row => row.sourceId))
+  const now = new Date().toISOString()
+  const nowMs = Date.parse(now)
+  let jdChanged = false
+  for (const job of next.opportunities) {
+    const current = seen.get(job.id)
+    if (current) {
+      const merged = { ...current, jd: current.jd?.trim() ? current.jd : (job.jd || ''), firstSeenAt: job.firstSeenAt }
+      if (!current.oneOff) delete merged.oneOff
+      const currentTrim = (current.jd || '').trim()
+      const jobTrim = (job.jd || '').trim()
+      const sameAsPreviewSummary = Boolean(currentTrim && currentTrim === jobTrim)
+      if (current.jdPreview && !job.jdPreview && jobTrim && (!currentTrim
+        || (!job.jdPreviewHash && !sameAsPreviewSummary)
+        || (job.jdPreviewHash && job.jdPreviewHash === createHash('sha256').update(current.jd).digest('hex')))) {
+        merged.jd = job.jd
+        if (job.jdPreviewHash) merged.jdPreviewHash = job.jdPreviewHash
+        delete merged.jdPreview
+      }
+      if ((merged.jd || '') !== (job.jd || '') || Boolean(merged.jdPreview) !== Boolean(job.jdPreview)) {
+        jdChanged = true
+        if (next.jobMatches?.[job.id]) delete next.jobMatches[job.id]
+      }
+      seen.set(job.id, merged)
+    } else if (complete.has(job.sourceId)) {
+      seen.set(job.id, { ...job, closedAt: job.closedAt ?? now })
+    } else if (!job.closedAt && CN_PROVIDERS.has(String(job.sourceId || '').split(':')[0]) && okSources.has(job.sourceId) && !isProtectedOpportunity(job)) {
+      const lastSeenMs = Date.parse(job.verifiedAt || job.firstSeenAt || '')
+      const expired = Number.isFinite(lastSeenMs) && (nowMs - lastSeenMs) >= DOMESTIC_STALE_MS
+      seen.set(job.id, expired ? { ...job, closedAt: now } : job)
+    } else {
+      seen.set(job.id, job)
+    }
+  }
+  const terms = next.config.searchTerms.map(term => term.toLowerCase())
+  const score = job => Number(isProtectedOpportunity(job)) * 1000
+    + Number(!job.closedAt) * 100 + terms.filter(term => `${job.title} ${job.location}`.toLowerCase().includes(term)).length
+  next.opportunities = [...seen.values()].sort((a, b) =>
+    score(b) - score(a) || (b.verifiedAt ?? '').localeCompare(a.verifiedAt ?? '')
+  ).slice(0, 2000)
+  return { newCount, jdChanged }
 }

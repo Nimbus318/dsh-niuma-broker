@@ -206,6 +206,7 @@ process.exit(0)
     NIUMA_SIM_ORIGIN: originDir,
     NIUMA_SIM_CANDIDATE: candidateDir,
     NIUMA_EXPECTED_SHA: sha256,
+    NIUMA_RELEASE_POLL_DELAYS: '',
   }
 
   // 1. Missing release notes must fail BEFORE calling npm publish or gh
@@ -298,4 +299,30 @@ process.exit(0)
     },
   )
   assert.equal(JSON.parse(await readFile(statePath, 'utf8')).release, null)
+})
+
+test('release publish default poll window covers >= 8 minutes within workflow job timeout', async () => {
+  const [scriptSrc, workflowSrc] = await Promise.all([
+    readFile(PUBLISH_SCRIPT, 'utf8'),
+    readFile(join(ROOT, '.github/workflows/release.yml'), 'utf8'),
+  ])
+
+  const delaysMatch = scriptSrc.match(/const DEFAULT_POLL_DELAYS_MS\s*=\s*Object\.freeze\(\[([^\]]+)\]\)/s)
+  assert.ok(delaysMatch, 'DEFAULT_POLL_DELAYS_MS must remain defined cleanly in release-publish.mjs')
+  const delays = delaysMatch[1]
+    .split(',')
+    .map(part => part.trim())
+    .filter(Boolean)
+    .map(token => Number(token.replaceAll('_', '')))
+
+  assert.equal(delays[0], 0, 'First registry check should happen immediately without delay')
+  assert.ok(delays.every(ms => Number.isInteger(ms) && ms >= 0))
+  const totalWaitMs = delays.reduce((sum, ms) => sum + ms, 0)
+  assert.ok(totalWaitMs >= 480_000, `Default npm propagation wait (${totalWaitMs}ms) must cover at least 8 minutes`)
+
+  const timeoutMatch = workflowSrc.match(/\n  publish:\n[\s\S]*?\n    timeout-minutes:\s*(\d+)/)
+  assert.ok(timeoutMatch, 'publish job must declare timeout-minutes')
+  const timeoutMinutes = Number(timeoutMatch[1])
+  assert.ok(timeoutMinutes >= 15, `publish job timeout (${timeoutMinutes}m) must be >= 15m`)
+  assert.ok(timeoutMinutes * 60_000 > totalWaitMs + delays.length * 15_000)
 })
