@@ -1271,25 +1271,57 @@ export async function apply(ctx) {
     const status = typeof body?.status === 'string' ? body.status.trim() : ''
     const reason = typeof body?.reason === 'string' ? body.reason.trim().slice(0, 40) : ''
     if (!['dismissed', 'pinned', 'clear'].includes(status)) throw new Error('反馈状态无效。')
-    await exclusive(async () => {
-      await commit(next => {
-        const map = { ...(next.jobFeedback ?? {}) }
-        if (status === 'clear') {
-          delete map[id]
-        } else {
-          map[id] = {
-            status,
-            reason: ['direction', 'location', 'company', 'seniority', 'other'].includes(reason) ? reason : '',
-            company: job.company || '',
-            title: job.title || '',
-            location: job.location || '',
-            at: new Date().toISOString(),
+    // Preserve upgraded pre-fix rubric/legacy caches stored under legacy dismiss-count fingerprints.
+    let canonicalFp = ''
+    let legacyDismissFp = ''
+    let canonicalFp1200 = ''
+    let legacyDismissFp1200 = ''
+    if (Object.keys(control.jobMatches ?? {}).length > 0 && Object.values(control.jobFeedback ?? {}).some(f => f?.status === 'dismissed')) {
+      const core = await store.summary()
+      const primary = resumeFor(core.resumes, undefined, core.defaultMasterTrackId)
+      const preProfile = buildPatrolSearchProfile({
+        resumeText: primary?.status === 'approved' && typeof primary.text === 'string' ? primary.text.slice(0, 4000) : '',
+        goal: control.config.goal,
+        searchTerms: control.config.searchTerms,
+        evidence: core.evidence,
+        feedback: control.jobFeedback ?? {},
+      })
+      canonicalFp = preProfile.fingerprint || ''
+      legacyDismissFp = preProfile.legacyDismissFingerprint || ''
+      canonicalFp1200 = preProfile.legacyFingerprint1200 || ''
+      legacyDismissFp1200 = preProfile.legacyDismissFingerprint1200 || ''
+    }
+    await commit(next => {
+      if (((canonicalFp && legacyDismissFp) || (canonicalFp1200 && legacyDismissFp1200)) && next.jobMatches) {
+        const migrated = { ...next.jobMatches }
+        let touched = false
+        for (const [oppId, match] of Object.entries(migrated)) {
+          if (legacyDismissFp && canonicalFp && match?.fingerprint === legacyDismissFp) {
+            migrated[oppId] = { ...match, fingerprint: canonicalFp }
+            touched = true
+          } else if (legacyDismissFp1200 && canonicalFp1200 && match?.fingerprint === legacyDismissFp1200) {
+            migrated[oppId] = { ...match, fingerprint: canonicalFp1200 }
+            touched = true
           }
         }
-        next.jobFeedback = map
-      })
-      publish('opportunities.updated', { opportunityId: id, feedback: status })
+        if (touched) next.jobMatches = migrated
+      }
+      const map = { ...(next.jobFeedback ?? {}) }
+      if (status === 'clear') {
+        delete map[id]
+      } else {
+        map[id] = {
+          status,
+          reason: ['direction', 'location', 'company', 'seniority', 'other'].includes(reason) ? reason : '',
+          company: job.company || '',
+          title: job.title || '',
+          location: job.location || '',
+          at: new Date().toISOString(),
+        }
+      }
+      next.jobFeedback = map
     })
+    publish('opportunities.updated', { opportunityId: id, feedback: status })
     return { id, status, reason }
   }
 
@@ -3119,6 +3151,46 @@ ${uiLanguageDirective(loc)}`, {
           return { dismissedCount: removedCount }
         }
         case 'job-feedback': return recordJobFeedback(body)
+        case 'purge-legacy-matches': {
+          let purgedCount = 0
+          const core = await store.summary()
+          const primaryResume = resumeFor(core.resumes, undefined, core.defaultMasterTrackId)
+          const currentModel = (typeof control.config.model === 'string' && control.config.model.trim())
+            || (typeof control.config.tabModel === 'string' && control.config.tabModel.trim())
+            || (await defaultModelRoute().catch(() => ''))
+          const purgeProfile = buildPatrolSearchProfile({
+            resumeText: primaryResume?.status === 'approved' && typeof primaryResume.text === 'string' ? primaryResume.text.slice(0, 4000) : '',
+            goal: control.config.goal,
+            searchTerms: control.config.searchTerms,
+            evidence: core.evidence,
+            feedback: control.jobFeedback ?? {},
+          })
+          await commit(next => {
+            purgedCount = 0
+            const trackedIds = new Set((next.receipts ?? []).map(r => r?.opportunityId).filter(Boolean))
+            const activeBoards = new Set((next.config?.boards ?? []).map(boardSourceId).filter(Boolean))
+            const oppById = new Map((next.opportunities ?? []).map(o => [o.id, o]))
+            const map = { ...(next.jobMatches ?? {}) }
+            for (const [oppId, match] of Object.entries(map)) {
+              const opp = oppById.get(oppId) ?? null
+              if (!opp || opp.closedAt) continue
+              if (!(opp.oneOff === true || activeBoards.has(opp.sourceId))) continue
+              if (trackedIds.has(oppId) || opp.provider === 'manual') continue
+              const fbStatus = next.jobFeedback?.[oppId]?.status
+              if (fbStatus === 'pinned' || fbStatus === 'dismissed') continue
+              if (resolveCachedJobMatch(match, opp, purgeProfile, loc, { currentModel }).zone === 'legacy_v1') {
+                delete map[oppId]
+                purgedCount += 1
+              }
+            }
+            next.jobMatches = map
+          })
+          if (purgedCount > 0) {
+            triage.resetCooldown()
+            publish('opportunities.updated', { purgedLegacyCount: purgedCount })
+          }
+          return { purgedCount }
+        }
         case 'receipt': return receipt(body.receipt, loc)
         case 'receipt-update': return updateReceipt(body, loc)
         case 'receipt-remove': return removeReceipt(body.id)

@@ -130,7 +130,7 @@
    JOBS, FORMS & NOTICES
    ========================================================================== */
 
-.ca-jobs-screen { display: grid; gap: 20px; }
+.ca-jobs-screen { display: grid; gap: 14px; }
 
 .ca-form { display: grid; gap: 12px; }
 .ca-formbox {
@@ -296,23 +296,16 @@
 
 .ca-danger-text { color: var(--ca-error) !important; }
 .ca-compact-seg {
-  padding: 2px !important;
   height: auto !important;
   align-items: center;
   grid-template-columns: repeat(var(--dsh-segment-count), minmax(0, 1fr)) !important;
 }
-.ca-compact-seg > span[aria-hidden='true'] {
-  top: 2px !important;
-  left: 2px !important;
-  width: calc((100% - 4px - 2px * (var(--dsh-segment-count) - 1)) / var(--dsh-segment-count)) !important;
-  height: calc(100% - 4px) !important;
-}
 .ca-compact-seg [role='tab'] {
   min-width: 0;
-  height: 24px !important;
-  padding: 0 10px !important;
+  height: 26px !important;
+  padding: 0 14px !important;
   font-size: 12px !important;
-  line-height: 24px !important;
+  line-height: 26px !important;
   display: inline-flex !important;
   align-items: center;
   justify-content: center;
@@ -750,13 +743,15 @@
   gap: 6px;
 }
 .ca-page input.ca-jobs-search {
-  width: 164px;
-  min-width: 112px;
-  flex: 0 1 164px;
-  height: 28px !important;
-  min-height: 28px !important;
-  padding: 0 10px !important;
-  border-radius: 999px !important;
+  width: 240px;
+  min-width: 140px;
+  max-width: 100%;
+  flex: 0 1 240px;
+  height: 30px !important;
+  min-height: 30px !important;
+  padding: 0 11px !important;
+  border-radius: 8px !important;
+  background: var(--ca-bg);
   font-size: 12px !important;
 }
 

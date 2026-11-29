@@ -1594,16 +1594,16 @@ test('GET /state never triggers background triage, while board patrol & manual t
   await getState()
   assert.equal(llmCalls, 0, 'GET /state refresh/poll MUST trigger 0 LLM calls even when sendToModel is true')
 
-  // Compliant board patrol hydrates preview JD first, then scores the full JD once!
+  // Board patrol only fetches jobs and makes 0 automatic AI triage calls; explicit manual triage hydrates preview JD first, then scores the full JD once!
   await action({ action: 'run', scope: 'boards' })
-  let s2 = null
-  for (let i = 0; i < 40; i += 1) {
-    s2 = await getState()
-    if (!s2.triageSummary.running && s2.opportunities.find(o => o.id === 'oneoff:fresh-901')?.match?.mode === 'llm') break
-    await new Promise(r => setTimeout(r, 20))
-  }
+  await new Promise(r => setTimeout(r, 40))
+  assert.equal(llmCalls, 0, 'Board patrol must NOT auto-trigger AI job matching')
+
+  await action({ action: 'triage-preview', limit: 20 })
+  await action({ action: 'triage-jobs', force: false, limit: 20 })
+  let s2 = await getState()
   assert.equal(detailFetchCalls, 1, 'Preview JD must be hydrated before scoring')
-  assert.equal(llmCalls, 1, 'Compliant board patrol triggers exactly 1 background triage call after hydration')
+  assert.equal(llmCalls, 1, 'Explicit manual triage triggers exactly 1 call after hydration')
   assert.deepEqual(seenIdsPerCall[0], ['oneoff:fresh-901'], 'Manual job must NOT crowd out or join fresh auto-triage queue')
   assert.ok(s2.watch.lastRun, 'Patrol populates watch.lastRun')
 
@@ -1625,7 +1625,7 @@ test('GET /state never triggers background triage, while board patrol & manual t
   assert.equal(detailFetchCalls, 1)
   assert.equal(llmCalls, 1)
 
-  // Updating JD content invalidates jobFingerprint and re-evaluates cleanly ONCE
+  // Updating JD content invalidates jobFingerprint cleanly and re-evaluates that single opened role once after hydration
   returnRevised901 = true
   await dispose()
   const ctrlUpdated = JSON.parse(await fs.readFile(controlPath, 'utf8'))
@@ -1644,7 +1644,7 @@ test('GET /state never triggers background triage, while board patrol & manual t
     if (!s3.triageSummary.running && m?.mode === 'llm' && m?.rubric?.D === 2) break
     await new Promise(r => setTimeout(r, 20))
   }
-  assert.equal(llmCalls, 2, 'Updated JD body must trigger exactly 1 re-evaluation')
+  assert.equal(llmCalls, 2, 'Hydrating full JD on opened role must trigger exactly 1 single-job re-evaluation')
   const updatedMatch = s3.opportunities.find(o => o.id === 'oneoff:fresh-901')?.match
   assert.equal(updatedMatch?.rubric?.D, 2)
   assert.equal(updatedMatch?.tier, 'good')
@@ -1783,15 +1783,14 @@ test('61 open jobs: GET /state makes zero calls, patrol caps at 20/round, explic
   assert.equal(initial.opportunities.at(-2)?.stage, 'discovered')
   assert.equal(initial.opportunities.at(-1)?.id, historyOnly.id, 'Retain notes from inactive sources below open roles')
 
-  // Patrol #1 hits 403 on batch #2 (4 failed out of 20 selected across 4-job batches -> 16 succeeded)
+  // Board patrol pulls jobs with 0 automatic AI matching; explicit manual batch #1 hits 403 on batch #2 (4 failed out of 20 -> 16 succeeded)
   await action({ action: 'run', scope: 'boards' })
-  for (let i = 0; i < 60; i += 1) {
-    const disk = JSON.parse(await fs.readFile(controlPath, 'utf8'))
-    if (disk.triageMeta?.lastFailure) break
-    await new Promise(r => setTimeout(r, 20))
-  }
+  await new Promise(r => setTimeout(r, 30))
+  assert.equal(wireBatches.length, 0, 'Board patrol must NOT auto-trigger AI job matching')
+
+  await action({ action: 'triage-jobs', limit: 20 })
   const midDisk = JSON.parse(await fs.readFile(controlPath, 'utf8'))
-  assert.equal(wireBatches.flat().length, 20, 'Patrol round 1 sends at most 20 jobs')
+  assert.equal(wireBatches.flat().length, 20, 'Manual batch #1 sends at most 20 jobs')
   assert.equal(midDisk.triageMeta.autoKey, '', 'Failed triage batch must NOT lock autoKey')
   assert.ok(midDisk.triageMeta.lastFailure?.failedBatches >= 1)
   const completedBatch1 = Object.values(midDisk.jobMatches || {}).filter(m => m?.mode === 'llm').length
@@ -1806,13 +1805,11 @@ test('61 open jobs: GET /state makes zero calls, patrol caps at 20/round, explic
   assert.equal(afterRestart.triageSummary.llmTriagedCount, 16)
   assert.equal(wireBatches.length, 0, 'Restart + GET /state must make 0 calls')
 
-  // Next compliant automatic patrol retries the 4 failed jobs + 16 more unreviewed (capped at 20), reusing the 16 completed!
+  // Board patrol still makes 0 LLM calls; manual batch #2 retries the 4 failed jobs + 16 more unreviewed (capped at 20), reusing the 16 completed!
   await action({ action: 'run', scope: 'boards' })
-  for (let i = 0; i < 60; i += 1) {
-    const s = await getState()
-    if (!s.triageSummary.running && s.triageSummary.llmTriagedCount >= 36) break
-    await new Promise(r => setTimeout(r, 20))
-  }
+  await new Promise(r => setTimeout(r, 30))
+  assert.equal(wireBatches.length, 0, 'Recovered board patrol must stay manual-only for AI matching')
+  await action({ action: 'triage-jobs', limit: 20 })
   const retriedIds = wireBatches.flat()
   assert.equal(retriedIds.length, 20, 'Patrol round 2 sends exactly 20 unreviewed/failed jobs')
   for (const alreadyDoneId of Object.keys(midDisk.jobMatches)) {
@@ -4317,4 +4314,58 @@ test('selectTriageCandidates reserves manual batch slots when force=true while k
   assert.equal(forcedPlan.manualCandidateCount, 1)
   assert.equal(forcedPlan.freshCandidateCount, 19)
   assert.equal(forcedPlan.candidates[0].id, 'manual:cua-kuaishou-1')
+
+  // Unrated pinned board job IS eligible when force=true (e.g. filtered triage on Saved tab),
+  // while already-rated complete rubric_v2 pinned job stays skipped unless recheck=true.
+  const pinnedPending = {
+    id: 'greenhouse:acme:pinned-pending',
+    provider: 'greenhouse',
+    sourceId: 'greenhouse:acme',
+    company: 'Acme',
+    title: 'AI Infra GPU 内核研发',
+    location: '上海',
+    jd: '负责 Kubernetes GPU 调度与分布式内核性能优化。'.repeat(2),
+    verifiedAt: '2026-11-28T01:00:00.000Z',
+  }
+  const pinnedDone = {
+    id: 'greenhouse:acme:pinned-done',
+    provider: 'greenhouse',
+    sourceId: 'greenhouse:acme',
+    company: 'Acme',
+    title: 'Kubernetes 调度专家',
+    location: '上海',
+    jd: '负责大模型推理集群调优与异构算力编排。'.repeat(2),
+    verifiedAt: '2026-11-28T01:00:00.000Z',
+  }
+  const doneResolved = resolveCachedJobMatch(null, pinnedDone, profile)
+  const existingPinnedDone = {
+    [pinnedDone.id]: {
+      mode: 'llm',
+      tier: 'top',
+      fingerprint: profile.fingerprint,
+      jobFingerprint: doneResolved.currentJobFp,
+      protocolVersion: 'rubric-v2',
+      evalBasis: 'rubric_v2',
+      reason: '核心对口',
+      rubric: {
+        D: 3, E: 3, L: null, W: null,
+        jdEvidence: [{ id: 'J1', text: '大模型推理集群' }],
+        resumeEvidence: [{ id: 'R1', text: 'GPU 调度' }],
+      },
+    },
+  }
+  const pinnedPlan = selectTriageCandidates({
+    opportunities: [pinnedPending, pinnedDone],
+    activeBoards,
+    feedbackMap: {
+      [pinnedPending.id]: { status: 'pinned' },
+      [pinnedDone.id]: { status: 'pinned' },
+    },
+    existingMatches: existingPinnedDone,
+    profile,
+    limit: 20,
+    force: true,
+    recheck: false,
+  })
+  assert.deepEqual(pinnedPlan.candidates.map(c => c.id), [pinnedPending.id])
 })

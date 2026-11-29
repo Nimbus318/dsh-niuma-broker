@@ -189,14 +189,15 @@ export function scoreOpportunityHeuristicWithDeps(job, profile, locale = 'zh', d
   let penaltyPts = 0
   let roleMismatch = false
   let explicitExclude = false
-  const stage0 = isStage0HardExcluded(job, profile, {})
-  if (stage0.excluded && stage0.reason === 'avoid_hint') {
+  // Check user avoidHints independently of hiddenCompany so explicit exclusions are never masked while a company is hidden.
+  const avoidStage0 = isStage0HardExcluded(job, { ...profile, dislikedCompanies: new Set() }, {})
+  if (avoidStage0.excluded && avoidStage0.reason === 'avoid_hint') {
     const posSum = basePts + termPts + rolePts + resumePts + cityPts
     penaltyPts = Math.min(-44, 39 - posSum)
     roleMismatch = true
     explicitExclude = true
-    cautions.unshift(isEn ? `Matches avoid filter "${stage0.avoidTerm}"` : `命中避雷词「${stage0.avoidTerm}」`)
-    penaltyNotes.push(isEn ? `Avoid filter "${stage0.avoidTerm}"` : `命中避雷词「${stage0.avoidTerm}」`)
+    cautions.unshift(isEn ? `Matches avoid filter "${avoidStage0.avoidTerm}"` : `命中避雷词「${avoidStage0.avoidTerm}」`)
+    penaltyNotes.push(isEn ? `Avoid filter "${avoidStage0.avoidTerm}"` : `命中避雷词「${avoidStage0.avoidTerm}」`)
   } else if (!profile.wantsIntern && (profile.experienceYears ?? 0) >= 2 && isActualInternOrCampusOpening(title)) {
     penaltyPts -= 22
     cautions.unshift(isEn ? 'Intern / Campus role' : '实习/校招岗位')
