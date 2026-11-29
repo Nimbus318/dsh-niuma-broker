@@ -1,0 +1,187 @@
+export const SPOTLIGHT_BATCH_SIZE = 6
+export const SPOTLIGHT_MAX_PER_COMPANY = 2
+export const SPOTLIGHT_DEMOTE_THRESHOLD = 3
+export const SAVED_STAGE_SET = new Set(['discovered', 'opened', 'prepared'])
+const SPOTLIGHT_ELIGIBLE_TIERS = new Set(['top', 'good', 'stretch'])
+const EXPOSURE_RETENTION_DAYS = 60
+
+export function localDayKey(date = new Date(), timeZone = '') {
+  const d = date instanceof Date ? date : new Date(date)
+  if (!Number.isFinite(d.getTime())) return ''
+  const tz = String(timeZone || '').trim()
+  if (tz) {
+    try {
+      const formatted = new Intl.DateTimeFormat('en-CA', {
+        timeZone: tz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(d)
+      if (/^\d{4}-\d{2}-\d{2}$/.test(formatted)) return formatted
+    } catch {}
+  }
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+export function normalizeCompanyKey(item) {
+  return String(item?.company || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+}
+
+export function normalizeRoleDedupKey(item) {
+  const company = normalizeCompanyKey(item)
+  const title = String(item?.title || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+  const location = String(item?.location || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+  return `${company}::${title}::${location}`
+}
+
+export function isSpotlightEligibleJob(item) {
+  if (!item || item.closedAt) return false
+  const stage = item.stage ?? item.status ?? 'discovered'
+  if (!SAVED_STAGE_SET.has(stage)) return false
+  const fb = item.feedback?.status
+  if (fb === 'dismissed' || fb === 'pinned') return false
+  if (item.match?.zone !== 'rubric_v2') return false
+  return SPOTLIGHT_ELIGIBLE_TIERS.has(item.match?.tier)
+}
+
+export function exposureBucketOf(jobId, exposureMap = {}) {
+  const count = Math.max(0, Number(exposureMap?.[jobId]?.count) || 0)
+  if (count === 0) return 0
+  if (count < SPOTLIGHT_DEMOTE_THRESHOLD) return 1
+  return 2
+}
+
+/**
+ * Selects up to `batchSize` diverse evaluated `rubric_v2` roles for the 「今日精选」 deck.
+ * Server-supplied order is preserved within each exposure bucket (`0 < 1..2 < >=3`),
+ * while preferring confirmed (`!uncertain`) matches, capping per company, and deduping `(company, title)`.
+ */
+export function selectSpotlightBatch(
+  orderedOpportunities = [],
+  exposureMap = {},
+  { excludeIds = new Set(), batchSize = SPOTLIGHT_BATCH_SIZE, maxPerCompany = SPOTLIGHT_MAX_PER_COMPANY } = {},
+) {
+  const eligible = []
+  let unseenCount = 0
+  let warmCount = 0
+  let demotedCount = 0
+
+  for (let idx = 0; idx < orderedOpportunities.length; idx += 1) {
+    const item = orderedOpportunities[idx]
+    if (!isSpotlightEligibleJob(item)) continue
+    const bucket = exposureBucketOf(item.id, exposureMap)
+    if (bucket === 0) unseenCount += 1
+    else if (bucket === 1) warmCount += 1
+    else demotedCount += 1
+    eligible.push({
+      item,
+      idx,
+      bucket,
+      uncertainRank: item.match?.uncertain === true ? 1 : 0,
+    })
+  }
+
+  eligible.sort((a, b) =>
+    (a.bucket - b.bucket)
+    || (a.uncertainRank - b.uncertainRank)
+    || (a.idx - b.idx),
+  )
+
+  const picked = []
+  const pickedIds = new Set()
+  const companyCounts = new Map()
+  const seenRoleKeys = new Set()
+  const excludedSet = excludeIds instanceof Set ? excludeIds : new Set(excludeIds || [])
+
+  const tryFill = ({ respectExclude = true, respectCompanyCap = true, respectRoleDedup = true } = {}) => {
+    for (const row of eligible) {
+      if (picked.length >= batchSize) break
+      const { item } = row
+      if (pickedIds.has(item.id)) continue
+      if (respectExclude && excludedSet.has(item.id)) continue
+      const coKey = normalizeCompanyKey(item) || item.id
+      if (respectCompanyCap && (companyCounts.get(coKey) || 0) >= maxPerCompany) continue
+      const roleKey = normalizeRoleDedupKey(item)
+      if (respectRoleDedup && roleKey !== '::::' && seenRoleKeys.has(roleKey)) continue
+
+      picked.push(item)
+      pickedIds.add(item.id)
+      companyCounts.set(coKey, (companyCounts.get(coKey) || 0) + 1)
+      seenRoleKeys.add(roleKey)
+    }
+  }
+
+  // Pass 1: fresh vs previous batch, diverse companies, unique (company, title)
+  tryFill({ respectExclude: true, respectCompanyCap: true, respectRoleDedup: true })
+  // Pass 2: if same company fills the remaining unviewed pool, relax company cap before repeating previous batch
+  if (picked.length < batchSize) {
+    tryFill({ respectExclude: true, respectCompanyCap: false, respectRoleDedup: true })
+  }
+  // Pass 3: if still short, allow repeating roles from previous batch while keeping diversity
+  if (picked.length < batchSize) {
+    tryFill({ respectExclude: false, respectCompanyCap: true, respectRoleDedup: true })
+  }
+  // Pass 4: relax company cap & allow repeats while keeping (company, title) dedup
+  if (picked.length < batchSize) {
+    tryFill({ respectExclude: false, respectCompanyCap: false, respectRoleDedup: true })
+  }
+  if (picked.length < batchSize) {
+    tryFill({ respectExclude: false, respectCompanyCap: false, respectRoleDedup: false })
+  }
+
+  return {
+    items: picked,
+    unseenCount,
+    warmCount,
+    demotedCount,
+    totalEligibleCount: eligible.length,
+  }
+}
+
+/**
+ * Increments skip exposure by +1 at most once per calendar day for unacted cards
+ * when the user explicitly clicks 「换一批」.
+ */
+export function recordBatchSkipExposure(exposureMap = {}, unactedJobIds = [], today = localDayKey()) {
+  const next = {}
+  const cutoffMs = today ? Date.parse(today) - EXPOSURE_RETENTION_DAYS * 86_400_000 : NaN
+  const rawEntries = Object.entries(exposureMap && typeof exposureMap === 'object' ? exposureMap : {})
+  const pruneOld = rawEntries.length > 1000 && Number.isFinite(cutoffMs)
+
+  for (const [id, entry] of rawEntries) {
+    if (!id || !entry || typeof entry !== 'object') continue
+    const count = Math.max(0, Number(entry.count) || 0)
+    const lastDay = typeof entry.lastDay === 'string' ? entry.lastDay : ''
+    if (count === 0) continue
+    if (pruneOld && lastDay) {
+      const ts = Date.parse(lastDay)
+      if (Number.isFinite(ts) && ts < cutoffMs) continue
+    }
+    next[id] = { count, lastDay }
+  }
+
+  if (!today) return next
+  for (const rawId of (Array.isArray(unactedJobIds) ? unactedJobIds : [])) {
+    const id = String(rawId || '').trim()
+    if (!id) continue
+    const prev = next[id] || { count: 0, lastDay: '' }
+    if (prev.lastDay === today) {
+      next[id] = prev
+      continue
+    }
+    next[id] = { count: prev.count + 1, lastDay: today }
+  }
+  return next
+}

@@ -6,6 +6,8 @@ import MarketInsights from './MarketInsights.jsx'
 import { BrokerBrandEmblem } from './Emblems.jsx'
 import { Icon } from './ResumeLibrary.jsx'
 import { VERSION_HOVER_PREVIEW_CACHE } from './ResumeVersionMenu.jsx'
+import { AUTO_INTEL_ATTEMPTED } from './JobJdWorkbench.jsx'
+import { JD_HYDRATE_ATTEMPTED } from './JobDetailSheet.jsx'
 import Resume from './ResumeWorkbench.jsx'
 import Jobs from './JobsView.jsx'
 import { displayResume, list, request } from './shared.js'
@@ -67,7 +69,11 @@ function useWorkspace(workspaceCacheRef = null) {
           })
           if (version !== fetchVersion.current) return true
           const scopeChange = activateProfileScope(nextState.profileKey)
-          if (scopeChange.changed) VERSION_HOVER_PREVIEW_CACHE.clear()
+          if (scopeChange.changed) {
+            VERSION_HOVER_PREVIEW_CACHE.clear()
+            AUTO_INTEL_ATTEMPTED.clear()
+            JD_HYDRATE_ATTEMPTED.clear()
+          }
           const finalState = { ...nextState, profileGeneration: scopeChange.generation }
           if (workspaceCacheRef) workspaceCacheRef.current = { profileKey: finalState.profileKey, state: finalState }
           setState(finalState)

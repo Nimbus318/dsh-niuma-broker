@@ -241,24 +241,24 @@
 .ca-jobs-cockpit {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
+  gap: 16px;
   align-items: start;
 }
 .ca-jobs-main {
   min-width: 0;
   display: grid;
-  gap: 16px;
+  gap: 14px;
 }
 .ca-jobs-rail {
   min-width: 0;
   display: grid;
-  gap: 16px;
+  gap: 14px;
   align-content: start;
 }
 @container (min-width: 960px) {
   .ca-jobs-cockpit {
     grid-template-columns: minmax(0, 1.48fr) minmax(336px, 1fr);
-    gap: 22px;
+    gap: 16px;
   }
   .ca-jobs-rail {
     position: sticky;
@@ -529,8 +529,8 @@
 /* Layer 1: Compact Monochrome Briefing Strip + 3 Lens Tabs */
 .ca-jd-summary {
   display: grid;
-  gap: 10px;
-  padding: 13px 15px 11px;
+  gap: 12px;
+  padding: 15px 17px 12px;
   border-radius: 13px;
   background: var(--ca-layer);
   box-shadow: inset 0 0 0 0.5px var(--ca-line-subtle);
@@ -540,13 +540,113 @@
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 6px;
+  gap: 5px;
 }
 .ca-jd-verdict-line {
   margin: 0;
   font-size: 13px;
   line-height: 1.6;
   color: var(--ca-ink);
+}
+.ca-jd-realism-line {
+  margin: 0;
+  font-size: 13.8px;
+  font-weight: 550;
+  line-height: 1.56;
+  letter-spacing: -0.008em;
+  color: var(--ca-ink);
+}
+.ca-jd-verdict-sub {
+  margin: 0;
+  font-size: 12.6px;
+  line-height: 1.58;
+  color: var(--ca-muted);
+}
+.ca-jd-insights {
+  margin: 6px 0 0;
+  padding: 11px 0 0;
+  list-style: none;
+  display: grid;
+  gap: 11px;
+  border-top: 0.5px solid var(--ca-line-subtle);
+}
+.ca-jd-insight-row {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+.ca-jd-insight-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+  font-size: 12px;
+  font-weight: 540;
+  line-height: 1.4;
+  color: var(--ca-muted);
+  white-space: nowrap;
+}
+.ca-jd-insight-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+}
+.ca-jd-insight-dot.is-edge {
+  background: var(--ca-success);
+}
+.ca-jd-insight-dot.is-gap {
+  background: var(--ca-warn);
+}
+.ca-jd-insight-dot.is-scope {
+  background: var(--ca-blue);
+}
+.ca-jd-insight-body {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.ca-jd-insight-text {
+  font-size: 12.8px;
+  line-height: 1.58;
+  color: var(--ca-ink);
+}
+.ca-jd-quote-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  justify-self: start;
+  max-width: 100%;
+  padding: 1px 0 1px 8px;
+  border: 0;
+  border-left: 2px solid var(--ca-line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ca-subtle);
+  font-size: 11.8px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+@media (hover: hover) {
+  .ca-jd-quote-btn:hover {
+    border-left-color: var(--ca-blue);
+    color: var(--ca-ink);
+  }
+}
+@media (max-width: 560px) {
+  .ca-jd-insight-row {
+    grid-template-columns: 1fr;
+    gap: 3px;
+  }
+}
+.ca-jd-quote-arrow {
+  font-size: 10.5px;
+  opacity: 0.65;
+  flex: none;
 }
 .ca-jd-verdict-points {
   margin: 0;

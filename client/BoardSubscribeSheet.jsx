@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, SegmentedControl, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AiThinkingBubble, TRACE_STEPS, useTrackedOperation } from './AiActivity.jsx'
 import { CopyButton, SideSheet } from './Motion.jsx'
 import CompanyAvatar from './CompanyAvatar.jsx'
@@ -21,9 +21,12 @@ function discoveryKey(item) {
   return item.provider && item.slug ? keyOf(item) : `${item.company}-${item.domain}`
 }
 
-function ScanStatus({ scan, t }) {
-  if (scan?.status === 'ok') return <Tag tone="success">{t('boards.jobsCount', { count: scan.count })}</Tag>
+function ScanStatus({ scan, liveCount, t }) {
   if (scan?.status === 'error') return <Tag tone="danger">{scan.error}</Tag>
+  const count = typeof liveCount === 'number' ? liveCount : 0
+  if (scan?.status === 'ok' || count > 0) {
+    return <Tag tone="success">{t('boards.jobsCount', { count })}</Tag>
+  }
   return null
 }
 
@@ -319,7 +322,16 @@ function DrawerBody({ state, busy, act, dismiss, onStartSession, initialTab = 'c
 
   const discovered = state.discoveredCompanies ?? null
   const boardMap = new Map(boards.map(item => [keyOf(item), item]))
-  const resultMap = new Map((watch?.results ?? []).map(item => [item.sourceId, item]))
+  const resultMap = new Map((watch?.results ?? []).map(item => [String(item.sourceId || '').toLowerCase(), item]))
+  const liveCountBySource = React.useMemo(() => {
+    const counts = new Map()
+    for (const item of state.opportunities ?? []) {
+      if (item.closedAt || item.feedback?.status === 'dismissed') continue
+      const sid = String(item.sourceId || '').toLowerCase()
+      if (sid) counts.set(sid, (counts.get(sid) || 0) + 1)
+    }
+    return counts
+  }, [state.opportunities])
   const customBoards = boards.filter(b => !CURATED_BOARDS.some(preset => keyOf(preset) === keyOf(b)))
   const cnTotal = CURATED_COMPANIES.filter(b => b.region === 'cn').length
   const globalTotal = CURATED_COMPANIES.length - cnTotal
@@ -545,7 +557,7 @@ function DrawerBody({ state, busy, act, dismiss, onStartSession, initialTab = 'c
                 <div className="ca-sheet-row-text">
                   <div className="ca-inline">
                     <strong>{displayCompany}</strong>
-                    {activeScanId && <ScanStatus scan={resultMap.get(activeScanId)} t={t} />}
+                    {activeScanId && <ScanStatus scan={resultMap.get(activeScanId.toLowerCase())} liveCount={liveCountBySource.get(activeScanId.toLowerCase()) ?? 0} t={t} />}
                     {hasSiblingSubscribed && (
                       <button
                         type="button"
@@ -915,14 +927,14 @@ function DrawerBody({ state, busy, act, dismiss, onStartSession, initialTab = 'c
           <div className="ca-sheet-list">
             {customBoards.map(board => {
               const id = keyOf(board)
-              const scan = resultMap.get(id)
+              const scan = resultMap.get(id.toLowerCase())
+              const liveCount = liveCountBySource.get(id.toLowerCase()) ?? 0
               return <div className="ca-sheet-row" key={id}>
                 <CompanyAvatar company={board.company || board.slug} domain={board.domain} slug={board.slug} size={34} />
                 <div className="ca-sheet-row-text">
                   <div className="ca-inline">
                     <strong>{board.company || board.slug}</strong>
-                    {scan?.status === 'ok' && <Tag tone="success">{t('boards.jobsCount', { count: scan.count })}</Tag>}
-                    {scan?.status === 'error' && <Tag tone="danger">{scan.error}</Tag>}
+                    <ScanStatus scan={scan} liveCount={liveCount} t={t} />
                   </div>
                   <small>{board.domain || id}</small>
                 </div>

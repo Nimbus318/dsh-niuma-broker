@@ -299,7 +299,6 @@ export function ResumeForm({ act, busy, onDone }) {
           'x-resume-filename': encodeURIComponent(file.name || 'resume'),
           'x-resume-mime': file.type || '',
           'x-resume-use-ai': '1',
-          'x-resume-explicit-ai': '1',
         }, reqCtx),
         body: file,
       })

@@ -20,6 +20,7 @@ import {
   compareRubricOptionA,
   isCompleteRubricV2Match,
   isValidRubricV2Structure,
+  normalizeRubricDimension,
   rankRubricOptionA,
   rankRubricOptionB,
   segmentExcerptBlocksForRubric,
@@ -868,15 +869,55 @@ export function localizeCachedMatch(cached, job, profile, locale = 'zh') {
   }
 
   const isRubricV2Record = cached?.protocolVersion === RUBRIC_PROTOCOL_VERSION && Boolean(cached?.rubric)
+  const explicitExcludeFactor = localized.breakdown.find(f => f.explicitExclude === true) || null
+  const mismatchFactor = !explicitExcludeFactor ? (localized.breakdown.find(f => f.outsideTargetCountry === true) || null) : null
+  const hiddenCompany = !explicitExcludeFactor ? (localized.breakdown.find(f => f.hiddenCompany === true) || null) : null
+  const hiddenCaution = hiddenCompany ? cleanTriageNarrative(hiddenCompany.detail || '', 110) : ''
+  const cachedCaution = cleanTriageNarrative(cached.caution || '', 110)
+  const bakedHiddenCaution = /^(?:你曾标记暂不看该公司|Company previously hidden)$/i.test(cachedCaution)
+
+  let resolvedCaution = cachedCaution
+  let resolvedTier = cached.tier
+  if (explicitExcludeFactor) {
+    resolvedTier = 'skip'
+    resolvedCaution = cleanTriageNarrative(explicitExcludeFactor.detail || '', 110) || resolvedCaution
+  } else {
+    if (!hiddenCompany && bakedHiddenCaution) {
+      resolvedCaution = ''
+      if (isRubricV2Record && cached.rubric) {
+        resolvedTier = classifyRubricTierOptionA({
+          D: normalizeRubricDimension(cached.rubric.D),
+          E: normalizeRubricDimension(cached.rubric.E, { allowUnknown: true }),
+          L: normalizeRubricDimension(cached.rubric.L, { allowNull: true, allowUnknown: true }),
+          incomplete: cached.rubric.incomplete === true,
+        }) || cached.tier
+      }
+    }
+    if (mismatchFactor && (resolvedTier === 'top' || resolvedTier === 'good')) {
+      resolvedTier = 'stretch'
+    }
+    if (isRubricV2Record && uncertain && resolvedTier === 'top') {
+      resolvedTier = 'good'
+    }
+    if (hiddenCompany && (resolvedTier === 'top' || resolvedTier === 'good')) {
+      resolvedTier = 'stretch'
+    }
+  }
+  const finalReason = explicitExcludeFactor
+    ? cleanTriageNarrative(localized.reason || explicitExcludeFactor.detail || cached.reason || '', 160)
+    : cleanTriageNarrative(cached.reason || '', 160)
+  const finalCaution = (hiddenCompany && hiddenCaution && !resolvedCaution.includes(hiddenCaution))
+    ? hiddenCaution
+    : (resolvedCaution || (uncertain ? cleanTriageNarrative(uncertaintyReason, 110) : ''))
   return {
     opportunityId: cached.opportunityId || job?.id,
-    reason: cleanTriageNarrative(cached.reason || '', 160),
-    caution: cleanTriageNarrative(cached.caution || '', 110) || (uncertain ? cleanTriageNarrative(uncertaintyReason, 110) : ''),
+    reason: finalReason,
+    caution: finalCaution,
     breakdown: explicitExclude ? localized.breakdown.filter(f => f.explicitExclude) : [],
     factSignals: extractFactSignals(localized.breakdown),
     ...roleMeta,
     ...(!isRubricV2Record && Number.isFinite(cached.score) ? { score: cached.score } : {}),
-    tier: cached.tier,
+    tier: resolvedTier,
     mode: cached.mode,
     ...(employment.verified ? { employment: { type: employment.type, quote: employment.quote } } : {}),
     heuristicScore: cached.heuristicScore ?? localized.score,
@@ -896,7 +937,12 @@ export function resolveCachedJobMatch(cached, job, profile, locale = 'zh', { cur
   const activeModelStr = String(currentModel || '').trim()
   const explicitExclude = baseline.breakdown.some(factor => factor.explicitExclude === true)
   const incompleteJd = isOpportunityJdIncomplete(job)
-  const sameProfile = Boolean(cached && cached.fingerprint === profile?.fingerprint)
+  const sameProfile = Boolean(
+    cached && (
+      cached.fingerprint === profile?.fingerprint
+      || (profile?.legacyDismissFingerprint && cached.fingerprint === profile.legacyDismissFingerprint)
+    ),
+  )
 
   if (incompleteJd) {
     const validMissingCache = Boolean(
@@ -925,8 +971,10 @@ export function resolveCachedJobMatch(cached, job, profile, locale = 'zh', { cur
     cached?.mode === 'llm'
     && !cached?.protocolVersion
     && !cached?.evalBasis
-    && profile?.legacyFingerprint1200
-    && cached.fingerprint === profile.legacyFingerprint1200,
+    && (
+      (profile?.legacyFingerprint1200 && cached.fingerprint === profile.legacyFingerprint1200)
+      || (profile?.legacyDismissFingerprint1200 && cached.fingerprint === profile.legacyDismissFingerprint1200)
+    ),
   )
   if ((sameProfile || legacyLlmCompat) && cached?.mode === 'llm') {
     const jobFpValid = cached.jobFingerprint ? cached.jobFingerprint === currentJobFp : true
@@ -1627,23 +1675,29 @@ export function buildPatrolSearchProfile({
     }
   }
 
-  const buildProfileFingerprint = resumeLimit => createHash('sha256').update(JSON.stringify({
+  const buildProfileFingerprint = (resumeLimit, includeFeedback = false) => createHash('sha256').update(JSON.stringify({
     v: 16,
     goal: goalStr.slice(0, 500),
     terms: termsArr,
     resumeHead: resumeStr.slice(0, resumeLimit),
     evCount: evText.length,
     avoidHints,
-    dislikedCompanies: [...dislikedCompanies].sort(),
-    dislikedCities: [...dislikedCities].sort(),
-    dismissCount: dismissed.length,
+    // Canonical key freezes dismiss feedback so hiding a role never invalidates remaining AI verdicts.
+    dislikedCompanies: includeFeedback ? [...dislikedCompanies].sort() : [],
+    dislikedCities: includeFeedback ? [...dislikedCities].sort() : [],
+    dismissCount: includeFeedback ? dismissed.length : 0,
   })).digest('hex').slice(0, 16)
-  const fingerprint = buildProfileFingerprint(2200)
-  const legacyFingerprint1200 = buildProfileFingerprint(1200)
+  const hasLegacyDismissMeta = dismissed.length > 0 || dislikedCompanies.size > 0 || dislikedCities.size > 0
+  const fingerprint = buildProfileFingerprint(2200, false)
+  const legacyDismissFingerprint = hasLegacyDismissMeta ? buildProfileFingerprint(2200, true) : ''
+  const legacyFingerprint1200 = buildProfileFingerprint(1200, false)
+  const legacyDismissFingerprint1200 = hasLegacyDismissMeta ? buildProfileFingerprint(1200, true) : ''
 
   return {
     fingerprint,
+    ...(legacyDismissFingerprint && legacyDismissFingerprint !== fingerprint ? { legacyDismissFingerprint } : {}),
     legacyFingerprint1200,
+    ...(legacyDismissFingerprint1200 && legacyDismissFingerprint1200 !== legacyFingerprint1200 ? { legacyDismissFingerprint1200 } : {}),
     goal: goalStr,
     searchTerms: termsArr,
     targetGroups,
@@ -1781,7 +1835,7 @@ export function selectTriageCandidates({
     if (feedbackMap?.[job.id]?.status === 'dismissed') continue
     const tracked = isTrackedOrManual(job)
     const fresh = !tracked && (job.oneOff === true || boardSet.has(job.sourceId))
-    if (!fresh && !(force && (job.provider === 'manual' || (recheck && tracked)))) continue
+    if (!fresh && !(force && (job.provider === 'manual' || feedbackMap?.[job.id]?.status === 'pinned' || (recheck && tracked)))) continue
     const stage0 = isStage0HardExcluded(job, profile, feedbackMap)
     // Stage 0 hard exclusions apply uniformly across patrol & batch recheck; only single-role override bypasses.
     if (stage0.excluded && !allowStage0Override) continue
@@ -2423,14 +2477,13 @@ export async function triageBatchWithLlm({
         const employment = verifyEmploymentEvidence(sentJob, row.employmentType, row.employmentQuote)
         const aiOutsourceExclude = Boolean(outsourceAvoid && employment.verified && employment.type === 'outsourced')
 
-        // Preferences `P` remain strictly outside model Rubric: enforce explicit exclusions,
-        // hidden company, and target-country bounds without letting `P` inflate off-role jobs.
+        // Preferences `P` remain strictly outside model Rubric: enforce explicit exclusions
+        // and target-country bounds cleanly without baking reversible hiddenCompany state into cache.
         const explicitExclude = base.breakdown.find(factor => factor.explicitExclude === true)
-        const hiddenCompany = base.breakdown.find(factor => factor.hiddenCompany === true)
         const mismatch = base.breakdown.find(factor => factor.outsideTargetCountry === true)
         const cappedTier = (explicitExclude || aiOutsourceExclude)
           ? 'skip'
-          : ((hiddenCompany || mismatch) && (validation.tier === 'top' || validation.tier === 'good'))
+          : (mismatch && (validation.tier === 'top' || validation.tier === 'good'))
             ? 'stretch'
             : validation.tier
 
@@ -2441,6 +2494,7 @@ export async function triageBatchWithLlm({
 
         const uncertain = Boolean(uncertaintyCode)
         const uncertaintyReason = uncertain ? localizedUncertaintyReason(uncertaintyCode, locale) : ''
+        const resolvedTier = (uncertain && cappedTier === 'top') ? 'good' : cappedTier
         const rRank = recallRanks.has(id) ? Number(recallRanks.get(id)) : list.findIndex(j => j.id === id)
         const rubricObj = {
           version: RUBRIC_PROTOCOL_VERSION,
@@ -2485,12 +2539,12 @@ export async function triageBatchWithLlm({
         const rawAiCaution = cleanTriageNarrative(row.caution || '', 110)
         const caution = explicitExclude
           ? (base.caution || explicitExclude.detail)
-          : (mismatch?.detail || (hiddenCompany ? base.caution : '') || rawAiCaution || (uncertain ? cleanTriageNarrative(uncertaintyReason, 110) : ''))
+          : (mismatch?.detail || rawAiCaution || (uncertain ? cleanTriageNarrative(uncertaintyReason, 110) : ''))
 
         fallbackMap.set(id, {
           opportunityId: id,
           protocolVersion: RUBRIC_PROTOCOL_VERSION,
-          tier: cappedTier,
+          tier: resolvedTier,
           rubric: rubricObj,
           recallRank: rRank,
           reason,

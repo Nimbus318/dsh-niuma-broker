@@ -772,12 +772,12 @@ test('PR4 adversarial regressions: auth downgrade guard, scoped filter empty gua
   assert.equal(abortedMetrics.reportedOutputTokens, 14)
 
   // 5. Host guards: revoked sendToModel (autoConfirmed rejected), missing targetJobIds under filterScope=filtered,
-  //    preserved legacy_v1 on E=2 missing R / direct E=unknown, and UI checks preview.sendToModel + showDismissed
+  //    preserved legacy_v1 on E=2 missing R / direct E=unknown, and UI checks preview.sendToModel + scoped isNarrowed
   const indexSrc = (await Promise.all([
     readFile(new URL('../client/index.jsx', import.meta.url), 'utf8'),
     readFile(new URL('../client/JobsView.jsx', import.meta.url), 'utf8'),
   ])).join('\n')
-  assert.match(indexSrc, /const isNarrowed = showDismissed \|\| stageFilter !== 'all'/)
+  assert.match(indexSrc, /const isNarrowed = viewMode === 'pinned' \|\| \(viewMode === 'all' && \([\s\S]{0,160}inDismissedMode[\s\S]{0,160}stageFilter !== 'all'/)
   assert.match(indexSrc, /!isFilteredMissingJd\(j\)[\s\S]{0,220}slice\(0, 500\)/)
   assert.match(indexSrc, /act\.background\('triage-preview'[\s\S]{0,900}confirmed:\s*true,\s*confirmToken:/)
   assert.match(indexSrc, /wasAutoSend \|\| previewSendToModel \? \{ autoConfirmed: true \} : \{\}/)
@@ -1071,7 +1071,7 @@ test('DEFAULT_TRIAGE_BATCH_LIMIT (20 = 4x5) and 5-cell progress indicator stay u
     readFile(new URL('../locale/messages/en.json', import.meta.url), 'utf8').then(JSON.parse),
   ])
 
-  assert.match(`${hostSrc}\n${hostWatchSrc}`, /runJobTriage\(\{\s*force:\s*false,\s*limit:\s*DEFAULT_TRIAGE_BATCH_LIMIT/)
+  assert.doesNotMatch(hostWatchSrc, /runJobTriage\s*\(/)
   assert.match(hostTriageSrc, /previewJobTriage\(\{\s*id,\s*limit\s*=\s*DEFAULT_TRIAGE_BATCH_LIMIT/)
   assert.match(hostTriageSrc, /runJobTriage\(\{\s*force\s*=\s*false,\s*limit\s*=\s*DEFAULT_TRIAGE_BATCH_LIMIT/)
   assert.match(clientSrc, /limit:\s*DEFAULT_TRIAGE_BATCH_LIMIT,\s*upgradeLegacy:\s*true/)

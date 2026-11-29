@@ -84,12 +84,12 @@ export function sortOpportunitiesForView({
     if (bucketA !== bucketB) return bucketB - bucketA
 
     if (bucketA === 3 || bucketA === 1) {
+      const zoneDiff = (MATCH_ZONE_RANK[b.match?.zone] ?? 0) - (MATCH_ZONE_RANK[a.match?.zone] ?? 0)
+      if (zoneDiff !== 0) return zoneDiff
       if (bucketA === 3) {
         const tierDiff = (TIER_RANK[b.match?.tier] ?? 0) - (TIER_RANK[a.match?.tier] ?? 0)
         if (tierDiff !== 0) return tierDiff
       }
-      const zoneDiff = (MATCH_ZONE_RANK[b.match?.zone] ?? 0) - (MATCH_ZONE_RANK[a.match?.zone] ?? 0)
-      if (zoneDiff !== 0) return zoneDiff
       const zone = a.match?.zone || 'legacy_v1'
       if (zone === 'rubric_v2') {
         const rubricCmp = compareRubricOptionA(

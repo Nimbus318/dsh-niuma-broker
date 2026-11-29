@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -402,10 +402,13 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       import { apply } from ${JSON.stringify(join(ROOT, 'client', 'index.jsx'))};
       import { Evidence, LibrarySheet } from ${JSON.stringify(join(ROOT, 'client', 'ResumeLibrary.jsx'))};
       import Composer from ${JSON.stringify(join(ROOT, 'client', 'Composer.jsx'))};
+      import Jobs from ${JSON.stringify(join(ROOT, 'client', 'JobsView.jsx'))};
+      import JobsSpotlightDeck from ${JSON.stringify(join(ROOT, 'client', 'JobsSpotlightDeck.jsx'))};
+      import { AnnotatedJd } from ${JSON.stringify(join(ROOT, 'client', 'JobJdWorkbench.jsx'))};
       import { getComposerState, updateComposerStore } from ${JSON.stringify(join(ROOT, 'client', 'draft-store.js'))};
       import { I18nProvider } from ${JSON.stringify(join(ROOT, 'client', 'i18n.jsx'))};
       import * as ReactShim from 'react';
-      export { apply, Evidence, LibrarySheet, Composer, getComposerState, updateComposerStore, I18nProvider, ReactShim };
+      export { apply, Evidence, LibrarySheet, Composer, Jobs, JobsSpotlightDeck, AnnotatedJd, getComposerState, updateComposerStore, I18nProvider, ReactShim };
     `
 
     await esbuild({
@@ -444,11 +447,13 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       head: { appendChild() {} },
       getElementById: () => null,
       getElementsByTagName: () => [],
+      querySelector: () => null,
+      querySelectorAll: () => [],
     })
     setGlobal('sessionStorage', { getItem: () => null, setItem() {}, removeItem() {} })
     setGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} })
 
-    const { apply, Evidence, LibrarySheet, Composer, getComposerState, updateComposerStore, I18nProvider, ReactShim } = await import(tempOut)
+    const { apply, Evidence, LibrarySheet, Composer, Jobs, JobsSpotlightDeck, AnnotatedJd, getComposerState, updateComposerStore, I18nProvider, ReactShim } = await import(tempOut)
 
     const renderTree = (el, keyPath = '0') => {
       if (!el || typeof el !== 'object') return el
@@ -566,6 +571,190 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     dismissBtn.props.onClick()
     assert.equal(getComposerState('jobs').assistantReply, null)
     assert.deepEqual(getComposerState('jobs').history, [])
+
+    // 5. Render JobsView in Spotlight mode AND switch to All Roles + Scope Filter tabs cleanly
+    ReactShim.__reset()
+    const jobsState = {
+      profileKey: 'smoke-profile',
+      mode: 'search',
+      config: {
+        goal: 'AI Infra',
+        searchTerms: ['AI Infra'],
+        boards: [{ provider: 'moka', slug: 'deepseek-experienced', company: 'DeepSeek' }],
+        sources: [],
+        sendToModel: false,
+      },
+      watch: { running: false, results: [{ sourceId: 'moka:deepseek-experienced', status: 'ok', count: 0 }] },
+      triageSummary: { evaluatedCount: 2, rubricV2Count: 2, legacyCount: 1, unreviewedCount: 0, basisResume: { title: '通用简历', versionTag: 'v1' } },
+      opportunities: [
+        {
+          id: 'j-spot-1',
+          sourceId: 'moka:deepseek-experienced',
+          company: 'DeepSeek',
+          title: 'AI Infra 研发',
+          location: '北京',
+          stage: 'discovered',
+          receipts: [],
+          match: { zone: 'rubric_v2', tier: 'top', mode: 'llm', reason: '高度匹配', rubric: { D: 3, E: 3, L: null, jdEvidence: [{ id: 'J1', text: 'AI Infra' }], resumeEvidence: [{ id: 'R1', text: 'AI Infra' }] } },
+        },
+        {
+          id: 'j-pinned-1',
+          company: 'MiniMax',
+          title: '推理引擎开发',
+          location: '上海',
+          stage: 'discovered',
+          receipts: [],
+          feedback: { status: 'pinned' },
+          match: { zone: 'rubric_v2', tier: 'top', mode: 'llm', reason: '已收藏对口岗', rubric: { D: 3, E: 3, L: null, jdEvidence: [{ id: 'J1', text: '推理引擎' }], resumeEvidence: [{ id: 'R1', text: '推理引擎' }] } },
+        },
+        {
+          id: 'j-closed-1',
+          sourceId: 'moka:deepseek-experienced',
+          company: 'DeepSeek',
+          title: '已关闭历史岗',
+          location: '北京',
+          stage: 'discovered',
+          closedAt: '2026-11-28T00:00:00Z',
+          receipts: [],
+          match: { zone: 'rubric_v2', tier: 'good', mode: 'llm', reason: '历史已关闭', rubric: { D: 2, E: 2, L: null, jdEvidence: [{ id: 'J1', text: 'AI' }], resumeEvidence: [{ id: 'R1', text: 'AI' }] } },
+        },
+        {
+          id: 'j-dismissed-1',
+          company: 'OtherCo',
+          title: '销售总监',
+          location: '杭州',
+          stage: 'discovered',
+          receipts: [],
+          feedback: { status: 'dismissed', reason: 'direction' },
+          match: { zone: 'legacy_v1', tier: 'skip', mode: 'llm', score: 20, reason: '不符' },
+        },
+      ],
+      pendingOpportunities: [],
+      recordings: { sources: [] },
+      notifications: [],
+      intakes: [],
+      personalSync: { items: {} },
+    }
+    const renderJobs = () => renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: Jobs,
+          props: {
+            state: jobsState,
+            act: noopAct,
+            busy: '',
+            onOpenJob: () => {},
+            onClearFocus: () => {},
+            onResume: () => {},
+            onSources: () => {},
+          },
+        },
+      },
+    })
+    const spotlightTree = renderJobs()
+    assert.ok(findAll(spotlightTree, n => n.props?.['data-surface'] === 'jobs-spotlight').length === 1)
+    assert.ok(findAll(spotlightTree, n => n.props?.className === 'ca-pin-btn').length >= 1)
+    const modeTab = findAll(spotlightTree, n => n.type === 'SegmentedControl' && n.props?.id === 'jobs-view-mode')[0]
+    assert.ok(modeTab, 'Top mode SegmentedControl should render')
+    assert.deepEqual(modeTab.props?.options?.map(o => o.value), ['spotlight', 'all', 'pinned'])
+    modeTab.props.onChange('all')
+    const allRolesTree = renderJobs()
+    assert.equal(findAll(allRolesTree, n => n.type === 'SegmentedControl' && n.props?.id === 'jobs-scope-filter').length, 0)
+    assert.ok(findAll(allRolesTree, n => n.props?.className === 'ca-jobs-list-bar').length === 1)
+    const watchChip = findAll(allRolesTree, n => n.type === 'button' && String(n.props?.className || '').includes('ca-watch-source'))[0]
+    assert.ok(watchChip, 'Watch source chip should render')
+    const watchCountNode = findAll(watchChip, n => n.type === 'small')[0]
+    assert.equal(watchCountNode?.props?.children, 1)
+    watchChip.props.onClick()
+    const filteredRolesTree = renderJobs()
+    assert.equal(findAll(filteredRolesTree, n => n.props?.className === 'ca-active-filters').length, 0)
+    const listBar = findAll(filteredRolesTree, n => n.props?.className === 'ca-jobs-list-bar')[0]
+    assert.equal(findAll(listBar, n => n.type === 'button' && String(n.props?.className || '').includes('ca-filter-chip')).length, 1)
+    modeTab.props.onChange('pinned')
+    const pinnedTree = renderJobs()
+    const pinnedCards = findAll(pinnedTree, n => n.type === 'article' && String(n.props?.className || '').includes('ca-job-card'))
+    assert.equal(pinnedCards.length, 1)
+    assert.equal(pinnedCards[0].props?.['data-job-id'], 'j-pinned-1')
+
+    // 6. E1: ResumeLibrary must not hardcode x-resume-explicit-ai (respects user's sendToModel=false boundary)
+    const resumeLibSrc = await readFile(join(ROOT, 'client', 'ResumeLibrary.jsx'), 'utf8')
+    assert.equal(resumeLibSrc.includes('x-resume-explicit-ai'), false)
+
+    // 7. F3: Saved legacy job.probes remain accessible in AnnotatedJd even without lookupTerms
+    ReactShim.__reset()
+    const legacyJdTree = renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: AnnotatedJd,
+          props: {
+            job: {
+              id: 'j-legacy-probe',
+              company: 'MockCo',
+              title: 'AI Infra',
+              jd: '熟悉 RDMA 与 Kubernetes。',
+              intel: { roleRealism: '偏底层方向', insights: [], riskNotes: [], diligence: [] },
+              probes: [{ term: 'RDMA', isBonus: false, summary: '远程直接内存访问', messages: [{ role: 'user', text: '追问 RDMA' }] }],
+            },
+            state: { resumes: [], evidence: [], reflections: [], config: {}, activeOperations: [] },
+            tailoredResumes: [],
+            busy: '',
+            act: noopAct,
+          },
+        },
+      },
+    })
+    const learnTab = findAll(legacyJdTree, n => n.type === 'button' && n.props?.role === 'tab')[0]
+    assert.ok(learnTab, 'Learn tab must render')
+    const learnTabCount = findAll(learnTab, n => n.type === 'span' && n.props?.className === 'ca-jd-lens-count')[0]
+    assert.equal(learnTabCount?.props?.children, 1)
+    learnTab.props.onClick()
+    const openLearnTree = renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: AnnotatedJd,
+          props: {
+            job: {
+              id: 'j-legacy-probe',
+              company: 'MockCo',
+              title: 'AI Infra',
+              jd: '熟悉 RDMA 与 Kubernetes。',
+              intel: { roleRealism: '偏底层方向', insights: [], riskNotes: [], diligence: [] },
+              probes: [{ term: 'RDMA', isBonus: false, summary: '远程直接内存访问', messages: [{ role: 'user', text: '追问 RDMA' }] }],
+            },
+            state: { resumes: [], evidence: [], reflections: [], config: {}, activeOperations: [] },
+            tailoredResumes: [],
+            busy: '',
+            act: noopAct,
+          },
+        },
+      },
+    })
+    const topicBtns = findAll(openLearnTree, n => n.type === 'button' && String(n.props?.className || '').includes('ca-jd-topic-pill'))
+    assert.ok(topicBtns.some(btn => findAll(btn, c => c.type === 'span' && c.props?.children === 'RDMA').length > 0))
+
+    // 8. F5: Empty Spotlight deck shows Eval button when pending manual roles exist
+    ReactShim.__reset()
+    const emptySpotTree = renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: JobsSpotlightDeck,
+          props: {
+            items: [],
+            opportunitiesCount: 1,
+            pendingManualCount: 1,
+            triage: { unreviewedCount: 0, legacyCount: 0 },
+            onRunBatchTriage: () => {},
+            onSwitchToAll: () => {},
+          },
+        },
+      },
+    })
+    const evalButtons = findAll(emptySpotTree, n => n.type === 'Button' && n.props?.variant === 'primary')
+    assert.equal(evalButtons.length, 1, 'Empty spotlight deck must offer eval CTA when pending manual jobs exist')
   } finally {
     for (const key of globalKeys) {
       if (savedDescriptors[key]) Object.defineProperty(globalThis, key, savedDescriptors[key])

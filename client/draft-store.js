@@ -441,6 +441,22 @@ function loadSavedChat(scopeId) {
   }
 }
 
+function sameSettledMessages(prevMessages, nextMessages) {
+  const prev = Array.isArray(prevMessages) ? prevMessages : []
+  const next = Array.isArray(nextMessages) ? nextMessages : []
+  let i = 0
+  let j = 0
+  while (i < prev.length || j < next.length) {
+    while (i < prev.length && prev[i]?.streaming) i += 1
+    while (j < next.length && next[j]?.streaming) j += 1
+    if (i >= prev.length || j >= next.length) return i >= prev.length && j >= next.length
+    if (prev[i] !== next[j]) return false
+    i += 1
+    j += 1
+  }
+  return true
+}
+
 function saveSettledChat(scopeId, messages) {
   try {
     const settled = (Array.isArray(messages) ? messages : [])
@@ -544,7 +560,9 @@ export function setResumeChatState(scopeIdOrUpdater, maybeUpdater) {
   if (!patch || typeof patch !== 'object') return prev
   const next = { ...prev, ...patch, scopeId: key }
   resumeChatMap.set(key, next)
-  if (next.messages !== prev.messages) saveSettledChat(key, next.messages)
+  if (next.messages !== prev.messages && !sameSettledMessages(prev.messages, next.messages)) {
+    saveSettledChat(key, next.messages)
+  }
   notifyResumeChatScope(key, next.streaming !== prev.streaming)
   return next
 }

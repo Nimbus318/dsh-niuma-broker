@@ -2,7 +2,6 @@ import React from 'react'
 import { Button, SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { CUA_PLATFORMS, MIN_CUA_DSH_LABEL } from '../src/cua-prompt.mjs'
 import { useI18n } from './i18n.jsx'
-import { InfoTip } from './Motion.jsx'
 
 function CloseGlyph() {
   return (
@@ -12,7 +11,7 @@ function CloseGlyph() {
   )
 }
 
-export function CuaReadinessCard({ cua, onUsePaste, onClose, onTryAnyway }) {
+export function CuaReadinessCard({ cua, onUsePaste, onTryAnyway, onUseBoards = null }) {
   const { t } = useI18n()
   const status = cua?.status || 'unknown'
   const minLabel = cua?.minDshLabel || MIN_CUA_DSH_LABEL
@@ -33,20 +32,25 @@ export function CuaReadinessCard({ cua, onUsePaste, onClose, onTryAnyway }) {
         ? t('jobs.cuaGuideDescUnsupported')
         : t('jobs.cuaGuideDescUnknown', { min: minLabel })
   return (
-    <div className="ca-cua-guide" role="region" aria-label={title}>
-      <div className="ca-cua-guide-head">
-        <div>
-          <strong>{title}</strong>
-          {cua?.dshVersion && (
-            <p className="ca-cua-guide-desc">{t('jobs.cuaGuideCurrentVer', { version: cua.dshVersion, min: minLabel })}</p>
-          )}
-        </div>
-        <Button variant="ghost" size="sm" icon={<CloseGlyph />} aria-label={t('common.close')} onClick={onClose} />
-      </div>
+    <div className="ca-collect-subpane" role="region" aria-label={title}>
+      <strong>{title}</strong>
       <p className="ca-cua-guide-desc">{desc}</p>
-      {cua?.diagnostic && <p className="ca-meta">{cua.diagnostic}</p>}
+      {(cua?.dshVersion || cua?.diagnostic) && (
+        <details className="ca-collect-env-details">
+          <summary>{t('jobs.collectBrowserEnvDetails')}</summary>
+          <div className="ca-collect-env-body">
+            {cua?.dshVersion && (
+              <p className="ca-cua-guide-desc">{t('jobs.cuaGuideCurrentVer', { version: cua.dshVersion, min: minLabel })}</p>
+            )}
+            {cua?.diagnostic && <p className="ca-meta">{cua.diagnostic}</p>}
+          </div>
+        </details>
+      )}
       <div className="ca-inline">
-        <Button variant="primary" size="sm" onClick={onUsePaste}>{t('jobs.cuaGuideUsePaste')}</Button>
+        {onUseBoards && (
+          <Button variant="primary" size="sm" onClick={onUseBoards}>{t('jobs.collectBrowserUseBoardsBtn')}</Button>
+        )}
+        <Button variant={onUseBoards ? 'outline' : 'primary'} size="sm" onClick={onUsePaste}>{t('jobs.cuaGuideUsePaste')}</Button>
         {status === 'unknown' && onTryAnyway && (
           <Button variant="ghost" size="sm" onClick={onTryAnyway}>{t('jobs.cuaGuideTryAnyway')}</Button>
         )}
@@ -55,7 +59,7 @@ export function CuaReadinessCard({ cua, onUsePaste, onClose, onTryAnyway }) {
   )
 }
 
-export function CuaLauncherPanel({ config, onLaunch, onClose }) {
+export function CuaLauncherPanel({ config, onLaunch }) {
   const { t, locale } = useI18n()
   const modeId = React.useId()
   const isEn = locale === 'en'
@@ -73,7 +77,6 @@ export function CuaLauncherPanel({ config, onLaunch, onClose }) {
 
   const activePlatform = CUA_PLATFORMS.find(p => p.id === platformId) || CUA_PLATFORMS[0]
   const activePlatformLabel = isEn ? activePlatform.labelEn : activePlatform.labelZh
-  const launcherTip = `${mode === 'hunt' ? t('jobs.cuaLauncherSubtitle') : t('jobs.cuaCurrentPageHint')}\n\n${t('jobs.cuaSafetyHint')}`
 
   const submit = event => {
     event.preventDefault()
@@ -90,14 +93,7 @@ export function CuaLauncherPanel({ config, onLaunch, onClose }) {
   }
 
   return (
-    <form className="ca-cua-launcher" data-surface="cua-launcher" onSubmit={submit}>
-      <div className="ca-cua-guide-head">
-        <div className="ca-auto-body-head">
-          <strong>{t('jobs.cuaLauncherTitle')}</strong>
-          <InfoTip text={launcherTip} down wide />
-        </div>
-        <Button variant="ghost" size="sm" icon={<CloseGlyph />} aria-label={t('common.close')} onClick={onClose} />
-      </div>
+    <form className="ca-collect-subpane" data-surface="cua-launcher" onSubmit={submit}>
 
       <SegmentedControl
         id={modeId}
@@ -194,6 +190,74 @@ export function CuaLauncherPanel({ config, onLaunch, onClose }) {
         </Button>
       </div>
     </form>
+  )
+}
+
+export function CollectJobsPanel({
+  cua,
+  config,
+  boardsCount = 0,
+  onOpenBoards,
+  onLaunchCua,
+  onUsePaste,
+  onClose,
+}) {
+  const { t } = useI18n()
+  const channelId = React.useId()
+  const [channel, setChannel] = React.useState(() => (cua?.status === 'ready' ? 'browser' : 'boards'))
+  const [tryAnyway, setTryAnyway] = React.useState(false)
+
+  return (
+    <div className="ca-cua-guide" data-surface="collect-jobs-panel" role="region" aria-label={t('jobs.collectPanelTitle')}>
+      <div className="ca-cua-guide-head">
+        <strong>{t('jobs.collectPanelTitle')}</strong>
+        <Button variant="ghost" size="sm" icon={<CloseGlyph />} aria-label={t('common.close')} onClick={onClose} />
+      </div>
+
+      <SegmentedControl
+        id={channelId}
+        className="ca-full-seg ca-seg-on-layer ca-level-seg"
+        label={t('jobs.collectPanelAria')}
+        value={channel}
+        onChange={setChannel}
+        options={[
+          { value: 'boards', label: t('jobs.collectTabBoards') },
+          { value: 'browser', label: t('jobs.collectTabBrowser') },
+        ]}
+      />
+
+      {channel === 'boards' ? (
+        <div className="ca-collect-subpane">
+          <div className="ca-inline">
+            <Tag tone={boardsCount > 0 ? 'success' : 'neutral'}>
+              {boardsCount > 0
+                ? t('jobs.collectBoardsSubscribed', { count: boardsCount })
+                : t('jobs.collectBoardsEmpty')}
+            </Tag>
+          </div>
+          <div className="ca-inline ca-collect-actions">
+            <Button variant="primary" size="sm" onClick={() => onOpenBoards?.('curated')}>
+              {t('jobs.collectBoardsPickBtn')}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => onOpenBoards?.('discover')}>
+              {t('jobs.collectBoardsSearchBtn')}
+            </Button>
+            <button type="button" className="ca-text-button" onClick={onUsePaste}>
+              {t('jobs.collectOrPasteLink')}
+            </button>
+          </div>
+        </div>
+      ) : (cua?.status === 'ready' || tryAnyway) && onLaunchCua ? (
+        <CuaLauncherPanel config={config} onLaunch={onLaunchCua} />
+      ) : (
+        <CuaReadinessCard
+          cua={cua}
+          onUseBoards={() => setChannel('boards')}
+          onUsePaste={onUsePaste}
+          onTryAnyway={cua?.status === 'unknown' && onLaunchCua ? () => setTryAnyway(true) : null}
+        />
+      )}
+    </div>
   )
 }
 

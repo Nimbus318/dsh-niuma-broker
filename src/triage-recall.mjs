@@ -237,38 +237,27 @@ export function parseJdSections(rawJd = '') {
   return sections
 }
 
-function addWeightedToken(tfMap, term, weight, type, spanId = '') {
-  const prev = tfMap.get(term)
-  if (prev) {
-    prev.tf += weight
-    if (spanId && !prev.spans.has(spanId)) prev.spans.add(spanId)
-  } else {
-    tfMap.set(term, {
-      tf: weight,
-      type,
-      spans: spanId ? new Set([spanId]) : new Set(),
-    })
-  }
+function addWeightedToken(tfMap, term, weight) {
+  tfMap.set(term, (tfMap.get(term) || 0) + weight)
 }
 
-function scanSectionIntoTf(lowerText, sectionWeight, sortedAnchors, anchorSet, tfMap, spanPrefix, vocabMeta = null) {
+function scanSectionIntoTf(lowerText, sectionWeight, sortedAnchors, anchorSet, tfMap, vocabMeta = null) {
   if (!lowerText) return 0
   const { anchorsByFirstChar = null, cjkAnchors = null } = vocabMeta || {}
   let tokenLen = 0
-  let spanCounter = 0
 
   // 1. ASCII / specialized alphanumeric tokens (c++, .net, ci/cd, vllm, tensorrt-llm, pipl, cpq)
   for (const m of lowerText.matchAll(/(?<![a-z0-9])(?:\.[a-z0-9]+|[a-z0-9]+(?:[+#._/-][a-z0-9+#]*)*)(?![a-z0-9+#])/giu)) {
     let tok = m[0].replace(/[./-]+$/u, '')
     if (!tok || (tok.length === 1 && !/[a-z0-9]/i.test(tok))) continue
     if (tok.length < 2 || EN_STOPWORDS.has(tok) || /^\d+$/u.test(tok)) continue
-    addWeightedToken(tfMap, tok, sectionWeight, 'latin')
+    addWeightedToken(tfMap, tok, sectionWeight)
     tokenLen += sectionWeight
     // Also index hyphen/slash sub-segments when specialized (e.g. "tensorrt-llm" -> keep full AND sub-parts)
     if (/[/-]/u.test(tok)) {
       for (const sub of tok.split(/[/-]+/u)) {
         if (sub.length >= 2 && !EN_STOPWORDS.has(sub) && !/^\d+$/u.test(sub)) {
-          addWeightedToken(tfMap, sub, sectionWeight * 0.65, 'latin')
+          addWeightedToken(tfMap, sub, sectionWeight * 0.65)
         }
       }
     }
@@ -287,16 +276,15 @@ function scanSectionIntoTf(lowerText, sectionWeight, sortedAnchors, anchorSet, t
       for (const seg of segments) {
         if (seg.length === 1) {
           if (anchorSet.has(seg)) {
-            addWeightedToken(tfMap, seg, sectionWeight, 'anchor')
+            addWeightedToken(tfMap, seg, sectionWeight)
             secFmmHits.set(seg, (secFmmHits.get(seg) || 0) + 1)
             tokenLen += sectionWeight
           }
           continue
         }
-        const spanId = `${spanPrefix}:${spanCounter++}`
         for (let k = 0; k < seg.length - 1; k += 1) {
           const bg = `bg:${seg.slice(k, k + 2)}`
-          addWeightedToken(tfMap, bg, sectionWeight, 'cjk_bigram', spanId)
+          addWeightedToken(tfMap, bg, sectionWeight)
           tokenLen += sectionWeight * 0.5
         }
       }
@@ -318,7 +306,7 @@ function scanSectionIntoTf(lowerText, sectionWeight, sortedAnchors, anchorSet, t
       }
       if (matched) {
         flushUnanchored()
-        addWeightedToken(tfMap, matched, sectionWeight, 'anchor')
+        addWeightedToken(tfMap, matched, sectionWeight)
         secFmmHits.set(matched, (secFmmHits.get(matched) || 0) + 1)
         tokenLen += sectionWeight
         i += matched.length
@@ -343,7 +331,7 @@ function scanSectionIntoTf(lowerText, sectionWeight, sortedAnchors, anchorSet, t
       pos = lowerText.indexOf(anchor, pos + anchor.length)
     }
     if (totalOcc > fmmCount) {
-      addWeightedToken(tfMap, anchor, (totalOcc - fmmCount) * sectionWeight, 'anchor')
+      addWeightedToken(tfMap, anchor, (totalOcc - fmmCount) * sectionWeight)
     }
   }
 
@@ -415,11 +403,11 @@ export function tokenizeJobForBm25f(job, vocabMeta, { useCache = true, jobFinger
   if (!tokenized) {
     const titleTf = new Map()
     const jdTf = new Map()
-    const dlTitle = scanSectionIntoTf(parsed.titleLower, 1.0, vocabMeta.sortedAnchors, vocabMeta.anchorSet, titleTf, 't', vocabMeta)
+    const dlTitle = scanSectionIntoTf(parsed.titleLower, 1.0, vocabMeta.sortedAnchors, vocabMeta.anchorSet, titleTf, vocabMeta)
     let dlJd = 0
     for (let s = 0; s < parsed.jdSections.length; s += 1) {
       const sec = parsed.jdSections[s]
-      dlJd += scanSectionIntoTf(sec.text.toLowerCase(), sec.weight, vocabMeta.sortedAnchors, vocabMeta.anchorSet, jdTf, `j${s}`, vocabMeta)
+      dlJd += scanSectionIntoTf(sec.text.toLowerCase(), sec.weight, vocabMeta.sortedAnchors, vocabMeta.anchorSet, jdTf, vocabMeta)
     }
     tokenized = {
       titleTf,
@@ -589,9 +577,11 @@ export function rankOpportunitiesBm25f(jobs = [], profile = {}, opts = {}) {
     sumTitleLen += tok.dlTitle
     sumJdLen += tok.dlJd
     // Whole-document df: each document increments df(t) at most ONCE across title & jd
-    const docTerms = new Set([...tok.titleTf.keys(), ...tok.jdTf.keys()])
-    for (const term of docTerms) {
+    for (const term of tok.titleTf.keys()) {
       dfMap.set(term, (dfMap.get(term) || 0) + 1)
+    }
+    for (const term of tok.jdTf.keys()) {
+      if (!tok.titleTf.has(term)) dfMap.set(term, (dfMap.get(term) || 0) + 1)
     }
   }
   const avgdlTitle = N > 0 ? Math.max(1, sumTitleLen / N) : 1
@@ -614,10 +604,8 @@ export function rankOpportunitiesBm25f(jobs = [], profile = {}, opts = {}) {
       const idf = Math.max(0, Math.log(1 + (N - effDf + 0.5) / (effDf + 0.5)))
       if (idf <= 0) continue
 
-      const titleEntry = tok.titleTf.get(q.term)
-      const jdEntry = tok.jdTf.get(q.term)
-      const tfTitle = titleEntry ? titleEntry.tf : 0
-      const tfJd = jdEntry ? jdEntry.tf : 0
+      const tfTitle = tok.titleTf.get(q.term) || 0
+      const tfJd = tok.jdTf.get(q.term) || 0
       if (tfTitle <= 0 && tfJd <= 0) continue
 
       const normTitle = tfTitle > 0

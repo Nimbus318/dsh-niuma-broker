@@ -4,7 +4,6 @@ import {
   extractEvidence, isLowSignalEpisode, modelRoute, observedInputs,
   resolveSessionProjects, SESSION_SOURCE, WORKSPACE_SCOPE_PREFIX,
 } from './watch.mjs'
-import { DEFAULT_TRIAGE_BATCH_LIMIT } from './job-view-scope.mjs'
 import { companyHiringBoards, findNamedCompanyBoards, hiringScopesFromText, parseBoardInput } from './company-boards.mjs'
 import { buildPatrolSearchProfile } from './job-triage.mjs'
 import { analyzeMarketCorpus, recordMarketHistorySnapshot, shouldAutoRefreshMarketInsight } from './market-insights.mjs'
@@ -376,7 +375,7 @@ export function createHostWatch(deps) {
         .filter(job => job?.id && !job.jdPreview && typeof job.jd === 'string' && job.jd.trim().length > 0)
         .map(job => job.id),
     )
-    const result = await collectOpportunities([...sources, ...discovered], { keywords: queryKeywords, existingJdIds })
+    const result = await collectOpportunities([...sources, ...discovered], { keywords: queryKeywords, existingJdIds, signal })
     return { ...result, discovered, patrolProfile, patrolConfigKey, results: [...notices, ...result.results] }
   }
 
@@ -624,16 +623,10 @@ export function createHostWatch(deps) {
         if (runBoardScan && board.status === 'fulfilled' && boardConfigFresh) {
           const hasExistingInsight = Boolean(postCommitControl.marketInsights?.target?.generatedAt)
           const boardsPatrolOn = core.mode === 'search' && (postCommitControl.config.boards?.length ?? 0) > 0
-          const activeBoardSet = new Set(postCommitControl.config.boards.map(boardSourceId))
-          const hasActiveFreshJobs = (board.value.opportunities?.length ?? 0) > 0
-            || (postCommitControl.opportunities ?? []).some(o => o && !o.closedAt && o.provider !== 'manual' && (o.oneOff === true || activeBoardSet.has(o.sourceId)))
           if (!boardsPatrolOn || postCommitControl.config.sendToModel !== true) {
             insightStatus = 'disabled'
           } else {
             const loc = activeLocale()
-            if (hasActiveFreshJobs) {
-              void triage.runJobTriage({ force: false, limit: DEFAULT_TRIAGE_BATCH_LIMIT, bypassCooldown: true, locale: loc }).catch(() => {})
-            }
             if ((board.value.opportunities?.length ?? 0) > 0) {
               const cooldownOk = Date.now() - getLastAutoInsightAttemptAt() >= 30 * MINUTE
               const resolvedModel = postCommitControl.config.model || await defaultModelRoute().catch(() => '')

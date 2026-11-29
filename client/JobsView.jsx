@@ -1,9 +1,11 @@
 import React from 'react'
 import { DEFAULT_TRIAGE_BATCH_LIMIT, matchesJobFilter, migrateBoardsToHiringScope, planJobSources, reconcileJobSources, resolveDefaultHiringScope, TRIAGE_PROGRESS_CELLS } from '../src/job-view-scope.mjs'
+import { SAVED_STAGE_SET, isSpotlightEligibleJob, localDayKey, recordBatchSkipExposure, selectSpotlightBatch } from '../src/jobs-deck.mjs'
 import { buildBoardsTogglePatch, formatBoardScanToast } from '../src/automation-toggles.mjs'
-import { Button, StateDot, Switch, Tag, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, SegmentedControl, StateDot, Switch, Tag, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
 import { buildCuaCollectPrompt } from '../src/cua-prompt.mjs'
-import { CuaLauncherPanel, CuaReadinessCard, PendingImportsDrawer } from './PendingImportsDrawer.jsx'
+import { CollectJobsPanel, PendingImportsDrawer } from './PendingImportsDrawer.jsx'
+import JobsSpotlightDeck, { LegacyPurgeControl, PinStarButton } from './JobsSpotlightDeck.jsx'
 import { cleanTriageDisplayText, MatchScoreBadge, TriageReceiptBanner } from './TriageRubricPanel.jsx'
 import { useActiveJobOps } from './AiActivity.jsx'
 import FollowUps from './FollowUps.jsx'
@@ -60,51 +62,6 @@ function latestJobSummary(item, timezone, t, locale) {
   return customNote
 }
 
-const MATCH_ACRONYMS = {
-  ai: 'AI', llm: 'LLM', gpu: 'GPU', cuda: 'CUDA', rag: 'RAG', k8s: 'K8s', sre: 'SRE',
-  ml: 'ML', nlp: 'NLP', rlhf: 'RLHF', devops: 'DevOps', infra: 'Infra',
-  infrastructure: 'Infrastructure', agent: 'Agent', remote: 'Remote', platform: 'Platform',
-}
-
-function prettyMatchLabel(raw, searchTerms = []) {
-  const clean = String(raw || '').trim()
-  if (!clean) return ''
-  const lower = clean.toLowerCase()
-  const exact = searchTerms.find(t => String(t || '').trim().toLowerCase() === lower)
-  if (exact && /[A-Z]/.test(exact)) return exact.trim()
-  if (/[A-Z]/.test(clean)) return clean
-  return clean.split(/\s+/).map(word => MATCH_ACRONYMS[word.toLowerCase()] || word).join(' ')
-}
-
-function formatMatchChips(rawMatches, searchTerms = []) {
-  const labeled = []
-  const seen = new Set()
-  for (const m of rawMatches) {
-    const label = prettyMatchLabel(m, searchTerms)
-    if (!label) continue
-    const key = label.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    labeled.push(label)
-  }
-  // Drop redundant shorter tokens already covered by a longer matched phrase (e.g. "AI" when "AI Infra" matched)
-  const sortedByLen = [...labeled].sort((a, b) => b.length - a.length)
-  const kept = new Set()
-  for (const item of sortedByLen) {
-    const lower = item.toLowerCase()
-    const covered = [...kept].some(longer => {
-      const l = longer.toLowerCase()
-      if (l === lower) return true
-      if (/^[a-z0-9]+$/i.test(lower)) {
-        return new RegExp(`(?:^|[^a-z0-9])${lower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[^a-z0-9])`, 'i').test(l)
-      }
-      return l.includes(lower)
-    })
-    if (!covered) kept.add(item)
-  }
-  return labeled.filter(item => kept.has(item))
-}
-
 function nextStepHintForStage(stage, t) {
   switch (stage) {
     case 'contacted':
@@ -125,7 +82,7 @@ function nextStepHintForStage(stage, t) {
   }
 }
 
-function JobCard({ item, config, personalSync, activeOperations = null, basisResume = null, aiReason = '', act, busy, onSelect, onResume, onTailorJob }) {
+function JobCard({ item, config, personalSync, activeOperations = null, basisResume = null, aiReason = '', act, busy, onSelect, onResume, onTailorJob, onRecheckMatch }) {
   const { t, locale } = useI18n()
   const [dismissOpen, setDismissOpen] = React.useState(false)
   const [scoreOpen, setScoreOpen] = React.useState(false)
@@ -151,58 +108,21 @@ function JobCard({ item, config, personalSync, activeOperations = null, basisRes
   const isMissingJd = Boolean(match && match.mode !== 'llm' && (match.missingJd || match.uncertaintyCode === 'missing_jd'))
   const matchZone = match?.zone || (isMissingJd ? 'missing_jd' : match?.mode === 'llm' ? 'legacy_v1' : 'pending_local')
   const isEvaluated = matchZone === 'rubric_v2' || matchZone === 'legacy_v1'
+  const isPinned = item.feedback?.status === 'pinned'
   const isDismissed = item.feedback?.status === 'dismissed'
   const isFresh = receipts.length === 0 && !item.closedAt
   const intelVerdict = cleanTriageDisplayText(item.intel?.verdict || '')
   const displayReason = cleanTriageDisplayText(
     aiReason || (isFresh && !latestNote ? (isEvaluated ? (match?.reason || '') : (intelVerdict || match?.reason || '')) : ''),
   )
-  const canRecheck = !isDismissed && (item.oneOff || matchedBoard || item.provider === 'manual' || item.feedback?.status === 'pinned')
-  const executeRecheck = async (payload = { id: item.id, recheck: true }) => {
-    setRechecking(true)
-    try {
-      const reply = await act.background('triage-jobs', payload, result => {
-        if (result?.alreadyRunning || result?.running) return t('jobs.triageBusyToast')
-        if (result?.staleConfirmation) return t('jobs.triageStaleConfirmToast')
-        if (result?.requiresConfirmation) return ''
-        if (result?.mode === 'llm') return t('jobs.retriageToast', { count: 1 })
-        if (result?.missingJdCount > 0) return t('jobs.retriageMissingJdToast')
-        return t('jobs.retriageUnchanged')
-      })
-      return reply?.result || null
-    } finally {
-      setRechecking(false)
-    }
-  }
+  const canRecheck = !isDismissed && (item.oneOff || matchedBoard || item.provider === 'manual' || isPinned)
   const recheck = async () => {
-    const wasAutoSend = config.sendToModel === true
-    if (wasAutoSend) {
-      const res = await executeRecheck({ id: item.id, recheck: true })
-      if (!res?.requiresConfirmation) return
-    }
+    if (!onRecheckMatch) return
     setRechecking(true)
-    let token = ''
-    let previewSendToModel = wasAutoSend
     try {
-      const previewReply = await act.background('triage-preview', { id: item.id }, res => {
-        if (res?.alreadyRunning || res?.running) return t('jobs.triageBusyToast')
-        if (res?.staleConfirmation) return t('jobs.triageStaleConfirmToast')
-        if (!res?.confirmToken || !res?.count) {
-          return res?.missingJdCount > 0 ? t('jobs.retriageMissingJdToast') : t('jobs.retriageUnchanged')
-        }
-        return ''
-      })
-      token = previewReply?.result?.confirmToken || ''
-      previewSendToModel = previewReply?.result?.sendToModel === true
+      await onRecheckMatch(item)
     } finally {
       setRechecking(false)
-    }
-    if (token) {
-      await executeRecheck({
-        confirmed: true,
-        confirmToken: token,
-        ...(wasAutoSend || previewSendToModel ? { autoConfirmed: true } : {}),
-      })
     }
   }
   const stageText = stageLabel(stage, t) || t('stage.discovered')
@@ -210,15 +130,16 @@ function JobCard({ item, config, personalSync, activeOperations = null, basisRes
 
   const submitFeedback = async (status, reason = '') => {
     setDismissOpen(false)
-    await act(
-      'job-feedback',
-      { id: item.id, status, reason },
-      status === 'clear' ? t('jobs.feedbackRestoredToast') : t('jobs.feedbackSavedToast'),
-    )
+    const toast = status === 'pinned'
+      ? t('jobs.feedbackPinnedToast')
+      : status === 'clear'
+        ? (isPinned ? t('jobs.feedbackUnpinnedToast') : t('jobs.feedbackRestoredToast'))
+        : t('jobs.feedbackSavedToast')
+    await act('job-feedback', { id: item.id, status, reason }, toast)
   }
 
   return <article
-    className={`ca-job-card${isDismissed || (isFresh && isEvaluated && match?.tier === 'skip') ? ' is-dimmed' : ''}${scoreOpen ? ' is-score-open' : ''}`}
+    className={`ca-job-card${dismissOpen ? ' is-dismiss-open' : ''}${isDismissed || (isFresh && isEvaluated && match?.tier === 'skip') ? ' is-dimmed' : ''}${scoreOpen ? ' is-score-open' : ''}`}
     data-rise data-job-id={item.id} data-stage={stage} data-tone={bucketToneOf(stage)}
     data-fit-tier={isEvaluated ? (match?.tier || '') : ''}
     data-match-zone={matchZone}
@@ -269,27 +190,9 @@ function JobCard({ item, config, personalSync, activeOperations = null, basisRes
         </div>
       )}
       {(latestNote || nextStepNote) && <p className="ca-job-latest">{latestNote || nextStepNote}</p>}
-      {dismissOpen && (
-        <div className="ca-feedback-bar" onClick={event => event.stopPropagation()}>
-          <span className="ca-feedback-prompt">{t('jobs.feedbackPrompt')}</span>
-          <button type="button" className="ca-feedback-opt" onClick={() => void submitFeedback('dismissed', 'direction')}>{t('jobs.reasonDirection')}</button>
-          <button type="button" className="ca-feedback-opt" onClick={() => void submitFeedback('dismissed', 'location')}>{t('jobs.reasonLocation')}</button>
-          <button type="button" className="ca-feedback-opt" onClick={() => void submitFeedback('dismissed', 'company')}>{t('jobs.reasonCompany')}</button>
-          <button type="button" className="ca-feedback-opt is-quiet" onClick={() => void submitFeedback('dismissed', 'other')}>{t('jobs.reasonOther')}</button>
-          <button type="button" className="ca-text-button" onClick={() => setDismissOpen(false)}>{t('common.cancel')}</button>
-        </div>
-      )}
     </div>
     <div className="ca-job-card-side" onClick={event => event.stopPropagation()}>
       <div className="ca-job-card-actions">
-        {isFresh && !isDismissed && (
-          <Button variant="ghost" size="sm" disabled={!!busy}
-            onClick={() => setDismissOpen(v => !v)}>{t('jobs.hideJob')}</Button>
-        )}
-        {isDismissed && (
-          <Button variant="ghost" size="sm" disabled={!!busy}
-            onClick={() => void submitFeedback('clear')}>{t('common.restore')}</Button>
-        )}
         {!item.closedAt && !isDismissed && <Button variant="ghost" size="sm" disabled={!!busy} onClick={async () => {
           if (onTailorJob) {
             onTailorJob(item)
@@ -298,7 +201,23 @@ function JobCard({ item, config, personalSync, activeOperations = null, basisRes
           const reply = await act('tailor-resume', { id: item.id }, t('jobs.tailorResumeToast'))
           if (reply?.result?.id) onResume(reply.result.id)
         }}>{t('jobs.tailorResume')}</Button>}
+        {isFresh && !isDismissed && (
+          <Button variant="ghost" size="sm" disabled={!!busy}
+            onClick={() => setDismissOpen(v => !v)}>{t('jobs.hideJob')}</Button>
+        )}
+        {isDismissed && (
+          <Button variant="ghost" size="sm" disabled={!!busy}
+            onClick={() => void submitFeedback('clear')}>{t('common.restore')}</Button>
+        )}
       </div>
+      {!isDismissed && (
+        <PinStarButton
+          pinned={isPinned}
+          compact
+          disabled={!!busy}
+          onToggle={() => void submitFeedback(isPinned ? 'clear' : 'pinned')}
+        />
+      )}
       {isFresh ? (
         <div className="ca-job-card-stage is-score">
           <MatchScoreBadge
@@ -309,7 +228,7 @@ function JobCard({ item, config, personalSync, activeOperations = null, basisRes
             open={scoreOpen}
             onToggle={() => setScoreOpen(v => !v)}
             onClose={() => setScoreOpen(false)}
-            onRecheck={canRecheck ? recheck : undefined}
+            onRecheck={canRecheck && onRecheckMatch ? recheck : undefined}
             rechecking={rechecking}
           />
         </div>
@@ -325,6 +244,16 @@ function JobCard({ item, config, personalSync, activeOperations = null, basisRes
         </button>
       )}
     </div>
+    {dismissOpen && (
+      <div className="ca-feedback-bar" onClick={event => event.stopPropagation()}>
+        <span className="ca-feedback-prompt">{t('jobs.feedbackPrompt')}</span>
+        <button type="button" className="ca-feedback-opt" onClick={() => void submitFeedback('dismissed', 'direction')}>{t('jobs.reasonDirection')}</button>
+        <button type="button" className="ca-feedback-opt" onClick={() => void submitFeedback('dismissed', 'location')}>{t('jobs.reasonLocation')}</button>
+        <button type="button" className="ca-feedback-opt" onClick={() => void submitFeedback('dismissed', 'company')}>{t('jobs.reasonCompany')}</button>
+        <button type="button" className="ca-feedback-opt is-quiet" onClick={() => void submitFeedback('dismissed', 'other')}>{t('jobs.reasonOther')}</button>
+        <button type="button" className="ca-text-button" onClick={() => setDismissOpen(false)}>{t('common.cancel')}</button>
+      </div>
+    )}
   </article>
 }
 
@@ -390,30 +319,41 @@ function WatchTransparencyBar({ state, busy, act, activeCompanyKey = '', activeK
   const scanning = pulling || Boolean(watch?.running)
   const isSearch = mode === 'search'
   const results = list(watch?.results)
-  const resultMap = new Map(results.map(r => [r.sourceId, r]))
+  const resultMap = new Map(results.map(r => [String(r.sourceId || '').toLowerCase(), r]))
   const marketRegion = state.marketProfile?.region || 'cn'
   const hasWorkSources = list(config.sources).some(s => s.id === 'dsh-session' && !s.revokedAt && s.projects?.length > 0)
     || list(state.recordings?.sources).some(s => s.enabled && s.available)
   const sessionsOn = mode !== 'off' && config.watchSessions !== false && hasWorkSources
-  const activeReceiptSources = new Set(
-    list(state.opportunities).filter(j => j.receiptCount > 0 && j.sourceId).map(j => j.sourceId),
-  )
+  const { liveCountBySource, activeReceiptSources } = React.useMemo(() => {
+    const counts = new Map()
+    const receiptSources = new Set()
+    for (const item of list(state.opportunities)) {
+      const sid = String(item.sourceId || '').toLowerCase()
+      if (!sid) continue
+      if (item.receiptCount > 0) receiptSources.add(sid)
+      if (!item.closedAt && item.feedback?.status !== 'dismissed') {
+        counts.set(sid, (counts.get(sid) || 0) + 1)
+      }
+    }
+    return { liveCountBySource: counts, activeReceiptSources: receiptSources }
+  }, [state.opportunities])
   const boards = React.useMemo(() => {
     const score = b => {
-      const id = `${b.provider}:${String(b.slug || '').toLowerCase()}`
+      const id = `${String(b.provider || '').toLowerCase()}:${String(b.slug || '').toLowerCase()}`
       const r = resultMap.get(id)
+      const liveCount = liveCountBySource.get(id) ?? 0
       const cn = isCnBoard(b)
       let s = 0
       if (marketRegion === 'cn' && cn) s += 100
       else if (marketRegion === 'global' && !cn) s += 100
       if (activeReceiptSources.has(id)) s += 30
-      if (r?.status === 'ok') s += 10 + Math.min(20, Math.floor((r.count ?? 0) / 5))
+      if (r?.status === 'ok' || liveCount > 0) s += 10 + Math.min(20, Math.floor(liveCount / 5))
       else if (r?.status === 'error') s -= 15
       return s
     }
     return rawBoards.slice().sort((a, b) => score(b) - score(a))
-  }, [rawBoards, results, marketRegion, state.opportunities])
-  const errorCount = boards.filter(b => resultMap.get(`${b.provider}:${String(b.slug || '').toLowerCase()}`)?.status === 'error').length
+  }, [rawBoards, results, marketRegion, state.opportunities, liveCountBySource])
+  const errorCount = boards.filter(b => resultMap.get(`${String(b.provider || '').toLowerCase()}:${String(b.slug || '').toLowerCase()}`)?.status === 'error').length
 
   const autoWatching = isSearch && boards.length > 0
   const statusTitle = scanning
@@ -491,8 +431,9 @@ function WatchTransparencyBar({ state, busy, act, activeCompanyKey = '', activeK
         <button type="button" className="ca-watch-kicker is-link" onClick={() => onManageBoards('curated')}>{t('jobs.watchingCount', { count: boards.length })}</button>
         {boards.length > 0 ? <div className="ca-watch-wrap-list">
           {(expanded ? boards : previewBoards).map(b => {
-            const id = `${b.provider}:${String(b.slug || '').toLowerCase()}`
+            const id = `${String(b.provider || '').toLowerCase()}:${String(b.slug || '').toLowerCase()}`
             const r = resultMap.get(id)
+            const liveCount = liveCountBySource.get(id) ?? 0
             const isErr = r?.status === 'error'
             const preset = boardForSourceId(id)
             const company = (locale === 'en' && b.company === preset?.company && preset?.companyEn) || b.company || b.slug
@@ -509,7 +450,7 @@ function WatchTransparencyBar({ state, busy, act, activeCompanyKey = '', activeK
                 : <CompanyAvatar company={company} domain={b.domain} slug={b.slug} size={14} />}
               <span>{company}</span>
               {channelBadge && <em className="ca-watch-channel-tag">{channelBadge}</em>}
-              {r?.status === 'ok' && <small>{r.count}</small>}
+              {!isErr && (r?.status === 'ok' || liveCount > 0) && <small>{liveCount}</small>}
               {isErr && <small>{t('jobs.boardErrShort')}</small>}
             </button>
           })}
@@ -570,6 +511,20 @@ function WatchTransparencyBar({ state, busy, act, activeCompanyKey = '', activeK
 
 const GOAL_GUIDE_DISMISSED_KEY = 'goalGuideDismissed'
 const TRIAGE_RECEIPT_DISMISSED_KEY = 'triageReceiptDismissedAt'
+const JOBS_VIEW_MODE_KEY = 'jobsViewMode'
+const SPOTLIGHT_BATCH_KEY = 'jobsSpotlightBatch.v2'
+const SPOTLIGHT_EXPOSURE_KEY = 'jobsSpotlightExposures'
+
+function readJsonLocal(key, fallback) {
+  try {
+    const raw = readProfileLocal(key)
+    if (!raw) return fallback
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : fallback
+  } catch {
+    return fallback
+  }
+}
 
 function GoalEditorPanel({ config, patrolProfile, act, busy, isFirstTime, onDone, onDismissGuide }) {
   const { t, locale } = useI18n()
@@ -889,8 +844,7 @@ export default function Jobs({ state, act, busy, focusedJob, onClearFocus, onOpe
   const { config } = state
   const [manual, setManual] = React.useState(false)
   const [pendingDrawerOpen, setPendingDrawerOpen] = React.useState(false)
-  const [cuaGuideOpen, setCuaGuideOpen] = React.useState(false)
-  const [cuaLauncherOpen, setCuaLauncherOpen] = React.useState(false)
+  const [collectOpen, setCollectOpen] = React.useState(false)
   const pendingOpportunities = list(state.pendingOpportunities)
   const cuaCap = state.capabilities?.cua ?? null
   const prevPendingCountRef = React.useRef(pendingOpportunities.length)
@@ -913,32 +867,33 @@ export default function Jobs({ state, act, busy, focusedJob, onClearFocus, onOpe
       ...opts,
     })
     const ok = onStartSession(prompt)
-    setCuaGuideOpen(false)
-    setCuaLauncherOpen(false)
+    setCollectOpen(false)
     if (ok) {
       act.notify?.(opts.mode === 'current-page' ? t('jobs.collectCurrentToast') : t('jobs.collectViaDshToast'))
     }
   }, [onStartSession, locale, config.goal, config.searchTerms, config.hiringScope, config.careerLevel, act, t])
-  const handleCollectViaDsh = React.useCallback(() => {
-    if (cuaCap?.status === 'ready' && onStartSession) {
-      setCuaGuideOpen(false)
-      setCuaLauncherOpen(v => {
-        const next = !v
-        if (next) setManual(false)
-        return next
-      })
-      return
-    }
-    setCuaLauncherOpen(false)
-    setCuaGuideOpen(v => !v)
-  }, [cuaCap?.status, onStartSession])
+  const toggleCollectPanel = React.useCallback(() => {
+    setCollectOpen(v => {
+      const next = !v
+      if (next) setManual(false)
+      return next
+    })
+  }, [])
   const [boardsTab, setBoardsTab] = React.useState('')
-  const [stageFilter, setStageFilter] = React.useState('all')
+  const [viewOverride, setViewOverride] = React.useState(() => readProfileLocal(JOBS_VIEW_MODE_KEY) || '')
+  const [autoDefaultMode, setAutoDefaultMode] = React.useState('')
   const [showDismissed, setShowDismissed] = React.useState(false)
+  const [stageFilter, setStageFilter] = React.useState('all')
   const [companyFilter, setCompanyFilter] = React.useState(null) // { key, label } | null
   const [keywordFilter, setKeywordFilter] = React.useState('')
   const [aiFilter, setAiFilter] = React.useState(null) // { label, ids, reasons } | null
   const [query, setQuery] = React.useState('')
+  const [purgingLegacy, setPurgingLegacy] = React.useState(false)
+  const [spotlightBatchIds, setSpotlightBatchIds] = React.useState(() => {
+    const raw = readJsonLocal(SPOTLIGHT_BATCH_KEY, [])
+    return Array.isArray(raw) ? raw.filter(v => typeof v === 'string' && v) : []
+  })
+  const [exposureMap, setExposureMap] = React.useState(() => readJsonLocal(SPOTLIGHT_EXPOSURE_KEY, {}))
   const [seedPrompt, setSeedPrompt] = React.useState({ text: '', nonce: 0 })
   const clearSeedPrompt = React.useCallback(() => {
     setSeedPrompt(cur => (cur.text ? { text: '', nonce: cur.nonce } : cur))
@@ -949,9 +904,23 @@ export default function Jobs({ state, act, busy, focusedJob, onClearFocus, onOpe
   const [dismissedReceiptAt, setDismissedReceiptAt] = React.useState(() => readProfileLocal(TRIAGE_RECEIPT_DISMISSED_KEY) || '')
   const [goalEditing, setGoalEditing] = React.useState(false)
   const [goalGuideDismissed, setGoalGuideDismissed] = React.useState(() => readProfileLocal(GOAL_GUIDE_DISMISSED_KEY) === '1')
+  const profileKeyRef = React.useRef(state.profileKey)
   React.useEffect(() => {
+    profileKeyRef.current = state.profileKey
     setGoalGuideDismissed(readProfileLocal(GOAL_GUIDE_DISMISSED_KEY) === '1')
     setDismissedReceiptAt(readProfileLocal(TRIAGE_RECEIPT_DISMISSED_KEY) || '')
+    setViewOverride(readProfileLocal(JOBS_VIEW_MODE_KEY) || '')
+    setAutoDefaultMode('')
+    setShowDismissed(false)
+    setCollectOpen(false)
+    setExtraVisible(0)
+    setLastRunReceipt(null)
+    setPurgingLegacy(false)
+    setGoalEditing(false)
+    setTriaging(false)
+    const savedBatch = readJsonLocal(SPOTLIGHT_BATCH_KEY, [])
+    setSpotlightBatchIds(Array.isArray(savedBatch) ? savedBatch.filter(v => typeof v === 'string' && v) : [])
+    setExposureMap(readJsonLocal(SPOTLIGHT_EXPOSURE_KEY, {}))
   }, [state.profileKey])
   const listRef = React.useRef(null)
   const topRef = React.useRef(null)
@@ -967,6 +936,62 @@ export default function Jobs({ state, act, busy, focusedJob, onClearFocus, onOpe
   const focusedJobId = typeof focusedJob === 'string' ? focusedJob : focusedJob?.id ?? null
   const focusedJobSection = typeof focusedJob === 'object' ? (focusedJob?.section ?? '') : ''
   const activeJob = opportunities.find(item => item.id === focusedJobId) ?? null
+
+  const spotlightPoolInfo = React.useMemo(
+    () => selectSpotlightBatch(opportunities, exposureMap),
+    [opportunities, exposureMap],
+  )
+  const hasSpotlightCandidates = spotlightPoolInfo.totalEligibleCount > 0
+  React.useEffect(() => {
+    if (opportunities.length > 0 && !autoDefaultMode) {
+      setAutoDefaultMode(hasSpotlightCandidates ? 'spotlight' : 'all')
+    }
+  }, [opportunities.length, autoDefaultMode, hasSpotlightCandidates])
+  const viewMode = (viewOverride === 'spotlight' || viewOverride === 'all' || viewOverride === 'pinned')
+    ? viewOverride
+    : (autoDefaultMode || (hasSpotlightCandidates ? 'spotlight' : 'all'))
+
+  const selectViewMode = React.useCallback((next, { persist = true } = {}) => {
+    setViewOverride(next)
+    if (next !== 'all') setShowDismissed(false)
+    setStageFilter('all')
+    setCompanyFilter(null)
+    setKeywordFilter('')
+    setAiFilter(null)
+    setQuery('')
+    if (persist) writeProfileLocal(JOBS_VIEW_MODE_KEY, next)
+  }, [])
+
+  const oppById = React.useMemo(
+    () => new Map(opportunities.map(item => [item.id, item])),
+    [opportunities],
+  )
+  const resolvedSpotlightBatch = React.useMemo(
+    () => spotlightBatchIds
+      .map(id => oppById.get(id))
+      .filter(item => item && !item.closedAt && item.match?.zone === 'rubric_v2' && item.match?.tier !== 'skip'),
+    [spotlightBatchIds, oppById],
+  )
+  const displayedSpotlightItems = resolvedSpotlightBatch.length > 0
+    ? resolvedSpotlightBatch
+    : spotlightPoolInfo.items
+  const displayedIdSet = React.useMemo(
+    () => new Set(displayedSpotlightItems.map(item => item.id)),
+    [displayedSpotlightItems],
+  )
+  const hasAlternativeSpotlight = React.useMemo(
+    () => opportunities.some(item => isSpotlightEligibleJob(item) && !displayedIdSet.has(item.id)),
+    [opportunities, displayedIdSet],
+  )
+
+  React.useEffect(() => {
+    if (opportunities.length === 0) return
+    if (resolvedSpotlightBatch.length === 0 && spotlightPoolInfo.items.length > 0) {
+      const nextIds = spotlightPoolInfo.items.map(i => i.id)
+      setSpotlightBatchIds(nextIds)
+      writeProfileLocal(SPOTLIGHT_BATCH_KEY, JSON.stringify(nextIds))
+    }
+  }, [opportunities.length, resolvedSpotlightBatch.length, spotlightPoolInfo.items])
 
   const openGoalEditor = React.useCallback(() => {
     setGoalEditing(true)
@@ -987,12 +1012,13 @@ export default function Jobs({ state, act, busy, focusedJob, onClearFocus, onOpe
 
   React.useEffect(() => {
     setExtraVisible(0)
-  }, [stageFilter, showDismissed, companyFilter?.key, keywordFilter, aiFilter?.label, query])
+  }, [viewMode, showDismissed, stageFilter, companyFilter?.key, keywordFilter, aiFilter?.label, query])
 
   React.useEffect(() => {
     if (!pendingJobFilter) return
-    setStageFilter('all')
+    selectViewMode('all', { persist: false })
     setShowDismissed(false)
+    setStageFilter('all')
     setKeywordFilter('')
     if (Array.isArray(pendingJobFilter.ids)) {
       setCompanyFilter(null)
@@ -1012,7 +1038,7 @@ export default function Jobs({ state, act, busy, focusedJob, onClearFocus, onOpe
       setQuery(pendingJobFilter.query)
     }
     onConsumeJobFilter?.()
-  }, [pendingJobFilter, onConsumeJobFilter, t])
+  }, [pendingJobFilter, onConsumeJobFilter, selectViewMode, t])
 
   const channelFilter = React.useCallback(sourceIds => {
     const label = sourceIds.map(id => {
@@ -1033,13 +1059,37 @@ export default function Jobs({ state, act, busy, focusedJob, onClearFocus, onOpe
   }, [config.boards, channelFilter])
 
   const openBoards = (tab = 'curated') => setBoardsTab(tab || 'curated')
+  const clearRefineFilters = React.useCallback(() => {
+    setStageFilter('all')
+    setCompanyFilter(null)
+    setKeywordFilter('')
+    setAiFilter(null)
+    setQuery('')
+  }, [])
+  const resetToAllActive = React.useCallback(() => {
+    setShowDismissed(false)
+    clearRefineFilters()
+  }, [clearRefineFilters])
   const toggleCompanyFilter = (key, label) => {
+    if (viewMode !== 'all' || showDismissed) {
+      selectViewMode('all', { persist: false })
+      setShowDismissed(false)
+      clearRefineFilters()
+      setCompanyFilter({ key, label, sourceIds: [key] })
+      return
+    }
     setCompanyFilter(cur => (cur?.key === key ? null : { key, label, sourceIds: [key] }))
   }
   const toggleKeywordFilter = keyword => {
     const clean = String(keyword || '').trim()
     if (!clean) return
-    setShowDismissed(false)
+    if (viewMode !== 'all' || showDismissed) {
+      selectViewMode('all', { persist: false })
+      setShowDismissed(false)
+      clearRefineFilters()
+      setKeywordFilter(clean)
+      return
+    }
     setKeywordFilter(cur => (cur.toLowerCase() === clean.toLowerCase() ? '' : clean))
   }
   const applyAiFilter = next => {
@@ -1047,36 +1097,44 @@ export default function Jobs({ state, act, busy, focusedJob, onClearFocus, onOpe
       setAiFilter(null)
       return
     }
-    if (next.stage && ['all', 'saved', 'applied', 'interview', 'offer', 'closed'].includes(next.stage)) {
-      setStageFilter(next.stage)
-    }
+    selectViewMode('all', { persist: false })
+    setShowDismissed(false)
+    setStageFilter(next.stage && ['all', 'saved', 'applied', 'interview', 'offer', 'closed'].includes(next.stage) ? next.stage : 'all')
     setCompanyFilter(null)
     setKeywordFilter('')
+    setQuery('')
     setAiFilter({
       label: next.label || t('composer.aiFilterLabel'),
       ids: Array.isArray(next.ids) ? next.ids : [],
       reasons: next.reasons || {},
     })
   }
-  const clearAllFilters = () => {
-    setStageFilter('all')
-    setShowDismissed(false)
-    setCompanyFilter(null)
-    setKeywordFilter('')
-    setAiFilter(null)
-    setQuery('')
-  }
 
-  const aiOrderMap = aiFilter ? new Map(aiFilter.ids.map((id, idx) => [id, idx])) : null
+  const aiOrderMap = React.useMemo(
+    () => (aiFilter ? new Map(aiFilter.ids.map((id, idx) => [id, idx])) : null),
+    [aiFilter],
+  )
+  const activeOpportunities = React.useMemo(
+    () => opportunities.filter(item => item.feedback?.status !== 'dismissed'),
+    [opportunities],
+  )
+  const pinnedOpportunities = React.useMemo(
+    () => opportunities.filter(item => item.feedback?.status === 'pinned'),
+    [opportunities],
+  )
   const dismissedOpportunities = React.useMemo(
     () => opportunities.filter(item => item.feedback?.status === 'dismissed'),
     [opportunities],
   )
   // One unified list for status filtering and recommendation ordering; counts ALWAYS match filtered list.
-  const scopedPool = React.useMemo(() => {
-    const base = showDismissed
+  const inDismissedMode = viewMode === 'all' && showDismissed
+  const scopeBase = viewMode === 'pinned'
+    ? pinnedOpportunities
+    : inDismissedMode
       ? dismissedOpportunities
-      : opportunities.filter(item => item.feedback?.status !== 'dismissed')
+      : activeOpportunities
+  const scopedPool = React.useMemo(() => {
+    const base = scopeBase
     const kwNeedle = keywordFilter.trim().toLowerCase()
     const kwAscii = /^[a-z0-9.+#/-]+$/i.test(kwNeedle)
     const kwRe = kwNeedle && kwAscii && kwNeedle.length <= 4
@@ -1097,7 +1155,7 @@ export default function Jobs({ state, act, busy, focusedJob, onClearFocus, onOpe
       }
       return true
     })
-  }, [opportunities, dismissedOpportunities, showDismissed, companyFilter, keywordFilter, aiOrderMap, query])
+  }, [scopeBase, companyFilter, keywordFilter, aiOrderMap, query])
 
   const bucketCounts = React.useMemo(() => Object.fromEntries(
     PIPELINE_BUCKETS.map(bucket => [
@@ -1107,7 +1165,7 @@ export default function Jobs({ state, act, busy, focusedJob, onClearFocus, onOpe
   ), [scopedPool])
 
   const filtered = React.useMemo(() => {
-    const rows = stageFilter === 'all'
+    const rows = (viewMode !== 'all' || inDismissedMode || stageFilter === 'all')
       ? scopedPool.slice()
       : scopedPool.filter(item => {
         const bucket = PIPELINE_BUCKETS.find(b => b.id === stageFilter)
@@ -1117,17 +1175,177 @@ export default function Jobs({ state, act, busy, focusedJob, onClearFocus, onOpe
       rows.sort((a, b) => (aiOrderMap.get(a.id) ?? 9999) - (aiOrderMap.get(b.id) ?? 9999))
     }
     return rows
-  }, [scopedPool, stageFilter, aiOrderMap])
+  }, [scopedPool, viewMode, inDismissedMode, stageFilter, aiOrderMap])
 
-  const activeStageBucket = PIPELINE_BUCKETS.find(b => b.id === stageFilter)
-  const activeFilterCount = (stageFilter !== 'all' ? 1 : 0) + (companyFilter ? 1 : 0) + (keywordFilter ? 1 : 0) + (aiFilter ? 1 : 0)
-  const isNarrowed = showDismissed || stageFilter !== 'all' || Boolean(companyFilter) || Boolean(keywordFilter) || Boolean(aiFilter) || Boolean(query.trim())
+  const activeStageBucket = (viewMode === 'all' && !inDismissedMode) ? PIPELINE_BUCKETS.find(b => b.id === stageFilter) : null
+  const externalFilterCount = (companyFilter ? 1 : 0) + (keywordFilter ? 1 : 0) + (aiFilter ? 1 : 0)
+  const isNarrowed = viewMode === 'pinned' || (viewMode === 'all' && (
+    inDismissedMode
+    || stageFilter !== 'all'
+    || Boolean(companyFilter)
+    || Boolean(keywordFilter)
+    || Boolean(aiFilter)
+    || Boolean(query.trim())
+  ))
   const DEFAULT_JOB_LIMIT = isNarrowed ? 30 : 16
   const visibleLimit = DEFAULT_JOB_LIMIT + extraVisible
   const visibleJobs = filtered.slice(0, visibleLimit)
   const hiddenJobCount = Math.max(0, filtered.length - visibleJobs.length)
 
-  useRiseList(listRef, `${stageFilter}:${showDismissed ? 'd' : 'a'}:${companyFilter?.key || ''}:${keywordFilter}:${aiFilter?.label || ''}:${visibleJobs.length}:${query}`)
+  const handleNextSpotlightBatch = React.useCallback(() => {
+    const unactedIds = displayedSpotlightItems
+      .filter(item => {
+        const fb = item.feedback?.status
+        const st = item.stage ?? item.status ?? 'discovered'
+        return fb !== 'pinned' && fb !== 'dismissed' && SAVED_STAGE_SET.has(st) && !item.closedAt
+      })
+      .map(item => item.id)
+    const nextExposures = recordBatchSkipExposure(exposureMap, unactedIds, localDayKey(new Date(), config.timezone))
+    setExposureMap(nextExposures)
+    writeProfileLocal(SPOTLIGHT_EXPOSURE_KEY, JSON.stringify(nextExposures))
+    const nextBatch = selectSpotlightBatch(opportunities, nextExposures, {
+      excludeIds: new Set(displayedSpotlightItems.map(item => item.id)),
+    })
+    const nextIds = nextBatch.items.map(item => item.id)
+    setSpotlightBatchIds(nextIds)
+    writeProfileLocal(SPOTLIGHT_BATCH_KEY, JSON.stringify(nextIds))
+  }, [displayedSpotlightItems, exposureMap, opportunities, config.timezone])
+
+  const handleResetSpotlightExposures = React.useCallback(() => {
+    setExposureMap({})
+    writeProfileLocal(SPOTLIGHT_EXPOSURE_KEY, '{}')
+    const fresh = selectSpotlightBatch(opportunities, {})
+    const nextIds = fresh.items.map(item => item.id)
+    setSpotlightBatchIds(nextIds)
+    writeProfileLocal(SPOTLIGHT_BATCH_KEY, JSON.stringify(nextIds))
+    act.notify?.(t('jobs.spotlightResetToast'))
+  }, [opportunities, act, t])
+
+  const handlePurgeLegacy = React.useCallback(async () => {
+    if (purgingLegacy || busy) return
+    setPurgingLegacy(true)
+    try {
+      await act('purge-legacy-matches', {}, res => (
+        res?.purgedCount > 0 ? t('jobs.legacyPurgeToast', { count: res.purgedCount }) : ''
+      ))
+    } finally {
+      setPurgingLegacy(false)
+    }
+  }, [purgingLegacy, busy, act, t])
+
+  const recheckSingleJob = React.useCallback(async item => {
+    if (!item?.id) return
+    const runSingle = payload => act.background('triage-jobs', payload, result => {
+      if (result?.alreadyRunning || result?.running) return t('jobs.triageBusyToast')
+      if (result?.staleConfirmation) return t('jobs.triageStaleConfirmToast')
+      if (result?.requiresConfirmation) return ''
+      if (result?.mode === 'llm') return t('jobs.retriageToast', { count: 1 })
+      if (result?.missingJdCount > 0) return t('jobs.retriageMissingJdToast')
+      return t('jobs.retriageUnchanged')
+    })
+    const wasAutoSend = config.sendToModel === true
+    if (wasAutoSend) {
+      const res = await runSingle({ id: item.id, recheck: true })
+      if (!res?.result?.requiresConfirmation) return
+    }
+    const previewReply = await act.background('triage-preview', { id: item.id }, res => {
+      if (res?.alreadyRunning || res?.running) return t('jobs.triageBusyToast')
+      if (res?.staleConfirmation) return t('jobs.triageStaleConfirmToast')
+      if (!res?.confirmToken || !res?.count) {
+        return res?.missingJdCount > 0 ? t('jobs.retriageMissingJdToast') : t('jobs.retriageUnchanged')
+      }
+      return ''
+    })
+    const token = previewReply?.result?.confirmToken || ''
+    const previewSendToModel = previewReply?.result?.sendToModel === true
+    if (token) {
+      await runSingle({
+        confirmed: true,
+        confirmToken: token,
+        ...(wasAutoSend || previewSendToModel ? { autoConfirmed: true } : {}),
+      })
+    }
+  }, [act, config.sendToModel, t])
+
+  const isCompleteRubricCard = j => {
+    const r = j?.match?.rubric
+    return j?.match?.zone === 'rubric_v2' && j?.match?.mode === 'llm' && r && r.incomplete !== true
+      && !(typeof r.E === 'number' && r.E >= 2 && (!Array.isArray(r.resumeEvidence) || r.resumeEvidence.length === 0))
+  }
+  const isFilteredMissingJd = j => j?.match?.zone === 'missing_jd'
+    || (j?.match?.mode !== 'llm' && (j?.match?.missingJd || j?.match?.uncertaintyCode === 'missing_jd'))
+  const eligibleFiltered = isNarrowed
+    ? filtered.filter(j => !j.closedAt && j.feedback?.status !== 'dismissed' && !isCompleteRubricCard(j))
+    : []
+  const filteredPendingIds = isNarrowed
+    ? [
+        ...eligibleFiltered.filter(j => j?.match?.zone !== 'legacy_v1' && !isFilteredMissingJd(j)).map(j => j.id),
+        ...eligibleFiltered.filter(j => isFilteredMissingJd(j)).map(j => j.id),
+        ...eligibleFiltered.filter(j => j?.match?.zone === 'legacy_v1').map(j => j.id),
+      ].slice(0, 500)
+    : undefined
+
+  const requestBatchTriage = React.useCallback(async () => {
+    if (isNarrowed && (!filteredPendingIds || filteredPendingIds.length === 0)) {
+      act.notify(t('jobs.triageFilteredEmptyToast'))
+      return
+    }
+    const reqProfileKey = state.profileKey
+    const wasAutoSend = config.sendToModel === true
+    const previewArgs = isNarrowed
+      ? { limit: DEFAULT_TRIAGE_BATCH_LIMIT, upgradeLegacy: true, filterScope: 'filtered', targetJobIds: filteredPendingIds }
+      : { limit: DEFAULT_TRIAGE_BATCH_LIMIT, upgradeLegacy: true, filterScope: 'default' }
+    setTriaging(true)
+    let token = ''
+    let previewSendToModel = wasAutoSend
+    try {
+      const previewReply = await act.background('triage-preview', previewArgs, r => {
+        if (r?.alreadyRunning || r?.running) return t('jobs.triageBusyToast')
+        if (r?.staleConfirmation) return t('jobs.triageStaleConfirmToast')
+        if (!r?.confirmToken || !r?.count) {
+          return r?.missingJdCount > 0
+            ? t('jobs.retriageMissingJdBatchToast', { count: r.missingJdCount })
+            : (isNarrowed ? t('jobs.triageFilteredEmptyToast') : t('jobs.retriageUpToDate'))
+        }
+        return ''
+      })
+      if (profileKeyRef.current !== reqProfileKey) return
+      token = previewReply?.result?.confirmToken || ''
+      previewSendToModel = previewReply?.result?.sendToModel === true
+    } finally {
+      if (profileKeyRef.current === reqProfileKey) setTriaging(false)
+    }
+    if (token) {
+      setTriaging(true)
+      try {
+        const reply = await act.background('triage-jobs', {
+          confirmed: true,
+          confirmToken: token,
+          ...(wasAutoSend || previewSendToModel ? { autoConfirmed: true } : {}),
+        }, r => {
+          if (r?.alreadyRunning) return t('jobs.triageBusyToast')
+          if (r?.staleConfirmation) return t('jobs.triageStaleConfirmToast')
+          if (r?.requiresConfirmation) return t('jobs.triageNeedsConfirmToast')
+          if (r?.emptyTarget) return isNarrowed ? t('jobs.triageFilteredEmptyToast') : t('jobs.triageEmptyTargetToast')
+          if (r?.mode === 'cached' || r?.skipped) return t('jobs.retriageUpToDate')
+          const missing = Number(r?.missingJdCount || 0)
+          const scored = Number(r?.llmScoredCount || 0)
+          if (!scored && !missing) return t('jobs.retriageNoNewScores')
+          if (!scored) return t('jobs.retriageMissingJdBatchToast', { count: missing })
+          return missing > 0 ? t('jobs.retriageToastWithMissing', { count: scored, missing }) : t('jobs.retriageToast', { count: scored })
+        })
+        if (profileKeyRef.current !== reqProfileKey) return
+        if (reply?.result?.receipt) {
+          setLastRunReceipt(reply.result.receipt)
+          setDismissedReceiptAt('')
+        }
+      } finally {
+        if (profileKeyRef.current === reqProfileKey) setTriaging(false)
+      }
+    }
+  }, [isNarrowed, filteredPendingIds, config.sendToModel, state.profileKey, act, t])
+
+  useRiseList(listRef, `${viewMode}:${inDismissedMode ? 'dismissed' : 'active'}:${stageFilter}:${companyFilter?.key || ''}:${keywordFilter}:${aiFilter?.label || ''}:${visibleJobs.length}:${query}`)
 
   return <div className="ca-jobs-screen" data-surface="jobs" ref={topRef}>
     <div className="ca-dsh-page-head">
@@ -1170,83 +1388,6 @@ export default function Jobs({ state, act, busy, focusedJob, onClearFocus, onOpe
           const triageTooltipText = evaluatedCount > 0
             ? t('jobs.retriageTooltipScored', { evaluated: evaluatedCount, limit: DEFAULT_TRIAGE_BATCH_LIMIT })
             : t('jobs.retriageTooltip', { limit: DEFAULT_TRIAGE_BATCH_LIMIT })
-          const isCompleteRubricCard = j => {
-            const r = j?.match?.rubric
-            return j?.match?.zone === 'rubric_v2' && j?.match?.mode === 'llm' && r && r.incomplete !== true
-              && !(typeof r.E === 'number' && r.E >= 2 && (!Array.isArray(r.resumeEvidence) || r.resumeEvidence.length === 0))
-          }
-          const isFilteredMissingJd = j => j?.match?.zone === 'missing_jd'
-            || (j?.match?.mode !== 'llm' && (j?.match?.missingJd || j?.match?.uncertaintyCode === 'missing_jd'))
-          const eligibleFiltered = isNarrowed
-            ? filtered.filter(j => !j.closedAt && j.feedback?.status !== 'dismissed' && !isCompleteRubricCard(j))
-            : []
-          const filteredPendingIds = isNarrowed
-            ? [
-                ...eligibleFiltered.filter(j => j?.match?.zone !== 'legacy_v1' && !isFilteredMissingJd(j)).map(j => j.id),
-                ...eligibleFiltered.filter(j => isFilteredMissingJd(j)).map(j => j.id),
-                ...eligibleFiltered.filter(j => j?.match?.zone === 'legacy_v1').map(j => j.id),
-              ].slice(0, 500)
-            : undefined
-          const filterScope = isNarrowed ? 'filtered' : 'default'
-          const executeBatchTriage = async (payload = { force: true }) => {
-            setTriaging(true)
-            try {
-              const reply = await act.background('triage-jobs', payload, r => {
-                if (r?.alreadyRunning) return t('jobs.triageBusyToast')
-                if (r?.staleConfirmation) return t('jobs.triageStaleConfirmToast')
-                if (r?.requiresConfirmation) return t('jobs.triageNeedsConfirmToast')
-                if (r?.emptyTarget) return isNarrowed ? t('jobs.triageFilteredEmptyToast') : t('jobs.triageEmptyTargetToast')
-                if (r?.mode === 'cached' || r?.skipped) return t('jobs.retriageUpToDate')
-                const missing = Number(r?.missingJdCount || 0)
-                const scored = Number(r?.llmScoredCount || 0)
-                if (!scored && !missing) return t('jobs.retriageNoNewScores')
-                if (!scored) return t('jobs.retriageMissingJdBatchToast', { count: missing })
-                return missing > 0 ? t('jobs.retriageToastWithMissing', { count: scored, missing }) : t('jobs.retriageToast', { count: scored })
-              })
-              if (reply?.result?.receipt) {
-                setLastRunReceipt(reply.result.receipt)
-                setDismissedReceiptAt('')
-              }
-            } finally {
-              setTriaging(false)
-            }
-          }
-          const requestBatchTriage = async () => {
-            if (isNarrowed && (!filteredPendingIds || filteredPendingIds.length === 0)) {
-              act.notify(t('jobs.triageFilteredEmptyToast'))
-              return
-            }
-            const wasAutoSend = config.sendToModel === true
-            const previewArgs = isNarrowed
-              ? { limit: DEFAULT_TRIAGE_BATCH_LIMIT, upgradeLegacy: true, filterScope: 'filtered', targetJobIds: filteredPendingIds }
-              : { limit: DEFAULT_TRIAGE_BATCH_LIMIT, upgradeLegacy: true, filterScope: 'default' }
-            setTriaging(true)
-            let token = ''
-            let previewSendToModel = wasAutoSend
-            try {
-              const previewReply = await act.background('triage-preview', previewArgs, r => {
-                if (r?.alreadyRunning || r?.running) return t('jobs.triageBusyToast')
-                if (r?.staleConfirmation) return t('jobs.triageStaleConfirmToast')
-                if (!r?.confirmToken || !r?.count) {
-                  return r?.missingJdCount > 0
-                    ? t('jobs.retriageMissingJdBatchToast', { count: r.missingJdCount })
-                    : (isNarrowed ? t('jobs.triageFilteredEmptyToast') : t('jobs.retriageUpToDate'))
-                }
-                return ''
-              })
-              token = previewReply?.result?.confirmToken || ''
-              previewSendToModel = previewReply?.result?.sendToModel === true
-            } finally {
-              setTriaging(false)
-            }
-            if (token) {
-              await executeBatchTriage({
-                confirmed: true,
-                confirmToken: token,
-                ...(wasAutoSend || previewSendToModel ? { autoConfirmed: true } : {}),
-              })
-            }
-          }
           const buttonLabel = isNarrowed
             ? t('jobs.retriageFiltered', { limit: DEFAULT_TRIAGE_BATCH_LIMIT })
             : t('jobs.retriageCandidates', { limit: DEFAULT_TRIAGE_BATCH_LIMIT })
@@ -1302,194 +1443,290 @@ export default function Jobs({ state, act, busy, focusedJob, onClearFocus, onOpe
       />
     )}
 
-    {/* Directed 5-stage job lifecycle state machine (4 forward flow nodes + archive branch) */}
-    <LifecycleStateMachine
-      counts={bucketCounts}
-      activeStage={showDismissed ? 'all' : stageFilter}
-      onSelect={next => { setShowDismissed(false); setStageFilter(next) }}
-    />
+    {/* Unified Single-Layer Switcher + Pinned Collection Toolbar (0px jump across tabs) */}
+    <div className="ca-jobs-mode-bar">
+      {opportunities.length > 0 ? (
+        <SegmentedControl
+          id="jobs-view-mode"
+          label={t('jobs.modeAria')}
+          value={viewMode}
+          onChange={next => selectViewMode(next, { persist: true })}
+          options={[
+            { value: 'spotlight', label: t('jobs.spotlightTab') },
+            { value: 'all', label: t('jobs.allRolesTab', { count: activeOpportunities.length }) },
+            { value: 'pinned', label: t('jobs.scopePinned', { count: pinnedOpportunities.length }) },
+          ]}
+        />
+      ) : (
+        <span className="ca-jobs-empty-heading">{t('jobs.openRoles')}</span>
+      )}
+      <div className="ca-jobs-toolbar">
+        {pendingOpportunities.length > 0 && (
+          <button
+            type="button"
+            className={`ca-pending-pill${pendingDrawerOpen ? ' is-open' : ''}`}
+            aria-expanded={pendingDrawerOpen}
+            onClick={() => setPendingDrawerOpen(v => !v)}
+          >
+            <span>{t('jobs.pendingImportsPill', { count: pendingOpportunities.length })}</span>
+          </button>
+        )}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="ca-nowrap-btn"
+          aria-expanded={collectOpen}
+          onClick={toggleCollectPanel}
+        >
+          {t('jobs.collectJobs')}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="ca-nowrap-btn"
+          icon={<Icon name={manual ? 'close' : 'plus'} size={13} />}
+          aria-expanded={manual}
+          onClick={() => setManual(v => {
+            const next = !v
+            if (next) setCollectOpen(false)
+            return next
+          })}
+        >
+          {manual ? t('common.collapse') : t('jobs.addJob')}
+        </Button>
+      </div>
+    </div>
+
+    {pendingDrawerOpen && pendingOpportunities.length > 0 && (
+      <PendingImportsDrawer
+        items={pendingOpportunities}
+        act={act}
+        busy={busy}
+        onClose={() => setPendingDrawerOpen(false)}
+      />
+    )}
+    {collectOpen && (
+      <CollectJobsPanel
+        cua={cuaCap}
+        config={config}
+        boardsCount={boards.length}
+        onOpenBoards={openBoards}
+        onLaunchCua={onStartSession ? opts => launchCuaCollect(opts) : null}
+        onUsePaste={() => { setCollectOpen(false); setManual(true) }}
+        onClose={() => setCollectOpen(false)}
+      />
+    )}
+    {manual && <AddJob act={act} busy={busy} onDone={() => setManual(false)} />}
+    {(() => {
+      const serverReceipt = triage?.lastReceipt || null
+      const activeReceipt = (serverReceipt?.at && (!lastRunReceipt?.at || serverReceipt.at >= lastRunReceipt.at))
+        ? serverReceipt
+        : (lastRunReceipt || serverReceipt)
+      const receiptKey = activeReceipt ? (activeReceipt.at || JSON.stringify(activeReceipt.counts || {})) : ''
+      if (!activeReceipt || (dismissedReceiptAt && dismissedReceiptAt === receiptKey)) return null
+      return <TriageReceiptBanner receipt={activeReceipt} onDismiss={() => dismissTriageReceipt(receiptKey)} />
+    })()}
+
+    {viewMode === 'all' && !inDismissedMode && opportunities.length > 0 && (
+      <LifecycleStateMachine
+        counts={bucketCounts}
+        activeStage={stageFilter}
+        onSelect={setStageFilter}
+      />
+    )}
 
     {/* 2-Column Desktop Cockpit */}
     <div className="ca-jobs-cockpit">
       <div className="ca-jobs-main">
-        <Section title={
-          opportunities.length > 0 ? (
-            <div className="ca-jobs-section-head">
-              {showDismissed ? (
-                <button type="button" className="ca-jobs-list-title is-link" onClick={() => setShowDismissed(false)}>
-                  <span>{t('jobs.openRoles')}</span>
-                  <span className="ca-jobs-list-count">{opportunities.filter(i => i.feedback?.status !== 'dismissed').length}</span>
-                </button>
-              ) : (
-                <span className="ca-jobs-list-title">
-                  <span>{activeStageBucket ? (activeStageBucket.labelKey ? t(activeStageBucket.labelKey) : activeStageBucket.label) : t('jobs.openRoles')}</span>
-                  <span className="ca-jobs-list-count">{filtered.length}</span>
-                </span>
-              )}
-              {dismissedOpportunities.length > 0 && (
-                <button
-                  type="button"
-                  className={`ca-stage-filter-pill is-quiet${showDismissed ? ' is-active' : ''}`}
-                  aria-pressed={showDismissed}
-                  onClick={() => { setShowDismissed(v => !v); setStageFilter('all') }}
-                >
-                  <span>{t('jobs.dismissedPill')}</span>
-                  <b>{showDismissed ? scopedPool.length : dismissedOpportunities.length}</b>
-                </button>
-              )}
-            </div>
-          ) : t('jobs.openRoles')
-        } aside={
-          <div className="ca-jobs-toolbar">
-            {opportunities.length > 3 && (
-              <input className="ca-jobs-search" type="search" value={query} onChange={e => setQuery(e.target.value)}
-                placeholder={t('jobs.searchPlaceholder')} aria-label={t('jobs.searchAria')} />
-            )}
-            {pendingOpportunities.length > 0 && (
-              <button
-                type="button"
-                className={`ca-pending-pill${pendingDrawerOpen ? ' is-open' : ''}`}
-                aria-expanded={pendingDrawerOpen}
-                onClick={() => setPendingDrawerOpen(v => !v)}
-              >
-                <span>{t('jobs.pendingImportsPill', { count: pendingOpportunities.length })}</span>
-              </button>
-            )}
-            <Button variant="ghost" size="sm" className="ca-nowrap-btn" onClick={handleCollectViaDsh}>
-              {t('jobs.collectViaDsh')}
-            </Button>
-            <Button variant="ghost" size="sm" className="ca-nowrap-btn" icon={<Icon name={manual ? 'close' : 'plus'} size={13} />}
-              aria-expanded={manual}
-              onClick={() => setManual(v => !v)}>{manual ? t('common.collapse') : t('jobs.addJob')}</Button>
-          </div>
-        }>
-          {activeFilterCount > 0 && (
-            <div className="ca-active-filters" role="region" aria-label={t('jobs.activeFiltersAria')}>
-              <span className="ca-active-filters-label">{t('jobs.filterLabel')}</span>
-              {stageFilter !== 'all' && (
-                <button type="button" className="ca-filter-chip"
-                  onClick={() => setStageFilter('all')}>
-                  <span>{activeStageBucket ? (activeStageBucket.labelKey ? t(activeStageBucket.labelKey) : activeStageBucket.label) : stageFilter}</span>
-                  <span className="ca-filter-chip-x" aria-hidden="true">×</span>
-                </button>
-              )}
-              {companyFilter && (
-                <button type="button" className="ca-filter-chip"
-                  onClick={() => setCompanyFilter(null)}>
-                  <span>{companyFilter.label}</span>
-                  <span className="ca-filter-chip-x" aria-hidden="true">×</span>
-                </button>
-              )}
-              {keywordFilter && (
-                <button type="button" className="ca-filter-chip"
-                  onClick={() => setKeywordFilter('')}>
-                  <span>{t('jobs.keywordFilterChip', { keyword: keywordFilter })}</span>
-                  <span className="ca-filter-chip-x" aria-hidden="true">×</span>
-                </button>
-              )}
-              {aiFilter && (
-                <button type="button" className="ca-filter-chip is-ai"
-                  onClick={() => setAiFilter(null)}>
-                  <span className="ca-inline-mark"><DeepSeekMark size={12} /><span>{aiFilter.label}</span></span>
-                  <span className="ca-filter-chip-x" aria-hidden="true">×</span>
-                </button>
-              )}
-              {activeFilterCount > 1 && (
-                <button type="button" className="ca-active-filters-clear" onClick={clearAllFilters}>
-                  {t('common.clearAll')}
-                </button>
-              )}
-            </div>
-          )}
-          {pendingDrawerOpen && pendingOpportunities.length > 0 && (
-            <PendingImportsDrawer
-              items={pendingOpportunities}
-              act={act}
-              busy={busy}
-              onClose={() => setPendingDrawerOpen(false)}
-            />
-          )}
-          {cuaLauncherOpen && (
-            <CuaLauncherPanel
-              config={config}
-              onLaunch={opts => launchCuaCollect(opts)}
-              onClose={() => setCuaLauncherOpen(false)}
-            />
-          )}
-          {cuaGuideOpen && (
-            <CuaReadinessCard
-              cua={cuaCap}
-              onUsePaste={() => { setCuaGuideOpen(false); setManual(true) }}
-              onClose={() => setCuaGuideOpen(false)}
-              onTryAnyway={onStartSession ? () => { setCuaGuideOpen(false); setCuaLauncherOpen(true) } : null}
-            />
-          )}
-          {manual && <AddJob act={act} busy={busy} onDone={() => setManual(false)} />}
-          {(() => {
-            const serverReceipt = triage?.lastReceipt || null
-            const activeReceipt = (serverReceipt?.at && (!lastRunReceipt?.at || serverReceipt.at >= lastRunReceipt.at))
-              ? serverReceipt
-              : (lastRunReceipt || serverReceipt)
-            const receiptKey = activeReceipt ? (activeReceipt.at || JSON.stringify(activeReceipt.counts || {})) : ''
-            if (!activeReceipt || (dismissedReceiptAt && dismissedReceiptAt === receiptKey)) return null
-            return <TriageReceiptBanner receipt={activeReceipt} onDismiss={() => dismissTriageReceipt(receiptKey)} />
-          })()}
-          {visibleJobs.length ? <>
-            <div className="ca-job-list" ref={listRef}>
-              {visibleJobs.map(item => (
-                <JobCard
-                  key={item.id}
-                  item={item}
-                  config={config}
-                  personalSync={state.personalSync}
-                  activeOperations={state.activeOperations}
-                  basisResume={triage?.basisResume || null}
-                  aiReason={aiFilter?.reasons?.[item.id] || ''}
-                  busy={busy}
-                  act={act}
-                  onSelect={onOpenJob}
-                  onResume={onResume}
-                  onTailorJob={onTailorJob}
-                />
-              ))}
-            </div>
-            {(hiddenJobCount > 0 || extraVisible > 0) && (
-              <div className="ca-job-list-more">
-                {hiddenJobCount > 0 && (
-                  <Button variant="outline" size="sm" onClick={() => setExtraVisible(n => n + 30)}>
-                    {t('jobs.loadMoreJobs', { count: hiddenJobCount })}
-                  </Button>
-                )}
-                {extraVisible > 0 && (
-                  <Button variant="ghost" size="sm" onClick={() => setExtraVisible(0)}>
-                    {t('jobs.collapseList')}
-                  </Button>
+        {viewMode === 'spotlight' ? (
+          <JobsSpotlightDeck
+            items={displayedSpotlightItems}
+            hasAlternativeSpotlight={hasAlternativeSpotlight}
+            hasAnyExposures={Object.keys(exposureMap).length > 0}
+            config={config}
+            opportunitiesCount={opportunities.length}
+            pendingManualCount={opportunities.filter(j => !j.closedAt && j.feedback?.status !== 'dismissed' && j.provider === 'manual' && j.match?.zone === 'pending_local').length}
+            triage={triage}
+            activeOperations={state.activeOperations}
+            busy={busy}
+            purgingLegacy={purgingLegacy}
+            act={act}
+            onSelect={onOpenJob}
+            onResume={onResume}
+            onTailorJob={onTailorJob}
+            onRecheckMatch={recheckSingleJob}
+            onNextBatch={handleNextSpotlightBatch}
+            onResetExposures={handleResetSpotlightExposures}
+            onSwitchToAll={() => selectViewMode('all', { persist: true })}
+            onRunBatchTriage={requestBatchTriage}
+            onPurgeLegacy={handlePurgeLegacy}
+            onOpenBoards={openBoards}
+            onOpenCollect={() => setCollectOpen(true)}
+            onAddManual={() => setManual(true)}
+          />
+        ) : (() => {
+          const hasListSearch = scopeBase.length > 3 || Boolean(query.trim())
+          const hasListRight = viewMode === 'all' && !inDismissedMode && ((triage?.legacyCount || 0) > 0 || dismissedOpportunities.length > 0)
+          const showListBar = opportunities.length > 0 && (inDismissedMode || hasListSearch || externalFilterCount > 0 || hasListRight)
+          return (
+          <div className="ca-jobs-list-shell">
+            {showListBar && (
+              <div className="ca-jobs-list-bar">
+                <div className="ca-jobs-list-bar-left">
+                  {inDismissedMode && (
+                    <span className="ca-dismissed-bar-pill">
+                      <span>{t('jobs.dismissedBannerLabel', { count: dismissedOpportunities.length })}</span>
+                      <button type="button" className="ca-text-button" onClick={() => setShowDismissed(false)}>
+                        {t('jobs.backToActiveList')}
+                      </button>
+                    </span>
+                  )}
+                  {hasListSearch && (
+                    <input
+                      className="ca-jobs-search"
+                      type="search"
+                      value={query}
+                      onChange={e => setQuery(e.target.value)}
+                      placeholder={t('jobs.searchPlaceholder')}
+                      aria-label={t('jobs.searchAria')}
+                    />
+                  )}
+                  {companyFilter && (
+                    <button type="button" className="ca-filter-chip" onClick={() => setCompanyFilter(null)}>
+                      <span>{companyFilter.label}</span>
+                      <span className="ca-filter-chip-x" aria-hidden="true">×</span>
+                    </button>
+                  )}
+                  {keywordFilter && (
+                    <button type="button" className="ca-filter-chip" onClick={() => setKeywordFilter('')}>
+                      <span>{t('jobs.keywordFilterChip', { keyword: keywordFilter })}</span>
+                      <span className="ca-filter-chip-x" aria-hidden="true">×</span>
+                    </button>
+                  )}
+                  {aiFilter && (
+                    <button type="button" className="ca-filter-chip is-ai" onClick={() => setAiFilter(null)}>
+                      <span className="ca-inline-mark"><DeepSeekMark size={12} /><span>{aiFilter.label}</span></span>
+                      <span className="ca-filter-chip-x" aria-hidden="true">×</span>
+                    </button>
+                  )}
+                  {(externalFilterCount > 1 || (externalFilterCount > 0 && Boolean(query.trim()))) && (
+                    <button type="button" className="ca-active-filters-clear" onClick={clearRefineFilters}>
+                      {t('common.clearAll')}
+                    </button>
+                  )}
+                </div>
+                {hasListRight && (
+                  <div className="ca-jobs-list-bar-right">
+                    {!inDismissedMode && (triage?.legacyCount || 0) > 0 && (
+                      <LegacyPurgeControl count={triage.legacyCount} purging={purgingLegacy} disabled={!!busy} onPurge={handlePurgeLegacy} />
+                    )}
+                    {!inDismissedMode && dismissedOpportunities.length > 0 && (
+                      <button
+                        type="button"
+                        className="ca-text-button"
+                        onClick={() => setShowDismissed(true)}
+                      >
+                        {t('jobs.showDismissedLink', { count: dismissedOpportunities.length })}
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             )}
-          </> : <div className="ca-jobs-empty">
-            <div className="ca-jobs-empty-art" aria-hidden="true">
-              <EmptySearchEmblem size={54} emptyCatalog={opportunities.length === 0} />
-            </div>
-            <p className="ca-jobs-empty-title">
-              {opportunities.length === 0 ? t('jobs.emptyNoJobs') : t('jobs.emptyFiltered')}
-            </p>
-            {opportunities.length > 0 && (
-              <p className="ca-jobs-empty-sub">
-                {t('jobs.totalInLibrary', { count: opportunities.length })}
-              </p>
-            )}
-            <div className="ca-inline">
-              {opportunities.length === 0 ? <>
-                <Button variant="primary" size="sm" onClick={() => openBoards('curated')}>{t('jobs.subscribeBoardsCta')}</Button>
-                <Button variant="outline" size="sm" onClick={handleCollectViaDsh}>{t('jobs.collectViaDsh')}</Button>
-                <Button variant="outline" size="sm" onClick={() => setManual(true)}>{t('jobs.addJob')}</Button>
-              </> : (
-                <Button variant="outline" size="sm" onClick={clearAllFilters}>{t('jobs.clearFilters')}</Button>
+
+            {visibleJobs.length ? <>
+              <div className="ca-job-list" ref={listRef}>
+                {visibleJobs.map(item => (
+                  <JobCard
+                    key={item.id}
+                    item={item}
+                    config={config}
+                    personalSync={state.personalSync}
+                    activeOperations={state.activeOperations}
+                    basisResume={triage?.basisResume || null}
+                    aiReason={aiFilter?.reasons?.[item.id] || ''}
+                    busy={busy}
+                    act={act}
+                    onSelect={onOpenJob}
+                    onResume={onResume}
+                    onTailorJob={onTailorJob}
+                    onRecheckMatch={recheckSingleJob}
+                  />
+                ))}
+              </div>
+              {(hiddenJobCount > 0 || extraVisible > 0) && (
+                <div className="ca-job-list-more">
+                  {hiddenJobCount > 0 && (
+                    <Button variant="outline" size="sm" onClick={() => setExtraVisible(n => n + 30)}>
+                      {t('jobs.loadMoreJobs', { count: hiddenJobCount })}
+                    </Button>
+                  )}
+                  {extraVisible > 0 && (
+                    <Button variant="ghost" size="sm" onClick={() => setExtraVisible(0)}>
+                      {t('jobs.collapseList')}
+                    </Button>
+                  )}
+                </div>
               )}
-            </div>
-          </div>}
-        </Section>
+            </> : (() => {
+              const scopeReasonLabel = viewMode === 'pinned'
+                ? t('jobs.scopePinned', { count: pinnedOpportunities.length })
+                : inDismissedMode
+                  ? t('jobs.scopeDismissed', { count: dismissedOpportunities.length })
+                  : ''
+              const stageReasonLabel = viewMode === 'all' && !inDismissedMode && stageFilter !== 'all'
+                ? (activeStageBucket?.labelKey ? t(activeStageBucket.labelKey) : activeStageBucket?.label || stageFilter)
+                : ''
+              const reasonParts = [
+                scopeReasonLabel,
+                stageReasonLabel,
+                companyFilter?.label || '',
+                keywordFilter ? t('jobs.keywordFilterChip', { keyword: keywordFilter }) : '',
+                aiFilter?.label || '',
+                query.trim() ? `“${query.trim()}”` : '',
+              ].filter(Boolean)
+              const hasRefineConstraint = Boolean(
+                (viewMode === 'all' && !inDismissedMode && stageFilter !== 'all')
+                || companyFilter || keywordFilter || aiFilter || query.trim(),
+              )
+              return (
+                <div className="ca-jobs-empty">
+                  <div className="ca-jobs-empty-art" aria-hidden="true">
+                    <EmptySearchEmblem size={54} emptyCatalog={opportunities.length === 0} />
+                  </div>
+                  <p className="ca-jobs-empty-title">
+                    {opportunities.length === 0 ? t('jobs.emptyNoJobs') : t('jobs.emptyFiltered')}
+                  </p>
+                  {opportunities.length > 0 && (
+                    <p className="ca-jobs-empty-sub">
+                      {reasonParts.length > 0
+                        ? t('jobs.emptyScopeReasons', { filters: reasonParts.join(' · ') })
+                        : t('jobs.totalInLibrary', { count: opportunities.length })}
+                    </p>
+                  )}
+                  <div className="ca-inline">
+                    {opportunities.length === 0 ? <>
+                      <Button variant="primary" size="sm" onClick={() => openBoards('curated')}>{t('jobs.subscribeBoardsCta')}</Button>
+                      <Button variant="outline" size="sm" onClick={() => setCollectOpen(true)}>{t('jobs.collectJobs')}</Button>
+                      <Button variant="outline" size="sm" onClick={() => setManual(true)}>{t('jobs.addJob')}</Button>
+                    </> : <>
+                      {hasRefineConstraint && (
+                        <Button variant="outline" size="sm" onClick={clearRefineFilters}>{t('jobs.clearFilters')}</Button>
+                      )}
+                      {(viewMode === 'pinned' || inDismissedMode) && (
+                        <Button variant="ghost" size="sm" onClick={() => {
+                          selectViewMode('all', { persist: false })
+                          resetToAllActive()
+                        }}>{t('jobs.resetToActiveScope')}</Button>
+                      )}
+                    </>}
+                  </div>
+                </div>
+              )
+            })()}
+          </div>
+          )
+        })()}
       </div>
 
       <aside className="ca-jobs-rail" aria-label={t('jobs.railAria')}>
@@ -1532,7 +1769,8 @@ export default function Jobs({ state, act, busy, focusedJob, onClearFocus, onOpe
             clearSeedPrompt()
             if (kind === 'resume') onResume?.()
             if (kind === 'search') {
-              clearAllFilters()
+              selectViewMode('all', { persist: false })
+              resetToAllActive()
               const sourceIds = planJobSources(data)
               if (sourceIds.length) setCompanyFilter(channelFilter(sourceIds))
             }

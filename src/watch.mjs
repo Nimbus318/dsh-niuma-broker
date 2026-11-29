@@ -253,14 +253,22 @@ export function observedInputs(snapshot, after, since, limit = MAX_MESSAGES) {
     ).toLowerCase()
     const failedTurn = FAILED_TURN_REASONS.has(endReason)
     const deliverySummary = failedTurn ? '' : summarizeTurnDelivery(turnEvents)
+    let unreadUserIdx = -2
     for (let i = 0; i < turnEvents.length; i += 1) {
       const entry = turnEvents[i]
       if (entry.seq <= after) continue
       if (result.length >= limit) {
-        const hasUnreadUserMsg = turnEvents.slice(i).some(
-          e => e.seq > after && e.type === 'user/message' && e.time >= since && e.data?.source?.kind === 'user',
-        )
-        if (hasUnreadUserMsg) break
+        if (unreadUserIdx === -2) {
+          unreadUserIdx = -1
+          for (let k = turnEvents.length - 1; k >= i; k -= 1) {
+            const ev = turnEvents[k]
+            if (ev.seq > after && ev.type === 'user/message' && ev.time >= since && ev.data?.source?.kind === 'user') {
+              unreadUserIdx = k
+              break
+            }
+          }
+        }
+        if (unreadUserIdx >= i) break
         through = Math.max(through, entry.seq)
         continue
       }

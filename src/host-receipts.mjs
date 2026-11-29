@@ -432,23 +432,25 @@ export function createHostReceipts(deps) {
     if (isClosed() || getScheduleRun() || (!force && getNextSyncAt() > Date.now())) return
     const loc = normalizeLocale(locale || activeLocale(), 'zh')
     const isEn = loc === 'en'
-    await pruneOrphanedPersonalSync(null)
-    const control = getControl()
-    const tasks = personalScheduleItems(control, loc).flatMap(task => {
-      // Exclude localized `title` and `round` display string from change detection so switching UI language
-      // or switching between bilingual round names ("一面" / "Round 1") never mutates or breaks bindings.
-      const { title: _localizedTitle, round: _localizedRound, ...semanticTask } = task
-      const semanticHash = createHash('sha256').update(JSON.stringify(semanticTask)).digest('hex')
-      const legacyHash = createHash('sha256').update(JSON.stringify(task)).digest('hex')
-      const previous = control.personalSync?.items?.[task.id]
-      if (previous?.verified && (previous.semanticHash === semanticHash || previous.hash === legacyHash || previous.hash === semanticHash)) {
-        return []
-      }
-      return [{ task, hash: semanticHash, semanticHash, previous }]
-    })
-    if (tasks.length === 0) return
     const atRevision = getRevision()
-    const work = async () => {
+    const runPromise = (async () => {
+      await pruneOrphanedPersonalSync(null)
+      if (isClosed() || atRevision !== getRevision()) return
+      const control = getControl()
+      const tasks = personalScheduleItems(control, loc).flatMap(task => {
+        // Exclude localized `title` and `round` display string from change detection so switching UI language
+        // or switching between bilingual round names ("一面" / "Round 1") never mutates or breaks bindings.
+        const { title: _localizedTitle, round: _localizedRound, ...semanticTask } = task
+        const semanticHash = createHash('sha256').update(JSON.stringify(semanticTask)).digest('hex')
+        const legacyHash = createHash('sha256').update(JSON.stringify(task)).digest('hex')
+        const previous = control.personalSync?.items?.[task.id]
+        if (previous?.verified && (previous.semanticHash === semanticHash || previous.hash === legacyHash || previous.hash === semanticHash)) {
+          return []
+        }
+        return [{ task, hash: semanticHash, semanticHash, previous }]
+      })
+      if (tasks.length === 0) return
+      setNextSyncAt(Date.now() + 10 * MINUTE)
       const results = []
       for (const { task, hash, semanticHash, previous } of tasks.slice(0, 20)) {
         if (isClosed() || atRevision !== getRevision()) break
@@ -496,9 +498,7 @@ export function createHostReceipts(deps) {
       for (const result of results) if (result.verified) publish('schedule.synced', {
         scheduleId: result.id, destination: result.destination,
       })
-    }
-    setNextSyncAt(Date.now() + 10 * MINUTE)
-    const runPromise = work()
+    })()
     setScheduleRun(runPromise)
     try { await runPromise } finally { setScheduleRun(null) }
   }
