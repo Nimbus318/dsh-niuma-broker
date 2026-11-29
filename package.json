@@ -1,6 +1,6 @@
 {
   "name": "dsh-niuma-broker",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "author": "Yu Yin (Nimbus)",
   "license": "MIT",
   "type": "module",

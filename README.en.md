@@ -93,8 +93,8 @@
     <td width="60%" valign="top">
       <strong>Scheduled Career Board Patrol · AI Fit Scoring &amp; Schedule Sync</strong>
       <br /><br />
-      • <b>Official career boards on autopilot</b>: Subscribe to target companies' public boards (Anthropic, OpenAI, Databricks, Modal, CoreWeave, Stripe, etc.) to pull fresh openings automatically, filter out cross-domain noise at admission, and retire stale unverified domestic postings<br />
-      • <b>Honest, evidence-backed fit scores</b>: Evaluates roles in focused 20-role batches with live 5-step progress—showing a clean one-line rationale, resume proof, and clear amber <code>Watch</code> flags while skipping already-scored roles<br />
+      • <b>Official career boards on autopilot</b>: Subscribe to target companies' public boards (Anthropic, OpenAI, Databricks, Modal, CoreWeave, Stripe, etc.) to pull fresh openings automatically and filter out cross-domain noise at admission without silently triggering batch AI scoring<br />
+      • <b>On-demand, evidence-backed fit scores</b>: Runs 20-role evaluation batches only when you trigger them—showing a crisp rationale, resume proof, and clear amber <code>Watch</code> flags while skipping already-scored roles<br />
       • <b>End-to-end pipeline + native schedule</b>: Track New → Applied → Interview → Offer in one view, with interview times and offer deadlines synced straight to Apple Calendar &amp; Reminders
     </td>
     <td width="40%" valign="top">
@@ -222,7 +222,7 @@ Requires [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) `>=
 - **Option 1: Install in DeepSeek Harness Desktop / Web UI (recommended)**
   Open DeepSeek Harness → **Plugins** in the sidebar → **Add plugin** → enter:
   - `dsh-niuma-broker`, or
-  - the **absolute local path** to the downloaded `dsh-niuma-broker-0.1.7.tgz` archive from [GitHub Releases](https://github.com/Nimbus318/dsh-niuma-broker/releases/latest)
+  - the **absolute local path** to the downloaded `dsh-niuma-broker-0.1.8.tgz` archive from [GitHub Releases](https://github.com/Nimbus318/dsh-niuma-broker/releases/latest)
   Click **Install**, then **Enable now**.
 
 - **Option 2: Install via DSH CLI (`--profile` is required on DSH `0.2.2-rc.5`)**
@@ -233,7 +233,7 @@ Requires [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) `>=
 dsh plugin --profile desktop add dsh-niuma-broker
 
 # Or from a downloaded Releases tarball
-dsh plugin --profile desktop add /path/to/dsh-niuma-broker-0.1.7.tgz
+dsh plugin --profile desktop add /path/to/dsh-niuma-broker-0.1.8.tgz
 ```
 
   - **Web profile (`web`)**:
@@ -243,7 +243,7 @@ dsh plugin --profile desktop add /path/to/dsh-niuma-broker-0.1.7.tgz
 dsh plugin --profile web add dsh-niuma-broker
 
 # Or from a downloaded Releases tarball
-dsh plugin --profile web add /path/to/dsh-niuma-broker-0.1.7.tgz
+dsh plugin --profile web add /path/to/dsh-niuma-broker-0.1.8.tgz
 ```
 
 > If `dsh` is not on your `PATH`, the bundled macOS CLI binary is at `/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`.
