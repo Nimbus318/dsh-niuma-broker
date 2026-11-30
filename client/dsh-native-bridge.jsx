@@ -1,5 +1,4 @@
 import React from 'react'
-import { createPortal } from 'react-dom'
 import { getActiveLocale, I18nProvider } from './i18n.jsx'
 import { translate } from '../src/i18n/index.mjs'
 import { request } from './shared.js'
@@ -111,6 +110,108 @@ export function parseWorkbenchMentions(text, from = 0) {
   return out
 }
 
+export function summarizeTurnArtifacts(items = []) {
+  const list = (Array.isArray(items) ? items : []).filter(item => item && typeof item === 'object')
+  if (list.length === 0) return []
+  const primary = list.filter(item => Boolean(item.hasWorkbenchMeta) || Number(item.count || 0) > 0)
+  if (primary.length > 0) {
+    const byIntent = new Map()
+    for (const item of primary) byIntent.set(item.intent === 'resume' ? 'resume' : 'jobs', item)
+    const merged = Array.from(byIntent.values())
+    return [merged[merged.length - 1]]
+  }
+  const last = list[list.length - 1]
+  return [{ ...last, count: 0, syncOnly: true }]
+}
+
+let activeSpotlightCleanup = null
+
+/** Remove any active right-sidebar spotlight coachmark and its listeners. */
+export function clearSidebarSpotlight() {
+  if (typeof activeSpotlightCleanup === 'function') {
+    try { activeSpotlightCleanup() } catch {}
+    activeSpotlightCleanup = null
+  }
+}
+
+/** Draw a persistent DOM blue spotlight frame around the Right Sidebar Niuma location. */
+export function triggerSidebarSpotlight() {
+  if (typeof document === 'undefined' || !document.body) return
+  clearSidebarSpotlight()
+
+  const host = document.createElement('div')
+  host.setAttribute('data-niuma-spotlight', '1')
+  host.className = 'ca-spotlight-box'
+  host.setAttribute('aria-live', 'polite')
+
+  const badge = document.createElement('div')
+  badge.className = 'ca-spotlight-badge'
+  const label = document.createElement('span')
+  label.textContent = translate(getActiveLocale(), 'workbench.spotlightHint')
+  badge.appendChild(label)
+  host.appendChild(badge)
+  document.body.appendChild(host)
+
+  let disposed = false
+  let raf = null
+  let armTimer = null
+  let dismissTimer = null
+  let ro = null
+  let frames = 0
+
+  const findTarget = () => document.querySelector('[data-niuma-sidebar-root="1"]')
+    || document.querySelector('[data-sidebar-right-panel]')
+    || document.querySelector('[data-rightbar-col]')
+
+  const syncBounds = () => {
+    if (disposed) return false
+    const target = findTarget()
+    if (target) {
+      const r = target.getBoundingClientRect()
+      if (r.width > 40 && r.height > 80) {
+        host.style.top = `${Math.round(r.top) + 4}px`
+        host.style.left = `${Math.round(r.left) + 4}px`
+        host.style.width = `${Math.round(r.width) - 8}px`
+        host.style.height = `${Math.round(r.height) - 8}px`
+        host.style.opacity = '1'
+        if (!ro && typeof ResizeObserver === 'function') {
+          ro = new ResizeObserver(syncBounds)
+          ro.observe(target)
+        }
+        return true
+      }
+    }
+    host.style.opacity = '0'
+    return false
+  }
+
+  const pump = () => {
+    if (disposed) return
+    syncBounds()
+    if (frames++ < 45) raf = requestAnimationFrame(pump)
+  }
+  pump()
+
+  const onResize = () => syncBounds()
+  const onDismiss = () => clearSidebarSpotlight()
+  window.addEventListener('resize', onResize)
+  armTimer = window.setTimeout(() => {
+    if (!disposed) document.addEventListener('pointerdown', onDismiss, { capture: true, once: true })
+  }, 300)
+  dismissTimer = window.setTimeout(() => clearSidebarSpotlight(), 5500)
+
+  activeSpotlightCleanup = () => {
+    disposed = true
+    if (raf !== null) cancelAnimationFrame(raf)
+    if (armTimer !== null) window.clearTimeout(armTimer)
+    if (dismissTimer !== null) window.clearTimeout(dismissTimer)
+    try { ro?.disconnect?.() } catch {}
+    window.removeEventListener('resize', onResize)
+    document.removeEventListener('pointerdown', onDismiss, { capture: true })
+    try { host.remove() } catch {}
+  }
+}
+
 function getService(ctx, key) {
   try {
     return typeof ctx?.get === 'function' ? (ctx.get(key) ?? null) : (ctx?.[key] ?? null)
@@ -123,7 +224,11 @@ export function triggerWorkbenchJobsSend(jobs = []) {
   return activeBridgeHandle?.sendJobsToChat?.(jobs) ?? false
 }
 
-export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } = {}) {
+export function openWorkbenchFromBridge(opts = {}) {
+  return activeBridgeHandle?.openWorkbench?.(opts) ?? false
+}
+
+export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob, onOpenMainResume } = {}) {
   const disposers = []
   disposers.push(mountWorkbenchStyles())
   const listeners = new Set()
@@ -141,7 +246,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
     const targetSessionId = String(sessionId || sr?.mounted?.getSnapshot?.() || '')
     const nextNav = {
       seq: ++navSeq,
-      tab: tab === 'jobs' ? 'jobs' : 'resume',
+      tab: tab === 'insights' ? 'insights' : tab === 'jobs' ? 'jobs' : 'resume',
       jobIds: Array.isArray(jobIds) ? jobIds : null,
       resumeId: String(resumeId || ''),
       resetSelection: Boolean(resetSelection),
@@ -283,7 +388,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
     return false
   }
 
-  activeBridgeHandle = { sendJobsToChat }
+  activeBridgeHandle = { sendJobsToChat, openWorkbench }
 
   // 1. Register single unified Right Sidebar Tab (`sidebarRightTabs` + `sidebar.right.pane.tab`)
   if (typeof ctx?.inject === 'function') {
@@ -314,7 +419,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
           if (p && typeof p === 'object' && (p.tab || p.jobIds || p.resumeId || p.resetSelection)) {
             return {
               seq: 0,
-              tab: p.tab === 'jobs' ? 'jobs' : 'resume',
+              tab: p.tab === 'insights' ? 'insights' : p.tab === 'jobs' ? 'jobs' : 'resume',
               jobIds: Array.isArray(p.jobIds) ? p.jobIds : null,
               resumeId: String(p.resumeId || ''),
               resetSelection: Boolean(p.resetSelection),
@@ -330,88 +435,27 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
           return () => navListeners.delete(onNav)
         }, [sessionId])
 
+        const handleSendPrompt = prompt => {
+          const clean = String(prompt || '').trim()
+          if (!clean) return false
+          const targetSid = sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
+          if (targetSid && insertIntoSession(targetSid, { prompt: clean })) return true
+          const ws = getService(ctx, 'uiWorkspace')
+          if (typeof ws?.startSession === 'function') {
+            ws.startSession(undefined, { prompt: clean, whenDraftExists: 'keep' })
+            notifyFloatingChatExpand()
+            return true
+          }
+          return false
+        }
+
         return (
           <I18nProvider>
             <SidebarWorkbench
               visible={visible}
               navState={localNav}
-              onOpenPicker={kind => setPicker({ open: true, sessionId, initialKind: kind || 'jobs' })}
-              onQuoteToChat={(job, quoteText) => {
-                const ref = formatJobMention(job)
-                const body = translate(getActiveLocale(), 'workbench.askJobQuotePrompt', {
-                  ref,
-                  quote: quoteText.slice(0, 100),
-                })
-                const jobTitle = [job.company, job.title].filter(Boolean).join(' · ') || 'JD'
-                insertIntoSession(sessionId, {
-                  quote: {
-                    text: body,
-                    summary: {
-                      label: String(job.company || 'JD').trim().slice(0, 12),
-                      title: jobTitle,
-                      detail: job.location || job.stageLabel || undefined,
-                      body: quoteText.slice(0, 120),
-                    },
-                  },
-                })
-              }}
-              onQuoteResumeLine={(resume, line) => {
-                const ref = formatResumeMention(resume)
-                const body = translate(getActiveLocale(), 'workbench.askResumeLinePrompt', {
-                  ref,
-                  line: line.lineNumber,
-                  text: line.text.slice(0, 90),
-                })
-                const cleanLine = line.text.replace(/^\s*[-*•]\s+/u, '').slice(0, 120)
-                insertIntoSession(sessionId, {
-                  quote: {
-                    text: body,
-                    summary: {
-                      label: `L${line.lineNumber}`,
-                      title: resume.title || 'Resume',
-                      detail: `L${line.lineNumber}`,
-                      body: cleanLine,
-                    },
-                  },
-                })
-              }}
-              onAttachJobForTailor={job => {
-                if (!sessionId || !job?.id) return
-                insertIntoSession(sessionId, {
-                  references: [{ ref: formatJobMention(job), label: [job.company, job.title].filter(Boolean).join(' · ') || job.id }],
-                })
-              }}
-              onResearchJob={job => {
-                if (!sessionId || !job?.id) return
-                insertIntoSession(sessionId, {
-                  references: [{ ref: formatJobMention(job), label: [job.company, job.title].filter(Boolean).join(' · ') || job.id }],
-                  prompt: translate(getActiveLocale(), 'workbench.researchJobPrompt'),
-                })
-              }}
-              onDiscoverJobs={() => {
-                if (!sessionId) return
-                insertIntoSession(sessionId, {
-                  prompt: translate(getActiveLocale(), 'workbench.discoverJobsPrompt'),
-                })
-              }}
-              onTailorResumeWithAi={(resume, focusJob) => {
-                if (!sessionId || !resume?.id || !focusJob?.id) return
-                insertIntoSession(sessionId, {
-                  references: [
-                    { ref: formatResumeMention(resume), label: resume.title || resume.id },
-                    { ref: formatJobMention(focusJob), label: [focusJob.company, focusJob.title].filter(Boolean).join(' · ') || focusJob.id },
-                  ],
-                  prompt: translate(getActiveLocale(), 'workbench.tailorWithAiPrompt'),
-                })
-              }}
-              onOpenMain={(activeTab, jobId = '') => {
-                if (activeTab === 'jobs' && onOpenMainJob) { onOpenMainJob(jobId); return }
-                if (activeTab !== 'jobs' && onOpenMainResume) { onOpenMainResume(); return }
-                try { getService(ctx, 'layout')?.selectPanel?.('niuma') } catch {}
-                if (typeof window !== 'undefined') {
-                  window.dispatchEvent(new CustomEvent('niuma:navigate-main', { detail: { tab: activeTab, ...(jobId ? { jobId } : {}) } }))
-                }
-              }}
+              renderFullPanel={renderFullWorkbench}
+              onSendPrompt={handleSendPrompt}
             />
           </I18nProvider>
         )
@@ -656,6 +700,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
             intent: meta.intent || WORKBENCH_TOOL_INTENTS.get(tname) || 'jobs',
             title: meta.title || '',
             count: Number(meta.count || meta.acceptedCount || 0),
+            hasWorkbenchMeta: Boolean(meta?.niumaWorkbench),
           }
         },
         update: c => c.state,
@@ -706,10 +751,11 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
           }
         }, [turn?.turn, sessionId])
 
-        if (!items.length) return null
+        const summaryCards = React.useMemo(() => summarizeTurnArtifacts(items), [items])
+        if (!summaryCards.length) return null
         return (
           <div className="ca-sb-turn-cards">
-            {items.map(card => (
+            {summaryCards.map(card => (
               <button
                 type="button"
                 key={card.callId}
@@ -717,9 +763,11 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
                 onClick={() => openWorkbench({ sessionId, tab: card.intent === 'resume' ? 'resume' : 'jobs', resetSelection: true })}
               >
                 <span>
-                  {card.intent === 'resume'
-                    ? translate(getActiveLocale(), 'workbench.turnCardResume', { count: card.count || 0 })
-                    : translate(getActiveLocale(), 'workbench.turnCardJobs', { count: card.count || 0 })}
+                  {card.syncOnly
+                    ? translate(getActiveLocale(), card.intent === 'resume' ? 'workbench.turnCardResumeSync' : 'workbench.turnCardJobsSync')
+                    : card.intent === 'resume'
+                      ? translate(getActiveLocale(), 'workbench.turnCardResume', { count: card.count || 0 })
+                      : translate(getActiveLocale(), 'workbench.turnCardJobs', { count: card.count || 0 })}
                 </span>
                 <span className="ca-sb-turn-card-cta">{translate(getActiveLocale(), 'workbench.openRight')} →</span>
               </button>
@@ -743,6 +791,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
   }
 
   return () => {
+    clearSidebarSpotlight()
     activeBridgeHandle = null
     for (const off of disposers.splice(0)) {
       try { off?.() } catch {}

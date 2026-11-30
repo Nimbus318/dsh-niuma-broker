@@ -498,7 +498,13 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
   })
 
   const { pathToFileURL } = await import('node:url')
-  const { installDshNativeBridge, formatJobMention, formatResumeMention, parseWorkbenchMentions } = await import(pathToFileURL(outFile).href)
+  const {
+    installDshNativeBridge,
+    formatJobMention,
+    formatResumeMention,
+    parseWorkbenchMentions,
+    summarizeTurnArtifacts,
+  } = await import(pathToFileURL(outFile).href)
 
   // Mention grammar round-trips cleanly via canonical bridge exports
   const jmStr = formatJobMention({ id: 'job-123', company: 'Acme [AI]', title: 'Senior Infra (GPU)' })
@@ -658,6 +664,26 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
   assert.equal(openedTabs[0].kind, 'niuma-workbench')
   assert.equal(openedTabs[0].opts?.params?.tab, 'resume')
 
+  // Behavioral check: summarizeTurnArtifacts collapses Screenshot-1 7-call burst into 1 crisp card
+  const sevenCalls = [
+    { callId: 'c1', intent: 'jobs', count: 0, hasWorkbenchMeta: false },
+    { callId: 'c2', intent: 'resume', count: 0, hasWorkbenchMeta: false },
+    { callId: 'c3', intent: 'jobs', count: 0, hasWorkbenchMeta: false },
+    { callId: 'c4', intent: 'jobs', count: 0, hasWorkbenchMeta: false },
+    { callId: 'c5', intent: 'jobs', count: 0, hasWorkbenchMeta: false },
+    { callId: 'c6', intent: 'jobs', count: 0, hasWorkbenchMeta: false },
+    { callId: 'c7', intent: 'jobs', count: 3, hasWorkbenchMeta: true },
+  ]
+  const deduped = summarizeTurnArtifacts(sevenCalls)
+  assert.equal(deduped.length, 1)
+  assert.equal(deduped[0].callId, 'c7')
+  assert.equal(deduped[0].count, 3)
+
+  const passiveOnly = summarizeTurnArtifacts(sevenCalls.slice(0, 3))
+  assert.equal(passiveOnly.length, 1)
+  assert.equal(passiveOnly[0].syncOnly, true)
+  assert.equal(passiveOnly[0].callId, 'c3')
+
   dispose()
   assert.equal(injectedStyles.length, 0, 'dispose MUST clean up injected workbench stylesheet')
 })
@@ -722,17 +748,18 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
 
   // Studio CSS specificity rules beat generic .ca-page form rules
   const css = readFileSync(new URL('../client/styles/09-sidebar-workbench.css', import.meta.url), 'utf8')
-  assert.match(css, /\.ca-page\.ca-sb-host\s+\.ca-sb-select\b/)
+  assert.match(css, /\.ca-page\.ca-in-sidebar\s+\.ca-header\b/)
   assert.match(css, /\.ca-page\.ca-sb-host\s+\.ca-sb-picker-search\s+input\b/)
-  assert.match(css, /\.ca-page\.ca-sb-host\s+\.ca-local-rich-source\s+textarea\b/)
-  assert.match(css, /\.ca-page\.ca-sb-host\s+\.ca-sb-editor\b/)
+  assert.match(css, /\.ca-spotlight-box\b/)
 
-  // SidebarWorkbench isolates LocalRichEditor per resume.id, guards versionRef, & supports prepare-export
+  // Unified sidebar hosts full Panel + InspectorBridgeStrip cleanly
   const wbSrc = readFileSync(new URL('../client/SidebarWorkbench.jsx', import.meta.url), 'utf8')
-  assert.match(wbSrc, /<LocalRichEditor[\s\S]*?key=\{resume\.id\}[\s\S]*?text=\{editorText\}/)
-  assert.match(wbSrc, /exportResumeArtifact/)
-  assert.match(wbSrc, /nextVer === versionRef\.current \+ 1/)
-  assert.match(wbSrc, /type:\s*'prepare-export'/)
+  const indexSrc = readFileSync(new URL('../client/index.jsx', import.meta.url), 'utf8')
+  assert.match(wbSrc, /InspectorBridgeStrip/)
+  assert.match(wbSrc, /renderFullPanel/)
+  assert.match(wbSrc, /apply-proposal/)
+  assert.match(indexSrc, /NiumaEntryRedirect/)
+  assert.match(indexSrc, /ca-in-sidebar/)
 
   // host-inspector prepare-export enforces store.exportResume approval check (blocks revoked resumes)
   const inspector3 = createHostInspector({
@@ -815,10 +842,9 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.match(bridgeSrc, /navBySession/)
   assert.match(bridgeSrc, /if \(res === 'blocked'\) return false/)
   assert.match(bridgeSrc, /resetSelection:\s*true/)
+  assert.match(bridgeSrc, /summarizeTurnArtifacts/)
+  assert.match(bridgeSrc, /data-niuma-spotlight/)
+  assert.match(indexSrc, /launchNiumaSidebarRedirect/)
   assert.match(wbSrc, /both:\s*'1'/)
-  assert.match(wbSrc, /hidden=\{activeTab !== 'resume'\}/)
-  assert.match(wbSrc, /t\('jobs\.closedTag'\)/)
-  assert.match(wbSrc, /onResearchJob/)
-  assert.match(wbSrc, /onDiscoverJobs/)
-  assert.match(wbSrc, /onTailorResumeWithAi/)
+  assert.match(wbSrc, /clear-compare/)
 })

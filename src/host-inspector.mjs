@@ -820,6 +820,10 @@ export function createHostInspector({
     switch (type) {
       case 'select-jobs':
         return setJobsComparison({ jobIds: body.jobIds })
+      case 'clear-compare': {
+        state.jobs = { jobIds: [], criteria: '', verdict: '', watchouts: [], rowsById: {}, updatedAt: null }
+        return { version: bump('jobs') }
+      }
       case 'select-resume':
         return selectResumeInView(body.resumeId)
       case 'apply-proposal':

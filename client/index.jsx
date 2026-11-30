@@ -25,7 +25,7 @@ import {
 import { sourceMatchesForgotten, useHasResumeChatStreaming, useHasRunningComposer } from './draft-hooks.jsx'
 import { LiveBeacon, SlidingTabs } from './Motion.jsx'
 import { connectHostLocale, translate } from '../src/i18n/index.mjs'
-import { CAREER_AGENT_CSS, installDshNativeBridge } from './dsh-native-bridge.jsx'
+import { CAREER_AGENT_CSS, installDshNativeBridge, openWorkbenchFromBridge, triggerSidebarSpotlight } from './dsh-native-bridge.jsx'
 import { version as CLIENT_VERSION } from '../package.json'
 
 const ID = 'niuma'
@@ -100,13 +100,16 @@ function useWorkspace(workspaceCacheRef = null) {
     const onForgottenWindow = () => {
       if (workspaceCacheRef) workspaceCacheRef.current = null
     }
+    const onWorkspaceReload = () => { void reload() }
     window.addEventListener('niuma:source-forgotten', onForgottenWindow)
+    window.addEventListener('niuma:workspace-reload', onWorkspaceReload)
     const timer = setInterval(() => {
       if (!document.hidden && !operation.current) void reload(controller.signal)
     }, 20_000)
     return () => {
       unsubscribeMismatch()
       window.removeEventListener('niuma:source-forgotten', onForgottenWindow)
+      window.removeEventListener('niuma:workspace-reload', onWorkspaceReload)
       clearInterval(timer)
       controller.abort()
     }
@@ -238,7 +241,14 @@ function useWorkspace(workspaceCacheRef = null) {
 }
 
 
-function Panel({ onStartSession, workspaceCacheRef = null }) {
+function Panel({
+  onStartSession,
+  workspaceCacheRef = null,
+  inSidebar = false,
+  navState = null,
+  onTabChange = null,
+  inspectorBanner = null,
+}) {
   const { state, error, message, busy, act, silentAct, reload } = useWorkspace(workspaceCacheRef)
   const content = state && {
     ...state,
@@ -261,11 +271,28 @@ function Panel({ onStartSession, workspaceCacheRef = null }) {
       silentAct={silentAct}
       reload={reload}
       onStartSession={onStartSession}
+      inSidebar={inSidebar}
+      navState={navState}
+      onTabChange={onTabChange}
+      inspectorBanner={inspectorBanner}
     />
   )
 }
 
-function PanelBody({ content, error, message, busy, act: rawAct, silentAct: rawSilentAct, reload, onStartSession }) {
+function PanelBody({
+  content,
+  error,
+  message,
+  busy,
+  act: rawAct,
+  silentAct: rawSilentAct,
+  reload,
+  onStartSession,
+  inSidebar = false,
+  navState = null,
+  onTabChange = null,
+  inspectorBanner = null,
+}) {
   const { t, bcp47 } = useI18n()
   const panelCtxRef = React.useRef(null)
   if (!panelCtxRef.current) panelCtxRef.current = captureProfileContext()
@@ -291,6 +318,7 @@ function PanelBody({ content, error, message, busy, act: rawAct, silentAct: rawS
     return rawSilentAct(action, args)
   }, [rawSilentAct])
   const [tab, setTabState] = React.useState(() => {
+    if (navState?.tab === 'jobs' || navState?.tab === 'insights' || navState?.tab === 'resume') return navState.tab
     const saved = readProfileSession(ACTIVE_TAB_KEY)
     return saved === 'jobs' || saved === 'insights' ? saved : 'resume'
   })
@@ -298,8 +326,9 @@ function PanelBody({ content, error, message, busy, act: rawAct, silentAct: rawS
   const setTab = React.useCallback(next => {
     if (!isProfileContextCurrent(panelCtxRef.current)) return
     setTabState(next)
+    onTabChange?.(next)
     if (bodyProfileKey) writeProfileSession(ACTIVE_TAB_KEY, next, { profileKey: bodyProfileKey })
-  }, [bodyProfileKey])
+  }, [bodyProfileKey, onTabChange])
   const [sourcesOpen, setSourcesOpen] = React.useState(false)
   const [sourcesFocus, setSourcesFocus] = React.useState('')
   const [focusedJob, setFocusedJob] = React.useState(null)
@@ -311,7 +340,23 @@ function PanelBody({ content, error, message, busy, act: rawAct, silentAct: rawS
   const retainedPreviewRef = React.useRef(null)
 
   React.useEffect(() => {
-    if (!content?.profileKey) return
+    if (!navState) return
+    if (navState.tab === 'jobs' || navState.tab === 'resume' || navState.tab === 'insights') {
+      setTabState(navState.tab)
+      onTabChange?.(navState.tab)
+    }
+    if (Array.isArray(navState.jobIds) && navState.jobIds.length > 0) {
+      setTabState('jobs')
+      setFocusedJob(navState.jobIds.length === 1 ? { id: navState.jobIds[0], section: 'jd' } : null)
+    } else if (navState.resetSelection) {
+      setFocusedJob(null)
+    }
+    if (navState.resumeId) setFocusedResume(navState.resumeId)
+    else if (navState.resetSelection) setFocusedResume(null)
+  }, [navState?.seq, navState?.tab])
+
+  React.useEffect(() => {
+    if (!content?.profileKey || navState?.tab) return
     const saved = readProfileSession(ACTIVE_TAB_KEY)
     if (saved === 'jobs' || saved === 'insights' || saved === 'resume') setTabState(saved)
   }, [content?.profileKey])
@@ -469,7 +514,11 @@ function PanelBody({ content, error, message, busy, act: rawAct, silentAct: rawS
   const studioMode = tab === 'resume' && !!content && hasActiveResume
 
   const hasHeadCss = typeof document !== 'undefined' && Boolean(document.head?.querySelector?.('style[data-niuma-css="1"]'))
-  return <div className="ca-page" lang={bcp47}>
+  return <div
+    className={inSidebar ? 'ca-page ca-in-sidebar' : 'ca-page'}
+    data-niuma-sidebar-root={inSidebar ? '1' : undefined}
+    lang={bcp47}
+  >
     {!hasHeadCss && <style>{CAREER_AGENT_CSS}</style>}
     <header className="ca-header" data-window-drag>
       <div className="ca-header-inner">
@@ -505,6 +554,8 @@ function PanelBody({ content, error, message, busy, act: rawAct, silentAct: rawS
           <Button variant="outline" size="sm" onClick={reload} disabled={!!busy}>{t('common.refresh')}</Button>
         </div>
       </div>}
+
+      {inspectorBanner && <div className="ca-width ca-sb-bridge-wrap">{inspectorBanner}</div>}
 
       {!content && !error && (
         <div className="ca-width ca-content">
@@ -561,15 +612,105 @@ function PanelBody({ content, error, message, busy, act: rawAct, silentAct: rawS
 
 export const inject = ['slots']
 
+function readCtxService(ctx, key) {
+  try {
+    return typeof ctx?.get === 'function' ? (ctx.get(key) ?? null) : (ctx?.[key] ?? null)
+  } catch {
+    return null
+  }
+}
+
+let redirectSeq = 0
+
+async function launchNiumaSidebarRedirect(ctx) {
+  const seq = ++redirectSeq
+  const isStale = () => seq !== redirectSeq
+  const uiWs = readCtxService(ctx, 'uiWorkspace')
+  const wsSvc = readCtxService(ctx, 'workspaces')
+  const layout = readCtxService(ctx, 'layout')
+  const sr = readCtxService(ctx, 'sidebarRight')
+
+  const pickDefaultWs = () => {
+    const items = wsSvc?.list?.getSnapshot?.()?.items || []
+    return items.find(w => w?.isDefault)
+      || items.find(w => w?.title === 'default-workspace' || String(w?.cwd || '').endsWith('/default-workspace'))
+      || items[0]
+      || null
+  }
+
+  let defaultWs = pickDefaultWs()
+  if (!defaultWs && wsSvc?.list?.subscribe) {
+    await new Promise(resolve => {
+      const timer = window.setTimeout(() => { try { unsub?.() } catch {}; resolve() }, 1500)
+      const unsub = wsSvc.list.subscribe(() => {
+        if (pickDefaultWs()) {
+          window.clearTimeout(timer)
+          try { unsub?.() } catch {}
+          resolve()
+        }
+      })
+    })
+    defaultWs = pickDefaultWs()
+  }
+  if (isStale()) return
+
+  let openedSid = ''
+  if (typeof uiWs?.openWorkspace === 'function' && defaultWs?.workspaceId) {
+    try {
+      await uiWs.openWorkspace(defaultWs.workspaceId, sid => { openedSid = sid || '' })
+    } catch {}
+  } else if (typeof uiWs?.startSession === 'function') {
+    try { uiWs.startSession(defaultWs?.workspaceId) } catch {}
+  }
+  if (isStale()) return
+  try { layout?.selectPanel?.(null) } catch {}
+
+  const savedTab = readProfileSession(ACTIVE_TAB_KEY)
+  const initialTab = savedTab === 'jobs' || savedTab === 'insights' || savedTab === 'resume' ? savedTab : 'jobs'
+
+  const tryOpenRightTab = () => {
+    const targetSid = openedSid || sr?.mounted?.getSnapshot?.() || ''
+    const opened = openWorkbenchFromBridge({ sessionId: targetSid, tab: initialTab })
+    if (!opened) return false
+    if (typeof sr?.isExpanded === 'function' && !sr.isExpanded()) return false
+    return true
+  }
+
+  const deadline = Date.now() + 3000
+  while (!isStale()) {
+    if (tryOpenRightTab()) {
+      triggerSidebarSpotlight()
+      return
+    }
+    if (Date.now() >= deadline) break
+    await new Promise(resolve => window.setTimeout(resolve, 50))
+  }
+  if (!isStale()) triggerSidebarSpotlight()
+}
+
+function NiumaEntryRedirect({ ctx }) {
+  const { t } = useI18n()
+  const ranRef = React.useRef(false)
+  React.useEffect(() => {
+    if (ranRef.current) return undefined
+    ranRef.current = true
+    void launchNiumaSidebarRedirect(ctx)
+    return undefined
+  }, [ctx])
+
+  return (
+    <div className="ca-page ca-entry-redirect">
+      <div className="ca-loading-shell" role="status" aria-label={t('status.connectingBroker')}>
+        <div className="ca-loading-caption">{t('workbench.spotlightHint')}</div>
+      </div>
+    </div>
+  )
+}
+
 export function apply(ctx) {
   const startDshSession = prompt => {
     const text = String(prompt || '').trim()
-    let ws = null
-    try {
-      ws = typeof ctx.get === 'function' ? (ctx.get('uiWorkspace') ?? null) : (ctx?.uiWorkspace ?? null)
-    } catch {
-      ws = null
-    }
+    const ws = readCtxService(ctx, 'uiWorkspace')
     if (ws && typeof ws.startSession === 'function') {
       ws.startSession(undefined, { prompt: text, whenDraftExists: 'keep' })
       return true
@@ -582,13 +723,21 @@ export function apply(ctx) {
     onLocaleChange: setActiveHostLocale,
   })
   const workspaceCacheRef = { current: null }
-  const BoundPanel = () => (
-    <I18nProvider>
-      <Panel onStartSession={startDshSession} workspaceCacheRef={workspaceCacheRef} />
-    </I18nProvider>
+  const renderSidebarPanel = extraProps => (
+    <Panel onStartSession={startDshSession} workspaceCacheRef={workspaceCacheRef} {...extraProps} />
   )
-  ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: ID }, BoundPanel))
-  const disposeNativeBridge = installDshNativeBridge(ctx)
+  const disposeNativeBridge = installDshNativeBridge(ctx, { renderFullWorkbench: renderSidebarPanel })
+  const BoundMain = () => {
+    const useSidebarEntry = Boolean(readCtxService(ctx, 'sidebarRight') && readCtxService(ctx, 'uiWorkspace'))
+    return (
+      <I18nProvider>
+        {useSidebarEntry
+          ? <NiumaEntryRedirect ctx={ctx} />
+          : renderSidebarPanel({})}
+      </I18nProvider>
+    )
+  }
+  ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: ID }, BoundMain))
   ctx.slots.inject('sidebar.panellist', () => {
     const releaseSlot = handle => {
       if (typeof handle === 'function') handle()
