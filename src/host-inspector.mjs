@@ -881,12 +881,21 @@ export function createHostInspector({
       .filter(Boolean)
     const filterParam = String(url?.searchParams?.get('filter') || '').trim()
     const resumeIdParam = String(url?.searchParams?.get('resumeId') || '').trim()
+    const resumeSnap = includeBoth || intent === 'resume'
+      ? await buildResumeSnapshot(resumeIdParam, reqLocale).catch(err => {
+        if (!includeBoth || intentParam === 'resume') throw err
+        return {
+          resume: null,
+          pendingProposal: null,
+          lastUndo: null,
+          previewDenied: true,
+          error: err?.message || 'Resume unavailable.',
+        }
+      })
+      : { resume: null, pendingProposal: null, lastUndo: null, previewDenied: false, error: '' }
     const jobs = includeBoth || intent === 'jobs'
       ? buildJobsSnapshot(reqLocale, jobIdsParam.length ? jobIdsParam : null, filterParam)
       : null
-    const resumeSnap = includeBoth || intent === 'resume'
-      ? await buildResumeSnapshot(resumeIdParam, reqLocale)
-      : { resume: null, pendingProposal: null, lastUndo: null, previewDenied: false, error: '' }
     return {
       version: state.version,
       updatedAt: state.updatedAt,

@@ -237,7 +237,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
         } catch {
           return false
         }
-      } else if (!refsAdded && typeof input.setDraft === 'function') {
+      } else if (!refsAdded && typeof input.setDraft === 'function' && !input.state?.getSnapshot?.()?.draft) {
         try {
           input.setDraft([freshRefs.map(r => r.ref).join(' '), prompt].filter(Boolean).join('\n'))
           ok = true

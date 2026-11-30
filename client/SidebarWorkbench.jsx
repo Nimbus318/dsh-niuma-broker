@@ -21,11 +21,13 @@ function useInspectorSnapshot({
   const [error, setError] = React.useState('')
   const versionRef = React.useRef(0)
   const loadSeqRef = React.useRef(0)
+  const inFlightRef = React.useRef(false)
 
   const jobIdsKey = Array.isArray(explicitJobIds) ? explicitJobIds.join(',') : ''
 
   const loadSnapshot = React.useCallback(async (signal = undefined) => {
     const seq = ++loadSeqRef.current
+    inFlightRef.current = true
     try {
       const qs = new URLSearchParams({ view: 'snapshot', both: '1' })
       if (jobsFilter) qs.set('filter', jobsFilter)
@@ -41,7 +43,10 @@ function useInspectorSnapshot({
         setError(err.message || t('workbench.loadFailed'))
       }
     } finally {
-      if (seq === loadSeqRef.current) setLoading(false)
+      if (seq === loadSeqRef.current) {
+        inFlightRef.current = false
+        setLoading(false)
+      }
     }
   }, [jobsFilter, jobIdsKey, explicitResumeId, locale, t])
 
@@ -55,9 +60,10 @@ function useInspectorSnapshot({
 
     const checkVersion = async () => {
       if (typeof document !== 'undefined' && document.hidden) return
+      if (inFlightRef.current) return
       try {
         const res = await request('inspector?view=version', null, controller.signal, { locale })
-        if (Number(res?.version || 0) !== versionRef.current) {
+        if (!inFlightRef.current && Number(res?.version || 0) !== versionRef.current) {
           void loadRef.current(controller.signal)
         }
       } catch {}
