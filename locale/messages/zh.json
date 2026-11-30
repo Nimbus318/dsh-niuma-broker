@@ -2266,6 +2266,18 @@
     "turnCardJobs": "右侧已刷新 {count} 个岗位对照视图",
     "turnCardResume": "右侧已准备简历工作台（{count} 项动态）",
     "openRight": "在右侧查看",
-    "sendToMainChat": "主对话对比"
+    "sendToMainChat": "主对话对比",
+    "sidebarTitle": "牛马经纪人",
+    "guideWorkbenchDesc": "同一工作台内切换简历预览/精修与岗位对照",
+    "tabResumeShort": "简历",
+    "tabJobsShort": "岗位对照",
+    "filterCompare": "当前对比 ({count})",
+    "filterPinned": "已收藏 ({count})",
+    "filterTop": "高匹配 ({count})",
+    "filterProgress": "有进展 ({count})",
+    "tailoringForJob": "针对「{job}」调优简历",
+    "backToJobs": "回到岗位",
+    "moreQuotes": "展开其余 {count} 句",
+    "lessQuotes": "收起"
   }
 }

@@ -64,6 +64,24 @@ function stageLabel(stage, locale = 'zh') {
   return isEnLocale(locale) ? 'Open' : '在看'
 }
 
+function matchTierMeta(match, locale = 'zh') {
+  const tier = String(match?.tier || '').trim().toLowerCase()
+  const isEn = isEnLocale(locale)
+  if (tier === 'top') return { rank: 3, tier: 'top', label: isEn ? 'Top Fit' : '高匹配' }
+  if (tier === 'good') return { rank: 2, tier: 'good', label: isEn ? 'Good Fit' : '值得看' }
+  if (tier === 'stretch') return { rank: 1, tier: 'stretch', label: isEn ? 'Stretch' : '冲刺' }
+  if (tier === 'skip') return { rank: -1, tier: 'skip', label: '' }
+  return { rank: 0, tier: '', label: '' }
+}
+
+function urlHostname(rawUrl = '') {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./i, '')
+  } catch {
+    return ''
+  }
+}
+
 function buildLocalSignals(job, intel) {
   const signals = []
   if (Array.isArray(intel?.insights)) {
@@ -152,6 +170,7 @@ export function createHostInspector({
     const needle = String(query || '').trim().toLowerCase()
     const receipts = Array.isArray(control?.receipts) ? control.receipts : []
     const feedbackMap = control?.jobFeedback ?? {}
+    const matchesMap = control?.jobMatches ?? {}
     const rMap = latestReceiptMap(receipts)
     const rows = []
     for (const job of control?.opportunities ?? []) {
@@ -164,16 +183,22 @@ export function createHostInspector({
       const pinned = fb?.status === 'pinned'
       const stage = projectOpportunityStage(receipts, job.id)?.stage || 'discovered'
       const hasProgress = Boolean(rInfo?.count > 0 || (stage && stage !== 'discovered'))
+      const match = matchesMap[job.id]
+      const tierMeta = matchTierMeta(match, locale)
       rows.push({
         id: job.id,
         company: job.company || '',
         title: job.title || '',
         location: job.location || '',
-        sourceSite: job.sourceSite || job.provider || '',
+        sourceSite: job.sourceSite || job.provider || urlHostname(job.url),
         stage,
         stageLabel: stageLabel(stage, locale),
         pinned,
         hasProgress,
+        matchTier: tierMeta.tier,
+        matchTierLabel: tierMeta.label,
+        matchRank: tierMeta.rank,
+        matchScore: Number(match?.heuristicScore || 0),
         closed: Boolean(job.closedAt),
         updatedAt: rInfo?.latestAt || job.verifiedAt || job.firstSeenAt || '',
         url: job.url || '',
@@ -182,6 +207,8 @@ export function createHostInspector({
     rows.sort((a, b) =>
       Number(b.pinned) - Number(a.pinned)
       || Number(b.hasProgress) - Number(a.hasProgress)
+      || (b.matchRank - a.matchRank)
+      || (b.matchScore - a.matchScore)
       || Number(!b.closed) - Number(!a.closed)
       || String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
       || a.id.localeCompare(b.id)
@@ -281,25 +308,83 @@ export function createHostInspector({
     return { version, jobIds: validIds }
   }
 
-  function buildJobsSnapshot(locale = 'zh', explicitJobIds = null) {
+  function buildJobsSnapshot(locale = 'zh', explicitJobIds = null, filterParam = '') {
     const control = getControl()
     const opportunities = control?.opportunities ?? []
     const byId = new Map(opportunities.map(j => [j.id, j]))
     const receipts = Array.isArray(control?.receipts) ? control.receipts : []
     const feedbackMap = control?.jobFeedback ?? {}
+    const matchesMap = control?.jobMatches ?? {}
+    const rMap = latestReceiptMap(receipts)
     const intels = new Map((control?.intels ?? []).filter(r => r?.opportunityId).map(r => [r.opportunityId, r]))
 
-    let activeIds = Array.isArray(explicitJobIds) && explicitJobIds.length > 0
+    const compareIds = Array.isArray(explicitJobIds) && explicitJobIds.length > 0
       ? explicitJobIds.filter(id => byId.has(id)).slice(0, MAX_COMPARE_JOBS)
       : state.jobs.jobIds.filter(id => byId.has(id))
 
-    if (activeIds.length === 0) {
-      activeIds = rankJobs(control).slice(0, 3).map(r => r.id)
+    const pinnedPool = []
+    const topPool = []
+    const progressPool = []
+    for (const job of opportunities) {
+      if (!job?.id) continue
+      const fb = feedbackMap[job.id]
+      if (fb?.status === 'dismissed') continue
+      const rInfo = rMap.get(job.id)
+      const stage = projectOpportunityStage(receipts, job.id)?.stage || 'discovered'
+      const hasProgress = Boolean(rInfo?.count > 0 || (stage && stage !== 'discovered'))
+      const match = matchesMap[job.id]
+      const tierMeta = matchTierMeta(match, locale)
+      const sortKey = {
+        id: job.id,
+        rank: tierMeta.rank,
+        score: Number(match?.heuristicScore || 0),
+        pinnedAt: String(fb?.updatedAt || fb?.at || ''),
+        updatedAt: String(rInfo?.latestAt || job.verifiedAt || job.firstSeenAt || ''),
+        closed: Boolean(job.closedAt),
+      }
+      if (fb?.status === 'pinned') pinnedPool.push(sortKey)
+      if (!job.closedAt && (tierMeta.tier === 'top' || tierMeta.tier === 'good')) topPool.push(sortKey)
+      if (hasProgress) progressPool.push(sortKey)
+    }
+    const cmpPool = (a, b) =>
+      Number(!b.closed) - Number(!a.closed)
+      || (b.rank - a.rank)
+      || (b.score - a.score)
+      || String(b.pinnedAt || b.updatedAt).localeCompare(String(a.pinnedAt || a.updatedAt))
+      || a.id.localeCompare(b.id)
+    pinnedPool.sort(cmpPool)
+    topPool.sort(cmpPool)
+    progressPool.sort(cmpPool)
+
+    const validFilters = new Set(['compare', 'pinned', 'top', 'progress'])
+    let activeFilter = validFilters.has(filterParam) ? filterParam : ''
+    if (!activeFilter) {
+      if (compareIds.length > 0) activeFilter = 'compare'
+      else if (pinnedPool.length > 0) activeFilter = 'pinned'
+      else if (progressPool.length > 0) activeFilter = 'progress'
+      else if (topPool.length > 0) activeFilter = 'top'
+      else activeFilter = 'pinned'
+    }
+
+    let activeIds = []
+    if (activeFilter === 'compare') {
+      activeIds = compareIds
+    } else if (activeFilter === 'pinned') {
+      activeIds = pinnedPool.slice(0, 20).map(r => r.id)
+    } else if (activeFilter === 'top') {
+      activeIds = topPool.slice(0, 20).map(r => r.id)
+    } else if (activeFilter === 'progress') {
+      activeIds = progressPool.slice(0, 20).map(r => r.id)
+    }
+    if (!filterParam && activeIds.length === 0) {
+      activeIds = rankJobs(control, '', locale).slice(0, 6).map(r => r.id)
     }
 
     const items = activeIds.map(id => {
       const job = byId.get(id)
       const intel = intels.get(id) || null
+      const match = matchesMap[id] || null
+      const tierMeta = matchTierMeta(match, locale)
       const stage = projectOpportunityStage(receipts, id)?.stage || 'discovered'
       const salaryHint = extractSalaryHint(job.jd)
       const signals = buildLocalSignals(job, intel)
@@ -359,8 +444,12 @@ export function createHostInspector({
         location: job.location || '',
         stage,
         stageLabel: stageLabel(stage, locale),
+        matchTier: tierMeta.tier,
+        matchTierLabel: tierMeta.label,
+        matchReason: String(match?.reason || '').trim().slice(0, 180),
+        matchCaution: String(match?.caution || '').trim().slice(0, 140),
         salaryHint,
-        sourceSite: job.sourceSite || job.provider || '',
+        sourceSite: job.sourceSite || job.provider || urlHostname(job.url),
         firstSeenAt: job.firstSeenAt || '',
         verifiedAt: job.verifiedAt || '',
         url: job.url || '',
@@ -379,6 +468,13 @@ export function createHostInspector({
       verdict: state.jobs.verdict,
       watchouts: state.jobs.watchouts,
       updatedAt: state.jobs.updatedAt,
+      activeFilter,
+      counts: {
+        compare: compareIds.length,
+        pinned: pinnedPool.length,
+        top: topPool.length,
+        progress: progressPool.length,
+      },
       items,
     }
   }
@@ -785,9 +881,10 @@ export function createHostInspector({
       .split(',')
       .map(s => s.trim())
       .filter(Boolean)
+    const filterParam = String(url?.searchParams?.get('filter') || '').trim()
     const resumeIdParam = String(url?.searchParams?.get('resumeId') || '').trim()
     const jobs = includeBoth || intent === 'jobs'
-      ? buildJobsSnapshot(reqLocale, jobIdsParam.length ? jobIdsParam : null)
+      ? buildJobsSnapshot(reqLocale, jobIdsParam.length ? jobIdsParam : null, filterParam)
       : null
     const resumeSnap = includeBoth || intent === 'resume'
       ? await buildResumeSnapshot(resumeIdParam, reqLocale)
@@ -796,6 +893,7 @@ export function createHostInspector({
       version: state.version,
       updatedAt: state.updatedAt,
       activeIntent: intent,
+      hasPendingProposal: Boolean(state.resume.pendingProposal?.items?.length),
       jobs,
       resume: resumeSnap.resume,
       templates: resumeSnap.templates || null,

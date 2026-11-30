@@ -9,7 +9,13 @@ import { useI18n } from './i18n.jsx'
 import { normalizeResumeStyle } from '../src/resume-style.mjs'
 import { request, validatedLink } from './shared.js'
 
-function useInspectorSnapshot({ visible = true, initialIntent = 'jobs', explicitJobIds = null, explicitResumeId = '' }) {
+function useInspectorSnapshot({
+  visible = true,
+  initialIntent = 'resume',
+  jobsFilter = '',
+  explicitJobIds = null,
+  explicitResumeId = '',
+}) {
   const { locale, t } = useI18n()
   const [snapshot, setSnapshot] = React.useState(null)
   const [loading, setLoading] = React.useState(true)
@@ -21,6 +27,7 @@ function useInspectorSnapshot({ visible = true, initialIntent = 'jobs', explicit
   const loadSnapshot = React.useCallback(async (signal = undefined) => {
     try {
       const qs = new URLSearchParams({ view: 'snapshot', intent: initialIntent })
+      if (jobsFilter) qs.set('filter', jobsFilter)
       if (jobIdsKey) qs.set('jobIds', jobIdsKey)
       if (explicitResumeId) qs.set('resumeId', explicitResumeId)
       const data = await request(`inspector?${qs.toString()}`, null, signal, { locale })
@@ -32,7 +39,7 @@ function useInspectorSnapshot({ visible = true, initialIntent = 'jobs', explicit
     } finally {
       setLoading(false)
     }
-  }, [initialIntent, jobIdsKey, explicitResumeId, locale, t])
+  }, [initialIntent, jobsFilter, jobIdsKey, explicitResumeId, locale, t])
 
   React.useEffect(() => {
     if (!visible) return undefined
@@ -76,24 +83,36 @@ function useInspectorSnapshot({ visible = true, initialIntent = 'jobs', explicit
   return { snapshot, loading, error, setError, reload: loadSnapshot, postAction, silentAction }
 }
 
-export function SidebarJobsTab({
-  visible = true,
-  explicitJobIds = null,
+function JobsView({
+  snapshot,
+  loading,
+  error,
+  setError,
+  reload,
+  postAction,
+  jobsFilter,
+  onSelectFilter,
   onOpenPicker,
   onQuoteToChat,
   onOpenMainJob,
-  onSwitchToResume,
+  onTailorJob,
 }) {
-  const { bcp47, t } = useI18n()
-  const { snapshot, loading, error, setError, reload, postAction } = useInspectorSnapshot({
-    visible,
-    initialIntent: 'jobs',
-    explicitJobIds,
-  })
+  const { t } = useI18n()
   const [busyId, setBusyId] = React.useState('')
-
+  const [expandedQuotes, setExpandedQuotes] = React.useState({})
   const jobsState = snapshot?.jobs || {}
   const items = Array.isArray(jobsState.items) ? jobsState.items : []
+  const counts = jobsState.counts || {}
+  const activeFilter = jobsFilter || jobsState.activeFilter || 'pinned'
+
+  const filters = [
+    ...(counts.compare > 0 || activeFilter === 'compare'
+      ? [{ id: 'compare', label: t('workbench.filterCompare', { count: counts.compare || 0 }) }]
+      : []),
+    { id: 'pinned', label: t('workbench.filterPinned', { count: counts.pinned || 0 }) },
+    { id: 'top', label: t('workbench.filterTop', { count: counts.top || 0 }) },
+    { id: 'progress', label: t('workbench.filterProgress', { count: counts.progress || 0 }) },
+  ]
 
   const togglePin = async job => {
     setBusyId(job.id)
@@ -107,17 +126,20 @@ export function SidebarJobsTab({
   }
 
   return (
-    <div className="ca-page ca-sb-host ca-sb-root" lang={bcp47}>
-      <div className="ca-sb-head">
-        <div className="ca-sb-head-title">
-          <BrokerBrandEmblem size={18} />
-          <strong>{t('workbench.jobsHeading')}</strong>
-          <span className="ca-sb-badge">{t('workbench.jobsCount', { count: items.length })}</span>
-        </div>
-        <div className="ca-sb-head-actions">
-          {onOpenPicker && <Button variant="ghost" size="sm" onClick={() => onOpenPicker('jobs')}>{t('workbench.pickJobsBtn')}</Button>}
-          <Button variant="ghost" size="sm" onClick={() => void reload()}>{t('workbench.refresh')}</Button>
-        </div>
+    <div className="ca-sb-body">
+      <div className="ca-sb-filters" role="tablist" aria-label={t('workbench.tabJobsShort')}>
+        {filters.map(f => (
+          <button
+            key={f.id}
+            type="button"
+            role="tab"
+            aria-selected={activeFilter === f.id}
+            className={`ca-sb-filter-btn${activeFilter === f.id ? ' is-active' : ''}`}
+            onClick={() => onSelectFilter(f.id)}
+          >
+            {f.label}
+          </button>
+        ))}
       </div>
 
       {error && <div className="ca-sb-error">{error}</div>}
@@ -134,7 +156,7 @@ export function SidebarJobsTab({
         </section>
       )}
 
-      {loading && !snapshot ? (
+      {loading && !snapshot?.jobs ? (
         <div className="ca-sb-empty">{t('workbench.loading')}</div>
       ) : items.length === 0 ? (
         <div className="ca-sb-empty">
@@ -145,38 +167,44 @@ export function SidebarJobsTab({
         <div className="ca-sb-grid">
           {items.map(job => {
             const safeUrl = validatedLink(job.url)
+            const metaLine = [
+              job.location,
+              job.salaryHint || (job.missingFlags?.includes(t('workbench.salaryUnlisted')) ? t('workbench.salaryUnlisted') : ''),
+              job.sourceSite,
+            ].filter(Boolean).join(' · ')
+            const summaryText = job.intel?.lead || job.matchReason || ''
+            const allQuotes = Array.isArray(job.quotes) ? job.quotes : []
+            const isExpanded = Boolean(expandedQuotes[job.id])
+            const visibleQuotes = isExpanded ? allQuotes : allQuotes.slice(0, 2)
+            const hiddenCount = Math.max(0, allQuotes.length - visibleQuotes.length)
+
             return (
               <article key={job.id} className="ca-sb-card">
                 <div className="ca-sb-card-head">
                   <div className="ca-sb-card-identity">
-                    <CompanyAvatar company={job.company} url={job.url} size={36} />
+                    <CompanyAvatar company={job.company} url={job.url} size={32} />
                     <div className="ca-sb-card-titles">
                       <div className="ca-sb-card-company">{job.company || t('workbench.unknownCompany')}</div>
                       <h3 className="ca-sb-card-title">{job.title}</h3>
                     </div>
                   </div>
                   <div className="ca-sb-pill-row">
-                    <span className="ca-sb-pill is-stage">{job.stageLabel}</span>
+                    {job.matchTierLabel && (
+                      <span className={`ca-sb-pill is-tier-${job.matchTier || 'good'}`}>{job.matchTierLabel}</span>
+                    )}
+                    {job.stage && job.stage !== 'discovered' && (
+                      <span className="ca-sb-pill is-stage">{job.stageLabel}</span>
+                    )}
                     {job.aiRow?.fit && <span className="ca-sb-pill is-fit">{job.aiRow.fit}</span>}
                   </div>
                 </div>
 
-                <dl className="ca-sb-facts">
-                  <div><dt>{t('workbench.fieldLocation')}</dt><dd>{job.location || '—'}</dd></div>
-                  <div><dt>{t('workbench.fieldSalary')}</dt><dd>{job.salaryHint || t('workbench.salaryUnlisted')}</dd></div>
-                  <div><dt>{t('workbench.fieldSource')}</dt><dd>{job.sourceSite || '—'}</dd></div>
-                </dl>
+                {metaLine && <div className="ca-sb-meta-line">{metaLine}</div>}
 
-                {job.missingFlags?.length > 0 && (
-                  <div className="ca-sb-flags">
-                    {job.missingFlags.map(f => <span key={f} className="ca-sb-flag">{f}</span>)}
-                  </div>
-                )}
-
-                {job.intel && (job.intel.lead || job.intel.insights?.length > 0 || job.intel.highlights?.length > 0 || job.intel.riskNotes?.length > 0) && (
+                {(summaryText || job.intel?.insights?.length > 0 || job.intel?.highlights?.length > 0 || job.intel?.riskNotes?.length > 0 || job.matchCaution) && (
                   <div className="ca-sb-intel">
-                    {job.intel.lead && <p className="ca-sb-intel-lead">{job.intel.lead}</p>}
-                    {job.intel.insights?.length > 0 && (
+                    {summaryText && <p className="ca-sb-intel-lead">{summaryText}</p>}
+                    {job.intel?.insights?.length > 0 && (
                       <div className="ca-sb-intel-pills">
                         {job.intel.insights.map((ins, idx) => (
                           <span key={idx} className={`ca-sb-pill ${ins.kind === 'edge' ? 'is-fit' : 'is-stage'}`}>
@@ -185,12 +213,15 @@ export function SidebarJobsTab({
                         ))}
                       </div>
                     )}
-                    {job.intel.highlights?.map((h, idx) => (
+                    {job.intel?.highlights?.map((h, idx) => (
                       <div key={`hl-${idx}`} className="ca-sb-note is-plus"><strong>+</strong> {h}</div>
                     ))}
-                    {job.intel.riskNotes?.map((r, idx) => (
+                    {job.intel?.riskNotes?.map((r, idx) => (
                       <div key={`rk-${idx}`} className="ca-sb-note is-gap"><strong>!</strong> {r}</div>
                     ))}
+                    {!job.intel?.riskNotes?.length && job.matchCaution && (
+                      <div className="ca-sb-note is-gap"><strong>!</strong> {job.matchCaution}</div>
+                    )}
                   </div>
                 )}
 
@@ -201,10 +232,9 @@ export function SidebarJobsTab({
                   </div>
                 )}
 
-                {job.quotes?.length > 0 && (
+                {visibleQuotes.length > 0 && (
                   <div className="ca-sb-quotes">
-                    <div className="ca-sb-subhead">{t('workbench.jdQuotesTitle')}</div>
-                    {job.quotes.map(q => (
+                    {visibleQuotes.map(q => (
                       <div key={q.id} className={`ca-sb-quote is-${q.category || 'focus'}`}>
                         <span className="ca-sb-quote-text">“{q.text}”</span>
                         {onQuoteToChat && (
@@ -218,6 +248,15 @@ export function SidebarJobsTab({
                         )}
                       </div>
                     ))}
+                    {(hiddenCount > 0 || (isExpanded && allQuotes.length > 2)) && (
+                      <button
+                        type="button"
+                        className="ca-sb-quote-more"
+                        onClick={() => setExpandedQuotes(prev => ({ ...prev, [job.id]: !isExpanded }))}
+                      >
+                        {isExpanded ? t('workbench.lessQuotes') : t('workbench.moreQuotes', { count: hiddenCount })}
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -226,12 +265,12 @@ export function SidebarJobsTab({
                     {job.pinned ? t('workbench.unpin') : t('workbench.pin')}
                   </button>
                   {safeUrl && (
-                    <a className="ca-sb-action-btn is-accent" href={safeUrl} target="_blank" rel="noreferrer noopener">
+                    <a className="ca-sb-action-btn" href={safeUrl} target="_blank" rel="noreferrer noopener">
                       {t('workbench.openSource')}
                     </a>
                   )}
-                  {onSwitchToResume && (
-                    <button type="button" className="ca-sb-action-btn" onClick={() => onSwitchToResume(job)}>
+                  {onTailorJob && (
+                    <button type="button" className="ca-sb-action-btn is-accent" onClick={() => onTailorJob(job)}>
                       <Icon name="file" size={12} />{t('workbench.tailorThisJob')}
                     </button>
                   )}
@@ -250,23 +289,23 @@ export function SidebarJobsTab({
   )
 }
 
-export function SidebarResumeTab({
-  visible = true,
-  explicitResumeId = '',
+function ResumeView({
+  visible,
+  snapshot,
+  loading,
+  error,
+  setError,
+  postAction,
+  silentAction,
+  setActiveResumeId,
+  focusJob,
+  onBackToJobs,
+  onClearFocusJob,
   onQuoteResumeLine,
   onOpenMainResume,
+  onExportCtrlChange,
 }) {
   const { bcp47, t } = useI18n()
-  const [activeResumeId, setActiveResumeId] = React.useState(explicitResumeId)
-  React.useEffect(() => {
-    setActiveResumeId(explicitResumeId)
-  }, [explicitResumeId])
-
-  const { snapshot, loading, error, setError, postAction, silentAction } = useInspectorSnapshot({
-    visible,
-    initialIntent: 'resume',
-    explicitResumeId: activeResumeId,
-  })
   const [mode, setMode] = React.useState('preview')
   const [resumesList, setResumesList] = React.useState([])
   const [draftText, setDraftText] = React.useState('')
@@ -355,7 +394,7 @@ export function SidebarResumeTab({
       const res = await postAction({
         type: 'save-resume-md',
         resumeId: resume.id,
-        text: draftText,
+        text: editorText,
         baseHash: draftBaseHash || resume.baseHash,
         ...(forceOverwrite ? { forceOverwrite: true } : {}),
       })
@@ -374,7 +413,7 @@ export function SidebarResumeTab({
     } finally {
       setBusy(false)
     }
-  }, [resume, draftText, draftBaseHash, postAction, setError, t])
+  }, [resume, editorText, draftBaseHash, postAction, setActiveResumeId, setError, t])
 
   const handleSaveMd = () => saveMarkdown({ forceOverwrite: false })
 
@@ -449,9 +488,9 @@ export function SidebarResumeTab({
     }
     const verified = await request('inspector-action', { type: 'prepare-export', resumeId: id }, undefined, { locale: bcp47 })
     return { targetId: id, text: verified?.result?.text || editorText || resume.text || '' }
-  }, [resume, isDirty, editorText, saveMarkdown, postAction, bcp47])
+  }, [resume, isDirty, editorText, saveMarkdown, postAction, setActiveResumeId, bcp47])
 
-  const handleExportClick = async () => {
+  const handleExportClick = React.useCallback(async () => {
     if (!resume || busy || directExporting || exportState.exporting) return
     const kind = pdfSupported ? 'pdf' : 'html'
     if (mode === 'preview' && paperExportRef.current) {
@@ -477,7 +516,19 @@ export function SidebarResumeTab({
     } finally {
       setDirectExporting('')
     }
-  }
+  }, [resume, busy, directExporting, exportState.exporting, pdfSupported, mode, localTemplate, localStyle, editorText, handleBeforeExport, setError, t])
+
+  const exportLabel = !resume
+    ? ''
+    : isDirty
+      ? (pdfSupported ? t('resume.saveExportPdf') : t('resume.saveExport'))
+      : (resume.status === 'approved' ? (pdfSupported ? t('workbench.exportPdf') : 'HTML') : t('workbench.approveAndExport'))
+  const exportDisabled = Boolean(busy || directExporting || exportState.exporting)
+
+  React.useEffect(() => {
+    if (!onExportCtrlChange) return
+    onExportCtrlChange(resume ? { label: exportLabel, disabled: exportDisabled, onClick: handleExportClick } : null)
+  }, [onExportCtrlChange, resume?.id, exportLabel, exportDisabled, handleExportClick])
 
   const bulletLines = React.useMemo(
     () => (resume?.lines || []).filter(l => /^\s*[-*•]\s+\S/.test(l.text)).slice(0, 10),
@@ -485,10 +536,9 @@ export function SidebarResumeTab({
   )
 
   return (
-    <div className="ca-page ca-sb-host ca-sb-root is-resume" lang={bcp47}>
-      <div className="ca-sb-head">
-        <div className="ca-sb-head-title">
-          <BrokerBrandEmblem size={18} />
+    <div className="ca-sb-body">
+      <div className="ca-sb-subbar">
+        <div className="ca-sb-subbar-left">
           {resumesList.length > 0 && resume ? (
             <select
               className="ca-sb-select"
@@ -504,36 +554,38 @@ export function SidebarResumeTab({
                 <option key={r.id} value={r.id}>{r.title}</option>
               ))}
             </select>
-          ) : <strong>{t('workbench.tabResume')}</strong>}
+          ) : <strong>{t('workbench.tabResumeShort')}</strong>}
           {resume && (
             <span className={`ca-sb-badge ${isDirty ? 'is-dirty' : resume.status === 'approved' ? 'is-ok' : 'is-pending'}`}>
               {isDirty ? t('workbench.unsaved') : resume.status === 'approved' ? t('workbench.approved') : t('workbench.pending')}
             </span>
           )}
         </div>
-        <div className="ca-sb-head-actions">
-          <SegmentedControl
-            id={`${segId}-mode`}
-            label={t('workbench.tabResume')}
-            className="ca-compact-seg"
-            value={mode}
-            options={modeOptions}
-            onChange={setMode}
-          />
-          {resume && (
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busy || Boolean(directExporting) || Boolean(exportState.exporting)}
-              onClick={() => void handleExportClick()}
-            >
-              {isDirty
-                ? (pdfSupported ? t('resume.saveExportPdf') : t('resume.saveExport'))
-                : (resume.status === 'approved' ? (pdfSupported ? t('workbench.exportPdf') : 'HTML') : t('workbench.approveAndExport'))}
-            </Button>
-          )}
-        </div>
+        <SegmentedControl
+          id={`${segId}-mode`}
+          label={t('workbench.tabResume')}
+          className="ca-compact-seg"
+          value={mode}
+          options={modeOptions}
+          onChange={setMode}
+        />
       </div>
+
+      {focusJob && (
+        <div className="ca-sb-focus-job">
+          <span className="ca-sb-focus-label">
+            {t('workbench.tailoringForJob', { job: [focusJob.company, focusJob.title].filter(Boolean).join(' · ') })}
+          </span>
+          <div className="ca-sb-btn-row">
+            <button type="button" className="ca-sb-quote-ask" onClick={onBackToJobs}>
+              {t('workbench.backToJobs')}
+            </button>
+            <button type="button" className="ca-sb-icon-btn" onClick={onClearFocusJob} aria-label={t('common.close')}>
+              ×
+            </button>
+          </div>
+        </div>
+      )}
 
       {toast && <div className="ca-sb-toast">{toast}</div>}
       {error && <div className="ca-sb-error">{error}</div>}
@@ -647,7 +699,7 @@ export function SidebarResumeTab({
         </div>
       )}
 
-      {loading && !snapshot ? (
+      {loading && !resume ? (
         <div className="ca-sb-empty">{t('workbench.loading')}</div>
       ) : !resume ? (
         <div className="ca-sb-empty">
@@ -722,6 +774,144 @@ export function SidebarResumeTab({
             </details>
           )}
         </div>
+      )}
+    </div>
+  )
+}
+
+export function SidebarWorkbench({
+  visible = true,
+  navState = null,
+  onOpenPicker,
+  onQuoteToChat,
+  onQuoteResumeLine,
+  onAttachJobForTailor,
+  onOpenMain,
+}) {
+  const { bcp47, t } = useI18n()
+  const [activeTab, setActiveTab] = React.useState(navState?.tab === 'jobs' ? 'jobs' : 'resume')
+  const [jobsFilter, setJobsFilter] = React.useState('')
+  const [explicitJobIds, setExplicitJobIds] = React.useState(() => (Array.isArray(navState?.jobIds) ? navState.jobIds : null))
+  const [explicitResumeId, setExplicitResumeId] = React.useState(() => String(navState?.resumeId || ''))
+  const [focusJob, setFocusJob] = React.useState(navState?.focusJob || null)
+  const [resumeExportBtn, setResumeExportBtn] = React.useState(null)
+  const navId = React.useId()
+
+  React.useEffect(() => {
+    if (!navState) return
+    if (navState.tab === 'jobs' || navState.tab === 'resume') setActiveTab(navState.tab)
+    if (Array.isArray(navState.jobIds)) {
+      setExplicitJobIds(navState.jobIds)
+      setJobsFilter('compare')
+    }
+    if (navState.resumeId) setExplicitResumeId(navState.resumeId)
+    if ('focusJob' in navState) setFocusJob(navState.focusJob)
+  }, [navState?.seq, navState?.tab])
+
+  const { snapshot, loading, error, setError, reload, postAction, silentAction } = useInspectorSnapshot({
+    visible,
+    initialIntent: activeTab,
+    jobsFilter: activeTab === 'jobs' ? jobsFilter : '',
+    explicitJobIds: activeTab === 'jobs' ? explicitJobIds : null,
+    explicitResumeId,
+  })
+
+  const tabOptions = React.useMemo(() => [
+    { value: 'resume', label: t('workbench.tabResumeShort') },
+    { value: 'jobs', label: t('workbench.tabJobsShort') },
+  ], [t])
+
+  const handleSelectFilter = nextFilter => {
+    setJobsFilter(nextFilter)
+    if (nextFilter !== 'compare') setExplicitJobIds(null)
+  }
+
+  const handleTailorJob = job => {
+    setFocusJob(job)
+    setActiveTab('resume')
+    onAttachJobForTailor?.(job)
+  }
+
+  return (
+    <div className="ca-page ca-sb-host ca-sb-root" lang={bcp47}>
+      <header className="ca-sb-topbar">
+        <div className="ca-sb-topbar-left">
+          <BrokerBrandEmblem size={18} />
+          <SegmentedControl
+            id={`${navId}-tab`}
+            label={t('workbench.sidebarTitle')}
+            className="ca-compact-seg"
+            value={activeTab}
+            options={tabOptions}
+            onChange={setActiveTab}
+          />
+          {snapshot?.hasPendingProposal && activeTab !== 'resume' && (
+            <span className="ca-sb-pending-dot" title={t('workbench.proposalTitle', { count: 1 })} aria-label={t('workbench.pending')} />
+          )}
+        </div>
+        <div className="ca-sb-topbar-right">
+          {activeTab === 'jobs' ? (
+            <>
+              {onOpenPicker && (
+                <Button variant="ghost" size="sm" onClick={() => onOpenPicker('jobs')}>
+                  {t('workbench.pickJobsBtn')}
+                </Button>
+              )}
+              <Button variant="ghost" size="sm" onClick={() => void reload()}>
+                {t('workbench.refresh')}
+              </Button>
+            </>
+          ) : resumeExportBtn && (
+            <Button variant="ghost" size="sm" disabled={resumeExportBtn.disabled} onClick={() => void resumeExportBtn.onClick()}>
+              {resumeExportBtn.label}
+            </Button>
+          )}
+          {onOpenMain && (
+            <button
+              type="button"
+              className="ca-sb-icon-btn"
+              title={t('workbench.openInMain')}
+              aria-label={t('workbench.openInMain')}
+              onClick={() => onOpenMain(activeTab, focusJob?.id || '')}
+            >
+              ↗
+            </button>
+          )}
+        </div>
+      </header>
+
+      {activeTab === 'jobs' ? (
+        <JobsView
+          snapshot={snapshot}
+          loading={loading}
+          error={error}
+          setError={setError}
+          reload={reload}
+          postAction={postAction}
+          jobsFilter={jobsFilter}
+          onSelectFilter={handleSelectFilter}
+          onOpenPicker={onOpenPicker}
+          onQuoteToChat={onQuoteToChat}
+          onOpenMainJob={id => onOpenMain?.('jobs', id)}
+          onTailorJob={handleTailorJob}
+        />
+      ) : (
+        <ResumeView
+          visible={visible}
+          snapshot={snapshot}
+          loading={loading}
+          error={error}
+          setError={setError}
+          postAction={postAction}
+          silentAction={silentAction}
+          setActiveResumeId={setExplicitResumeId}
+          focusJob={focusJob}
+          onBackToJobs={() => setActiveTab('jobs')}
+          onClearFocusJob={() => setFocusJob(null)}
+          onQuoteResumeLine={onQuoteResumeLine}
+          onOpenMainResume={() => onOpenMain?.('resume')}
+          onExportCtrlChange={setResumeExportBtn}
+        />
       )}
     </div>
   )

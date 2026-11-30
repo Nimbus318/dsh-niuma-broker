@@ -4,12 +4,10 @@ import { getActiveLocale, I18nProvider } from './i18n.jsx'
 import { translate } from '../src/i18n/index.mjs'
 import { request } from './shared.js'
 import { SidebarJobPicker } from './SidebarJobPicker.jsx'
-import { SidebarJobsTab, SidebarResumeTab } from './SidebarWorkbench.jsx'
+import { SidebarWorkbench } from './SidebarWorkbench.jsx'
 
-const JOBS_TAB_ID = 'dsh-niuma-broker/jobs'
-const RESUME_TAB_ID = 'dsh-niuma-broker/resume'
-const JOBS_KIND = 'niuma-jobs'
-const RESUME_KIND = 'niuma-resume'
+const WORKBENCH_TAB_ID = 'dsh-niuma-broker/workbench'
+const WORKBENCH_KIND = 'niuma-workbench'
 const STYLE_ATTR = 'data-niuma-css'
 export const CAREER_AGENT_CSS = typeof __CAREER_AGENT_CSS__ === 'string' ? __CAREER_AGENT_CSS__ : ''
 const WORKBENCH_TOOL_INTENTS = new Map([
@@ -133,11 +131,28 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
     for (const fn of listeners) fn(pickerState)
   }
 
-  const openRightTab = (kind, extra = {}) => {
+  let navSeq = 0
+  let navState = { seq: 0, tab: 'resume', jobIds: null, resumeId: '', focusJob: null }
+  const navListeners = new Set()
+  const openWorkbench = ({ tab = 'resume', jobIds = null, resumeId = '', focusJob = null } = {}) => {
+    navState = {
+      seq: ++navSeq,
+      tab: tab === 'jobs' ? 'jobs' : 'resume',
+      jobIds: Array.isArray(jobIds) ? jobIds : null,
+      resumeId: String(resumeId || ''),
+      focusJob: focusJob || null,
+    }
+    for (const fn of navListeners) fn(navState)
     const sr = getService(ctx, 'sidebarRight')
     if (typeof sr?.openTab !== 'function') return false
     try {
-      sr.openTab(kind, { params: extra })
+      sr.openTab(WORKBENCH_KIND, {
+        params: {
+          tab: navState.tab,
+          ...(navState.jobIds ? { jobIds: navState.jobIds } : {}),
+          ...(navState.resumeId ? { resumeId: navState.resumeId } : {}),
+        },
+      })
       return true
     } catch {
       return false
@@ -178,9 +193,17 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
     }
     if (references.length > 0) {
       if (typeof input.canInsertReferences === 'function' && !input.canInsertReferences()) return false
+      const existingRefs = typeof input.getReferences === 'function'
+        ? new Set((input.getReferences() || []).map(r => r?.ref).filter(Boolean))
+        : null
+      const freshRefs = existingRefs ? references.filter(r => !existingRefs.has(r.ref)) : references
+      if (freshRefs.length === 0) {
+        if (typeof input.focus === 'function') input.focus()
+        return true
+      }
       if (typeof input.addReferences === 'function') {
         try {
-          const ok = input.addReferences(references.map(ref => ({
+          const ok = input.addReferences(freshRefs.map(ref => ({
             source: 'niuma-workbench',
             ref: ref.ref,
             label: ref.label,
@@ -193,7 +216,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
           }
         } catch {}
       }
-      const line = references.map(r => r.ref).join(' ')
+      const line = freshRefs.map(r => r.ref).join(' ')
       if (typeof input.captureInsertion === 'function' && typeof input.insertText === 'function') {
         try {
           const span = input.captureInsertion()
@@ -219,7 +242,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
     const targetSessionId = sessionId || sr?.mounted?.getSnapshot?.() || ''
     if (targetSessionId && insertIntoSession(targetSessionId, { references: refs })) {
       try { layout?.selectPanel?.(null) } catch {}
-      openRightTab(JOBS_KIND, { jobIds: picked.map(j => j.id) })
+      openWorkbench({ tab: 'jobs', jobIds: picked.map(j => j.id) })
       return true
     }
     const ws = getService(ctx, 'uiWorkspace')
@@ -227,7 +250,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
     if (typeof ws?.startSession === 'function') {
       ws.startSession(undefined, { prompt: promptText, whenDraftExists: 'keep' })
       try { layout?.selectPanel?.(null) } catch {}
-      window.setTimeout(() => openRightTab(JOBS_KIND, { jobIds: picked.map(j => j.id) }), 120)
+      window.setTimeout(() => openWorkbench({ tab: 'jobs', jobIds: picked.map(j => j.id) }), 120)
       return true
     }
     return false
@@ -235,52 +258,53 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
 
   activeBridgeHandle = { sendJobsToChat }
 
-  // 1. Register Right Sidebar Tabs (`sidebarRightTabs` + `sidebar.right.pane.tab`)
+  // 1. Register single unified Right Sidebar Tab (`sidebarRightTabs` + `sidebar.right.pane.tab`)
   if (typeof ctx?.inject === 'function') {
     const stopSidebar = ctx.inject(['slots', 'sidebarRightTabs'], scope => {
       const t = (key, vars) => translate(getActiveLocale(), key, vars)
       const tabs = scope.sidebarRightTabs
       const d1 = tabs.register({
-        id: JOBS_TAB_ID,
-        kind: JOBS_KIND,
+        id: WORKBENCH_TAB_ID,
+        kind: WORKBENCH_KIND,
         priority: 'extension',
         keepMounted: true,
-        title: () => t('workbench.tabJobs'),
+        title: () => t('workbench.sidebarTitle'),
         guide: [{
-          id: 'niuma-jobs',
+          id: 'niuma-workbench',
           order: 70,
           icon: JobsGlyph,
-          title: () => t('workbench.tabJobs'),
-          description: () => t('workbench.guideJobsDesc'),
-        }],
-      })
-      const d2 = tabs.register({
-        id: RESUME_TAB_ID,
-        kind: RESUME_KIND,
-        priority: 'extension',
-        keepMounted: true,
-        title: () => t('workbench.tabResume'),
-        guide: [{
-          id: 'niuma-resume',
-          order: 71,
-          icon: ResumeGlyph,
-          title: () => t('workbench.tabResume'),
-          description: () => t('workbench.guideResumeDesc'),
+          title: () => t('workbench.sidebarTitle'),
+          description: () => t('workbench.guideWorkbenchDesc'),
         }],
       })
 
-      const JobsTabBody = ({ sessionId: slotSessionId, useTabInfo }) => {
+      const WorkbenchTabBody = ({ sessionId: slotSessionId, useTabInfo }) => {
         const info = typeof useTabInfo === 'function' ? useTabInfo() : null
         const visible = info ? Boolean(info.tab?.visible) : true
         const sessionId = slotSessionId || info?.tab?.sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
-        const explicitJobIds = Array.isArray(info?.tab?.navigation?.params?.jobIds)
-          ? info.tab.navigation.params.jobIds
-          : null
+        const [localNav, setLocalNav] = React.useState(() => {
+          const p = info?.tab?.navigation?.params
+          if (p && typeof p === 'object' && (p.tab || p.jobIds || p.resumeId)) {
+            return {
+              seq: navState.seq,
+              tab: p.tab === 'jobs' ? 'jobs' : 'resume',
+              jobIds: Array.isArray(p.jobIds) ? p.jobIds : null,
+              resumeId: String(p.resumeId || ''),
+              focusJob: null,
+            }
+          }
+          return navState
+        })
+        React.useEffect(() => {
+          navListeners.add(setLocalNav)
+          return () => navListeners.delete(setLocalNav)
+        }, [])
+
         return (
           <I18nProvider>
-            <SidebarJobsTab
+            <SidebarWorkbench
               visible={visible}
-              explicitJobIds={explicitJobIds}
+              navState={localNav}
               onOpenPicker={kind => setPicker({ open: true, sessionId, initialKind: kind || 'jobs' })}
               onQuoteToChat={(job, quoteText) => {
                 const ref = formatJobMention(job)
@@ -301,34 +325,6 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
                   },
                 })
               }}
-              onOpenMainJob={id => {
-                if (onOpenMainJob) { onOpenMainJob(id); return }
-                try { getService(ctx, 'layout')?.selectPanel?.('niuma') } catch {}
-                if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:navigate-main', { detail: { tab: 'jobs', jobId: id } }))
-              }}
-              onSwitchToResume={job => {
-                openRightTab(RESUME_KIND, { jobId: job.id })
-                if (sessionId) {
-                  insertIntoSession(sessionId, {
-                    references: [{ ref: formatJobMention(job), label: [job.company, job.title].filter(Boolean).join(' · ') }],
-                  })
-                }
-              }}
-            />
-          </I18nProvider>
-        )
-      }
-
-      const ResumeTabBody = ({ sessionId: slotSessionId, useTabInfo }) => {
-        const info = typeof useTabInfo === 'function' ? useTabInfo() : null
-        const visible = info ? Boolean(info.tab?.visible) : true
-        const sessionId = slotSessionId || info?.tab?.sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
-        const explicitResumeId = String(info?.tab?.navigation?.params?.resumeId || '')
-        return (
-          <I18nProvider>
-            <SidebarResumeTab
-              visible={visible}
-              explicitResumeId={explicitResumeId}
               onQuoteResumeLine={(resume, line) => {
                 const ref = formatResumeMention(resume)
                 const body = translate(getActiveLocale(), 'workbench.askResumeLinePrompt', {
@@ -349,10 +345,19 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
                   },
                 })
               }}
-              onOpenMainResume={() => {
-                if (onOpenMainResume) { onOpenMainResume(); return }
+              onAttachJobForTailor={job => {
+                if (!sessionId || !job?.id) return
+                insertIntoSession(sessionId, {
+                  references: [{ ref: formatJobMention(job), label: [job.company, job.title].filter(Boolean).join(' · ') || job.id }],
+                })
+              }}
+              onOpenMain={(activeTab, jobId = '') => {
+                if (activeTab === 'jobs' && onOpenMainJob) { onOpenMainJob(jobId); return }
+                if (activeTab !== 'jobs' && onOpenMainResume) { onOpenMainResume(); return }
                 try { getService(ctx, 'layout')?.selectPanel?.('niuma') } catch {}
-                if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:navigate-main', { detail: { tab: 'resume' } }))
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('niuma:navigate-main', { detail: { tab: activeTab, ...(jobId ? { jobId } : {}) } }))
+                }
               }}
             />
           </I18nProvider>
@@ -360,11 +365,8 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
       }
 
       const s1 = scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
-        name: 'sidebar.right.pane.tab', key: JOBS_TAB_ID,
-      }, JobsTabBody))
-      const s2 = scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
-        name: 'sidebar.right.pane.tab', key: RESUME_TAB_ID,
-      }, ResumeTabBody))
+        name: 'sidebar.right.pane.tab', key: WORKBENCH_TAB_ID,
+      }, WorkbenchTabBody))
 
       // Picker portal mounted via global conversation.hero.frame or body overlay
       const PickerMount = ({ children }) => {
@@ -399,19 +401,20 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
                   }}
                   onOpenSidebar={(kind, picked) => {
                     if (kind === 'jobs' && Array.isArray(picked)) {
-                      void request('inspector-action', { type: 'select-jobs', jobIds: picked.map(j => j.id) }, undefined, { locale: getActiveLocale() })
+                      const ids = picked.map(j => j.id)
+                      void request('inspector-action', { type: 'select-jobs', jobIds: ids }, undefined, { locale: getActiveLocale() })
                         .then(() => {
                           if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:inspector-bump'))
                         })
                         .catch(() => {})
-                      openRightTab(JOBS_KIND, { jobIds: picked.map(j => j.id) })
+                      openWorkbench({ tab: 'jobs', jobIds: ids })
                     } else if (kind === 'resume' && picked?.id) {
                       void request('inspector-action', { type: 'select-resume', resumeId: picked.id }, undefined, { locale: getActiveLocale() })
                         .then(() => {
                           if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:inspector-bump'))
                         })
                         .catch(() => {})
-                      openRightTab(RESUME_KIND, { resumeId: picked.id })
+                      openWorkbench({ tab: 'resume', resumeId: picked.id })
                     }
                   }}
                 />
@@ -425,7 +428,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
       }, PickerMount))
 
       return () => {
-        for (const fn of [sp, s2, s1, d2, d1]) {
+        for (const fn of [sp, s1, d1]) {
           try { if (typeof fn === 'function') fn(); else fn?.dispose?.() } catch {}
         }
       }
@@ -511,11 +514,11 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
           if (!hit) return false
           if (hit.data.kind === 'niuma-job') {
             void request('inspector-action', { type: 'select-jobs', jobIds: [hit.data.entityId] }, undefined, { locale: getActiveLocale() })
-            return openRightTab(JOBS_KIND, { jobIds: [hit.data.entityId] })
+            return openWorkbench({ tab: 'jobs', jobIds: [hit.data.entityId] })
           }
           if (hit.data.kind === 'niuma-resume') {
             void request('inspector-action', { type: 'select-resume', resumeId: hit.data.entityId }, undefined, { locale: getActiveLocale() })
-            return openRightTab(RESUME_KIND, { resumeId: hit.data.entityId })
+            return openWorkbench({ tab: 'resume', resumeId: hit.data.entityId })
           }
           return false
         },
@@ -539,10 +542,10 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
             onClick={() => {
               if (info?.kind === 'niuma-job') {
                 void request('inspector-action', { type: 'select-jobs', jobIds: [info.entityId] }, undefined, { locale: getActiveLocale() })
-                openRightTab(JOBS_KIND, { jobIds: [info.entityId] })
+                openWorkbench({ tab: 'jobs', jobIds: [info.entityId] })
               } else if (info?.kind === 'niuma-resume') {
                 void request('inspector-action', { type: 'select-resume', resumeId: info.entityId }, undefined, { locale: getActiveLocale() })
-                openRightTab(RESUME_KIND, { resumeId: info.entityId })
+                openWorkbench({ tab: 'resume', resumeId: info.entityId })
               }
             }}
           >
@@ -639,7 +642,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
                 const sr = getService(ctx, 'sidebarRight')
                 const mountedId = sr?.mounted?.getSnapshot?.()
                 if (mountedId && mountedId === sessionId) {
-                  openRightTab(latest.intent === 'resume' ? RESUME_KIND : JOBS_KIND)
+                  openWorkbench({ tab: latest.intent === 'resume' ? 'resume' : 'jobs' })
                 }
               }
             }
@@ -658,7 +661,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
                 type="button"
                 key={card.callId}
                 className="ca-sb-turn-card"
-                onClick={() => openRightTab(card.intent === 'resume' ? RESUME_KIND : JOBS_KIND)}
+                onClick={() => openWorkbench({ tab: card.intent === 'resume' ? 'resume' : 'jobs' })}
               >
                 <span>
                   {card.intent === 'resume'

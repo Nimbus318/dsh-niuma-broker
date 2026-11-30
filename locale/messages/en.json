@@ -2266,6 +2266,18 @@
     "turnCardJobs": "Right sidebar updated ({count} roles compared)",
     "turnCardResume": "Right sidebar resume ready ({count} updates)",
     "openRight": "View Right",
-    "sendToMainChat": "Compare in Chat"
+    "sendToMainChat": "Compare in Chat",
+    "sidebarTitle": "Niuma Broker",
+    "guideWorkbenchDesc": "Unified resume studio & job matrix in one sidebar",
+    "tabResumeShort": "Resume",
+    "tabJobsShort": "Jobs",
+    "filterCompare": "Comparing ({count})",
+    "filterPinned": "Saved ({count})",
+    "filterTop": "Top Fits ({count})",
+    "filterProgress": "In Progress ({count})",
+    "tailoringForJob": "Tailoring for {job}",
+    "backToJobs": "Back to Jobs",
+    "moreQuotes": "Show {count} more",
+    "lessQuotes": "Less"
   }
 }

@@ -144,7 +144,9 @@ export function SidebarJobPicker({
                       <CompanyAvatar company={job.company} url={job.url} size={28} />
                       <span className="ca-sb-picker-main">
                         <span className="ca-sb-picker-title">{job.company ? `${job.company} · ` : ''}{job.title}</span>
-                        <span className="ca-sb-picker-sub">{[job.location, job.stageLabel, job.sourceSite].filter(Boolean).join(' · ')}</span>
+                        <span className="ca-sb-picker-sub">
+                          {[job.matchTierLabel, job.location, job.stage !== 'discovered' ? job.stageLabel : '', job.sourceSite].filter(Boolean).join(' · ')}
+                        </span>
                       </span>
                     </button>
                   )

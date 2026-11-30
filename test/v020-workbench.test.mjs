@@ -601,11 +601,12 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
   const dispose = installDshNativeBridge(fullCtx)
   assert.equal(injectedStyles.length, 1, 'installDshNativeBridge MUST inject workbench stylesheet into document.head')
   assert.match(injectedStyles[0].textContent, /\.ca-sb-picker/)
-  assert.equal(registeredTabs.length, 2)
-  for (const tab of registeredTabs) {
-    assert.equal(tab.priority, 'extension')
-    assert.ok(Array.isArray(tab.guide) && tab.guide.length === 1)
-  }
+  assert.equal(registeredTabs.length, 1, 'DSH right sidebar MUST register one unified Niuma Broker workbench tab')
+  assert.equal(registeredTabs[0].id, 'dsh-niuma-broker/workbench')
+  assert.equal(registeredTabs[0].kind, 'niuma-workbench')
+  assert.equal(registeredTabs[0].priority, 'extension')
+  assert.ok(Array.isArray(registeredTabs[0].guide) && registeredTabs[0].guide.length === 1)
+  assert.ok(registeredSlots.has('sidebar.right.pane.tab:dsh-niuma-broker/workbench'))
   assert.equal(registeredCmds.length, 2)
   assert.equal(registeredSources.length, 1)
   assert.equal(registeredRules.length, 1)
@@ -654,7 +655,8 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
   tailReg.comp({ turn: { turn: 1 }, sessionId: 'sess-active' })
   for (const fx of globalThis.__bridgeEffects.splice(0)) fx()
   assert.equal(openedTabs.length, 1)
-  assert.equal(openedTabs[0].kind, 'niuma-resume')
+  assert.equal(openedTabs[0].kind, 'niuma-workbench')
+  assert.equal(openedTabs[0].opts?.params?.tab, 'resume')
 
   dispose()
   assert.equal(injectedStyles.length, 0, 'dispose MUST clean up injected workbench stylesheet')
@@ -749,4 +751,36 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   )
   const okExport = await inspector3.handleAction({ type: 'prepare-export', resumeId: 'approved-1' })
   assert.equal(okExport.text, '# Verified Approved Text')
+
+  // Desktop jobMatches ranking + filter counts (pinned / top / progress)
+  const inspectorReal = createHostInspector({
+    store: { summary: async () => ({ resumes: [] }) },
+    getControl: () => ({
+      opportunities: [
+        { id: 'job-skip', company: 'SkipCo', title: 'QA', jd: '负责功能测试与用例执行。' },
+        { id: 'job-good', company: 'GoodCo', title: 'Backend', jd: '负责 Go 微服务设计与调度优化。' },
+        { id: 'job-top', company: 'TopCo', title: 'GPU Scheduler', jd: '负责万卡调度器核心开发。' },
+        { id: 'job-pin', company: 'PinCo', title: 'Pinned Infra', url: 'https://jobs.bytedance.com/1', jd: '负责分布式训练基础设施。' },
+      ],
+      jobFeedback: { 'job-pin': { status: 'pinned', updatedAt: '2026-11-30T10:00:00Z' } },
+      jobMatches: {
+        'job-skip': { tier: 'skip', heuristicScore: 10 },
+        'job-good': { tier: 'good', heuristicScore: 70, reason: '后端栈契合' },
+        'job-top': { tier: 'top', heuristicScore: 95, reason: '调度核心背景高度吻合' },
+      },
+      receipts: [{ id: 'rec-1', opportunityId: 'job-good', type: 'opened', source: 'manual', occurredAt: '2026-11-30T09:00:00Z' }],
+      intels: [],
+    }),
+  })
+  const pinnedSnap = await inspectorReal.readView(new URL('http://local/inspector?view=snapshot&intent=jobs'), 'zh')
+  assert.equal(pinnedSnap.jobs.activeFilter, 'pinned')
+  assert.deepEqual(pinnedSnap.jobs.counts, { compare: 0, pinned: 1, top: 2, progress: 1 })
+  assert.equal(pinnedSnap.jobs.items[0].id, 'job-pin')
+  assert.equal(pinnedSnap.jobs.items[0].sourceSite, 'jobs.bytedance.com')
+
+  const topSnap = await inspectorReal.readView(new URL('http://local/inspector?view=snapshot&intent=jobs&filter=top'), 'zh')
+  assert.equal(topSnap.jobs.activeFilter, 'top')
+  assert.deepEqual(topSnap.jobs.items.map(j => j.id), ['job-top', 'job-good'])
+  assert.equal(topSnap.jobs.items[0].matchTierLabel, '高匹配')
+  assert.equal(topSnap.jobs.items[0].matchReason, '调度核心背景高度吻合')
 })
