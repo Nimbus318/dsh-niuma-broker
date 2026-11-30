@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { translate } from './i18n/index.mjs'
 import { isShareableEvidence } from './host-provenance.mjs'
 import { annotateJd } from './jd-highlight.mjs'
 import { projectOpportunityStage } from './opportunities.mjs'
@@ -11,38 +12,6 @@ const BULLET_PREFIX_RE = /^(\s*(?:[-*•]|\d+[.)])\s+)(.*)$/u
 
 export function hashResumeText(text) {
   return createHash('sha256').update(String(text || ''), 'utf8').digest('hex').slice(0, 16)
-}
-
-export function formatJobMention({ id, company = '', title = '' }) {
-  const safeId = String(id || '').trim()
-  const rawLabel = [company, title].filter(Boolean).join(' · ') || safeId
-  const label = rawLabel.replace(/[\[\]()\r\n]/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, 72)
-  return `@[${label}](niuma-job:${safeId})`
-}
-
-export function formatResumeMention({ id, title = '' }) {
-  const safeId = String(id || '').trim()
-  const label = (String(title || '').trim() || safeId).replace(/[\[\]()\r\n]/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, 72)
-  return `@[${label}](niuma-resume:${safeId})`
-}
-
-export function parseWorkbenchMentions(text, from = 0) {
-  const raw = String(text || '')
-  const re = /@\[([^\]\r\n]+)\]\((niuma-job|niuma-resume):([^\s)]+)\)/gu
-  re.lastIndex = Math.max(0, Number(from) || 0)
-  const out = []
-  let m
-  while ((m = re.exec(raw)) !== null) {
-    out.push({
-      kind: m[2],
-      id: m[3],
-      label: m[1],
-      raw: m[0],
-      start: m.index,
-      end: m.index + m[0].length,
-    })
-  }
-  return out
 }
 
 function conflictError(message) {
@@ -73,51 +42,25 @@ function extractSalaryHint(jd) {
   return ''
 }
 
-function buildMissingFlags(job, salaryHint) {
+function isEnLocale(locale = 'zh') {
+  return String(locale || '').toLowerCase().startsWith('en')
+}
+
+function buildMissingFlags(job, salaryHint, locale = 'zh') {
+  const isEn = isEnLocale(locale)
   const flags = []
-  if (!salaryHint) flags.push('未标薪资')
+  if (!salaryHint) flags.push(isEn ? 'Salary unlisted' : '未标薪资')
   const jdLen = String(job?.jd || '').trim().length
-  if (jdLen < 80 || job?.jdPreview) flags.push('JD 待补全')
-  if (job?.closedAt) flags.push('已关闭')
+  if (jdLen < 80 || job?.jdPreview) flags.push(isEn ? 'JD incomplete' : 'JD 待补全')
+  if (job?.closedAt) flags.push(isEn ? 'Closed' : '已关闭')
   return flags
 }
 
 function stageLabel(stage, locale = 'zh') {
-  const isEn = String(locale || '').toLowerCase().startsWith('en')
-  const zh = {
-    discovered: '新发现',
-    contacted: '已联系',
-    resume_sent: '已投简历',
-    submitted: '已网申',
-    acknowledged: '已确认收到',
-    invited: '邀约面试',
-    interview_confirmed: '待面试',
-    interview_completed: '已面完',
-    offer_received: '拿到 Offer',
-    offer_accepted: '已接 Offer',
-    started: '已入职',
-    rejected: '未通过',
-    withdrawn: '已撤回',
-    offer_declined: '已婉拒 Offer',
-  }
-  const en = {
-    discovered: 'Discovered',
-    contacted: 'Contacted',
-    resume_sent: 'Resume Sent',
-    submitted: 'Submitted',
-    acknowledged: 'Acknowledged',
-    invited: 'Invited',
-    interview_confirmed: 'Interviewing',
-    interview_completed: 'Interviewed',
-    offer_received: 'Offer',
-    offer_accepted: 'Accepted',
-    started: 'Started',
-    rejected: 'Rejected',
-    withdrawn: 'Withdrawn',
-    offer_declined: 'Declined',
-  }
-  const table = isEn ? en : zh
-  return table[stage] || (isEn ? 'Open' : '在看')
+  const key = `stage.${stage}`
+  const label = translate(isEnLocale(locale) ? 'en' : 'zh', key)
+  if (label && label !== key) return label
+  return isEnLocale(locale) ? 'Open' : '在看'
 }
 
 function buildLocalSignals(job, intel) {
@@ -203,7 +146,7 @@ export function createHostInspector({
     return state.version
   }
 
-  function rankJobs(control, query = '') {
+  function rankJobs(control, query = '', locale = 'zh') {
     const needle = String(query || '').trim().toLowerCase()
     const receipts = Array.isArray(control?.receipts) ? control.receipts : []
     const feedbackMap = control?.jobFeedback ?? {}
@@ -226,7 +169,7 @@ export function createHostInspector({
         location: job.location || '',
         sourceSite: job.sourceSite || job.provider || '',
         stage,
-        stageLabel: stageLabel(stage),
+        stageLabel: stageLabel(stage, locale),
         pinned,
         hasProgress,
         closed: Boolean(job.closedAt),
@@ -245,7 +188,7 @@ export function createHostInspector({
   }
 
   async function resolveTargetResume(core, explicitResumeId = '') {
-    const resumes = (core?.resumes ?? []).filter(r => r && !r.archivedAt && r.status !== 'revoked')
+    const resumes = (core?.resumes ?? []).filter(r => r && !r.archivedAt && (r.status === 'pending' || r.status === 'approved'))
     if (explicitResumeId) {
       const exact = resumes.find(r => r.id === explicitResumeId)
       if (!exact) throw new Error('找不到指定的简历版本。')
@@ -256,20 +199,29 @@ export function createHostInspector({
       if (active) return active
     }
     const primary = resumeFor(core?.resumes ?? [], undefined, core?.defaultMasterTrackId)
-    if (primary && !primary.archivedAt && primary.status !== 'revoked') return primary
+    if (primary && !primary.archivedAt && (primary.status === 'pending' || primary.status === 'approved')) return primary
     return resumes[0] || null
   }
 
-  async function buildPickerData(query = '') {
+  async function buildPickerData(query = '', locale = 'zh') {
     const control = getControl()
     const core = await store.summary()
-    const jobs = rankJobs(control, query)
+    const jobs = rankJobs(control, query, locale)
+    const needle = String(query || '').trim().toLowerCase()
+    const oppById = new Map((control?.opportunities ?? []).map(j => [j.id, j]))
     const defaultMasterTrackId = core.defaultMasterTrackId || ''
+    const fallbackTitle = isEnLocale(locale) ? 'Untitled Resume' : '未命名简历'
     const resumes = (core.resumes ?? [])
-      .filter(r => r && !r.archivedAt && r.status !== 'revoked')
+      .filter(r => r && !r.archivedAt && (r.status === 'pending' || r.status === 'approved'))
+      .filter(r => {
+        if (!needle) return true
+        const opp = r.opportunityId ? oppById.get(r.opportunityId) : null
+        const haystack = `${r.title || ''} ${r.kind || ''} ${opp?.company || ''} ${opp?.title || ''}`.toLowerCase()
+        return haystack.includes(needle)
+      })
       .map(r => ({
         id: r.id,
-        title: r.title || '未命名简历',
+        title: r.title || fallbackTitle,
         kind: r.kind || 'import',
         opportunityId: r.opportunityId || '',
         status: r.status || 'pending',
@@ -325,10 +277,6 @@ export function createHostInspector({
     }
     const version = bump('jobs')
     return { version, jobIds: validIds }
-  }
-
-  function selectJobsInView(jobIds = []) {
-    return setJobsComparison({ jobIds })
   }
 
   function buildJobsSnapshot(locale = 'zh', explicitJobIds = null) {
@@ -399,7 +347,7 @@ export function createHostInspector({
         url: job.url || '',
         pinned: feedbackMap[id]?.status === 'pinned',
         closed: Boolean(job.closedAt),
-        missingFlags: buildMissingFlags(job, salaryHint),
+        missingFlags: buildMissingFlags(job, salaryHint, locale),
         aiRow: state.jobs.rowsById?.[id] || null,
         quotes,
       }
@@ -415,7 +363,7 @@ export function createHostInspector({
     }
   }
 
-  async function buildResumeSnapshot(explicitResumeId = '') {
+  async function buildResumeSnapshot(explicitResumeId = '', locale = 'zh') {
     const core = await store.summary()
     const target = await resolveTargetResume(core, explicitResumeId)
     if (!target) {
@@ -427,11 +375,18 @@ export function createHostInspector({
       }
     }
     state.resume.resumeId = target.id
-    let text = ''
+    let text
     try {
       text = await store.previewResume(target.id)
-    } catch {
-      text = String(target.text || '')
+    } catch (err) {
+      return {
+        version: state.version,
+        resume: null,
+        pendingProposal: null,
+        lastUndo: null,
+        previewDenied: true,
+        error: err?.message || (isEnLocale(locale) ? 'This resume version cannot be previewed.' : '此简历版本当前不可预览（可能关联了未披露或私密证据）。'),
+      }
     }
     const baseHash = hashResumeText(text)
     const pending = state.resume.pendingProposal
@@ -601,8 +556,7 @@ export function createHostInspector({
       }
       const currentText = await store.previewResume(proposal.resumeId)
       const currentHash = hashResumeText(currentText)
-      const expectedHash = baseHash || proposal.baseHash
-      if (currentHash !== expectedHash || currentHash !== proposal.baseHash) {
+      if (!baseHash || currentHash !== baseHash || currentHash !== proposal.baseHash) {
         state.resume.pendingProposal = null
         bump('resume')
         throw conflictError('简历内容在应用前已被其他编辑修改，已取消覆盖，请重新生成提案。')
@@ -633,9 +587,12 @@ export function createHostInspector({
         inPlace: currentMeta?.status === 'pending' && currentMeta?.autoSaved === true,
         ...(evidenceIds.length ? { evidenceIds } : {}),
       })
+      const persistedText = await store.previewResume(revised.id)
+      const nextHash = hashResumeText(persistedText)
       state.resume.lastUndo = {
         resumeId: revised.id,
         previousText: currentText,
+        appliedHash: nextHash,
         appliedAt: new Date().toISOString(),
         summary: proposal.summary || `应用 ${chosen.length} 处简历调整`,
       }
@@ -646,7 +603,7 @@ export function createHostInspector({
         version,
         resumeId: revised.id,
         appliedCount: chosen.length,
-        baseHash: hashResumeText(nextText),
+        baseHash: nextHash,
       }
     })
   }
@@ -659,15 +616,15 @@ export function createHostInspector({
     return { version: state.version, dismissed: false }
   }
 
-  async function saveResumeMarkdown({ resumeId = '', text = '', baseHash = '' } = {}) {
+  async function saveResumeMarkdown({ resumeId = '', text = '', baseHash = '', forceOverwrite = false } = {}) {
     return exclusive(async () => {
       const core = await store.summary()
       const target = await resolveTargetResume(core, resumeId)
       if (!target) throw new Error('找不到目标简历。')
       const currentText = await store.previewResume(target.id)
       const currentHash = hashResumeText(currentText)
-      if (baseHash && baseHash !== currentHash) {
-        throw conflictError('检测到外部或 AI 刚更新了这份简历，请先刷新再保存，避免互相覆盖。')
+      if (!forceOverwrite && (!baseHash || baseHash !== currentHash)) {
+        throw conflictError('检测到外部或 AI 刚更新了这份简历，请先刷新或确认覆盖，避免误覆盖最新改动。')
       }
       const nextText = String(text || '')
       if (!nextText.trim()) throw new Error('简历内容不能为空。')
@@ -675,9 +632,12 @@ export function createHostInspector({
         text: nextText,
         inPlace: target.status === 'pending' && target.autoSaved === true,
       })
+      const persistedText = await store.previewResume(revised.id)
+      const nextHash = hashResumeText(persistedText)
       state.resume.lastUndo = {
         resumeId: revised.id,
         previousText: currentText,
+        appliedHash: nextHash,
         appliedAt: new Date().toISOString(),
         summary: '侧边栏 Markdown 快改',
       }
@@ -689,7 +649,7 @@ export function createHostInspector({
       return {
         version,
         resumeId: revised.id,
-        baseHash: hashResumeText(nextText),
+        baseHash: nextHash,
       }
     })
   }
@@ -704,7 +664,7 @@ export function createHostInspector({
     })
   }
 
-  async function undoResumeApply(resumeId = '') {
+  async function undoResumeApply(resumeId = '', { forceOverwrite = false } = {}) {
     return exclusive(async () => {
       const undo = state.resume.lastUndo
       if (!undo || (resumeId && undo.resumeId !== resumeId)) {
@@ -713,6 +673,11 @@ export function createHostInspector({
       const core = await store.summary()
       const target = await resolveTargetResume(core, undo.resumeId)
       if (!target) throw new Error('目标简历版本已不存在。')
+      const currentText = await store.previewResume(target.id)
+      const currentHash = hashResumeText(currentText)
+      if (!forceOverwrite && undo.appliedHash && currentHash !== undo.appliedHash) {
+        throw conflictError('在最近一次侧边栏修改之后又有新编辑，为防误覆盖已中止撤销。')
+      }
       const revised = await store.reviseResume(target.id, {
         text: undo.previousText,
         inPlace: target.status === 'pending' && target.autoSaved === true,
@@ -739,7 +704,7 @@ export function createHostInspector({
     const type = String(body?.type || '').trim()
     switch (type) {
       case 'select-jobs':
-        return selectJobsInView(body.jobIds)
+        return setJobsComparison({ jobIds: body.jobIds })
       case 'select-resume':
         return selectResumeInView(body.resumeId)
       case 'apply-proposal':
@@ -747,11 +712,11 @@ export function createHostInspector({
       case 'dismiss-proposal':
         return dismissResumeProposal(body.proposalId)
       case 'save-resume-md':
-        return saveResumeMarkdown({ resumeId: body.resumeId, text: body.text, baseHash: body.baseHash })
+        return saveResumeMarkdown({ resumeId: body.resumeId, text: body.text, baseHash: body.baseHash, forceOverwrite: body.forceOverwrite === true })
       case 'approve-resume':
         return approveResumeVersion(body.resumeId)
       case 'undo-resume':
-        return undoResumeApply(body.resumeId)
+        return undoResumeApply(body.resumeId, { forceOverwrite: body.forceOverwrite === true })
       case 'pin-job': {
         if (typeof recordJobFeedback !== 'function') throw new Error('不支持收藏操作。')
         const outcome = await recordJobFeedback({ id: body.jobId, status: body.pinned ? 'pinned' : 'clear' })
@@ -773,24 +738,31 @@ export function createHostInspector({
       }
     }
     if (view === 'picker') {
-      return buildPickerData(url?.searchParams?.get('q') || '')
+      return buildPickerData(url?.searchParams?.get('q') || '', reqLocale)
     }
     const intentParam = String(url?.searchParams?.get('intent') || '').trim()
+    const includeBoth = intentParam === 'all' || url?.searchParams?.get('both') === '1'
     const intent = intentParam === 'resume' || intentParam === 'jobs' ? intentParam : state.activeIntent
     const jobIdsParam = String(url?.searchParams?.get('jobIds') || '')
       .split(',')
       .map(s => s.trim())
       .filter(Boolean)
     const resumeIdParam = String(url?.searchParams?.get('resumeId') || '').trim()
-    const resumeSnap = await buildResumeSnapshot(resumeIdParam)
+    const jobs = includeBoth || intent === 'jobs'
+      ? buildJobsSnapshot(reqLocale, jobIdsParam.length ? jobIdsParam : null)
+      : null
+    const resumeSnap = includeBoth || intent === 'resume'
+      ? await buildResumeSnapshot(resumeIdParam, reqLocale)
+      : { resume: null, pendingProposal: null, lastUndo: null, previewDenied: false, error: '' }
     return {
       version: state.version,
       updatedAt: state.updatedAt,
       activeIntent: intent,
-      jobs: buildJobsSnapshot(reqLocale, jobIdsParam.length ? jobIdsParam : null),
+      jobs,
       resume: resumeSnap.resume,
       pendingProposal: resumeSnap.pendingProposal,
       lastUndo: resumeSnap.lastUndo,
+      ...(resumeSnap.previewDenied ? { previewDenied: true, resumeError: resumeSnap.error } : {}),
     }
   }
 
@@ -799,7 +771,6 @@ export function createHostInspector({
     touch: () => bump(),
     buildPickerData,
     setJobsComparison,
-    selectJobsInView,
     buildJobsSnapshot,
     selectResumeInView,
     buildResumeSnapshot,

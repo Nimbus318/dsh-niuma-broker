@@ -229,6 +229,7 @@ export function SidebarResumeTab({
   const [mode, setMode] = React.useState('preview')
   const [resumesList, setResumesList] = React.useState([])
   const [draftText, setDraftText] = React.useState('')
+  const [draftBaseHash, setDraftBaseHash] = React.useState('')
   const [dirty, setDirty] = React.useState(false)
   const [dirtyResumeId, setDirtyResumeId] = React.useState('')
   const [baseConflict, setBaseConflict] = React.useState(false)
@@ -254,6 +255,7 @@ export function SidebarResumeTab({
     if (!resume) return
     if (!dirty || dirtyResumeId !== resume.id) {
       setDraftText(resume.text || '')
+      setDraftBaseHash(resume.baseHash || '')
       setDirty(false)
       setDirtyResumeId(resume.id)
       setBaseConflict(false)
@@ -296,26 +298,30 @@ export function SidebarResumeTab({
     window.setTimeout(() => setToast(cur => cur === msg ? '' : cur), 3000)
   }
 
-  const handleSaveMd = async () => {
+  const saveMarkdown = async ({ forceOverwrite = false } = {}) => {
     if (!resume) return
     setBusy(true)
     setError('')
     try {
-      await postAction({
+      const res = await postAction({
         type: 'save-resume-md',
         resumeId: resume.id,
         text: draftText,
-        baseHash: baseConflict ? '' : resume.baseHash,
+        baseHash: draftBaseHash || resume.baseHash,
+        ...(forceOverwrite ? { forceOverwrite: true } : {}),
       })
+      setDraftBaseHash(res?.baseHash || '')
       setDirty(false)
       setBaseConflict(false)
       showToast(t('workbench.savedToast'))
     } catch (err) {
+      if (err?.code === 'REVISION_CHANGED') setBaseConflict(true)
       setError(err.message)
     } finally {
       setBusy(false)
     }
   }
+  const handleSaveMd = () => saveMarkdown({ forceOverwrite: false })
 
   const handleApplyProposal = async () => {
     if (!pendingProposal || !resume) return
@@ -429,9 +435,16 @@ export function SidebarResumeTab({
       {baseConflict && (
         <div className="ca-sb-conflict">
           <span>{t('workbench.concurrentConflict')}</span>
-          <Button variant="ghost" size="sm" onClick={() => { setDraftText(resume?.text || ''); setDirty(false); setBaseConflict(false) }}>
-            {t('workbench.reloadLatest')}
-          </Button>
+          <div className="ca-sb-btn-row">
+            <Button variant="ghost" size="sm" onClick={() => { setDraftText(resume?.text || ''); setDraftBaseHash(resume?.baseHash || ''); setDirty(false); setBaseConflict(false); setError('') }}>
+              {t('workbench.reloadLatest')}
+            </Button>
+            {mode === 'md' && (
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => void saveMarkdown({ forceOverwrite: true })}>
+                {t('workbench.overwriteSave')}
+              </Button>
+            )}
+          </div>
         </div>
       )}
 
@@ -492,7 +505,22 @@ export function SidebarResumeTab({
       {lastUndo && !pendingProposal && (
         <div className="ca-sb-undo-bar">
           <span>{lastUndo.summary}</span>
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => void postAction({ type: 'undo-resume', resumeId: lastUndo.resumeId })}>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true)
+              setError('')
+              try {
+                await postAction({ type: 'undo-resume', resumeId: lastUndo.resumeId })
+              } catch (err) {
+                setError(err.message)
+              } finally {
+                setBusy(false)
+              }
+            }}
+          >
             {t('workbench.undoLastApply')}
           </Button>
         </div>
@@ -502,7 +530,7 @@ export function SidebarResumeTab({
         <div className="ca-sb-empty">{t('workbench.loading')}</div>
       ) : !resume ? (
         <div className="ca-sb-empty">
-          <p>{t('workbench.noResumes')}</p>
+          <p>{snapshot?.resumeError || t('workbench.noResumes')}</p>
           {onOpenMainResume && <Button variant="primary" size="sm" onClick={onOpenMainResume}>{t('workbench.openInMain')}</Button>}
         </div>
       ) : mode === 'md' ? (
@@ -520,10 +548,10 @@ export function SidebarResumeTab({
             spellCheck={false}
           />
           <div className="ca-sb-editor-foot">
-            <Button variant="ghost" size="sm" disabled={busy || !dirty} onClick={() => { setDraftText(resume.text || ''); setDirty(false); setBaseConflict(false) }}>
+            <Button variant="ghost" size="sm" disabled={busy || !dirty} onClick={() => { setDraftText(resume.text || ''); setDraftBaseHash(resume.baseHash || ''); setDirty(false); setBaseConflict(false); setError('') }}>
               {t('workbench.revertDraft')}
             </Button>
-            <Button variant="primary" size="sm" disabled={busy || !dirty} onClick={() => void handleSaveMd()}>
+            <Button variant="primary" size="sm" disabled={busy || !dirty || baseConflict} onClick={() => void handleSaveMd()}>
               {t('workbench.saveMd')}
             </Button>
           </div>

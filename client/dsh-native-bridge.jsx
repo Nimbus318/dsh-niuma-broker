@@ -57,6 +57,25 @@ function nextMention(text, from = 0) {
   }
 }
 
+export function parseWorkbenchMentions(text, from = 0) {
+  const out = []
+  let pos = Math.max(0, Number(from) || 0)
+  while (true) {
+    const hit = nextMention(text, pos)
+    if (!hit) break
+    out.push({
+      kind: hit.data.kind,
+      id: hit.data.entityId,
+      label: hit.data.label,
+      raw: hit.data.raw,
+      start: hit.start,
+      end: hit.end,
+    })
+    pos = hit.end
+  }
+  return out
+}
+
 function getService(ctx, key) {
   try {
     return typeof ctx?.get === 'function' ? (ctx.get(key) ?? null) : (ctx?.[key] ?? null)
@@ -203,7 +222,10 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
               onOpenPicker={kind => setPicker({ open: true, sessionId, initialKind: kind || 'jobs' })}
               onQuoteToChat={(job, quoteText) => {
                 const ref = formatJobMention(job)
-                const body = `${ref} 针对这条要求「${quoteText.slice(0, 100)}」：`
+                const body = translate(getActiveLocale(), 'workbench.askJobQuotePrompt', {
+                  ref,
+                  quote: quoteText.slice(0, 100),
+                })
                 insertIntoSession(sessionId, { quote: { text: body, summary: `${job.company || ''} · ${quoteText.slice(0, 32)}` } })
               }}
               onOpenMainJob={id => {
@@ -236,7 +258,11 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
               explicitResumeId={explicitResumeId}
               onQuoteResumeLine={(resume, line) => {
                 const ref = formatResumeMention(resume)
-                const body = `${ref} 请针对 L${line.lineNumber}「${line.text.slice(0, 90)}」给出改写提案：`
+                const body = translate(getActiveLocale(), 'workbench.askResumeLinePrompt', {
+                  ref,
+                  line: line.lineNumber,
+                  text: line.text.slice(0, 90),
+                })
                 insertIntoSession(sessionId, { quote: { text: body, summary: `L${line.lineNumber} · ${resume.title}` } })
               }}
               onOpenMainResume={() => {
@@ -311,7 +337,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
         )
       }
       const sp = scope.slots.inject('conversation.hero.frame', () => scope.slots.register({
-        name: 'conversation.hero.frame', key: 'dsh-niuma-broker/picker',
+        name: 'conversation.hero.frame', id: 'dsh-niuma-broker/picker',
       }, PickerMount))
 
       return () => {
@@ -450,28 +476,41 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
 
     // 4. Intent-Driven Right Sidebar Auto-Routing & Left Turn Artifact Cards
     const autoOpenedCalls = new Set()
+    const recentCallNames = new Map()
     const stopIntentSync = ctx.inject(['uiConversation', 'sessions', 'slots'], scope => {
       const def = {
         kind: 'niuma-workbench-artifact',
         target: 'chat',
         match: event => {
+          if (event.type === 'tool/call') {
+            const cid = String(event.data?.callId || '')
+            const tname = String(event.data?.name || '')
+            if (cid && tname) {
+              if (recentCallNames.size > 256) recentCallNames.clear()
+              recentCallNames.set(cid, tname)
+            }
+            return null
+          }
           if (event.type !== 'tool/result' && event.type !== 'tool/ptc-dispatch') return null
           const d = event.data
           if (!d || typeof d !== 'object') return null
+          if (event.type === 'tool/result' && d.message?.isError === true) return null
           const meta = d.meta
-          const toolName = String(d.name || '')
+          const callId = String(d.message?.source?.callId || d.message?.toolCallId || d.callId || d.subCallId || '')
+          if (!callId) return null
+          const toolName = String(d.name || d.message?.source?.toolName || recentCallNames.get(callId) || '')
           const intent = meta?.niumaWorkbench ? meta.intent : WORKBENCH_TOOL_INTENTS.get(toolName)
           if (!intent) return null
-          const callId = String(d.callId || d.subCallId || '')
-          if (!callId) return null
           return { id: callId, role: 'start' }
         },
         start: (_ctx, match) => {
           const d = match.event.data || {}
           const meta = d.meta || {}
+          const cid = String(d.message?.source?.callId || d.message?.toolCallId || d.callId || d.subCallId || match.id || '')
+          const tname = String(d.name || d.message?.source?.toolName || recentCallNames.get(cid) || '')
           return {
             callId: match.id,
-            intent: meta.intent || WORKBENCH_TOOL_INTENTS.get(String(d.name || '')) || 'jobs',
+            intent: meta.intent || WORKBENCH_TOOL_INTENTS.get(tname) || 'jobs',
             title: meta.title || '',
             count: Number(meta.count || meta.acceptedCount || 0),
           }

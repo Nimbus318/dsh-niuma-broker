@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createFetchHarness } from './_fetch-harness.mjs'
+import { registerWorkbenchDshTools } from '../src/dsh-workbench-tools.mjs'
 import { apply } from '../src/host.mjs'
-import { formatJobMention, formatResumeMention, parseWorkbenchMentions } from '../src/host-inspector.mjs'
 
 async function mountHostFixture(t, { sendToModel = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'niuma-v020-'))
@@ -56,8 +56,8 @@ async function mountHostFixture(t, { sendToModel = false } = {}) {
     for (const fn of effects.splice(0)) await fn()
   })
 
-  const callGet = async path => {
-    const res = await harness.dispatch(`/api/career-agent/${path}`, { method: 'GET' })
+  const callGet = async (path, headers = {}) => {
+    const res = await harness.dispatch(`/api/career-agent/${path}`, { method: 'GET', headers })
     return { status: res.status, data: await res.json() }
   }
   const callPost = async (path, body) => {
@@ -76,18 +76,6 @@ async function mountHostFixture(t, { sendToModel = false } = {}) {
 
   return { dir, harness, registeredTools, events, callGet, callPost }
 }
-
-test('v0.2.0 mention grammar round-trips job and resume mentions safely', () => {
-  const jm = formatJobMention({ id: 'job-123', company: 'Acme [AI]', title: 'Senior Infra (GPU)' })
-  const rm = formatResumeMention({ id: 'res-456', title: '张三 · 主简历' })
-  assert.equal(jm, '@[Acme AI · Senior Infra GPU](niuma-job:job-123)')
-  assert.equal(rm, '@[张三 · 主简历](niuma-resume:res-456)')
-  const parsed = parseWorkbenchMentions(`请对比 ${jm} 并调整 ${rm}`)
-  assert.deepEqual(parsed.map(x => [x.kind, x.id]), [
-    ['niuma-job', 'job-123'],
-    ['niuma-resume', 'res-456'],
-  ])
-})
 
 test('v0.2.0 workbench tools enforce sendToModel=false strictly while local inspector HTTP routes still work', async t => {
   const { registeredTools, callGet, callPost } = await mountHostFixture(t, { sendToModel: false })
@@ -256,11 +244,21 @@ test('v0.2.0 resume proposal enforces fact-guard, baseline conflict 409, selecti
   assert.equal(stageRes.rejectedCount, 1)
 
   const snapAfterStage = await callGet('inspector?view=snapshot&intent=resume')
+  assert.equal(snapAfterStage.data.jobs, null, 'intent=resume must skip redundant jobs snapshot')
   assert.equal(snapAfterStage.data.pendingProposal.items.length, 1)
   assert.equal(snapAfterStage.data.pendingProposal.rejected.length, 1)
   const proposalId = snapAfterStage.data.pendingProposal.id
 
-  // Concurrent MD edit conflict must return 409 REVISION_CHANGED without clobbering
+  // Concurrent MD edit conflict must return 409 REVISION_CHANGED for both wrong hash AND empty baseHash
+  const emptyHashMd = await callPost('inspector-action', {
+    type: 'save-resume-md',
+    resumeId: inspected.resumeId,
+    baseHash: '',
+    text: '# 林予安\n\n## 工作经历\n- 空 hash 覆盖测试。\n',
+  })
+  assert.equal(emptyHashMd.status, 409)
+  assert.equal(emptyHashMd.data.code, 'REVISION_CHANGED')
+
   const staleMd = await callPost('inspector-action', {
     type: 'save-resume-md',
     resumeId: inspected.resumeId,
@@ -284,7 +282,7 @@ test('v0.2.0 resume proposal enforces fact-guard, baseline conflict 409, selecti
   assert.equal(afterApply.data.pendingProposal, null)
   assert.ok(afterApply.data.lastUndo)
 
-  // Undo last apply restores exact original text
+  // Undo last apply restores exact original text; stale undo after another MD save returns 409
   const undone = await callPost('inspector-action', {
     type: 'undo-resume',
     resumeId: afterApply.data.resume.id,
@@ -292,6 +290,107 @@ test('v0.2.0 resume proposal enforces fact-guard, baseline conflict 409, selecti
   assert.equal(undone.status, 200)
   const afterUndo = await callGet('inspector?view=snapshot&intent=resume')
   assert.match(afterUndo.data.resume.text, /- 主导研发推理服务弹性扩缩容模块。/)
+
+  // Explicit forceOverwrite save creates a new undoable revision, then external in-place autosave blocks stale undo with 409
+  const autoDraft = await callPost('action', {
+    action: 'resume-revise',
+    id: afterUndo.data.resume.id,
+    autoSaved: true,
+    text: '# 林予安\n\n## 工作经历\n- 自动保存草稿初版。\n',
+  })
+  assert.equal(autoDraft.status, 200)
+  const autoId = autoDraft.data.result.id
+  const forced = await callPost('inspector-action', {
+    type: 'save-resume-md',
+    resumeId: autoId,
+    baseHash: '',
+    forceOverwrite: true,
+    text: '# 林予安\n\n## 工作经历\n- 确认强制覆盖第一版。\n',
+  })
+  assert.equal(forced.status, 200)
+  const secondEdit = await callPost('inspector-action', {
+    type: 'save-resume-md',
+    resumeId: forced.data.result.resumeId,
+    baseHash: forced.data.result.baseHash,
+    text: '# 林予安\n\n## 工作经历\n- 新一轮已保存编辑。\n',
+  })
+  assert.equal(secondEdit.status, 200)
+  await callPost('action', {
+    action: 'resume-revise',
+    id: secondEdit.data.result.resumeId,
+    inPlace: true,
+    autoSaved: true,
+    text: '# 林予安\n\n## 工作经历\n- 外部会话新增内容。\n',
+  })
+  const staleUndo = await callPost('inspector-action', {
+    type: 'undo-resume',
+    resumeId: secondEdit.data.result.resumeId,
+  })
+  assert.equal(staleUndo.status, 409)
+  assert.equal(staleUndo.data.code, 'REVISION_CHANGED')
+
+  // Rejecting an imported resume prevents both snapshot fallback AND model tool preview
+  const rej = await callPost('action', { action: 'resume-review', id: secondEdit.data.result.resumeId, decision: 'reject' })
+  assert.equal(rej.status, 200)
+  await assert.rejects(
+    () => registeredTools.get('career_broker_inspect_resume').execute({ resumeId: secondEdit.data.result.resumeId }),
+  )
+})
+
+test('v0.2.0 Regressions: commit() version bump, picker resume query filter, en localization, and mid-flight sendToModel abort', async t => {
+  const { callGet, callPost } = await mountHostFixture(t, { sendToModel: true })
+  const v0 = (await callGet('inspector?view=version')).data.version
+
+  await callPost('action', {
+    action: 'job-add',
+    jobs: [
+      { company: 'ZebraSys', title: 'Systems', url: 'https://zebra.example/1', jd: 'Distributed storage' },
+      { company: 'OtherCo', title: 'Backend', url: 'https://other.example/2', jd: 'API gateway' },
+    ],
+  })
+  const v1 = (await callGet('inspector?view=version')).data.version
+  assert.ok(v1 > v0, 'commit() in host.mjs MUST bump inspector version on job-add')
+
+  await callPost('action', { action: 'resume-import', title: 'Zebra Tailored Master', text: '# Zebra Candidate\n- Optimized cache.\n' })
+  await callPost('action', { action: 'resume-import', title: 'Alpha Generic Resume', text: '# Alpha Candidate\n- Built APIs.\n' })
+
+  const enPicker = await callGet('inspector?view=picker&q=zebra', { 'x-career-locale': 'en' })
+  assert.equal(enPicker.data.jobs.length, 1)
+  assert.equal(enPicker.data.jobs[0].stageLabel, 'New', 'EN picker stageLabel must reuse locale stage dictionary')
+  assert.equal(enPicker.data.resumes.length, 1, 'picker q=zebra must filter resumes as well')
+  assert.equal(enPicker.data.resumes[0].title, 'Zebra Tailored Master')
+
+  const enSnap = await callGet('inspector?view=snapshot&intent=jobs', { 'x-career-locale': 'en' })
+  assert.equal(enSnap.data.resume, null, 'intent=jobs must skip redundant resume build')
+  assert.ok(enSnap.data.jobs.items[0].missingFlags.includes('Salary unlisted'))
+  assert.ok(enSnap.data.jobs.items[0].missingFlags.includes('JD incomplete'))
+
+  // Mid-flight sendToModel=false revocation must abort career_broker_inspect_resume before returning text
+  let allowed = true
+  let releaseRead
+  const deferredRead = new Promise(resolve => { releaseRead = resolve })
+  const registered = new Map()
+  const disposeTools = registerWorkbenchDshTools({
+    ctx: {},
+    optionalService: name => name === 'tools' ? { register: def => { registered.set(def.name, def); return () => {} } } : null,
+    getControl: () => ({ config: { sendToModel: allowed } }),
+    isSendToModelAllowed: () => allowed,
+    store: { summary: async () => ({ evidence: [] }) },
+    inspector: {
+      selectResumeInView() {},
+      buildResumeSnapshot: async () => {
+        await deferredRead
+        return { version: 2, resume: { id: 'r1', title: 'R', status: 'pending', baseHash: 'h1', text: 'SECRET' } }
+      },
+    },
+    getLocale: () => 'en',
+  })
+  t.after(() => disposeTools())
+
+  const inFlight = registered.get('career_broker_inspect_resume').execute({})
+  allowed = false
+  releaseRead()
+  await assert.rejects(() => inFlight, /sendToModel=false/)
 })
 
 test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades cleanly on minimal ctx', async t => {
@@ -354,7 +453,17 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
   })
 
   const { pathToFileURL } = await import('node:url')
-  const { installDshNativeBridge, formatJobMention } = await import(pathToFileURL(outFile).href)
+  const { installDshNativeBridge, formatJobMention, formatResumeMention, parseWorkbenchMentions } = await import(pathToFileURL(outFile).href)
+
+  // Mention grammar round-trips cleanly via canonical bridge exports
+  const jmStr = formatJobMention({ id: 'job-123', company: 'Acme [AI]', title: 'Senior Infra (GPU)' })
+  const rmStr = formatResumeMention({ id: 'res-456', title: '张三 · 主简历' })
+  assert.equal(jmStr, '@[Acme AI · Senior Infra GPU](niuma-job:job-123)')
+  assert.equal(rmStr, '@[张三 · 主简历](niuma-resume:res-456)')
+  assert.deepEqual(parseWorkbenchMentions(`请对比 ${jmStr} 并调整 ${rmStr}`).map(x => [x.kind, x.id]), [
+    ['niuma-job', 'job-123'],
+    ['niuma-resume', 'res-456'],
+  ])
 
   // 1) Minimal 0.2.2-rc.5 ctx (no inject, no sidebarRight) -> zero throws
   const offMinimal = installDshNativeBridge({})
@@ -435,6 +544,26 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
   assert.equal(registeredSources.length, 1)
   assert.equal(registeredRules.length, 1)
   assert.equal(registeredEvents.length, 1)
+
+  // conversation.hero.frame slot MUST NOT register `key` (host renders without entryKey)
+  const heroReg = registeredSlots.get('conversation.hero.frame:dsh-niuma-broker/picker')
+  assert.ok(heroReg)
+  assert.equal(heroReg.meta.key, undefined)
+
+  // Native DSH 0.2.3 tool/call + tool/result (id at data.message.source.callId, error skipped)
+  const evDef = registeredEvents[0]
+  assert.equal(evDef.match({ type: 'tool/call', data: { callId: 'c-100', name: 'career_broker_compare_jobs' } }), null)
+  const matched = evDef.match({
+    type: 'tool/result',
+    data: { message: { source: { callId: 'c-100' }, isError: false } },
+  })
+  assert.deepEqual(matched, { id: 'c-100', role: 'start' })
+  const started = evDef.start({}, { id: 'c-100', event: { type: 'tool/result', data: { message: { source: { callId: 'c-100' } } } } })
+  assert.equal(started.intent, 'jobs')
+  assert.equal(evDef.match({
+    type: 'tool/result',
+    data: { message: { source: { callId: 'c-100' }, isError: true } },
+  }), null)
 
   // Verify UserTextNodeProps ({ node: { data }, raw }) rendering
   const chipReg = registeredSlots.get('conversation.user.text.node:niuma-workbench')

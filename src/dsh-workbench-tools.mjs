@@ -26,18 +26,22 @@ export function registerWorkbenchDshTools({
   ctx,
   optionalService,
   getControl,
+  isSendToModelAllowed,
   store,
   inspector,
-  locale = 'zh',
+  getLocale = () => 'zh',
 }) {
   const toolsSvc = optionalService?.('tools')
   if (typeof toolsSvc?.register !== 'function') return () => {}
 
+  const currentLocale = () => String(getLocale?.() || 'zh')
   const assertModelAllowed = () => {
-    const cfg = getControl?.()?.config
-    if (cfg?.sendToModel !== true) {
+    const allowed = typeof isSendToModelAllowed === 'function'
+      ? isSendToModelAllowed()
+      : getControl?.()?.config?.sendToModel === true
+    if (!allowed) {
       throw new Error(
-        locale === 'en'
+        currentLocale().startsWith('en')
           ? 'Niuma Broker privacy gate is OFF (sendToModel=false). Refused to read jobs/resumes/evidence for the model; enable model sending in Niuma Broker -> Sources or compare locally in the sidebar.'
           : '牛马经纪人「模型发送开关」当前为关闭（sendToModel=false），已严格拒绝向模型读取岗位/简历/证据内容；可在牛马经纪人「来源与授权」开启，或直接在右侧栏做纯本地对照。',
       )
@@ -59,7 +63,8 @@ export function registerWorkbenchDshTools({
     execute: async (args = {}) => {
       assertModelAllowed()
       const limit = Math.min(12, Math.max(1, Number(args?.limit) || 8))
-      const { jobs } = await inspector.buildPickerData(args?.query || '')
+      const { jobs } = await inspector.buildPickerData(args?.query || '', currentLocale())
+      assertModelAllowed()
       const picked = jobs.slice(0, limit).map(j => ({
         id: j.id,
         company: j.company,
@@ -124,11 +129,14 @@ export function registerWorkbenchDshTools({
         return { niumaWorkbench: true, intent: 'jobs', jobIds: Array.isArray(args?.jobIds) ? args.jobIds : [] }
       }
     }),
-    presentCall: args => ({
-      card: 'generic',
-      kind: 'edit',
-      title: `更新右侧岗位对照 (${Array.isArray(args?.jobIds) ? args.jobIds.length : 0} 岗)`,
-    }),
+    presentCall: args => {
+      const n = Array.isArray(args?.jobIds) ? args.jobIds.length : 0
+      return {
+        card: 'generic',
+        kind: 'edit',
+        title: currentLocale().startsWith('en') ? `Compare jobs in sidebar (${n})` : `更新右侧岗位对照 (${n} 岗)`,
+      }
+    },
     execute: async (args = {}) => {
       assertModelAllowed()
       const res = inspector.setJobsComparison({
@@ -138,7 +146,8 @@ export function registerWorkbenchDshTools({
         watchouts: args?.watchouts,
         rows: args?.rows,
       })
-      const snap = inspector.buildJobsSnapshot(locale, res.jobIds)
+      const snap = inspector.buildJobsSnapshot(currentLocale(), res.jobIds)
+      assertModelAllowed()
       return JSON.stringify({
         version: res.version,
         jobIds: res.jobIds,
@@ -226,9 +235,13 @@ export function registerWorkbenchDshTools({
       assertModelAllowed()
       const requestedId = String(args?.resumeId || '').trim()
       if (requestedId) inspector.selectResumeInView(requestedId)
-      const snap = await inspector.buildResumeSnapshot(requestedId)
-      if (!snap.resume) throw new Error('当前暂无可预览的简历版本，请先在牛马经纪人导入或生成简历。')
+      const snap = await inspector.buildResumeSnapshot(requestedId, currentLocale())
+      assertModelAllowed()
+      if (snap.previewDenied || !snap.resume) {
+        throw new Error(snap.error || '当前暂无可预览的简历版本，请先在牛马经纪人导入或生成简历。')
+      }
       const core = await store.summary()
+      assertModelAllowed()
       const shareableEvidence = (core.evidence ?? [])
         .filter(isShareableEvidence)
         .slice(-24)
@@ -292,11 +305,14 @@ export function registerWorkbenchDshTools({
         return { niumaWorkbench: true, intent: 'resume', resumeId: args?.resumeId || '' }
       }
     }),
-    presentCall: args => ({
-      card: 'generic',
-      kind: 'edit',
-      title: `暂存简历行级建议 (${Array.isArray(args?.edits) ? args.edits.length : 0} 处)`,
-    }),
+    presentCall: args => {
+      const n = Array.isArray(args?.edits) ? args.edits.length : 0
+      return {
+        card: 'generic',
+        kind: 'edit',
+        title: currentLocale().startsWith('en') ? `Stage resume line edits (${n})` : `暂存简历行级建议 (${n} 处)`,
+      }
+    },
     execute: async (args = {}) => {
       assertModelAllowed()
       const res = await inspector.stageResumeProposal({
@@ -304,8 +320,9 @@ export function registerWorkbenchDshTools({
         baseHash: args?.baseHash,
         summary: args?.summary,
         edits: args?.edits,
-        locale,
+        locale: currentLocale(),
       })
+      assertModelAllowed()
       return JSON.stringify({
         version: res.version,
         resumeId: res.proposal.resumeId,

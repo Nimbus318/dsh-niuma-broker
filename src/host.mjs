@@ -525,7 +525,7 @@ export async function apply(ctx) {
   }
 
   async function commit(change) {
-    return withFileLock(file, async () => {
+    const out = await withFileLock(file, async () => {
       const latest = await readState(file)
       delete latest[LEGACY_CALIBRATION]
       const next = structuredClone(latest)
@@ -537,6 +537,7 @@ export async function apply(ctx) {
       cachedMarket = null
     })
     inspector?.touch?.()
+    return out
   }
 
   function publish(type, facts = {}) {
@@ -3580,9 +3581,10 @@ ${uiLanguageDirective(loc)}`, {
       ctx,
       optionalService,
       getControl: () => control,
+      isSendToModelAllowed: () => !closed && control.config.sendToModel === true && pendingSendToModelOff === 0,
       store,
       inspector,
-      locale: activeLocale(),
+      getLocale: () => activeLocale(),
     })
     const runBackgroundLoop = () => {
       tick().catch(error => ctx.logger?.warn?.('牛马经纪人后台检查未完成: %s', error.message))

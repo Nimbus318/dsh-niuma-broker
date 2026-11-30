@@ -3,7 +3,9 @@
    ========================================================================== */
 
 .ca-sb-root,
-.ca-sb-picker {
+.ca-sb-picker,
+.ca-sb-inline-chip,
+.ca-sb-turn-cards {
   --sb-bg: var(--dsw-alias-bg-base, #ffffff);
   --sb-layer: var(--dsw-alias-bg-layer-1, #f7f8fa);
   --sb-layer-2: var(--dsw-alias-bg-layer-2, #f1f3f6);
@@ -696,7 +698,9 @@
 }
 
 [data-ds-dark-theme] .ca-sb-root,
-[data-ds-dark-theme] .ca-sb-picker {
+[data-ds-dark-theme] .ca-sb-picker,
+[data-ds-dark-theme] .ca-sb-inline-chip,
+[data-ds-dark-theme] .ca-sb-turn-cards {
   --sb-bg: var(--dsw-alias-bg-base, #15171c);
   --sb-layer: var(--dsw-alias-bg-layer-1, #1d2027);
   --sb-layer-2: var(--dsw-alias-bg-layer-2, #252932);
