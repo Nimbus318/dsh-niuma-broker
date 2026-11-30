@@ -77,19 +77,24 @@ function useInspectorSnapshot({ visible = true, explicitJobIds = null, explicitR
   return { snapshot, error, postAction, reload: loadSnapshot }
 }
 
+function readJobsCompareState(snapshot) {
+  const jobsState = snapshot?.jobs || {}
+  const compareItems = Array.isArray(jobsState.items) && jobsState.activeFilter === 'compare' ? jobsState.items : []
+  const watchouts = Array.isArray(jobsState.watchouts) ? jobsState.watchouts : []
+  const hasBanner = Boolean(jobsState.verdict || jobsState.criteria || watchouts.length > 0 || compareItems.length > 0)
+  return { jobsState, compareItems, watchouts, hasBanner }
+}
+
 function InspectorBridgeStrip({
   activeTab,
-  snapshot,
+  compareState,
   error,
   onFocusJob,
   onQuoteJob,
   onClearCompare,
 }) {
   const { t } = useI18n()
-  const jobsState = snapshot?.jobs || {}
-  const compareItems = Array.isArray(jobsState.items) && jobsState.activeFilter === 'compare' ? jobsState.items : []
-  const watchouts = Array.isArray(jobsState.watchouts) ? jobsState.watchouts : []
-  const hasCompareBanner = Boolean(jobsState.verdict || jobsState.criteria || watchouts.length > 0 || compareItems.length > 0)
+  const { jobsState, compareItems, watchouts, hasBanner: hasCompareBanner } = compareState
 
   if (activeTab === 'jobs' && hasCompareBanner) {
     return (
@@ -169,12 +174,17 @@ export function SidebarWorkbench({
   const [explicitResumeId, setExplicitResumeId] = React.useState(() => String(navState?.resumeId || ''))
   const [selectedEditIds, setSelectedEditIds] = React.useState([])
   const [editorDirty, setEditorDirty] = React.useState(false)
+  const editorDirtyRef = React.useRef(false)
   const [busy, setBusy] = React.useState(false)
   const [localNav, setLocalNav] = React.useState(navState)
 
   React.useEffect(() => {
     if (typeof window === 'undefined') return undefined
-    const onDirty = event => setEditorDirty(Boolean(event?.detail?.dirty))
+    const onDirty = event => {
+      const nextDirty = Boolean(event?.detail?.dirty)
+      editorDirtyRef.current = nextDirty
+      setEditorDirty(nextDirty)
+    }
     const onActiveResume = event => {
       const nextId = String(event?.detail?.resumeId || '').trim()
       if (nextId) setExplicitResumeId(nextId)
@@ -213,9 +223,9 @@ export function SidebarWorkbench({
     setSelectedEditIds(Array.isArray(items) ? items.filter(i => i.checked !== false).map(i => i.id) : [])
   }, [snapshot?.pendingProposal?.id])
 
-  const cancelEditorAutosave = (clearDraft = false) => {
+  const cancelEditorAutosave = (clearDraft = false, clearLocalUndo = false) => {
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('niuma:cancel-resume-autosave', { detail: { clearDraft } }))
+      window.dispatchEvent(new CustomEvent('niuma:cancel-resume-autosave', { detail: { clearDraft, clearLocalUndo } }))
     }
   }
 
@@ -226,9 +236,9 @@ export function SidebarWorkbench({
   }
 
   const handleApplyProposal = async () => {
-    if (!snapshot?.resume || busy || editorDirty) return
+    if (!snapshot?.resume || busy || editorDirtyRef.current) return
     setBusy(true)
-    cancelEditorAutosave(false)
+    cancelEditorAutosave(false, false)
     try {
       const result = await postAction({
         type: 'apply-proposal',
@@ -236,7 +246,7 @@ export function SidebarWorkbench({
         proposalId: snapshot?.pendingProposal?.id || '',
         baseHash: snapshot.resume.baseHash || '',
       })
-      cancelEditorAutosave(true)
+      cancelEditorAutosave(true, true)
       const nextResumeId = String(result?.resumeId || snapshot.resume.id || '').trim()
       if (nextResumeId) setExplicitResumeId(nextResumeId)
       notifyWorkspaceReload(nextResumeId)
@@ -260,12 +270,14 @@ export function SidebarWorkbench({
   }
 
   const handleUndoApply = async () => {
-    if (!snapshot?.resume || busy || editorDirty) return
+    if (!snapshot?.resume || busy || editorDirtyRef.current) return
+    const undoResumeId = snapshot.lastUndo?.resumeId || ''
+    if (undoResumeId && undoResumeId !== snapshot.resume.id) return
     setBusy(true)
-    cancelEditorAutosave(false)
+    cancelEditorAutosave(false, false)
     try {
-      const result = await postAction({ type: 'undo-resume', resumeId: snapshot.resume.id })
-      cancelEditorAutosave(true)
+      const result = await postAction({ type: 'undo-resume', resumeId: undoResumeId || snapshot.resume.id })
+      cancelEditorAutosave(true, true)
       const nextResumeId = String(result?.resumeId || snapshot.resume.id || '').trim()
       if (nextResumeId) setExplicitResumeId(nextResumeId)
       notifyWorkspaceReload(nextResumeId)
@@ -286,16 +298,13 @@ export function SidebarWorkbench({
     }))
   }
 
-  const jobsState = snapshot?.jobs || {}
-  const compareItems = Array.isArray(jobsState.items) && jobsState.activeFilter === 'compare' ? jobsState.items : []
-  const watchouts = Array.isArray(jobsState.watchouts) ? jobsState.watchouts : []
-  const hasCompareBanner = Boolean(jobsState.verdict || jobsState.criteria || watchouts.length > 0 || compareItems.length > 0)
-  const hasInspectorBanner = Boolean(error) || (activeTab === 'jobs' && hasCompareBanner)
+  const compareState = readJobsCompareState(snapshot)
+  const hasInspectorBanner = Boolean(error) || (activeTab === 'jobs' && compareState.hasBanner)
 
   const inspectorBanner = hasInspectorBanner ? (
     <InspectorBridgeStrip
       activeTab={activeTab}
-      snapshot={snapshot}
+      compareState={compareState}
       error={error}
       onFocusJob={jobId => bumpLocalNav({ tab: 'jobs', jobIds: [jobId] })}
       onQuoteJob={(job, quoteText) => onQuoteJob?.(job, quoteText)}

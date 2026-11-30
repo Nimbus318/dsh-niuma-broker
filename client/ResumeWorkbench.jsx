@@ -24,12 +24,12 @@ import { buildResumePlayback, ResumePlaybackControls, ResumePlaybackCursor, useR
 import ResumeGraphModal from './ResumeGraphModal.jsx'
 import VersionMenu from './ResumeVersionMenu.jsx'
 import { Evidence, Icon, LibrarySheet, ResumeForm } from './ResumeLibrary.jsx'
-import { EditorialDiff, GapsPanel, NativeProposalReview } from './EditorialReview.jsx'
+import { EditorialDiff, EditorialReviewCard, GapsPanel, NativeProposalReview, ReviewChevron } from './EditorialReview.jsx'
 import { API_BASE as BASE, displayResume, list, readableDate, request, sourceLabel, stripBulletPrefix, stripMarkdownInline } from './shared.js'
 import { applyResumeConversation, applyTailoredSelection } from '../src/resume-apply.mjs'
 import {
-  applyReviewDecisions, attachStagedReviewProvenance, buildUnifiedPlaybackSteps, computeReviewableLineChanges,
-  rebaseReviewDecisions, resolveAcceptedReviewEvidenceIds, suggestEvidencePlacement,
+  applyReviewDecisions, attachStagedReviewProvenance, buildUnifiedPlaybackSteps, computeNativeProposalPreviewText,
+  computeReviewableLineChanges, rebaseReviewDecisions, resolveAcceptedReviewEvidenceIds, suggestEvidencePlacement,
 } from '../src/resume-diff.mjs'
 import { normalizeResumeStyle } from '../src/resume-style.mjs'
 import { isArchivedResume, organizeResumeVersions } from '../src/resume-versions.mjs'
@@ -333,24 +333,18 @@ function ResumeWorkbench({
     return baseText
   }, [playback.active, playback.text, draftText, baseText, hasPartialSelection, resumes, item.baseId, item.variant, selectedIndices, items])
 
-  const nativeProposalPreviewText = React.useMemo(() => {
-    if (!nativeProposalMatchesCurrent || hasUnappliedStaged || !nativeProposal?.items?.length) return null
-    const selectedSet = new Set(Array.isArray(resumeProposalBridge?.selectedEditIds) ? resumeProposalBridge.selectedEditIds : [])
-    const chosen = nativeProposal.items.filter(row => selectedSet.has(row.id))
-    if (!chosen.length) return null
-    const lines = editorText.split(/\r?\n/u)
-    let changed = false
-    for (const row of chosen) {
-      const idx = (Number.isInteger(row.lineIndex) && lines[row.lineIndex] === row.originalLine)
-        ? row.lineIndex
-        : lines.indexOf(row.originalLine)
-      if (idx >= 0 && typeof row.proposedLine === 'string') {
-        lines[idx] = row.proposedLine
-        changed = true
-      }
-    }
-    return changed ? lines.join('\n') : null
-  }, [nativeProposalMatchesCurrent, hasUnappliedStaged, nativeProposal, resumeProposalBridge?.selectedEditIds, editorText])
+  const editorDetachedFromBase = editorText !== baseText
+  const nativeProposalPreviewText = React.useMemo(
+    () => computeNativeProposalPreviewText({
+      matchesCurrent: nativeProposalMatchesCurrent,
+      hasUnappliedStaged,
+      proposal: nativeProposal,
+      selectedEditIds: resumeProposalBridge?.selectedEditIds,
+      baseText,
+      editorText,
+    }),
+    [nativeProposalMatchesCurrent, hasUnappliedStaged, nativeProposal, resumeProposalBridge?.selectedEditIds, baseText, editorText],
+  )
 
   // previewText drives the right-hand A4 layout preview: shows unapproved staged lines visually without persisting them.
   const previewText = React.useMemo(() => {
@@ -485,6 +479,9 @@ function ResumeWorkbench({
         clearLocalDraft(latestRef.current.id, editorOpts)
         setDraftText(latestRef.current.baseText)
         setSaveState('idle')
+      }
+      if (event?.detail?.clearLocalUndo) {
+        setLastAppliedUndo(null)
       }
     }
     const onForgotten = () => {
@@ -1159,7 +1156,9 @@ function ResumeWorkbench({
               resumes={resumes}
               currentResumeId={item.id}
               busy={busy}
+              hasStaged={hasUnappliedStaged}
               hasStagedOrUndo={Boolean(stagedProposal || lastAppliedUndo)}
+              editorDetachedFromBase={editorDetachedFromBase}
               onSelectVersion={onVersion}
               onJumpToRow={jumpToNativeProposalItem}
             />
@@ -1193,48 +1192,53 @@ function ResumeWorkbench({
               : selectedCount === 0
                 ? t('resume.stagedNoneHint')
                 : t('resume.stagedMultiHint', { selected: selectedCount, total: totalCount })
-            return <section ref={reviewCardRef} className={`ca-review-card${stagedOpen ? ' is-open' : ''}`} data-surface="unified-review">
-            <div className="ca-review-bar">
-              <button type="button" className="ca-review-bar-toggle" aria-expanded={stagedOpen}
-                onClick={() => setStagedOpen(v => !v)}>
-                <svg className="ca-review-chevron" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <span className="ca-review-bar-title">
-                  {isEvidence
-                    ? t('resume.stagedEvidenceTitle')
-                    : stagedProposal.applied
-                      ? t('resume.appliedChatTitle')
-                      : t('resume.stagedChatTitle')}
-                </span>
-                {showBatchControls && (
-                  <Tag tone={stagedProposal.applied ? 'success' : 'info'}>
-                    {t('resume.selectedEdits', {
-                      selected: selectedCount,
-                      total: totalCount,
-                    })}
-                  </Tag>
-                )}
-                {stagedProposal.sourceLabel && <Tag tone="neutral">{stagedProposal.sourceLabel}</Tag>}
-              </button>
-              <div className="ca-inline" style={{ flexWrap: 'nowrap', flexShrink: 0 }}>
-                <Button variant="ghost" size="sm" icon={<Icon name="play" size={11} />} onClick={replayStagedProposal}>{t('resume.replay')}</Button>
-                {stagedProposal.applied ? <>
-                  <button type="button" className="ca-text-button" onClick={discardStagedProposal}>{t('agent.undoStep')}</button>
-                  <button type="button" className="ca-text-button" onClick={() => setStagedProposal(null)}>{t('common.close')}</button>
-                </> : (!isSingle && (
-                  <button type="button" className="ca-text-button" onClick={() => setStagedProposal(cur => cur ? {
-                    ...cur,
-                    rejectedIds: cur.rejectedIds.length > 0 ? [] : cur.items.map(it => it.id),
-                  } : cur)}>
-                    {stagedProposal.rejectedIds.length > 0 ? t('resume.includeAllEdits') : t('resume.skipAllEdits')}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="ca-review-collapse" aria-hidden={!stagedOpen}>
-              <div className="ca-review-collapse-inner">
+            return (
+              <EditorialReviewCard
+                cardRef={reviewCardRef}
+                open={stagedOpen}
+                onToggleOpen={() => setStagedOpen(v => !v)}
+                surface="unified-review"
+                title={isEvidence
+                  ? t('resume.stagedEvidenceTitle')
+                  : stagedProposal.applied
+                    ? t('resume.appliedChatTitle')
+                    : t('resume.stagedChatTitle')}
+                headerTags={
+                  <>
+                    {showBatchControls && (
+                      <Tag tone={stagedProposal.applied ? 'success' : 'info'}>
+                        {t('resume.selectedEdits', { selected: selectedCount, total: totalCount })}
+                      </Tag>
+                    )}
+                    {stagedProposal.sourceLabel && <Tag tone="neutral">{stagedProposal.sourceLabel}</Tag>}
+                  </>
+                }
+                headerRight={
+                  <div className="ca-inline" style={{ flexWrap: 'nowrap', flexShrink: 0 }}>
+                    <Button variant="ghost" size="sm" icon={<Icon name="play" size={11} />} onClick={replayStagedProposal}>{t('resume.replay')}</Button>
+                    {stagedProposal.applied ? <>
+                      <button type="button" className="ca-text-button" onClick={discardStagedProposal}>{t('agent.undoStep')}</button>
+                      <button type="button" className="ca-text-button" onClick={() => setStagedProposal(null)}>{t('common.close')}</button>
+                    </> : (!isSingle && (
+                      <button type="button" className="ca-text-button" onClick={() => setStagedProposal(cur => cur ? {
+                        ...cur,
+                        rejectedIds: cur.rejectedIds.length > 0 ? [] : cur.items.map(it => it.id),
+                      } : cur)}>
+                        {stagedProposal.rejectedIds.length > 0 ? t('resume.includeAllEdits') : t('resume.skipAllEdits')}
+                      </button>
+                    ))}
+                  </div>
+                }
+                footHint={footHint}
+                footActions={!stagedProposal.applied ? (
+                  <>
+                    <Button variant="ghost" size="sm" onClick={discardStagedProposal}>{t('resume.discardProposal')}</Button>
+                    <Button variant="primary" size="sm" disabled={!!busy || selectedCount === 0} onClick={() => void applyStagedProposal()}>
+                      {primaryCommitLabel}
+                    </Button>
+                  </>
+                ) : null}
+              >
                 <div className="ca-review-list">
                   {stagedProposal.items.map((row, index) => {
                     const kept = !stagedProposal.rejectedIds.includes(row.id)
@@ -1294,28 +1298,14 @@ function ResumeWorkbench({
                     </div>
                   })}
                 </div>
-                {!stagedProposal.applied && (
-                  <div className="ca-review-staged-foot">
-                    <span className="ca-review-staged-foot-hint">{footHint}</span>
-                    <div className="ca-review-staged-foot-actions">
-                      <Button variant="ghost" size="sm" onClick={discardStagedProposal}>{t('resume.discardProposal')}</Button>
-                      <Button variant="primary" size="sm" disabled={!!busy || selectedCount === 0} onClick={() => void applyStagedProposal()}>
-                        {primaryCommitLabel}
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </section>
+              </EditorialReviewCard>
+            )
           })()}
           {hasMergeSummary && !playback.active && <section className={`ca-review-card${reviewOpen ? ' is-open' : ''}`}>
             <div className="ca-review-bar">
               <button type="button" className="ca-review-bar-toggle" aria-expanded={reviewOpen}
                 onClick={() => setReviewOpen(v => !v)}>
-                <svg className="ca-review-chevron" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
+                <ReviewChevron />
                 <span className="ca-review-bar-title">
                   {item.origin === 'rebase' ? t('resume.rebaseSummary') : t('resume.mergeSummary')}
                 </span>
@@ -1350,9 +1340,7 @@ function ResumeWorkbench({
             <div className="ca-review-bar">
               <button type="button" className="ca-review-bar-toggle" aria-expanded={reviewOpen}
                 onClick={() => setReviewOpen(v => !v)}>
-                <svg className="ca-review-chevron" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
+                <ReviewChevron />
                 <span className="ca-review-bar-title">
                   {item.variant === 'conversation' ? t('resume.reviewEdits') : t('resume.tailorSummary')}
                 </span>
@@ -1425,7 +1413,7 @@ function ResumeWorkbench({
               : <LocalRichEditor
                 ariaLabel={playback.active ? t('editor.lineByLineAria') : t('editor.ariaLabel')}
                 text={editorText}
-                disabled={!editable || locked}
+                disabled={!editable || locked || Boolean(resumeProposalBridge?.busy)}
                 playing={playback.active}
                 showToolbar={!playback.active}
                 toolbarMeta={toolbarMeta}

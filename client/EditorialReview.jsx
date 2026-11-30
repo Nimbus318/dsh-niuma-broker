@@ -3,6 +3,62 @@ import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useI18n } from './i18n.jsx'
 import { stripBulletPrefix, stripMarkdownInline } from './shared.js'
 
+/** Chevron icon shared by collapsible editorial review cards. */
+export function ReviewChevron() {
+  return (
+    <svg className="ca-review-chevron" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+/** Collapsible Notion/Apple editorial card frame shared across proposal & review panels. */
+export function EditorialReviewCard({
+  cardRef = null,
+  open,
+  onToggleOpen,
+  surface = undefined,
+  ariaLabel = undefined,
+  title,
+  headerTags = null,
+  barSub = null,
+  headerRight = null,
+  footHint = '',
+  footActions = null,
+  children,
+}) {
+  return (
+    <section
+      ref={cardRef}
+      className={`ca-review-card${open ? ' is-open' : ''}`}
+      data-surface={surface}
+      role={ariaLabel ? 'region' : undefined}
+      aria-label={ariaLabel}
+    >
+      <div className="ca-review-bar">
+        <button type="button" className="ca-review-bar-toggle" aria-expanded={open} onClick={onToggleOpen}>
+          <ReviewChevron />
+          <span className="ca-review-bar-title">{title}</span>
+          {headerTags}
+          {!open && barSub}
+        </button>
+        {headerRight}
+      </div>
+      <div className="ca-review-collapse" aria-hidden={!open}>
+        <div className="ca-review-collapse-inner">
+          {children}
+          {footActions && (
+            <div className="ca-review-staged-foot">
+              <span className="ca-review-staged-foot-hint">{footHint}</span>
+              <div className="ca-review-staged-foot-actions">{footActions}</div>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}
+
 function computeSpanDelta(before, after) {
   if (before === after) return { changed: false }
   let start = 0
@@ -134,7 +190,9 @@ export function NativeProposalReview({
   resumes,
   currentResumeId,
   busy,
+  hasStaged,
   hasStagedOrUndo,
+  editorDetachedFromBase = false,
   onSelectVersion,
   onJumpToRow,
 }) {
@@ -177,6 +235,7 @@ export function NativeProposalReview({
     const rejectedList = Array.isArray(proposal.rejected) ? proposal.rejected : []
     const isSingle = totalCount === 1
     const allSelected = selectedCount === totalCount
+    const blockedByLocal = Boolean(hasStaged || bridge?.editorDirty || editorDetachedFromBase)
     const proposalBusy = Boolean(busy || bridge?.busy)
     const footHint = selectedCount === 0
       ? t('resume.stagedNoneHint')
@@ -185,80 +244,78 @@ export function NativeProposalReview({
         : t('resume.stagedMultiHint', { selected: selectedCount, total: totalCount })
 
     return (
-      <section className={`ca-review-card${open ? ' is-open' : ''}`} data-surface="native-proposal-review" role="region" aria-label={t('workbench.proposalTitle', { count: totalCount })}>
-        <div className="ca-review-bar">
-          <button type="button" className="ca-review-bar-toggle" aria-expanded={open} onClick={() => setOpen(v => !v)}>
-            <svg className="ca-review-chevron" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <span className="ca-review-bar-title">{t('workbench.proposalTitle', { count: totalCount })}</span>
+      <EditorialReviewCard
+        open={open}
+        onToggleOpen={() => setOpen(v => !v)}
+        surface="native-proposal-review"
+        ariaLabel={t('workbench.proposalTitle', { count: totalCount })}
+        title={t('workbench.proposalTitle', { count: totalCount })}
+        headerTags={
+          <>
             <Tag tone="info">{t('resume.selectedEdits', { selected: selectedCount, total: totalCount })}</Tag>
             <Tag tone="success">{t('workbench.guardBadge')}</Tag>
-          </button>
-          {!isSingle && (
-            <div className="ca-inline" style={{ flexWrap: 'nowrap', flexShrink: 0 }}>
-              <button type="button" className="ca-text-button" disabled={proposalBusy} onClick={() => bridge?.onToggleAll?.()}>
-                {allSelected ? t('resume.skipAllEdits') : t('resume.includeAllEdits')}
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div className="ca-review-collapse" aria-hidden={!open}>
-          <div className="ca-review-collapse-inner">
-            {(proposal.summary || rejectedList.length > 0 || bridge?.editorDirty) && (
-              <div className="ca-change-summary" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 8px' }}>
-                {proposal.summary && <span>{proposal.summary}</span>}
-                {rejectedList.length > 0 && <Tag tone="warning">{t('workbench.rejectedByGuard', { count: rejectedList.length })}</Tag>}
-                {bridge?.editorDirty && <span className="ca-dirty-pill" role="status">{t('workbench.saveDraftFirst')}</span>}
-              </div>
-            )}
-            <div className="ca-review-list">
-              {proposal.items.map((row, index) => {
-                const kept = selectedSet.has(row.id)
-                return (
-                  <div className="ca-ed-row" key={row.id || index} data-excluded={!kept || undefined} onClick={() => onJumpToRow?.(row)}>
-                    <span className="ca-ed-rank" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
-                    <div className="ca-ed-body">
-                      <div className="ca-ed-row-head">
-                        <span className="ca-ed-kind is-edit">{t('agent.changeEdit')}</span>
-                        {row.reason && <span className="ca-ed-reason" title={row.reason}>{row.reason}</span>}
-                        <button type="button"
-                          className={`ca-ed-toggle${kept ? ' is-kept' : ''}`}
-                          aria-pressed={kept}
-                          disabled={proposalBusy}
-                          onClick={event => {
-                            event.stopPropagation()
-                            bridge?.onToggleEdit?.(row.id)
-                          }}>
-                          {kept ? <>✓ {t('resume.includeEditPill')}</> : t('resume.skippedEditPill')}
-                        </button>
-                      </div>
-                      <EditorialDiff source={row.originalLine} text={row.proposedLine} kept={kept} rank={index + 1} promoted={false} />
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-            <div className="ca-review-staged-foot">
-              <span className="ca-review-staged-foot-hint">{footHint}</span>
-              <div className="ca-review-staged-foot-actions">
-                <Button variant="ghost" size="sm" disabled={proposalBusy} onClick={() => bridge?.onDismissProposal?.()}>
-                  {t('workbench.dismissProposal')}
-                </Button>
-                <Button variant="primary" size="sm" disabled={proposalBusy || !!bridge?.editorDirty || selectedCount === 0}
-                  onClick={() => bridge?.onApplyProposal?.()}>
-                  {t('workbench.applySelected', { count: selectedCount })}
-                </Button>
-              </div>
-            </div>
+          </>
+        }
+        headerRight={!isSingle && (
+          <div className="ca-inline" style={{ flexWrap: 'nowrap', flexShrink: 0 }}>
+            <button type="button" className="ca-text-button" disabled={proposalBusy || hasStaged} onClick={() => bridge?.onToggleAll?.()}>
+              {allSelected ? t('resume.skipAllEdits') : t('resume.includeAllEdits')}
+            </button>
           </div>
+        )}
+        footHint={footHint}
+        footActions={
+          <>
+            <Button variant="ghost" size="sm" disabled={proposalBusy} onClick={() => bridge?.onDismissProposal?.()}>
+              {t('workbench.dismissProposal')}
+            </Button>
+            <Button variant="primary" size="sm" disabled={proposalBusy || blockedByLocal || selectedCount === 0}
+              onClick={() => bridge?.onApplyProposal?.()}>
+              {t('workbench.applySelected', { count: selectedCount })}
+            </Button>
+          </>
+        }
+      >
+        {(proposal.summary || rejectedList.length > 0 || blockedByLocal) && (
+          <div className="ca-change-summary" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 8px' }}>
+            {proposal.summary && <span>{proposal.summary}</span>}
+            {rejectedList.length > 0 && <Tag tone="warning">{t('workbench.rejectedByGuard', { count: rejectedList.length })}</Tag>}
+            {blockedByLocal && <span className="ca-dirty-pill" role="status">{t('workbench.saveDraftFirst')}</span>}
+          </div>
+        )}
+        <div className="ca-review-list">
+          {proposal.items.map((row, index) => {
+            const kept = selectedSet.has(row.id)
+            return (
+              <div className="ca-ed-row" key={row.id || index} data-excluded={!kept || undefined} onClick={() => onJumpToRow?.(row)}>
+                <span className="ca-ed-rank" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+                <div className="ca-ed-body">
+                  <div className="ca-ed-row-head">
+                    <span className="ca-ed-kind is-edit">{t('agent.changeEdit')}</span>
+                    {row.reason && <span className="ca-ed-reason" title={row.reason}>{row.reason}</span>}
+                    <button type="button"
+                      className={`ca-ed-toggle${kept ? ' is-kept' : ''}`}
+                      aria-pressed={kept}
+                      disabled={proposalBusy || hasStaged}
+                      onClick={event => {
+                        event.stopPropagation()
+                        bridge?.onToggleEdit?.(row.id)
+                      }}>
+                      {kept ? <>✓ {t('resume.includeEditPill')}</> : t('resume.skippedEditPill')}
+                    </button>
+                  </div>
+                  <EditorialDiff source={row.originalLine} text={row.proposedLine} kept={kept} rank={index + 1} promoted={false} />
+                </div>
+              </div>
+            )
+          })}
         </div>
-      </section>
+      </EditorialReviewCard>
     )
   }
 
-  if (!proposal && bridge?.lastUndo && !hasStagedOrUndo) {
+  const undoResumeId = bridge?.lastUndo?.resumeId || ''
+  if (!proposal && bridge?.lastUndo && !hasStagedOrUndo && (!undoResumeId || undoResumeId === currentResumeId)) {
     return (
       <div className="ca-rebase-banner" role="status">
         <div className="ca-rebase-copy">

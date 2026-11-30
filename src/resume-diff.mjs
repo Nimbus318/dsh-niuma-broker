@@ -543,3 +543,27 @@ export function resolveAcceptedReviewEvidenceIds(items = [], rejectedIds = [], f
   if (!accepted.length) return []
   return [...new Set(accepted.flatMap(row => (Array.isArray(row.evidenceIds) ? row.evidenceIds : fallback)).filter(Boolean))]
 }
+
+/** Strictly compute A4 preview text for native line-level proposals against unmodified baseText at exact lineIndex. */
+export function computeNativeProposalPreviewText({
+  matchesCurrent,
+  hasUnappliedStaged,
+  proposal,
+  selectedEditIds,
+  baseText,
+  editorText,
+}) {
+  if (!matchesCurrent || hasUnappliedStaged || editorText !== baseText || !proposal?.items?.length) return null
+  const selectedSet = new Set(Array.isArray(selectedEditIds) ? selectedEditIds : [])
+  const chosen = proposal.items.filter(row => selectedSet.has(row.id))
+  if (!chosen.length) return null
+  const lines = String(baseText || '').split(/\r?\n/u)
+  let changed = false
+  for (const row of chosen) {
+    if (Number.isInteger(row.lineIndex) && lines[row.lineIndex] === row.originalLine && typeof row.proposedLine === 'string') {
+      lines[row.lineIndex] = row.proposedLine
+      changed = true
+    }
+  }
+  return changed ? lines.join('\n') : null
+}

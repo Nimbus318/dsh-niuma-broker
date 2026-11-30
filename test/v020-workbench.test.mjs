@@ -864,11 +864,46 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   const rwSrc = readFileSync(new URL('../client/ResumeWorkbench.jsx', import.meta.url), 'utf8')
   const erSrc = readFileSync(new URL('../client/EditorialReview.jsx', import.meta.url), 'utf8')
   assert.match(wbSrc, /resumeProposalBridge/)
+  assert.match(wbSrc, /readJobsCompareState/)
+  assert.match(wbSrc, /clearLocalUndo/)
   assert.match(rwSrc, /<NativeProposalReview/)
-  assert.match(erSrc, /data-surface="native-proposal-review"/)
+  assert.match(rwSrc, /resumeProposalBridge\?\.busy/)
+  assert.match(erSrc, /EditorialReviewCard/)
+  assert.match(erSrc, /data-surface=\{surface\}/)
+  assert.match(erSrc, /surface="native-proposal-review"/)
   assert.match(erSrc, /<EditorialDiff/)
   assert.doesNotMatch(css, /\.ca-sb-bridge-diff-list|\.ca-sb-diff-del|\.ca-sb-diff-add/)
   assert.match(css, /\.ca-sb-native-actions/)
+
+  // computeNativeProposalPreviewText strictly verifies lineIndex & baseText equality (zero wrong-project fallback)
+  const { computeNativeProposalPreviewText } = await import('../src/resume-diff.mjs')
+  const baseDoc = '# Candidate\n## Experience\n- Maintained automation\n- Supported pipelines'
+  const proposalSample = {
+    items: [{ id: 'e1', lineIndex: 2, originalLine: '- Maintained automation', proposedLine: '- Owned release automation' }],
+  }
+  assert.equal(
+    computeNativeProposalPreviewText({
+      matchesCurrent: true,
+      hasUnappliedStaged: false,
+      proposal: proposalSample,
+      selectedEditIds: ['e1'],
+      baseText: baseDoc,
+      editorText: baseDoc,
+    }),
+    '# Candidate\n## Experience\n- Owned release automation\n- Supported pipelines',
+  )
+  // Detached editor text (partial tailored selection or unsaved edits) returns null instead of mismatching
+  assert.equal(
+    computeNativeProposalPreviewText({
+      matchesCurrent: true,
+      hasUnappliedStaged: false,
+      proposal: proposalSample,
+      selectedEditIds: ['e1'],
+      baseText: baseDoc,
+      editorText: '# Candidate\n## Projects\n- Maintained automation\n## Experience\n- Supported pipelines',
+    }),
+    null,
+  )
 
   // 0.2.0 native-only sidebar invariants: active-resume sync & 0 embedded composers in sidebar
   const syncInspector = createHostInspector({
