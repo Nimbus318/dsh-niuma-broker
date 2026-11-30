@@ -134,25 +134,28 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
   }
 
   let navSeq = 0
-  let navState = { seq: 0, tab: 'resume', jobIds: null, resumeId: '', focusJob: null }
+  const navBySession = new Map()
   const navListeners = new Set()
-  const openWorkbench = ({ tab = 'resume', jobIds = null, resumeId = '', focusJob = null } = {}) => {
-    navState = {
+  const openWorkbench = ({ sessionId = '', tab = 'resume', jobIds = null, resumeId = '', resetSelection = false } = {}) => {
+    const sr = getService(ctx, 'sidebarRight')
+    const targetSessionId = String(sessionId || sr?.mounted?.getSnapshot?.() || '')
+    const nextNav = {
       seq: ++navSeq,
       tab: tab === 'jobs' ? 'jobs' : 'resume',
       jobIds: Array.isArray(jobIds) ? jobIds : null,
       resumeId: String(resumeId || ''),
-      focusJob: focusJob || null,
+      resetSelection: Boolean(resetSelection),
     }
-    for (const fn of navListeners) fn(navState)
-    const sr = getService(ctx, 'sidebarRight')
+    if (targetSessionId) navBySession.set(targetSessionId, nextNav)
+    for (const fn of navListeners) fn(targetSessionId, nextNav)
     if (typeof sr?.openTab !== 'function') return false
     try {
       sr.openTab(WORKBENCH_KIND, {
         params: {
-          tab: navState.tab,
-          ...(navState.jobIds ? { jobIds: navState.jobIds } : {}),
-          ...(navState.resumeId ? { resumeId: navState.resumeId } : {}),
+          tab: nextNav.tab,
+          ...(nextNav.jobIds ? { jobIds: nextNav.jobIds } : {}),
+          ...(nextNav.resumeId ? { resumeId: nextNav.resumeId } : {}),
+          ...(nextNav.resetSelection ? { resetSelection: true } : {}),
         },
       })
       return true
@@ -198,18 +201,19 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
       return false
     }
 
-    let ok = false
+    let refsAdded = false
+    let freshRefs = []
     if (references.length > 0) {
       if (typeof input.canInsertReferences === 'function' && !input.canInsertReferences()) return false
       const existingRefs = typeof input.getReferences === 'function'
         ? new Set((input.getReferences() || []).map(r => r?.ref).filter(Boolean))
         : null
-      const freshRefs = existingRefs ? references.filter(r => !existingRefs.has(r.ref)) : references
+      freshRefs = existingRefs ? references.filter(r => !existingRefs.has(r.ref)) : references
       if (freshRefs.length === 0) {
-        ok = true
+        refsAdded = true
       } else if (typeof input.addReferences === 'function') {
         try {
-          ok = Boolean(input.addReferences(freshRefs.map(ref => ({
+          refsAdded = Boolean(input.addReferences(freshRefs.map(ref => ({
             source: 'niuma-workbench',
             ref: ref.ref,
             label: ref.label,
@@ -218,14 +222,9 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
           }))))
         } catch {}
       }
-      if (!ok && freshRefs.length > 0 && typeof input.setDraft === 'function' && !prompt) {
-        try {
-          input.setDraft(`${freshRefs.map(r => r.ref).join(' ')} `)
-          ok = true
-        } catch {}
-      }
     }
 
+    let ok = refsAdded
     if (prompt) {
       if (typeof uiConv.input.requestDraftInitialization === 'function') {
         try {
@@ -233,15 +232,25 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
             prompt,
             whenDraftExists: 'append',
           })
-          if (res !== 'blocked') ok = true
-        } catch {}
-      }
-      if (!ok && typeof input.setDraft === 'function' && references.length === 0) {
+          if (res === 'blocked') return false
+          ok = true
+        } catch {
+          return false
+        }
+      } else if (!refsAdded && typeof input.setDraft === 'function') {
         try {
-          input.setDraft(prompt)
+          input.setDraft([freshRefs.map(r => r.ref).join(' '), prompt].filter(Boolean).join('\n'))
           ok = true
         } catch {}
+      } else if (refsAdded) {
+        // Live addReferences succeeded; keep structured chips rather than overwriting if prompt init is absent
+        ok = true
       }
+    } else if (!ok && freshRefs.length > 0 && typeof input.setDraft === 'function') {
+      try {
+        input.setDraft(`${freshRefs.map(r => r.ref).join(' ')} `)
+        ok = true
+      } catch {}
     }
 
     return ok ? finishSuccess() : false
@@ -302,21 +311,24 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
         const sessionId = slotSessionId || info?.tab?.sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
         const [localNav, setLocalNav] = React.useState(() => {
           const p = info?.tab?.navigation?.params
-          if (p && typeof p === 'object' && (p.tab || p.jobIds || p.resumeId)) {
+          if (p && typeof p === 'object' && (p.tab || p.jobIds || p.resumeId || p.resetSelection)) {
             return {
-              seq: navState.seq,
+              seq: 0,
               tab: p.tab === 'jobs' ? 'jobs' : 'resume',
               jobIds: Array.isArray(p.jobIds) ? p.jobIds : null,
               resumeId: String(p.resumeId || ''),
-              focusJob: null,
+              resetSelection: Boolean(p.resetSelection),
             }
           }
-          return navState
+          return (sessionId && navBySession.get(sessionId)) || null
         })
         React.useEffect(() => {
-          navListeners.add(setLocalNav)
-          return () => navListeners.delete(setLocalNav)
-        }, [])
+          const onNav = (targetSid, next) => {
+            if (!targetSid || !sessionId || targetSid === sessionId) setLocalNav(next)
+          }
+          navListeners.add(onNav)
+          return () => navListeners.delete(onNav)
+        }, [sessionId])
 
         return (
           <I18nProvider>
@@ -448,14 +460,14 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
                           if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:inspector-bump'))
                         })
                         .catch(() => {})
-                      openWorkbench({ tab: 'jobs', jobIds: ids })
+                      openWorkbench({ sessionId: localPicker.sessionId, tab: 'jobs', jobIds: ids })
                     } else if (kind === 'resume' && picked?.id) {
                       void request('inspector-action', { type: 'select-resume', resumeId: picked.id }, undefined, { locale: getActiveLocale() })
                         .then(() => {
                           if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:inspector-bump'))
                         })
                         .catch(() => {})
-                      openWorkbench({ tab: 'resume', resumeId: picked.id })
+                      openWorkbench({ sessionId: localPicker.sessionId, tab: 'resume', resumeId: picked.id })
                     }
                   }}
                 />
@@ -683,7 +695,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
                 const sr = getService(ctx, 'sidebarRight')
                 const mountedId = sr?.mounted?.getSnapshot?.()
                 if (mountedId && mountedId === sessionId) {
-                  openWorkbench({ tab: latest.intent === 'resume' ? 'resume' : 'jobs' })
+                  openWorkbench({ sessionId, tab: latest.intent === 'resume' ? 'resume' : 'jobs', resetSelection: true })
                 }
               }
             }
@@ -702,7 +714,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
                 type="button"
                 key={card.callId}
                 className="ca-sb-turn-card"
-                onClick={() => openWorkbench({ tab: card.intent === 'resume' ? 'resume' : 'jobs' })}
+                onClick={() => openWorkbench({ sessionId, tab: card.intent === 'resume' ? 'resume' : 'jobs', resetSelection: true })}
               >
                 <span>
                   {card.intent === 'resume'

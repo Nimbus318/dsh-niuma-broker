@@ -778,6 +778,22 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.equal(pinnedSnap.jobs.items[0].id, 'job-pin')
   assert.equal(pinnedSnap.jobs.items[0].sourceSite, 'jobs.bytedance.com')
 
+  const emptyPinnedExplicit = await inspectorReal.readView(new URL('http://local/inspector?view=snapshot&intent=jobs&filter=pinned'), 'zh')
+  assert.equal(emptyPinnedExplicit.jobs.activeFilter, 'pinned')
+  const inspectorNoPinned = createHostInspector({
+    store: { summary: async () => ({ resumes: [] }) },
+    getControl: () => ({
+      opportunities: [{ id: 'job-top', company: 'TopCo', title: 'GPU', jd: '负责万卡集群调度。' }],
+      jobMatches: { 'job-top': { tier: 'top', heuristicScore: 95 } },
+      jobFeedback: {},
+      receipts: [],
+      intels: [],
+    }),
+  })
+  const zeroPinnedSnap = await inspectorNoPinned.readView(new URL('http://local/inspector?view=snapshot&intent=jobs&filter=pinned'), 'zh')
+  assert.equal(zeroPinnedSnap.jobs.counts.pinned, 0)
+  assert.equal(zeroPinnedSnap.jobs.items.length, 0)
+
   const topSnap = await inspectorReal.readView(new URL('http://local/inspector?view=snapshot&intent=jobs&filter=top'), 'zh')
   assert.equal(topSnap.jobs.activeFilter, 'top')
   assert.deepEqual(topSnap.jobs.items.map(j => j.id), ['job-top', 'job-good'])
@@ -796,6 +812,12 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   }
   assert.match(bridgeSrc, /dsh:floating-chat-expand/)
   assert.match(bridgeSrc, /requestDraftInitialization/)
+  assert.match(bridgeSrc, /navBySession/)
+  assert.match(bridgeSrc, /if \(res === 'blocked'\) return false/)
+  assert.match(bridgeSrc, /resetSelection:\s*true/)
+  assert.match(wbSrc, /both:\s*'1'/)
+  assert.match(wbSrc, /hidden=\{activeTab !== 'resume'\}/)
+  assert.match(wbSrc, /t\('jobs\.closedTag'\)/)
   assert.match(wbSrc, /onResearchJob/)
   assert.match(wbSrc, /onDiscoverJobs/)
   assert.match(wbSrc, /onTailorResumeWithAi/)

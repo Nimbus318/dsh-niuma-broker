@@ -11,7 +11,6 @@ import { request, validatedLink } from './shared.js'
 
 function useInspectorSnapshot({
   visible = true,
-  initialIntent = 'resume',
   jobsFilter = '',
   explicitJobIds = null,
   explicitResumeId = '',
@@ -21,25 +20,33 @@ function useInspectorSnapshot({
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState('')
   const versionRef = React.useRef(0)
+  const loadSeqRef = React.useRef(0)
 
   const jobIdsKey = Array.isArray(explicitJobIds) ? explicitJobIds.join(',') : ''
 
   const loadSnapshot = React.useCallback(async (signal = undefined) => {
+    const seq = ++loadSeqRef.current
     try {
-      const qs = new URLSearchParams({ view: 'snapshot', intent: initialIntent })
+      const qs = new URLSearchParams({ view: 'snapshot', both: '1' })
       if (jobsFilter) qs.set('filter', jobsFilter)
       if (jobIdsKey) qs.set('jobIds', jobIdsKey)
       if (explicitResumeId) qs.set('resumeId', explicitResumeId)
       const data = await request(`inspector?${qs.toString()}`, null, signal, { locale })
+      if (seq !== loadSeqRef.current) return
       versionRef.current = Number(data?.version || 0)
       setSnapshot(data)
       setError('')
     } catch (err) {
-      if (err.name !== 'AbortError') setError(err.message || t('workbench.loadFailed'))
+      if (seq === loadSeqRef.current && err.name !== 'AbortError') {
+        setError(err.message || t('workbench.loadFailed'))
+      }
     } finally {
-      setLoading(false)
+      if (seq === loadSeqRef.current) setLoading(false)
     }
-  }, [initialIntent, jobsFilter, jobIdsKey, explicitResumeId, locale, t])
+  }, [jobsFilter, jobIdsKey, explicitResumeId, locale, t])
+
+  const loadRef = React.useRef(loadSnapshot)
+  loadRef.current = loadSnapshot
 
   React.useEffect(() => {
     if (!visible) return undefined
@@ -51,12 +58,12 @@ function useInspectorSnapshot({
       try {
         const res = await request('inspector?view=version', null, controller.signal, { locale })
         if (Number(res?.version || 0) !== versionRef.current) {
-          void loadSnapshot(controller.signal)
+          void loadRef.current(controller.signal)
         }
       } catch {}
     }
 
-    const onBump = () => { void loadSnapshot(controller.signal) }
+    const onBump = () => { void loadRef.current(controller.signal) }
     if (typeof window !== 'undefined') window.addEventListener('niuma:inspector-bump', onBump)
     const timer = window.setInterval(checkVersion, 1000)
     return () => {
@@ -68,17 +75,17 @@ function useInspectorSnapshot({
 
   const postAction = React.useCallback(async payload => {
     const res = await request('inspector-action', payload, undefined, { locale })
-    await loadSnapshot()
+    await loadRef.current()
     return res?.result
-  }, [loadSnapshot, locale])
+  }, [locale])
 
   const silentAction = React.useCallback(async payload => {
     const res = await request('inspector-action', payload, undefined, { locale })
     const nextVer = Number(res?.result?.version || 0)
     if (nextVer === versionRef.current + 1) versionRef.current = nextVer
-    else if (nextVer > versionRef.current + 1) void loadSnapshot()
+    else if (nextVer > versionRef.current + 1) void loadRef.current()
     return res?.result
-  }, [loadSnapshot, locale])
+  }, [locale])
 
   return { snapshot, loading, error, setError, reload: loadSnapshot, postAction, silentAction }
 }
@@ -104,7 +111,7 @@ function JobsView({
   const jobsState = snapshot?.jobs || {}
   const items = Array.isArray(jobsState.items) ? jobsState.items : []
   const counts = jobsState.counts || {}
-  const activeFilter = jobsFilter || jobsState.activeFilter || 'pinned'
+  const activeFilter = jobsFilter || jobsState.activeFilter || ''
 
   const filters = [
     ...(counts.compare > 0 || activeFilter === 'compare'
@@ -170,8 +177,9 @@ function JobsView({
             const safeUrl = validatedLink(job.url)
             const metaLine = [
               job.location,
-              job.salaryHint || (job.missingFlags?.includes(t('workbench.salaryUnlisted')) ? t('workbench.salaryUnlisted') : ''),
+              job.salaryHint || t('workbench.salaryUnlisted'),
               job.sourceSite,
+              job.closed ? t('jobs.closedTag') : '',
             ].filter(Boolean).join(' · ')
             const summaryText = job.intel?.lead || job.matchReason || ''
             const allQuotes = Array.isArray(job.quotes) ? job.quotes : []
@@ -808,7 +816,7 @@ export function SidebarWorkbench({
   const [jobsFilter, setJobsFilter] = React.useState('')
   const [explicitJobIds, setExplicitJobIds] = React.useState(() => (Array.isArray(navState?.jobIds) ? navState.jobIds : null))
   const [explicitResumeId, setExplicitResumeId] = React.useState(() => String(navState?.resumeId || ''))
-  const [focusJob, setFocusJob] = React.useState(navState?.focusJob || null)
+  const [focusJob, setFocusJob] = React.useState(null)
   const [resumeExportBtn, setResumeExportBtn] = React.useState(null)
   const navId = React.useId()
 
@@ -818,16 +826,18 @@ export function SidebarWorkbench({
     if (Array.isArray(navState.jobIds)) {
       setExplicitJobIds(navState.jobIds)
       setJobsFilter('compare')
+    } else if (navState.resetSelection) {
+      setExplicitJobIds(null)
+      setJobsFilter('')
     }
     if (navState.resumeId) setExplicitResumeId(navState.resumeId)
-    if ('focusJob' in navState) setFocusJob(navState.focusJob)
+    else if (navState.resetSelection) setExplicitResumeId('')
   }, [navState?.seq, navState?.tab])
 
   const { snapshot, loading, error, setError, reload, postAction, silentAction } = useInspectorSnapshot({
     visible,
-    initialIntent: activeTab,
-    jobsFilter: activeTab === 'jobs' ? jobsFilter : '',
-    explicitJobIds: activeTab === 'jobs' ? explicitJobIds : null,
+    jobsFilter,
+    explicitJobIds,
     explicitResumeId,
   })
 
@@ -900,7 +910,7 @@ export function SidebarWorkbench({
         </div>
       </header>
 
-      {activeTab === 'jobs' ? (
+      <div hidden={activeTab !== 'jobs'} style={activeTab === 'jobs' ? { display: 'contents' } : undefined}>
         <JobsView
           snapshot={snapshot}
           loading={loading}
@@ -916,7 +926,8 @@ export function SidebarWorkbench({
           onTailorJob={handleTailorJob}
           onResearchJob={onResearchJob}
         />
-      ) : (
+      </div>
+      <div hidden={activeTab !== 'resume'} style={activeTab === 'resume' ? { display: 'contents' } : undefined}>
         <ResumeView
           visible={visible}
           snapshot={snapshot}
@@ -934,7 +945,7 @@ export function SidebarWorkbench({
           onTailorResumeWithAi={onTailorResumeWithAi}
           onExportCtrlChange={setResumeExportBtn}
         />
-      )}
+      </div>
     </div>
   )
 }

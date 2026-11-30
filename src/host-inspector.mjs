@@ -363,7 +363,6 @@ export function createHostInspector({
       else if (pinnedPool.length > 0) activeFilter = 'pinned'
       else if (progressPool.length > 0) activeFilter = 'progress'
       else if (topPool.length > 0) activeFilter = 'top'
-      else activeFilter = 'pinned'
     }
 
     let activeIds = []
@@ -375,8 +374,7 @@ export function createHostInspector({
       activeIds = topPool.slice(0, 20).map(r => r.id)
     } else if (activeFilter === 'progress') {
       activeIds = progressPool.slice(0, 20).map(r => r.id)
-    }
-    if (!filterParam && activeIds.length === 0) {
+    } else if (!filterParam && opportunities.length > 0) {
       activeIds = rankJobs(control, '', locale).slice(0, 6).map(r => r.id)
     }
 
