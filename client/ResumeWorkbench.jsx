@@ -557,13 +557,14 @@ function ResumeWorkbench({
     }
   }, [])
 
+  const editorSavingOrDirty = dirty || saveState === 'saving'
   React.useEffect(() => {
     if (typeof window === 'undefined') return undefined
-    window.dispatchEvent(new CustomEvent('niuma:resume-dirty', { detail: { dirty, resumeId: item.id } }))
+    window.dispatchEvent(new CustomEvent('niuma:resume-dirty', { detail: { dirty: editorSavingOrDirty, resumeId: item.id } }))
     return () => {
       window.dispatchEvent(new CustomEvent('niuma:resume-dirty', { detail: { dirty: false, resumeId: item.id } }))
     }
-  }, [dirty, item.id])
+  }, [editorSavingOrDirty, item.id])
 
   React.useEffect(() => {
     const onCancelAutoSave = event => {

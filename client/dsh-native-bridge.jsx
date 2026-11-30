@@ -161,10 +161,14 @@ export function triggerSidebarSpotlight() {
 
   const findTarget = () => {
     const selectors = ['[data-niuma-sidebar-root="1"]', '[data-sidebar-right-panel]', '[data-rightbar-col]']
+    const vw = window.innerWidth || 9999
+    const vh = window.innerHeight || 9999
     for (const sel of selectors) {
       for (const el of document.querySelectorAll(sel)) {
+        const style = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(el) : null
+        if (style && (style.display === 'none' || style.visibility === 'hidden')) continue
         const r = el.getBoundingClientRect()
-        if (r.width > 40 && r.height > 80) return el
+        if (r.width > 40 && r.height > 80 && r.right > 0 && r.left < vw && r.bottom > 0 && r.top < vh) return el
       }
     }
     return null
@@ -297,24 +301,6 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
       return true
     }
 
-    if (quote && typeof input.insertQuote === 'function') {
-      try {
-        const summaryObj = typeof quote.summary === 'object' && quote.summary
-          ? quote.summary
-          : quote.summary
-            ? { label: quote.label || 'JD', title: quote.summary, body: quote.body || quote.text }
-            : undefined
-        if (input.insertQuote(quote.text, summaryObj)) return finishSuccess()
-      } catch {}
-      if (typeof input.captureInsertion === 'function' && typeof input.insertText === 'function') {
-        try {
-          const span = input.captureInsertion()
-          if (input.insertText(`${quote.text} `, span)) return finishSuccess()
-        } catch {}
-      }
-      return false
-    }
-
     let refsAdded = false
     let freshRefs = []
     if (references.length > 0) {
@@ -339,6 +325,24 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     }
 
     let ok = refsAdded
+    let quoteAdded = false
+    if (quote && typeof input.insertQuote === 'function') {
+      try {
+        const summaryObj = typeof quote.summary === 'object' && quote.summary
+          ? quote.summary
+          : quote.summary
+            ? { label: quote.label || 'JD', title: quote.summary, body: quote.body || quote.text }
+            : undefined
+        if (input.insertQuote(quote.text, summaryObj)) quoteAdded = true
+      } catch {}
+    }
+    if (quote && !quoteAdded && typeof input.captureInsertion === 'function' && typeof input.insertText === 'function') {
+      try {
+        const span = input.captureInsertion()
+        if (input.insertText(`${quote.text} `, span)) quoteAdded = true
+      } catch {}
+    }
+    if (quoteAdded) ok = true
     if (prompt) {
       if (typeof uiConv.input.requestDraftInitialization === 'function') {
         try {

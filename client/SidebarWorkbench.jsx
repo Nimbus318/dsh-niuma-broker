@@ -63,10 +63,16 @@ function useInspectorSnapshot({ visible = true, explicitJobIds = null, explicitR
   }, [visible, loadSnapshot, locale])
 
   const postAction = React.useCallback(async payload => {
-    const res = await request('inspector-action', payload, undefined, { locale })
-    await loadRef.current()
-    return res?.result
-  }, [locale])
+    try {
+      const res = await request('inspector-action', payload, undefined, { locale })
+      await loadRef.current()
+      return res?.result
+    } catch (err) {
+      setError(err?.message || t('workbench.loadFailed'))
+      await loadRef.current().catch(() => {})
+      throw err
+    }
+  }, [locale, t])
 
   return { snapshot, error, postAction, reload: loadSnapshot }
 }
@@ -82,7 +88,6 @@ function InspectorBridgeStrip({
   onApplyProposal,
   onDismissProposal,
   onUndoApply,
-  onNavigateTab,
   onFocusJob,
   onQuoteJob,
   onClearCompare,
@@ -143,9 +148,11 @@ function InspectorBridgeStrip({
     return (
       <div className="ca-sb-bridge-strip">
         <span>{t('workbench.appliedProposalToast')}</span>
-        <Button variant="ghost" size="sm" disabled={busy} onClick={onUndoApply}>
-          {t('workbench.undoLastApply')}
-        </Button>
+        <div className="ca-sb-bridge-actions">
+          <Button variant="ghost" size="sm" disabled={busy || editorDirty} onClick={onUndoApply}>
+            {t('workbench.undoLastApply')}
+          </Button>
+        </div>
       </div>
     )
   }
@@ -175,10 +182,7 @@ function InspectorBridgeStrip({
               const fit = job.aiRow?.fit || job.matchTierLabel || ''
               const highlight = job.aiRow?.highlight || job.matchReason || ''
               const gap = job.aiRow?.gap || job.matchCaution || ''
-              const citeList = [
-                ...(job.aiRow?.quote ? [{ id: `${job.id}:ai`, text: job.aiRow.quote }] : []),
-                ...(Array.isArray(job.quotes) ? job.quotes.filter(q => q?.text && q.text !== job.aiRow?.quote) : []),
-              ].slice(0, 2)
+              const citeList = (Array.isArray(job.quotes) ? job.quotes.filter(q => q?.text) : []).slice(0, 2)
               return (
                 <div key={job.id} className="ca-sb-bridge-compare-item">
                   <div className="ca-sb-bridge-chips">
@@ -216,7 +220,6 @@ function InspectorBridgeStrip({
   if (error) {
     return <div className="ca-sb-bridge-strip is-err">{error}</div>
   }
-  void onNavigateTab
   return null
 }
 
@@ -226,7 +229,6 @@ export function SidebarWorkbench({
   renderFullPanel,
   onSendPrompt,
   onQuoteJob,
-  onSyncExternalAction,
 }) {
   const [activeTab, setActiveTab] = React.useState(navState?.tab === 'jobs' || navState?.tab === 'insights' ? navState.tab : 'resume')
   const [explicitJobIds, setExplicitJobIds] = React.useState(() => (Array.isArray(navState?.jobIds) ? navState.jobIds : null))
@@ -284,7 +286,7 @@ export function SidebarWorkbench({
   const handleApplyProposal = async () => {
     if (!snapshot?.resume || busy || editorDirty) return
     setBusy(true)
-    cancelEditorAutosave(true)
+    cancelEditorAutosave(false)
     try {
       const result = await postAction({
         type: 'apply-proposal',
@@ -292,10 +294,12 @@ export function SidebarWorkbench({
         proposalId: snapshot?.pendingProposal?.id || '',
         baseHash: snapshot.resume.baseHash || '',
       })
+      cancelEditorAutosave(true)
       const nextResumeId = String(result?.resumeId || snapshot.resume.id || '').trim()
       if (nextResumeId) setExplicitResumeId(nextResumeId)
       notifyWorkspaceReload(nextResumeId)
-      onSyncExternalAction?.()
+    } catch {
+      // Error state and snapshot refresh are handled inside postAction
     } finally {
       setBusy(false)
     }
@@ -306,21 +310,25 @@ export function SidebarWorkbench({
     setBusy(true)
     try {
       await postAction({ type: 'dismiss-proposal', proposalId: snapshot?.pendingProposal?.id || '' })
+    } catch {
+      // Handled inside postAction
     } finally {
       setBusy(false)
     }
   }
 
   const handleUndoApply = async () => {
-    if (!snapshot?.resume || busy) return
+    if (!snapshot?.resume || busy || editorDirty) return
     setBusy(true)
-    cancelEditorAutosave(true)
+    cancelEditorAutosave(false)
     try {
       const result = await postAction({ type: 'undo-resume', resumeId: snapshot.resume.id })
+      cancelEditorAutosave(true)
       const nextResumeId = String(result?.resumeId || snapshot.resume.id || '').trim()
       if (nextResumeId) setExplicitResumeId(nextResumeId)
       notifyWorkspaceReload(nextResumeId)
-      onSyncExternalAction?.()
+    } catch {
+      // Handled inside postAction
     } finally {
       setBusy(false)
     }
@@ -348,7 +356,6 @@ export function SidebarWorkbench({
       onApplyProposal={() => void handleApplyProposal()}
       onDismissProposal={() => void handleDismissProposal()}
       onUndoApply={() => void handleUndoApply()}
-      onNavigateTab={next => setActiveTab(next)}
       onFocusJob={jobId => bumpLocalNav({ tab: 'jobs', jobIds: [jobId] })}
       onQuoteJob={(job, quoteText) => onQuoteJob?.(job, quoteText)}
       onClearCompare={() => {

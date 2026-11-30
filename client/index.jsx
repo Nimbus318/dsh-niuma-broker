@@ -348,11 +348,11 @@ function PanelBody({
     if (Array.isArray(navState.jobIds) && navState.jobIds.length > 0) {
       setTabState('jobs')
       setFocusedJob(navState.jobIds.length === 1 ? { id: navState.jobIds[0], section: 'jd' } : null)
-    } else if (navState.resetSelection) {
+    } else if (navState.resetSelection && (!navState.tab || navState.tab === 'jobs')) {
       setFocusedJob(null)
     }
     if (navState.resumeId) setFocusedResume(navState.resumeId)
-    else if (navState.resetSelection) setFocusedResume(null)
+    else if (navState.resetSelection && (!navState.tab || navState.tab === 'resume')) setFocusedResume(null)
   }, [navState?.seq, navState?.tab])
 
   React.useEffect(() => {
@@ -648,6 +648,7 @@ async function launchNiumaSidebarRedirect(ctx) {
     const defaultId = String(wsSvc?.defaultWorkspaceId || wsSvc?.defaultId || snap?.defaultWorkspaceId || '').trim()
     return (defaultId && items.find(w => w?.workspaceId === defaultId))
       || items.find(w => w?.isDefault)
+      || items.find(w => /[/\\]deepseek-harness[/\\]default-workspace$/i.test(String(w?.path || w?.cwd || '')))
       || items.find(w => /[/\\]default-workspace$/i.test(String(w?.path || w?.cwd || '')))
       || items.find(w => w?.title === 'default-workspace')
       || items[0]
@@ -708,7 +709,6 @@ async function launchNiumaSidebarRedirect(ctx) {
     if (Date.now() >= deadline) break
     await new Promise(resolve => window.setTimeout(resolve, 50))
   }
-  if (!isStale()) triggerSidebarSpotlight()
 }
 
 function NiumaEntryRedirect({ ctx }) {
