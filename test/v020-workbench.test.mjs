@@ -783,4 +783,20 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.deepEqual(topSnap.jobs.items.map(j => j.id), ['job-top', 'job-good'])
   assert.equal(topSnap.jobs.items[0].matchTierLabel, '高匹配')
   assert.equal(topSnap.jobs.items[0].matchReason, '调度核心背景高度吻合')
+
+  const bridgeSrc = readFileSync(new URL('../client/dsh-native-bridge.jsx', import.meta.url), 'utf8')
+  for (const tname of [
+    'career_broker_list_focus_jobs',
+    'career_broker_compare_jobs',
+    'career_broker_read_jd_span',
+    'career_broker_inspect_resume',
+    'career_broker_propose_resume_edits',
+  ]) {
+    assert.ok(bridgeSrc.includes(tname), `Missing workbench intent mapping for ${tname}`)
+  }
+  assert.match(bridgeSrc, /dsh:floating-chat-expand/)
+  assert.match(bridgeSrc, /requestDraftInitialization/)
+  assert.match(wbSrc, /onResearchJob/)
+  assert.match(wbSrc, /onDiscoverJobs/)
+  assert.match(wbSrc, /onTailorResumeWithAi/)
 })

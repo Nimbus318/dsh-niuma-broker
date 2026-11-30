@@ -946,6 +946,10 @@
   font-weight: 500;
 }
 
+[data-sidebar-right-panel="fullscreen"] .ca-page.ca-sb-host .ca-sb-body {
+  padding-bottom: 84px;
+}
+
 [data-ds-dark-theme] .ca-sb-root,
 [data-ds-dark-theme] .ca-sb-picker,
 [data-ds-dark-theme] .ca-sb-inline-chip,

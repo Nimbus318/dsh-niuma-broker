@@ -2278,6 +2278,12 @@
     "tailoringForJob": "针对「{job}」调优简历",
     "backToJobs": "回到岗位",
     "moreQuotes": "展开其余 {count} 句",
-    "lessQuotes": "收起"
+    "lessQuotes": "收起",
+    "discoverJobsBtn": "AI 巡岗",
+    "researchJobBtn": "深度调研",
+    "tailorWithAiBtn": "AI 改写提案",
+    "discoverJobsPrompt": "请巡检我的招录来源与关注方向，补充高匹配新机会。",
+    "researchJobPrompt": "请对该岗位做深度调研，拆解团队方向、硬门槛与面试准备重点。",
+    "tailorWithAiPrompt": "请对照目标岗位，为这份简历生成严格基于事实的行级改写提案。"
   }
 }

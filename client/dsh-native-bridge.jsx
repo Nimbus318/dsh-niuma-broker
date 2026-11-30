@@ -11,7 +11,9 @@ const WORKBENCH_KIND = 'niuma-workbench'
 const STYLE_ATTR = 'data-niuma-css'
 export const CAREER_AGENT_CSS = typeof __CAREER_AGENT_CSS__ === 'string' ? __CAREER_AGENT_CSS__ : ''
 const WORKBENCH_TOOL_INTENTS = new Map([
+  ['career_broker_list_focus_jobs', 'jobs'],
   ['career_broker_compare_jobs', 'jobs'],
+  ['career_broker_read_jd_span', 'jobs'],
   ['career_broker_inspect_resume', 'resume'],
   ['career_broker_propose_resume_edits', 'resume'],
 ])
@@ -159,7 +161,11 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
     }
   }
 
-  const insertIntoSession = (sessionId, { references = [], quote = null } = {}) => {
+  const notifyFloatingChatExpand = () => {
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('dsh:floating-chat-expand'))
+  }
+
+  const insertIntoSession = (sessionId, { references = [], quote = null, prompt = '' } = {}) => {
     const sessions = getService(ctx, 'sessions')
     const uiConv = getService(ctx, 'conversation')
     if (!sessionId || typeof sessions?.binding !== 'function' || !uiConv?.input?.for) return false
@@ -168,6 +174,12 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
     const input = uiConv.input.for(binding.ctx)
     if (!input) return false
 
+    const finishSuccess = () => {
+      if (typeof input.focus === 'function') input.focus()
+      notifyFloatingChatExpand()
+      return true
+    }
+
     if (quote && typeof input.insertQuote === 'function') {
       try {
         const summaryObj = typeof quote.summary === 'object' && quote.summary
@@ -175,22 +187,18 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
           : quote.summary
             ? { label: quote.label || 'JD', title: quote.summary, body: quote.body || quote.text }
             : undefined
-        const ok = input.insertQuote(quote.text, summaryObj)
-        if (ok) {
-          if (typeof input.focus === 'function') input.focus()
-          return true
-        }
+        if (input.insertQuote(quote.text, summaryObj)) return finishSuccess()
       } catch {}
       if (typeof input.captureInsertion === 'function' && typeof input.insertText === 'function') {
         try {
           const span = input.captureInsertion()
-          const ok = input.insertText(`${quote.text} `, span)
-          if (ok && typeof input.focus === 'function') input.focus()
-          return ok
+          if (input.insertText(`${quote.text} `, span)) return finishSuccess()
         } catch {}
       }
       return false
     }
+
+    let ok = false
     if (references.length > 0) {
       if (typeof input.canInsertReferences === 'function' && !input.canInsertReferences()) return false
       const existingRefs = typeof input.getReferences === 'function'
@@ -198,35 +206,45 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
         : null
       const freshRefs = existingRefs ? references.filter(r => !existingRefs.has(r.ref)) : references
       if (freshRefs.length === 0) {
-        if (typeof input.focus === 'function') input.focus()
-        return true
-      }
-      if (typeof input.addReferences === 'function') {
+        ok = true
+      } else if (typeof input.addReferences === 'function') {
         try {
-          const ok = input.addReferences(freshRefs.map(ref => ({
+          ok = Boolean(input.addReferences(freshRefs.map(ref => ({
             source: 'niuma-workbench',
             ref: ref.ref,
             label: ref.label,
             appearance: 'file',
             clipboardText: ref.ref,
-          })))
-          if (ok) {
-            if (typeof input.focus === 'function') input.focus()
-            return true
-          }
+          }))))
         } catch {}
       }
-      const line = freshRefs.map(r => r.ref).join(' ')
-      if (typeof input.captureInsertion === 'function' && typeof input.insertText === 'function') {
+      if (!ok && freshRefs.length > 0 && typeof input.setDraft === 'function' && !prompt) {
         try {
-          const span = input.captureInsertion()
-          const ok = input.insertText(`${line} `, span)
-          if (ok && typeof input.focus === 'function') input.focus()
-          return ok
+          input.setDraft(`${freshRefs.map(r => r.ref).join(' ')} `)
+          ok = true
         } catch {}
       }
     }
-    return false
+
+    if (prompt) {
+      if (typeof uiConv.input.requestDraftInitialization === 'function') {
+        try {
+          const res = uiConv.input.requestDraftInitialization(binding, {
+            prompt,
+            whenDraftExists: 'append',
+          })
+          if (res !== 'blocked') ok = true
+        } catch {}
+      }
+      if (!ok && typeof input.setDraft === 'function' && references.length === 0) {
+        try {
+          input.setDraft(prompt)
+          ok = true
+        } catch {}
+      }
+    }
+
+    return ok ? finishSuccess() : false
   }
 
   const sendJobsToChat = (jobs = [], { sessionId = '' } = {}) => {
@@ -349,6 +367,29 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
                 if (!sessionId || !job?.id) return
                 insertIntoSession(sessionId, {
                   references: [{ ref: formatJobMention(job), label: [job.company, job.title].filter(Boolean).join(' · ') || job.id }],
+                })
+              }}
+              onResearchJob={job => {
+                if (!sessionId || !job?.id) return
+                insertIntoSession(sessionId, {
+                  references: [{ ref: formatJobMention(job), label: [job.company, job.title].filter(Boolean).join(' · ') || job.id }],
+                  prompt: translate(getActiveLocale(), 'workbench.researchJobPrompt'),
+                })
+              }}
+              onDiscoverJobs={() => {
+                if (!sessionId) return
+                insertIntoSession(sessionId, {
+                  prompt: translate(getActiveLocale(), 'workbench.discoverJobsPrompt'),
+                })
+              }}
+              onTailorResumeWithAi={(resume, focusJob) => {
+                if (!sessionId || !resume?.id || !focusJob?.id) return
+                insertIntoSession(sessionId, {
+                  references: [
+                    { ref: formatResumeMention(resume), label: resume.title || resume.id },
+                    { ref: formatJobMention(focusJob), label: [focusJob.company, focusJob.title].filter(Boolean).join(' · ') || focusJob.id },
+                  ],
+                  prompt: translate(getActiveLocale(), 'workbench.tailorWithAiPrompt'),
                 })
               }}
               onOpenMain={(activeTab, jobId = '') => {

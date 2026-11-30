@@ -96,6 +96,7 @@ function JobsView({
   onQuoteToChat,
   onOpenMainJob,
   onTailorJob,
+  onResearchJob,
 }) {
   const { t } = useI18n()
   const [busyId, setBusyId] = React.useState('')
@@ -274,6 +275,11 @@ function JobsView({
                       <Icon name="file" size={12} />{t('workbench.tailorThisJob')}
                     </button>
                   )}
+                  {onResearchJob && (
+                    <button type="button" className="ca-sb-action-btn" onClick={() => onResearchJob(job)}>
+                      {t('workbench.researchJobBtn')}
+                    </button>
+                  )}
                   {onOpenMainJob && (
                     <button type="button" className="ca-sb-action-btn" onClick={() => onOpenMainJob(job.id)}>
                       {t('workbench.openInMain')}
@@ -303,6 +309,7 @@ function ResumeView({
   onClearFocusJob,
   onQuoteResumeLine,
   onOpenMainResume,
+  onTailorResumeWithAi,
   onExportCtrlChange,
 }) {
   const { bcp47, t } = useI18n()
@@ -577,6 +584,11 @@ function ResumeView({
             {t('workbench.tailoringForJob', { job: [focusJob.company, focusJob.title].filter(Boolean).join(' · ') })}
           </span>
           <div className="ca-sb-btn-row">
+            {onTailorResumeWithAi && resume && (
+              <button type="button" className="ca-sb-quote-ask" onClick={() => onTailorResumeWithAi(resume, focusJob)}>
+                {t('workbench.tailorWithAiBtn')}
+              </button>
+            )}
             <button type="button" className="ca-sb-quote-ask" onClick={onBackToJobs}>
               {t('workbench.backToJobs')}
             </button>
@@ -786,6 +798,9 @@ export function SidebarWorkbench({
   onQuoteToChat,
   onQuoteResumeLine,
   onAttachJobForTailor,
+  onResearchJob,
+  onDiscoverJobs,
+  onTailorResumeWithAi,
   onOpenMain,
 }) {
   const { bcp47, t } = useI18n()
@@ -852,6 +867,11 @@ export function SidebarWorkbench({
         <div className="ca-sb-topbar-right">
           {activeTab === 'jobs' ? (
             <>
+              {onDiscoverJobs && (
+                <Button variant="ghost" size="sm" onClick={() => onDiscoverJobs()}>
+                  {t('workbench.discoverJobsBtn')}
+                </Button>
+              )}
               {onOpenPicker && (
                 <Button variant="ghost" size="sm" onClick={() => onOpenPicker('jobs')}>
                   {t('workbench.pickJobsBtn')}
@@ -894,6 +914,7 @@ export function SidebarWorkbench({
           onQuoteToChat={onQuoteToChat}
           onOpenMainJob={id => onOpenMain?.('jobs', id)}
           onTailorJob={handleTailorJob}
+          onResearchJob={onResearchJob}
         />
       ) : (
         <ResumeView
@@ -910,6 +931,7 @@ export function SidebarWorkbench({
           onClearFocusJob={() => setFocusJob(null)}
           onQuoteResumeLine={onQuoteResumeLine}
           onOpenMainResume={() => onOpenMain?.('resume')}
+          onTailorResumeWithAi={onTailorResumeWithAi}
           onExportCtrlChange={setResumeExportBtn}
         />
       )}

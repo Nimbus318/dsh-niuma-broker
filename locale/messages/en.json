@@ -2278,6 +2278,12 @@
     "tailoringForJob": "Tailoring for {job}",
     "backToJobs": "Back to Jobs",
     "moreQuotes": "Show {count} more",
-    "lessQuotes": "Less"
+    "lessQuotes": "Less",
+    "discoverJobsBtn": "AI Patrol",
+    "researchJobBtn": "Research",
+    "tailorWithAiBtn": "AI Diff",
+    "discoverJobsPrompt": "Patrol my job sources for high-fit new roles.",
+    "researchJobPrompt": "Research this role: team scope, key hurdles, and prep focus.",
+    "tailorWithAiPrompt": "Propose fact-guarded line edits tailoring this resume to the target role."
   }
 }
