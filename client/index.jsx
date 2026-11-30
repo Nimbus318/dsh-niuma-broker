@@ -25,6 +25,7 @@ import {
 import { sourceMatchesForgotten, useHasResumeChatStreaming, useHasRunningComposer } from './draft-hooks.jsx'
 import { LiveBeacon, SlidingTabs } from './Motion.jsx'
 import { connectHostLocale, translate } from '../src/i18n/index.mjs'
+import { installDshNativeBridge } from './dsh-native-bridge.jsx'
 import { version as CLIENT_VERSION } from '../package.json'
 
 const ID = 'niuma'
@@ -361,6 +362,21 @@ function PanelBody({ content, error, message, busy, act: rawAct, silentAct: rawS
     setFocusedJob(id ? { id, section } : null)
     setTab('jobs')
   }
+  React.useEffect(() => {
+    const onNavigateMain = event => {
+      const detail = event?.detail || {}
+      if (detail.tab === 'resume') {
+        setFocusedJob(null)
+        setTab('resume')
+      } else if (detail.tab === 'jobs') {
+        setReturnJob(null)
+        setFocusedJob(detail.jobId ? { id: detail.jobId, section: '' } : null)
+        setTab('jobs')
+      }
+    }
+    window.addEventListener('niuma:navigate-main', onNavigateMain)
+    return () => window.removeEventListener('niuma:navigate-main', onNavigateMain)
+  }, [])
   const clearFocusedJob = React.useCallback(() => {
     setFocusedJob(null)
     window.requestAnimationFrame(() => {
@@ -571,6 +587,7 @@ export function apply(ctx) {
     </I18nProvider>
   )
   ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: ID }, BoundPanel))
+  const disposeNativeBridge = installDshNativeBridge(ctx)
   ctx.slots.inject('sidebar.panellist', () => {
     const releaseSlot = handle => {
       if (typeof handle === 'function') handle()
@@ -587,6 +604,7 @@ export function apply(ctx) {
     })
     return () => {
       unsubscribe()
+      try { disposeNativeBridge?.() } catch {}
       try { releaseSlot(handle) } catch {}
     }
   })

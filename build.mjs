@@ -19,6 +19,7 @@ export const CLIENT_CSS_FILES = Object.freeze([
   'client/styles/06-copilot-pickers.css',
   'client/styles/07-markdown-graph-studio.css',
   'client/styles/08-insights-sheets-latest.css',
+  'client/styles/09-sidebar-workbench.css',
 ])
 
 /** Read and concatenate the ordered client stylesheet manifest. */

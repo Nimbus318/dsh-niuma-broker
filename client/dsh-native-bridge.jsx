@@ -1,0 +1,569 @@
+import React from 'react'
+import { createPortal } from 'react-dom'
+import { getActiveLocale, I18nProvider } from './i18n.jsx'
+import { translate } from '../src/i18n/index.mjs'
+import { request } from './shared.js'
+import { SidebarJobPicker } from './SidebarJobPicker.jsx'
+import { SidebarJobsTab, SidebarResumeTab } from './SidebarWorkbench.jsx'
+
+const JOBS_TAB_ID = 'dsh-niuma-broker/jobs'
+const RESUME_TAB_ID = 'dsh-niuma-broker/resume'
+const JOBS_KIND = 'niuma-jobs'
+const RESUME_KIND = 'niuma-resume'
+const WORKBENCH_TOOL_INTENTS = new Map([
+  ['career_broker_compare_jobs', 'jobs'],
+  ['career_broker_inspect_resume', 'resume'],
+  ['career_broker_propose_resume_edits', 'resume'],
+])
+
+let activeBridgeHandle = null
+
+export function formatJobMention({ id, company = '', title = '' }) {
+  const safeId = String(id || '').trim()
+  const label = ([company, title].filter(Boolean).join(' · ') || safeId)
+    .replace(/[\[\]()\r\n]/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .slice(0, 72)
+  return `@[${label}](niuma-job:${safeId})`
+}
+
+export function formatResumeMention({ id, title = '' }) {
+  const safeId = String(id || '').trim()
+  const label = (String(title || '').trim() || safeId)
+    .replace(/[\[\]()\r\n]/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .slice(0, 72)
+  return `@[${label}](niuma-resume:${safeId})`
+}
+
+function nextMention(text, from = 0) {
+  const raw = String(text || '')
+  const re = /@\[([^\]\r\n]+)\]\((niuma-job|niuma-resume):([^\s)]+)\)/gu
+  re.lastIndex = Math.max(0, Number(from) || 0)
+  const m = re.exec(raw)
+  if (!m) return undefined
+  return {
+    id: 'niuma-workbench',
+    start: m.index,
+    end: m.index + m[0].length,
+    data: {
+      kind: m[2],
+      entityId: m[3],
+      label: m[1],
+      raw: m[0],
+    },
+  }
+}
+
+function getService(ctx, key) {
+  try {
+    return typeof ctx?.get === 'function' ? (ctx.get(key) ?? null) : (ctx?.[key] ?? null)
+  } catch {
+    return null
+  }
+}
+
+export function triggerWorkbenchJobsSend(jobs = []) {
+  return activeBridgeHandle?.sendJobsToChat?.(jobs) ?? false
+}
+
+export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } = {}) {
+  const disposers = []
+  const listeners = new Set()
+  let pickerState = { open: false, sessionId: '', initialKind: 'jobs' }
+  const setPicker = next => {
+    pickerState = typeof next === 'function' ? next(pickerState) : next
+    for (const fn of listeners) fn(pickerState)
+  }
+
+  const openRightTab = (kind, extra = {}) => {
+    const sr = getService(ctx, 'sidebarRight')
+    if (typeof sr?.openTab !== 'function') return false
+    try {
+      sr.openTab(kind, { params: extra })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  const insertIntoSession = (sessionId, { references = [], quote = null } = {}) => {
+    const sessions = getService(ctx, 'sessions')
+    const uiConv = getService(ctx, 'conversation')
+    if (!sessionId || typeof sessions?.binding !== 'function' || !uiConv?.input?.for) return false
+    const binding = sessions.binding(sessionId)
+    if (!binding?.ctx) return false
+    const input = uiConv.input.for(binding.ctx)
+    if (!input) return false
+
+    if (quote && typeof input.insertQuote === 'function') {
+      const ok = input.insertQuote(quote.text, quote.summary ? { title: quote.summary } : undefined)
+      if (ok && typeof input.focus === 'function') input.focus()
+      return ok
+    }
+    if (references.length > 0) {
+      if (typeof input.canInsertReferences === 'function' && !input.canInsertReferences()) return false
+      if (typeof input.addReferences === 'function') {
+        const ok = input.addReferences(references.map(ref => ({
+          source: 'niuma-workbench',
+          ref: ref.ref,
+          label: ref.label,
+          appearance: 'file',
+          clipboardText: ref.ref,
+        })))
+        if (ok && typeof input.focus === 'function') input.focus()
+        return ok
+      }
+      const line = references.map(r => r.ref).join(' ')
+      if (typeof input.captureInsertion === 'function' && typeof input.insertText === 'function') {
+        const span = input.captureInsertion()
+        const ok = input.insertText(`${line} `, span)
+        if (ok && typeof input.focus === 'function') input.focus()
+        return ok
+      }
+    }
+    return false
+  }
+
+  const sendJobsToChat = (jobs = [], { sessionId = '' } = {}) => {
+    const picked = (Array.isArray(jobs) ? jobs : []).slice(0, 5).filter(j => j?.id)
+    if (picked.length === 0) return false
+    void request('inspector-action', { type: 'select-jobs', jobIds: picked.map(j => j.id) }, undefined, { locale: getActiveLocale() }).catch(() => {})
+    const refs = picked.map(job => ({
+      ref: formatJobMention(job),
+      label: [job.company, job.title].filter(Boolean).join(' · ') || job.id,
+    }))
+    const sr = getService(ctx, 'sidebarRight')
+    const layout = getService(ctx, 'layout')
+    const targetSessionId = sessionId || sr?.mounted?.getSnapshot?.() || ''
+    if (targetSessionId && insertIntoSession(targetSessionId, { references: refs })) {
+      try { layout?.selectPanel?.(null) } catch {}
+      openRightTab(JOBS_KIND, { jobIds: picked.map(j => j.id) })
+      return true
+    }
+    const ws = getService(ctx, 'uiWorkspace')
+    const promptText = `${refs.map(r => r.ref).join(' ')} `
+    if (typeof ws?.startSession === 'function') {
+      ws.startSession(undefined, { prompt: promptText, whenDraftExists: 'keep' })
+      try { layout?.selectPanel?.(null) } catch {}
+      window.setTimeout(() => openRightTab(JOBS_KIND, { jobIds: picked.map(j => j.id) }), 120)
+      return true
+    }
+    return false
+  }
+
+  activeBridgeHandle = { sendJobsToChat }
+
+  // 1. Register Right Sidebar Tabs (`sidebarRightTabs` + `sidebar.right.pane.tab`)
+  if (typeof ctx?.inject === 'function') {
+    const stopSidebar = ctx.inject(['slots', 'sidebarRightTabs'], scope => {
+      const t = (key, vars) => translate(getActiveLocale(), key, vars)
+      const tabs = scope.sidebarRightTabs
+      const d1 = tabs.register({
+        id: JOBS_TAB_ID,
+        kind: JOBS_KIND,
+        priority: 'extension',
+        keepMounted: true,
+        title: () => t('workbench.tabJobs'),
+        guide: [{
+          id: 'niuma-jobs',
+          order: 70,
+          title: () => t('workbench.tabJobs'),
+          description: () => t('workbench.guideJobsDesc'),
+        }],
+      })
+      const d2 = tabs.register({
+        id: RESUME_TAB_ID,
+        kind: RESUME_KIND,
+        priority: 'extension',
+        keepMounted: true,
+        title: () => t('workbench.tabResume'),
+        guide: [{
+          id: 'niuma-resume',
+          order: 71,
+          title: () => t('workbench.tabResume'),
+          description: () => t('workbench.guideResumeDesc'),
+        }],
+      })
+
+      const JobsTabBody = ({ useTabInfo }) => {
+        const info = typeof useTabInfo === 'function' ? useTabInfo() : null
+        const visible = info ? Boolean(info.tab?.visible) : true
+        const sessionId = info?.tab?.sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
+        const explicitJobIds = Array.isArray(info?.tab?.navigation?.params?.jobIds)
+          ? info.tab.navigation.params.jobIds
+          : null
+        return (
+          <I18nProvider>
+            <SidebarJobsTab
+              visible={visible}
+              explicitJobIds={explicitJobIds}
+              onOpenPicker={kind => setPicker({ open: true, sessionId, initialKind: kind || 'jobs' })}
+              onQuoteToChat={(job, quoteText) => {
+                const ref = formatJobMention(job)
+                const body = `${ref} 针对这条要求「${quoteText.slice(0, 100)}」：`
+                insertIntoSession(sessionId, { quote: { text: body, summary: `${job.company || ''} · ${quoteText.slice(0, 32)}` } })
+              }}
+              onOpenMainJob={id => {
+                if (onOpenMainJob) { onOpenMainJob(id); return }
+                try { getService(ctx, 'layout')?.selectPanel?.('niuma') } catch {}
+                if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:navigate-main', { detail: { tab: 'jobs', jobId: id } }))
+              }}
+              onSwitchToResume={job => {
+                openRightTab(RESUME_KIND, { jobId: job.id })
+                if (sessionId) {
+                  insertIntoSession(sessionId, {
+                    references: [{ ref: formatJobMention(job), label: [job.company, job.title].filter(Boolean).join(' · ') }],
+                  })
+                }
+              }}
+            />
+          </I18nProvider>
+        )
+      }
+
+      const ResumeTabBody = ({ useTabInfo }) => {
+        const info = typeof useTabInfo === 'function' ? useTabInfo() : null
+        const visible = info ? Boolean(info.tab?.visible) : true
+        const sessionId = info?.tab?.sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
+        const explicitResumeId = String(info?.tab?.navigation?.params?.resumeId || '')
+        return (
+          <I18nProvider>
+            <SidebarResumeTab
+              visible={visible}
+              explicitResumeId={explicitResumeId}
+              onQuoteResumeLine={(resume, line) => {
+                const ref = formatResumeMention(resume)
+                const body = `${ref} 请针对 L${line.lineNumber}「${line.text.slice(0, 90)}」给出改写提案：`
+                insertIntoSession(sessionId, { quote: { text: body, summary: `L${line.lineNumber} · ${resume.title}` } })
+              }}
+              onOpenMainResume={() => {
+                if (onOpenMainResume) { onOpenMainResume(); return }
+                try { getService(ctx, 'layout')?.selectPanel?.('niuma') } catch {}
+                if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:navigate-main', { detail: { tab: 'resume' } }))
+              }}
+            />
+          </I18nProvider>
+        )
+      }
+
+      const s1 = scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
+        name: 'sidebar.right.pane.tab', key: JOBS_TAB_ID,
+      }, JobsTabBody))
+      const s2 = scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
+        name: 'sidebar.right.pane.tab', key: RESUME_TAB_ID,
+      }, ResumeTabBody))
+
+      // Picker portal mounted via global conversation.hero.frame or body overlay
+      const PickerMount = ({ children }) => {
+        const [localPicker, setLocalPicker] = React.useState(pickerState)
+        React.useEffect(() => {
+          listeners.add(setLocalPicker)
+          return () => listeners.delete(setLocalPicker)
+        }, [])
+        return (
+          <>
+            {children}
+            {localPicker.open && (
+              <I18nProvider>
+                <SidebarJobPicker
+                  open={localPicker.open}
+                  initialKind={localPicker.initialKind}
+                  onClose={() => setPicker({ open: false, sessionId: '', initialKind: 'jobs' })}
+                  onInsertJobs={jobs => {
+                    const refs = jobs.map(j => ({
+                      ref: formatJobMention(j),
+                      label: [j.company, j.title].filter(Boolean).join(' · ') || j.id,
+                    }))
+                    insertIntoSession(localPicker.sessionId, { references: refs })
+                    void request('inspector-action', { type: 'select-jobs', jobIds: jobs.map(j => j.id) }, undefined, { locale: getActiveLocale() }).catch(() => {})
+                  }}
+                  onInsertResume={res => {
+                    if (!res?.id) return
+                    insertIntoSession(localPicker.sessionId, {
+                      references: [{ ref: formatResumeMention(res), label: res.title }],
+                    })
+                    void request('inspector-action', { type: 'select-resume', resumeId: res.id }, undefined, { locale: getActiveLocale() }).catch(() => {})
+                  }}
+                  onOpenSidebar={(kind, picked) => {
+                    if (kind === 'jobs' && Array.isArray(picked)) {
+                      void request('inspector-action', { type: 'select-jobs', jobIds: picked.map(j => j.id) }, undefined, { locale: getActiveLocale() })
+                        .then(() => {
+                          if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:inspector-bump'))
+                        })
+                        .catch(() => {})
+                      openRightTab(JOBS_KIND, { jobIds: picked.map(j => j.id) })
+                    } else if (kind === 'resume' && picked?.id) {
+                      void request('inspector-action', { type: 'select-resume', resumeId: picked.id }, undefined, { locale: getActiveLocale() })
+                        .then(() => {
+                          if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:inspector-bump'))
+                        })
+                        .catch(() => {})
+                      openRightTab(RESUME_KIND, { resumeId: picked.id })
+                    }
+                  }}
+                />
+              </I18nProvider>
+            )}
+          </>
+        )
+      }
+      const sp = scope.slots.inject('conversation.hero.frame', () => scope.slots.register({
+        name: 'conversation.hero.frame', key: 'dsh-niuma-broker/picker',
+      }, PickerMount))
+
+      return () => {
+        for (const fn of [sp, s2, s1, d2, d1]) {
+          try { if (typeof fn === 'function') fn(); else fn?.dispose?.() } catch {}
+        }
+      }
+    })
+    if (typeof stopSidebar === 'function') disposers.push(stopSidebar)
+
+    // 2. Register '+' menu commands (`ctx.commandUi`)
+    const stopCommands = ctx.inject(['commandUi'], scope => {
+      const t = key => translate(getActiveLocale(), key)
+      const c1 = scope.commandUi.register({
+        name: 'niuma-jobs',
+        label: () => t('workbench.cmdJobsLabel'),
+        description: () => t('workbench.cmdJobsDesc'),
+        available: () => true,
+        ui: {
+          kind: 'action',
+          run: session => setPicker({ open: true, sessionId: session?.sessionId || '', initialKind: 'jobs' }),
+        },
+      })
+      const c2 = scope.commandUi.register({
+        name: 'niuma-resume',
+        label: () => t('workbench.cmdResumeLabel'),
+        description: () => t('workbench.cmdResumeDesc'),
+        available: () => true,
+        ui: {
+          kind: 'action',
+          run: session => setPicker({ open: true, sessionId: session?.sessionId || '', initialKind: 'resume' }),
+        },
+      })
+      return () => {
+        try { c1?.() } catch {}
+        try { c2?.() } catch {}
+      }
+    })
+    if (typeof stopCommands === 'function') disposers.push(stopCommands)
+
+    // 3. Register '@' source + sent inline chip renderer (`ctx.inputTriggers` + `ctx.uiConversation`)
+    const stopRefs = ctx.inject(['inputTriggers', 'uiConversation', 'slots'], scope => {
+      const source = {
+        trigger: '@',
+        name: 'niuma-workbench',
+        order: 6,
+        showGroupTitle: true,
+        async candidates(_session, { query, signal }) {
+          try {
+            const res = await request(`inspector?view=picker&q=${encodeURIComponent(query || '')}`, null, signal, { locale: getActiveLocale() })
+            if (signal?.aborted) return []
+            const jobRows = (res.jobs || []).slice(0, 6).map(j => ({
+              name: `niuma-job:${j.id}`,
+              label: `${j.company ? `${j.company} · ` : ''}${j.title}`,
+              description: [j.location, j.stageLabel].filter(Boolean).join(' · '),
+              section: translate(getActiveLocale(), 'workbench.tabJobs'),
+              value: formatJobMention(j),
+            }))
+            const resumeRows = (res.resumes || []).slice(0, 3).map(r => ({
+              name: `niuma-resume:${r.id}`,
+              label: r.title,
+              description: r.status === 'approved' ? translate(getActiveLocale(), 'workbench.approved') : translate(getActiveLocale(), 'workbench.pending'),
+              section: translate(getActiveLocale(), 'workbench.tabResume'),
+              value: formatResumeMention(r),
+            }))
+            return [...jobRows, ...resumeRows]
+          } catch {
+            return []
+          }
+        },
+        onPick({ candidate }) {
+          if (!candidate?.value) return undefined
+          return {
+            insert: {
+              source: 'niuma-workbench',
+              ref: candidate.value,
+              label: candidate.label || candidate.name,
+              clipboardText: candidate.value,
+            },
+          }
+        },
+        openReference(_session, { ref }) {
+          const hit = nextMention(ref, 0)
+          if (!hit) return false
+          if (hit.data.kind === 'niuma-job') {
+            void request('inspector-action', { type: 'select-jobs', jobIds: [hit.data.entityId] }, undefined, { locale: getActiveLocale() })
+            return openRightTab(JOBS_KIND, { jobIds: [hit.data.entityId] })
+          }
+          if (hit.data.kind === 'niuma-resume') {
+            void request('inspector-action', { type: 'select-resume', resumeId: hit.data.entityId }, undefined, { locale: getActiveLocale() })
+            return openRightTab(RESUME_KIND, { resumeId: hit.data.entityId })
+          }
+          return false
+        },
+        codec: {
+          clipboardText: ref => ref,
+          serialize: ref => Promise.resolve(ref),
+        },
+      }
+      const dSrc = scope.inputTriggers.registerSource(source)
+      const dRule = scope.uiConversation.userText.register({
+        id: 'niuma-workbench',
+        order: 25,
+        match: (text, from) => nextMention(text, from),
+      })
+      const ChipComp = ({ node, raw, data }) => {
+        const info = node?.data ?? data
+        return (
+          <button
+            type="button"
+            className="ca-sb-inline-chip"
+            onClick={() => {
+              if (info?.kind === 'niuma-job') {
+                void request('inspector-action', { type: 'select-jobs', jobIds: [info.entityId] }, undefined, { locale: getActiveLocale() })
+                openRightTab(JOBS_KIND, { jobIds: [info.entityId] })
+              } else if (info?.kind === 'niuma-resume') {
+                void request('inspector-action', { type: 'select-resume', resumeId: info.entityId }, undefined, { locale: getActiveLocale() })
+                openRightTab(RESUME_KIND, { resumeId: info.entityId })
+              }
+            }}
+          >
+            {info?.label || info?.raw || raw}
+          </button>
+        )
+      }
+      const dChip = scope.slots.inject('conversation.user.text.node', () => scope.slots.register({
+        name: 'conversation.user.text.node', key: 'niuma-workbench', priority: 100,
+      }, ChipComp))
+      return () => {
+        for (const fn of [dChip, dRule, dSrc]) {
+          try { if (typeof fn === 'function') fn(); else fn?.dispose?.() } catch {}
+        }
+      }
+    })
+    if (typeof stopRefs === 'function') disposers.push(stopRefs)
+
+    // 4. Intent-Driven Right Sidebar Auto-Routing & Left Turn Artifact Cards
+    const autoOpenedCalls = new Set()
+    const stopIntentSync = ctx.inject(['uiConversation', 'sessions', 'slots'], scope => {
+      const def = {
+        kind: 'niuma-workbench-artifact',
+        target: 'chat',
+        match: event => {
+          if (event.type !== 'tool/result' && event.type !== 'tool/ptc-dispatch') return null
+          const d = event.data
+          if (!d || typeof d !== 'object') return null
+          const meta = d.meta
+          const toolName = String(d.name || '')
+          const intent = meta?.niumaWorkbench ? meta.intent : WORKBENCH_TOOL_INTENTS.get(toolName)
+          if (!intent) return null
+          const callId = String(d.callId || d.subCallId || '')
+          if (!callId) return null
+          return { id: callId, role: 'start' }
+        },
+        start: (_ctx, match) => {
+          const d = match.event.data || {}
+          const meta = d.meta || {}
+          return {
+            callId: match.id,
+            intent: meta.intent || WORKBENCH_TOOL_INTENTS.get(String(d.name || '')) || 'jobs',
+            title: meta.title || '',
+            count: Number(meta.count || meta.acceptedCount || 0),
+          }
+        },
+        update: c => c.state,
+        buildViewNode: c => {
+          const data = c.state
+          if (!data) return null
+          return {
+            key: c.key,
+            kind: 'niuma-workbench-artifact',
+            id: c.id,
+            target: 'chat',
+            anchorSeq: (c.start ?? c.matches[0])?.event?.seq ?? 0,
+            location: (c.start ?? c.matches[0])?.location,
+            visibility: 'hidden',
+            data,
+          }
+        },
+      }
+      const dEv = scope.uiConversation.events.register(def)
+
+      const TurnArtifacts = ({ turn, sessionId }) => {
+        const [items, setItems] = React.useState([])
+        React.useEffect(() => {
+          if (!sessionId || !turn?.turn) return
+          try {
+            const binding = scope.sessions.binding(sessionId)
+            const chat = binding ? scope.uiConversation.binding(binding).target('chat') : null
+            const src = chat?.getSnapshot?.()?.nodes?.turnDataSource?.(Number(turn.turn), 'niuma-workbench-artifact')
+            if (!src) return undefined
+            const sync = () => {
+              const list = src.getSnapshot?.() || []
+              setItems(list)
+              const latest = list[list.length - 1]
+              if (latest && !autoOpenedCalls.has(latest.callId)) {
+                autoOpenedCalls.add(latest.callId)
+                if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:inspector-bump'))
+                const sr = getService(ctx, 'sidebarRight')
+                const mountedId = sr?.mounted?.getSnapshot?.()
+                if (mountedId && mountedId === sessionId) {
+                  openRightTab(latest.intent === 'resume' ? RESUME_KIND : JOBS_KIND)
+                }
+              }
+            }
+            sync()
+            return src.subscribe?.(sync)
+          } catch {
+            return undefined
+          }
+        }, [turn?.turn, sessionId])
+
+        if (!items.length) return null
+        return (
+          <div className="ca-sb-turn-cards">
+            {items.map(card => (
+              <button
+                type="button"
+                key={card.callId}
+                className="ca-sb-turn-card"
+                onClick={() => openRightTab(card.intent === 'resume' ? RESUME_KIND : JOBS_KIND)}
+              >
+                <span>
+                  {card.intent === 'resume'
+                    ? translate(getActiveLocale(), 'workbench.turnCardResume', { count: card.count || 0 })
+                    : translate(getActiveLocale(), 'workbench.turnCardJobs', { count: card.count || 0 })}
+                </span>
+                <span className="ca-sb-turn-card-cta">{translate(getActiveLocale(), 'workbench.openRight')} →</span>
+              </button>
+            ))}
+          </div>
+        )
+      }
+
+      const dTail = scope.slots.inject('conversation.chat.turnTail', () => scope.slots.register({
+        name: 'conversation.chat.turnTail',
+        id: 'dsh-niuma-broker/workbench-tail',
+        inject: sessionId => ({ sessionId }),
+      }, TurnArtifacts))
+
+      return () => {
+        try { dTail?.() } catch {}
+        try { dEv?.() } catch {}
+      }
+    })
+    if (typeof stopIntentSync === 'function') disposers.push(stopIntentSync)
+  }
+
+  return () => {
+    activeBridgeHandle = null
+    for (const off of disposers.splice(0)) {
+      try { off?.() } catch {}
+    }
+  }
+}

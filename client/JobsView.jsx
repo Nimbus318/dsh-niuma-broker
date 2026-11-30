@@ -19,6 +19,7 @@ import { DeepSeekMark, EmptySearchEmblem, PatrolEmblem } from './Emblems.jsx'
 import { Icon, Section } from './ResumeLibrary.jsx'
 import { boardForSourceId, contextualBoardChannelLabel, hiringScopeLabel, isCnBoard, list, opportunityOriginLabel, readableDate, stageLabel } from './shared.js'
 import { getActiveLocale, useI18n } from './i18n.jsx'
+import { formatJobMention, triggerWorkbenchJobsSend } from './dsh-native-bridge.jsx'
 import {
   captureProfileContext,
   checkProfileMismatch,
@@ -1494,6 +1495,24 @@ export default function Jobs({ state, act, busy, focusedJob, onClearFocus, onOpe
         >
           {manual ? t('common.collapse') : t('jobs.addJob')}
         </Button>
+        {opportunities.length > 0 && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ca-nowrap-btn"
+            onClick={() => {
+              const pinned = opportunities.filter(j => j.feedback?.status === 'pinned' && !j.closedAt)
+              const pool = pinned.length > 0 ? pinned : opportunities.filter(j => !j.closedAt && j.feedback?.status !== 'dismissed')
+              const picks = (pool.length > 0 ? pool : opportunities).slice(0, 3)
+              if (!triggerWorkbenchJobsSend(picks) && onStartSession) {
+                const refs = picks.map(formatJobMention).join(' ')
+                onStartSession(`${refs}\n请对比以上 ${picks.length} 个岗位，调用 career_broker_compare_jobs 同步右侧对比视图，并给出 <=200 字的关键取舍。`)
+              }
+            }}
+          >
+            {t('workbench.sendToMainChat')}
+          </Button>
+        )}
       </div>
     </div>
 
