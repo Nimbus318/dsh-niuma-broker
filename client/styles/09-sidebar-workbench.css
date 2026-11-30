@@ -21,7 +21,11 @@
 }
 
 [data-sidebar-right-panel="fullscreen"] .ca-page.ca-in-sidebar .ca-scroll {
-  padding-bottom: 92px;
+  padding-bottom: 36px;
+}
+
+[data-sidebar-right-panel="fullscreen"] .ca-page.ca-in-sidebar .ca-scroll:has(.ca-resume-canvas) {
+  padding-bottom: 0;
 }
 
 @container (max-width: 680px) {

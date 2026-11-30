@@ -23,15 +23,16 @@ const PROVIDERS = new Set([
 ]);
 const SOURCES = new Set(['manual', 'email', 'portal']);
 
-const ALIBABA_ORIGINS = Object.freeze({
-  group: 'https://talent-holding.alibaba.com',
-  holding: 'https://talent-holding.alibaba.com',
-  aliyun: 'https://careers.aliyun.com',
+const ALIBABA_SOCIAL_ORIGIN = 'https://talent.alibaba.com';
+const ALIBABA_CIRCLE_CODES = Object.freeze({
+  group: '60000',
+  holding: '60000',
+  aliyun: '60002',
 });
 
-function resolveAlibabaOrigin(slug) {
+function resolveAlibabaCircleCode(slug) {
   const lower = String(slug || '').toLowerCase();
-  return ALIBABA_ORIGINS[lower] || ALIBABA_ORIGINS.group;
+  return ALIBABA_CIRCLE_CODES[lower] || ALIBABA_CIRCLE_CODES.group;
 }
 
 const FEISHU_PRESETS = Object.freeze({
@@ -80,7 +81,7 @@ function canonicalPostingUrl(provider, slug, externalId, publicId, deptCodes) {
       return `https://zhaopin.jd.com/web/job/job_info_list/3?reqNumber=${externalId}`;
     }
     case 'netease': return campus ? neteaseCampusDetail(externalId) : `https://hr.163.com/job-detail.html?id=${externalId}`;
-    case 'alibaba': return ['group-campus', 'aliyun-campus'].includes(slug) ? alibabaCampusJobUrl(externalId, deptCodes) : `${resolveAlibabaOrigin(slug)}/off-campus/position-detail?positionId=${externalId}`;
+    case 'alibaba': return ['group-campus', 'aliyun-campus'].includes(slug) ? alibabaCampusJobUrl(externalId, deptCodes) : `${ALIBABA_SOCIAL_ORIGIN}/off-campus/position-detail?positionId=${externalId}`;
     case 'baidu': return `https://talent.baidu.com/jobs/detail/${campus ? 'GRADUATE' : 'SOCIAL'}/${externalId}`;
     case 'xiaohongshu': return `https://job.xiaohongshu.com/${campus ? 'campus' : 'social'}/position/${externalId}`;
     case 'bilibili': return `https://jobs.bilibili.com/${campus ? 'campus' : 'social'}/positions/${externalId}`;
@@ -493,8 +494,9 @@ const CHINESE_PROVIDERS = new Set([
 
 async function fetchAlibabaPostings(source, fetchImpl, queries) {
   const campus = ['group-campus', 'aliyun-campus'].includes(source.slug);
-  const origin = campus ? 'https://campus-talent.alibaba.com' : resolveAlibabaOrigin(source.slug);
-  const pageUrl = origin + (campus ? '/campus/position' : '/off-campus/position-list');
+  const circleCode = resolveAlibabaCircleCode(source.slug);
+  const origin = campus ? 'https://campus-talent.alibaba.com' : ALIBABA_SOCIAL_ORIGIN;
+  const pageUrl = origin + (campus ? '/campus/position' : `/off-campus/position-list?circleCodes=${circleCode}`);
   const pageRes = await fetchImpl(pageUrl, {
     signal: AbortSignal.timeout(TIMEOUT_MS),
     method: 'GET',
@@ -526,6 +528,7 @@ async function fetchAlibabaPostings(source, fetchImpl, queries) {
         language: 'zh',
         batchId: '',
         categories: '',
+        circleCodes: [circleCode],
         deptCodes: [],
         key: kw || '',
         pageIndex: 1,
