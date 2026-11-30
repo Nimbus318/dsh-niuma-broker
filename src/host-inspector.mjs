@@ -335,15 +335,21 @@ export function createHostInspector({
         }
       }
       const intelSummary = intel ? {
-        lead: String(intel.lead || '').trim().slice(0, 180),
+        lead: String(intel.verdict || intel.roleRealism || intel.lead || '').trim().slice(0, 180),
         insights: (Array.isArray(intel.insights) ? intel.insights : []).slice(0, 3).map(ins => ({
-          kind: ins.kind || 'scope',
-          label: String(ins.label || '').trim().slice(0, 48),
-          quote: String(ins.quote || '').trim().slice(0, 110),
-        })),
+          kind: ins?.kind || 'scope',
+          label: String(ins?.label || ins?.reading || '').trim().slice(0, 80),
+          quote: String(ins?.quote || '').trim().slice(0, 110),
+        })).filter(ins => ins.label),
+        highlights: (Array.isArray(intel.highlights) ? intel.highlights : []).slice(0, 2)
+          .map(h => String(h || '').trim().slice(0, 110))
+          .filter(Boolean),
         riskNotes: (Array.isArray(intel.riskNotes) ? intel.riskNotes : [])
           .slice(0, 2)
-          .map(r => String(r || '').trim().slice(0, 110))
+          .map(r => (r && typeof r === 'object')
+            ? [r.term, r.meaning].map(v => String(v || '').trim()).filter(Boolean).join('：')
+            : String(r || '').trim())
+          .map(s => s.slice(0, 110))
           .filter(Boolean),
       } : null
       return {

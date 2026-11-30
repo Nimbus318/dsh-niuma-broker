@@ -53,6 +53,71 @@ function layoutTag(item, t) {
   return item.columns === 2 ? t('template.double') : t('template.single')
 }
 
+export async function exportResumeArtifact({
+  kind = 'pdf',
+  targetId,
+  title = '',
+  template = 'onyx',
+  style = {},
+  text = '',
+  cachedHtml = '',
+  needsFreshRender = true,
+  beforeExport,
+  t,
+}) {
+  if (!targetId) return false
+  const reqCtx = captureProfileContext()
+  const exportResult = beforeExport ? await beforeExport(targetId) : true
+  if (!exportResult || !isProfileContextCurrent(reqCtx)) return false
+  const resolvedId = (exportResult && typeof exportResult === 'object' && exportResult.targetId)
+    ? exportResult.targetId
+    : targetId
+  const persistedText = typeof exportResult === 'string'
+    ? exportResult
+    : (exportResult && typeof exportResult === 'object' && typeof exportResult.text === 'string'
+        ? exportResult.text
+        : text)
+  const safeName = String(title || '').replace(/[\\/:*?"<>|\u0000-\u001f]/gu, '').trim() || t('nav.resume')
+
+  if (kind === 'pdf') {
+    const response = await fetch('api/career-agent/export-pdf', {
+      method: 'POST', credentials: 'same-origin',
+      headers: profileRequestHeaders({ 'content-type': 'application/json', 'x-career-locale': getActiveLocale() }, reqCtx),
+      body: JSON.stringify({ id: resolvedId, template, style }),
+    })
+    if (!response.ok) {
+      const failed = await response.json().catch(() => null)
+      checkProfileMismatch(response, failed)
+      if (!isProfileContextCurrent(reqCtx)) return false
+      throw new Error(failed?.error || t('template.pdfFailed'))
+    }
+    if (!isProfileContextCurrent(reqCtx)) return false
+    const blob = await response.blob()
+    if (!isProfileContextCurrent(reqCtx)) return false
+    triggerDownload(blob, `${safeName}-${template}.pdf`)
+    return true
+  }
+
+  let html = cachedHtml || ''
+  if ((!html || needsFreshRender || resolvedId !== targetId || (persistedText && persistedText !== text)) && persistedText) {
+    const response = await fetch('api/career-agent/local-preview', {
+      method: 'POST', credentials: 'same-origin',
+      headers: profileRequestHeaders({ 'content-type': 'application/json', 'x-career-locale': getActiveLocale() }, reqCtx),
+      body: JSON.stringify({ text: persistedText, title, template, style }),
+    })
+    const data = await response.json().catch(() => null)
+    checkProfileMismatch(response, data)
+    if (!isProfileContextCurrent(reqCtx)) return false
+    if (!response.ok || !data?.ok || !data.result) {
+      throw new Error(data?.error || t('template.previewFailed'))
+    }
+    html = paper(data.result, title)
+  }
+  if (!html || !isProfileContextCurrent(reqCtx)) return false
+  triggerDownload(new Blob([html], { type: 'text/html;charset=utf-8' }), `${safeName}-${template}.html`)
+  return true
+}
+
 function AppearancePopover({ anchorRef, effectiveStyle, hasCustomStyle, onStyleChange, onStyleReset, onClose }) {
   const { t, locale, bcp47 } = useI18n()
   const panelRef = React.useRef(null)
@@ -301,32 +366,21 @@ export default function LocalTemplatePaper({
     setExporting('html')
     try {
       const targetId = overrideId || resumeId
-      const exportResult = await beforeExport(targetId)
-      if (!exportResult || !isProfileContextCurrent(reqCtx)) return
-      const persistedText = typeof exportResult === 'string' ? exportResult : null
-      let html = buffersRef.current[activeSlotRef.current]?.html || ''
-      const needsFreshRender = Boolean(
-        !html
-        || previewingUnapplied
-        || (persistedText !== null && (persistedText !== text || buffersRef.current[activeSlotRef.current]?.key !== key)),
-      )
-      if (needsFreshRender && persistedText) {
-        const response = await fetch('api/career-agent/local-preview', {
-          method: 'POST', credentials: 'same-origin',
-          headers: profileRequestHeaders({ 'content-type': 'application/json', 'x-career-locale': getActiveLocale() }, reqCtx),
-          body: JSON.stringify({ text: persistedText, title, template, style: effectiveStyle }),
-        })
-        const data = await response.json().catch(() => null)
-        checkProfileMismatch(response, data)
-        if (!isProfileContextCurrent(reqCtx)) return
-        if (!response.ok || !data?.ok || !data.result) {
-          throw new Error(data?.error || t('template.previewFailed'))
-        }
-        html = paper(data.result, title)
-      }
-      if (!html || !isProfileContextCurrent(reqCtx)) return
-      const name = title.replace(/[\\/:*?"<>|\u0000-\u001f]/gu, '').trim() || t('nav.resume')
-      triggerDownload(new Blob([html], { type: 'text/html;charset=utf-8' }), `${name}-${template}.html`)
+      const slot = buffersRef.current[activeSlotRef.current]
+      const html = slot?.html || ''
+      const needsFreshRender = Boolean(!html || previewingUnapplied || slot?.key !== key)
+      await exportResumeArtifact({
+        kind: 'html',
+        targetId,
+        title,
+        template,
+        style: effectiveStyle,
+        text,
+        cachedHtml: needsFreshRender ? '' : html,
+        needsFreshRender,
+        beforeExport,
+        t,
+      })
     } catch (reason) {
       if (isProfileContextCurrent(reqCtx)) setError(reason.message || t('template.previewFailed'))
     } finally { setExporting('') }
@@ -339,27 +393,20 @@ export default function LocalTemplatePaper({
     setExporting('pdf')
     setError('')
     try {
-      if (!await beforeExport(targetId) || !isProfileContextCurrent(reqCtx)) return
-      const response = await fetch('api/career-agent/export-pdf', {
-        method: 'POST', credentials: 'same-origin',
-        headers: profileRequestHeaders({ 'content-type': 'application/json', 'x-career-locale': getActiveLocale() }, reqCtx),
-        body: JSON.stringify({ id: targetId, template, style: effectiveStyle }),
+      await exportResumeArtifact({
+        kind: 'pdf',
+        targetId,
+        title,
+        template,
+        style: effectiveStyle,
+        text,
+        beforeExport,
+        t,
       })
-      if (!response.ok) {
-        const failed = await response.json().catch(() => null)
-        checkProfileMismatch(response, failed)
-        if (!isProfileContextCurrent(reqCtx)) return
-        throw new Error(failed?.error || t('template.pdfFailed'))
-      }
-      if (!isProfileContextCurrent(reqCtx)) return
-      const blob = await response.blob()
-      if (!isProfileContextCurrent(reqCtx)) return
-      const name = title.replace(/[\\/:*?"<>|\u0000-\u001f]/gu, '').trim() || t('nav.resume')
-      triggerDownload(blob, `${name}-${template}.pdf`)
     } catch (reason) {
       if (isProfileContextCurrent(reqCtx)) setError(reason.message || t('template.pdfFailed'))
     } finally { setExporting('') }
-  }, [beforeExport, effectiveStyle, exporting, pdfSupported, resumeId, template, title, t])
+  }, [beforeExport, effectiveStyle, exporting, pdfSupported, resumeId, template, text, title, t])
 
   React.useImperativeHandle(externalExportRef, () => ({
     downloadPdf,

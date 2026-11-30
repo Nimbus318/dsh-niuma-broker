@@ -659,3 +659,74 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
   dispose()
   assert.equal(injectedStyles.length, 0, 'dispose MUST clean up injected workbench stylesheet')
 })
+
+test('Round 1 regressions: jd-highlight intel normalization, editor/export contracts, and Studio CSS specificity', async () => {
+  const { createHostInspector } = await import('../src/host-inspector.mjs')
+  const { normalizeJobIntelOutput } = await import('../src/jd-highlight.mjs')
+  const { readFileSync } = await import('node:fs')
+
+  const jdText = '负责千卡集群 Kubernetes 调度架构设计。\n熟悉 CUDA/NCCL 并具备分布式推理优化经验。\n加分项：开源调度器核心贡献者。'
+  const produced = normalizeJobIntelOutput({
+    roleRealism: '偏核心系统架构岗，强调集群稳定性与推理吞吐。',
+    verdict: '高度匹配你近三年的集群调度与推理性能背景。',
+    insights: [
+      { kind: 'edge', basis: 'stated', quote: 'Kubernetes 调度架构', reading: '直击你的 K8s 调度主线' },
+      { kind: 'gap', basis: 'stated', quote: 'CUDA/NCCL', reading: '需补强底层通信定量指标' },
+    ],
+    riskNotes: [
+      { term: '千卡集群', meaning: '大概率含深夜故障 on-call', question: '值班轮转频次如何？' },
+    ],
+  }, jdText)
+
+  const inspector = createHostInspector({
+    store: { summary: async () => ({ resumes: [] }) },
+    getControl: () => ({
+      opportunities: [{
+        id: 'opp-intel-1',
+        company: 'Acme Cloud',
+        title: 'AI Infra Engineer',
+        location: 'Shanghai',
+        url: 'https://acme.example.com/jobs/1',
+        jd: jdText,
+      }],
+      intels: [{ opportunityId: 'opp-intel-1', ...produced }],
+      receipts: [],
+      jobFeedback: [],
+    }),
+  })
+
+  const snap = await inspector.readView(new URL('http://local/inspector?view=snapshot&intent=jobs'), 'zh')
+  const intel = snap.jobs?.items?.[0]?.intel
+  assert.ok(intel, 'jobs snapshot must include intel summary')
+  assert.match(intel.lead, /高度匹配/)
+  assert.equal(intel.insights.length, 2)
+  assert.equal(intel.insights[0].label, '直击你的 K8s 调度主线')
+  assert.equal(intel.riskNotes.length, 1)
+  assert.equal(intel.riskNotes[0], '千卡集群：大概率含深夜故障 on-call')
+  assert.ok(!intel.riskNotes[0].includes('[object Object]'))
+
+  // Fallback to highlights-only + empty verdict when roleRealism is missing
+  const inspector2 = createHostInspector({
+    store: { summary: async () => ({ resumes: [] }) },
+    getControl: () => ({
+      opportunities: [{ id: 'opp-intel-2', company: 'Beta', title: 'SRE', jd: jdText }],
+      intels: [{ opportunityId: 'opp-intel-2', roleRealism: '', verdict: '', insights: [], highlights: ['强分布式经验'] }],
+      receipts: [],
+      jobFeedback: [],
+    }),
+  })
+  const snap2 = await inspector2.readView(new URL('http://local/inspector?view=snapshot&intent=jobs'), 'zh')
+  assert.deepEqual(snap2.jobs?.items?.[0]?.intel?.highlights, ['强分布式经验'])
+
+  // Studio CSS specificity rules beat generic .ca-page form rules
+  const css = readFileSync(new URL('../client/styles/09-sidebar-workbench.css', import.meta.url), 'utf8')
+  assert.match(css, /\.ca-page\.ca-sb-host\s+\.ca-sb-select\b/)
+  assert.match(css, /\.ca-page\.ca-sb-host\s+\.ca-sb-picker-search\s+input\b/)
+  assert.match(css, /\.ca-page\.ca-sb-host\s+\.ca-local-rich-source\s+textarea\b/)
+  assert.match(css, /\.ca-page\.ca-sb-host\s+\.ca-sb-editor\b/)
+
+  // SidebarWorkbench isolates LocalRichEditor per resume.id & supports edit/md/!pdfSupported export
+  const wbSrc = readFileSync(new URL('../client/SidebarWorkbench.jsx', import.meta.url), 'utf8')
+  assert.match(wbSrc, /<LocalRichEditor[\s\S]*?key=\{resume\.id\}/)
+  assert.match(wbSrc, /exportResumeArtifact/)
+})

@@ -3,7 +3,7 @@ import { Button, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
 import CompanyAvatar from './CompanyAvatar.jsx'
 import { BrokerBrandEmblem } from './Emblems.jsx'
 import { LocalRichEditor } from './LocalRichEditor.jsx'
-import LocalTemplatePaper from './LocalTemplatePaper.jsx'
+import LocalTemplatePaper, { exportResumeArtifact } from './LocalTemplatePaper.jsx'
 import { Icon } from './ResumeLibrary.jsx'
 import { useI18n } from './i18n.jsx'
 import { normalizeResumeStyle } from '../src/resume-style.mjs'
@@ -65,7 +65,14 @@ function useInspectorSnapshot({ visible = true, initialIntent = 'jobs', explicit
     return res?.result
   }, [loadSnapshot, locale])
 
-  return { snapshot, loading, error, setError, reload: loadSnapshot, postAction }
+  const silentAction = React.useCallback(async payload => {
+    const res = await request('inspector-action', payload, undefined, { locale })
+    const nextVer = Number(res?.result?.version || 0)
+    if (nextVer > versionRef.current) versionRef.current = nextVer
+    return res?.result
+  }, [locale])
+
+  return { snapshot, loading, error, setError, reload: loadSnapshot, postAction, silentAction }
 }
 
 export function SidebarJobsTab({
@@ -165,9 +172,9 @@ export function SidebarJobsTab({
                   </div>
                 )}
 
-                {job.intel?.lead && (
+                {job.intel && (job.intel.lead || job.intel.insights?.length > 0 || job.intel.highlights?.length > 0 || job.intel.riskNotes?.length > 0) && (
                   <div className="ca-sb-intel">
-                    <p className="ca-sb-intel-lead">{job.intel.lead}</p>
+                    {job.intel.lead && <p className="ca-sb-intel-lead">{job.intel.lead}</p>}
                     {job.intel.insights?.length > 0 && (
                       <div className="ca-sb-intel-pills">
                         {job.intel.insights.map((ins, idx) => (
@@ -177,6 +184,12 @@ export function SidebarJobsTab({
                         ))}
                       </div>
                     )}
+                    {job.intel.highlights?.map((h, idx) => (
+                      <div key={`hl-${idx}`} className="ca-sb-note is-plus"><strong>+</strong> {h}</div>
+                    ))}
+                    {job.intel.riskNotes?.map((r, idx) => (
+                      <div key={`rk-${idx}`} className="ca-sb-note is-gap"><strong>!</strong> {r}</div>
+                    ))}
                   </div>
                 )}
 
@@ -248,7 +261,7 @@ export function SidebarResumeTab({
     setActiveResumeId(explicitResumeId)
   }, [explicitResumeId])
 
-  const { snapshot, loading, error, setError, postAction } = useInspectorSnapshot({
+  const { snapshot, loading, error, setError, postAction, silentAction } = useInspectorSnapshot({
     visible,
     initialIntent: 'resume',
     explicitResumeId: activeResumeId,
@@ -264,6 +277,12 @@ export function SidebarResumeTab({
   const [busy, setBusy] = React.useState(false)
   const [toast, setToast] = React.useState('')
   const [exportState, setExportState] = React.useState({ ready: false, exporting: '' })
+  const [directExporting, setDirectExporting] = React.useState('')
+  const [localTemplate, setLocalTemplate] = React.useState('onyx')
+  const [localStyle, setLocalStyle] = React.useState({})
+  const appearanceTimerRef = React.useRef(null)
+  const lastAppearanceEditRef = React.useRef(0)
+  const syncedAppearanceIdRef = React.useRef('')
   const paperExportRef = React.useRef(null)
   const segId = React.useId()
 
@@ -309,13 +328,23 @@ export function SidebarResumeTab({
     setSelectedEditIds(pendingProposal.items.filter(i => i.checked !== false).map(i => i.id))
   }, [pendingProposal?.id])
 
+  React.useEffect(() => () => window.clearTimeout(appearanceTimerRef.current), [])
+
+  React.useEffect(() => {
+    if (!resume) return
+    if (Date.now() - lastAppearanceEditRef.current < 1500 && resume.id === syncedAppearanceIdRef.current) return
+    syncedAppearanceIdRef.current = resume.id
+    setLocalTemplate(resume.template || 'onyx')
+    setLocalStyle(resume.style && typeof resume.style === 'object' ? resume.style : {})
+  }, [resume?.id, resume?.template, resume?.style])
+
   const showToast = msg => {
     setToast(msg)
     window.setTimeout(() => setToast(cur => cur === msg ? '' : cur), 3000)
   }
 
   const saveMarkdown = React.useCallback(async ({ forceOverwrite = false } = {}) => {
-    if (!resume) return false
+    if (!resume) return ''
     setBusy(true)
     setError('')
     try {
@@ -326,17 +355,18 @@ export function SidebarResumeTab({
         baseHash: draftBaseHash || resume.baseHash,
         ...(forceOverwrite ? { forceOverwrite: true } : {}),
       })
+      const nextId = res?.resumeId || resume.id
       if (res?.resumeId) setActiveResumeId(res.resumeId)
       setDraftBaseHash(res?.baseHash || '')
       setDirty(false)
-      setDirtyResumeId(res?.resumeId || resume.id)
+      setDirtyResumeId(nextId)
       setBaseConflict(false)
       showToast(t('workbench.savedToast'))
-      return true
+      return nextId
     } catch (err) {
       if (err?.code === 'REVISION_CHANGED') setBaseConflict(true)
       setError(err.message)
-      return false
+      return ''
     } finally {
       setBusy(false)
     }
@@ -368,33 +398,81 @@ export function SidebarResumeTab({
     }
   }
 
-  const updateAppearance = async ({ template, style } = {}) => {
+  const persistAppearance = React.useCallback((nextTemplate, nextStyle, { debounce = false } = {}) => {
     if (!resume) return
-    try {
-      await postAction({
-        type: 'update-appearance',
-        resumeId: resume.id,
-        template: template || resume.template || 'onyx',
-        style,
-      })
-    } catch (err) {
-      setError(err.message)
+    const resumeId = resume.id
+    const resolvedTpl = nextTemplate || localTemplate || 'onyx'
+    const resolvedStyle = nextStyle && typeof nextStyle === 'object' ? nextStyle : {}
+    syncedAppearanceIdRef.current = resumeId
+    lastAppearanceEditRef.current = Date.now()
+    setLocalTemplate(resolvedTpl)
+    setLocalStyle(resolvedStyle)
+    window.clearTimeout(appearanceTimerRef.current)
+    const commit = async () => {
+      try {
+        await silentAction({
+          type: 'update-appearance',
+          resumeId,
+          template: resolvedTpl,
+          style: resolvedStyle,
+        })
+      } catch (err) {
+        setError(err.message)
+      }
     }
-  }
+    if (debounce) {
+      appearanceTimerRef.current = window.setTimeout(() => { void commit() }, 140)
+    } else {
+      void commit()
+    }
+  }, [resume, localTemplate, silentAction, setError])
 
   const handleBeforeExport = React.useCallback(async targetId => {
     if (!resume) return false
+    let id = targetId || resume.id
+    const needsApprove = dirty || resume.status !== 'approved'
     if (dirty) {
-      const saved = await saveMarkdown({ forceOverwrite: false })
-      if (!saved) return false
+      const savedId = await saveMarkdown({ forceOverwrite: false })
+      if (!savedId) return false
+      id = savedId
     }
-    const id = targetId || resume.id
-    if (resume.status !== 'approved') {
+    if (needsApprove) {
       const approvedRes = await postAction({ type: 'approve-resume', resumeId: id })
-      if (approvedRes?.resume?.id) setActiveResumeId(approvedRes.resume.id)
+      if (approvedRes?.resume?.id) {
+        id = approvedRes.resume.id
+        setActiveResumeId(id)
+      }
     }
-    return true
-  }, [resume, dirty, saveMarkdown, postAction])
+    return { targetId: id, text: draftText || resume.text || '' }
+  }, [resume, dirty, draftText, saveMarkdown, postAction])
+
+  const handleExportClick = async () => {
+    if (!resume || busy || directExporting || exportState.exporting) return
+    const kind = pdfSupported ? 'pdf' : 'html'
+    if (mode === 'preview' && paperExportRef.current) {
+      if (kind === 'pdf') await paperExportRef.current.downloadPdf(resume.id)
+      else await paperExportRef.current.downloadHtml(resume.id)
+      return
+    }
+    setDirectExporting(kind)
+    setError('')
+    try {
+      await exportResumeArtifact({
+        kind,
+        targetId: resume.id,
+        title: resume.title,
+        template: localTemplate,
+        style: normalizeResumeStyle(localStyle, localTemplate),
+        text: draftText || resume.text || '',
+        beforeExport: handleBeforeExport,
+        t,
+      })
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setDirectExporting('')
+    }
+  }
 
   const bulletLines = React.useMemo(
     () => (resume?.lines || []).filter(l => /^\s*[-*•]\s+\S/.test(l.text)).slice(0, 10),
@@ -441,10 +519,12 @@ export function SidebarResumeTab({
             <Button
               variant="ghost"
               size="sm"
-              disabled={busy || dirty || Boolean(exportState.exporting)}
-              onClick={() => void paperExportRef.current?.downloadPdf(resume.id)}
+              disabled={busy || Boolean(directExporting) || Boolean(exportState.exporting)}
+              onClick={() => void handleExportClick()}
             >
-              {resume.status === 'approved' ? t('workbench.exportPdf') : t('workbench.approveAndExport')}
+              {dirty
+                ? (pdfSupported ? t('resume.saveExportPdf') : t('resume.saveExport'))
+                : (resume.status === 'approved' ? (pdfSupported ? t('workbench.exportPdf') : 'HTML') : t('workbench.approveAndExport'))}
             </Button>
           )}
         </div>
@@ -587,6 +667,7 @@ export function SidebarResumeTab({
       ) : mode === 'edit' ? (
         <div className="ca-sb-rich-wrap">
           <LocalRichEditor
+            key={resume.id}
             text={draftText}
             onChange={next => {
               if (next !== draftText) {
@@ -605,14 +686,14 @@ export function SidebarResumeTab({
             text={dirty ? draftText : resume.text}
             previewingUnapplied={dirty || resume.status !== 'approved'}
             templates={templates}
-            template={resume.template || 'onyx'}
-            onSelectTemplate={nextTpl => void updateAppearance({ template: nextTpl, style: resume.style })}
-            styleOverrides={resume.style}
+            template={localTemplate}
+            onSelectTemplate={nextTpl => persistAppearance(nextTpl, localStyle)}
+            styleOverrides={localStyle}
             onStyleChange={patch => {
-              const merged = normalizeResumeStyle({ ...(resume.style || {}), ...patch }, resume.template || 'onyx')
-              void updateAppearance({ template: resume.template || 'onyx', style: merged })
+              const merged = normalizeResumeStyle({ ...(localStyle || {}), ...patch }, localTemplate)
+              persistAppearance(localTemplate, merged, { debounce: true })
             }}
-            onStyleReset={() => void updateAppearance({ template: resume.template || 'onyx', style: {} })}
+            onStyleReset={() => persistAppearance(localTemplate, {})}
             resumeId={resume.id}
             pdfSupported={pdfSupported}
             beforeExport={handleBeforeExport}
