@@ -854,19 +854,21 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, i
                   </div>
 
                   <div className="ca-jd-probe-actions">
-                    <Button variant={studyOpen ? 'outline' : 'primary'} size="sm"
-                      onClick={() => setStudyOpen(v => !v)}>
-                      {studyOpen ? t('jobDetail.collapseStudy') : (studyUserTurns > 0 ? t('jobDetail.continueStudy', { count: studyUserTurns }) : t('jobDetail.startStudy'))}
-                    </Button>
+                    {!inSidebar && (
+                      <Button variant={studyOpen ? 'outline' : 'primary'} size="sm"
+                        onClick={() => setStudyOpen(v => !v)}>
+                        {studyOpen ? t('jobDetail.collapseStudy') : (studyUserTurns > 0 ? t('jobDetail.continueStudy', { count: studyUserTurns }) : t('jobDetail.startStudy'))}
+                      </Button>
+                    )}
                     {onStartSession && (
-                      <Button variant="outline" size="sm" onClick={() => launchDshSession(activeStudyPrompt)}>
+                      <Button variant={inSidebar ? 'primary' : 'outline'} size="sm" onClick={() => launchDshSession({ prompt: activeStudyPrompt, job })}>
                         {t('jobDetail.openDshStudy')}
                       </Button>
                     )}
                     <CopyButton text={activeStudyPrompt} label={t('jobDetail.copyDshStudy')} />
                   </div>
 
-                  {studyOpen && (() => {
+                  {!inSidebar && studyOpen && (() => {
                     const rawMsgs = Array.isArray(activeProbe.messages) ? activeProbe.messages : []
                     const hideTrailingForRegen = Boolean(activeStudyTurn?.replaceLast && rawMsgs.length >= 2)
                     const persistedMsgs = hideTrailingForRegen ? rawMsgs.slice(0, -2) : rawMsgs
@@ -967,46 +969,38 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, i
                         </div>
                       </div>
 
-                      {!inSidebar ? (
-                        <form className="ca-jd-study-composer" onSubmit={e => { e.preventDefault(); void submitStudyQuestion() }}>
-                          <div className="ca-jd-study-ghost">
-                            <GhostInput
-                              inputRef={studyInputRef}
-                              surface="jd-study"
-                              value={studyInput}
-                              onChange={setStudyInput}
-                              onSubmit={() => void submitStudyQuestion()}
-                              disabled={probing || studyStreaming}
-                              minRows={1}
-                              maxLength={1200}
-                              ariaLabel={t('jobDetail.studyInputAria', { term: activeProbeTerm })}
-                              placeholder={t('jobDetail.studyInputPlaceholder', { term: activeProbeTerm })}
-                              suggestContext={studySuggestContext}
-                              fallbackSuggestion={studyFallbackHint}
-                            />
-                          </div>
-                          <div className="ca-jd-study-foot">
-                            <span className="ca-compose-hint">
-                              {studyStreaming ? t('jobDetail.mentorThinkingShort') : ''}
-                            </span>
-                            {studyStreaming ? (
-                              <Button type="button" variant="outline" size="sm" onClick={abortStudyStream}>
-                                {t('common.stop')}
-                              </Button>
-                            ) : (
-                              <Button type="submit" variant="primary" size="sm" disabled={probing || !studyInput.trim()}>
-                                {t('jobDetail.askBtn')}
-                              </Button>
-                            )}
-                          </div>
-                        </form>
-                      ) : (
-                        <div className="ca-sb-native-actions">
-                          <Button variant="primary" size="sm" onClick={() => launchDshSession({ prompt: activeStudyPrompt, job })}>
-                            {t('jobDetail.escalateBtn')}
-                          </Button>
+                      <form className="ca-jd-study-composer" onSubmit={e => { e.preventDefault(); void submitStudyQuestion() }}>
+                        <div className="ca-jd-study-ghost">
+                          <GhostInput
+                            inputRef={studyInputRef}
+                            surface="jd-study"
+                            value={studyInput}
+                            onChange={setStudyInput}
+                            onSubmit={() => void submitStudyQuestion()}
+                            disabled={probing || studyStreaming}
+                            minRows={1}
+                            maxLength={1200}
+                            ariaLabel={t('jobDetail.studyInputAria', { term: activeProbeTerm })}
+                            placeholder={t('jobDetail.studyInputPlaceholder', { term: activeProbeTerm })}
+                            suggestContext={studySuggestContext}
+                            fallbackSuggestion={studyFallbackHint}
+                          />
                         </div>
-                      )}
+                        <div className="ca-jd-study-foot">
+                          <span className="ca-compose-hint">
+                            {studyStreaming ? t('jobDetail.mentorThinkingShort') : ''}
+                          </span>
+                          {studyStreaming ? (
+                            <Button type="button" variant="outline" size="sm" onClick={abortStudyStream}>
+                              {t('common.stop')}
+                            </Button>
+                          ) : (
+                            <Button type="submit" variant="primary" size="sm" disabled={probing || !studyInput.trim()}>
+                              {t('jobDetail.askBtn')}
+                            </Button>
+                          )}
+                        </div>
+                      </form>
                     </div>
                   })()}
                 </> : null}

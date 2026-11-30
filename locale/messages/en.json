@@ -2249,7 +2249,7 @@
     "concurrentConflict": "External/AI update arrived; keeping your unsaved MD buffer safe.",
     "reloadLatest": "Reload Latest",
     "overwriteSave": "Overwrite Save",
-    "askJobQuotePrompt": "{ref} Regarding \"{quote}\":",
+    "askJobQuotePrompt": "Regarding \"{quote}\":",
     "askResumeLinePrompt": "{ref} Please propose a rewrite for L{line} \"{text}\":",
     "proposalTitle": "Guarded Line Edits ({count})",
     "guardBadge": "Fact-Guard Checked",
@@ -2292,15 +2292,15 @@
     "nativeRefineResumeBtn": "Refine in Chat",
     "nativeDiagnoseResumeBtn": "Recruiter Critique",
     "nativeTailorJobBtn": "Tailor for {job}",
-    "nativeRefineResumePrompt": "{ref} Review my currently open resume and propose fact-guarded line-level edits:",
-    "nativeDiagnoseResumePrompt": "{ref} Diagnose weak bullets, vague claims, and highest-leverage improvements as a senior technical recruiter.",
-    "nativeTailorJobPrompt": "{ref} {jobRef} Propose fact-guarded line edits tailoring this resume to the target role JD.",
+    "nativeRefineResumePrompt": "Review my currently open resume and propose fact-guarded line-level edits:",
+    "nativeDiagnoseResumePrompt": "Diagnose weak bullets, vague claims, and highest-leverage improvements as a senior technical recruiter.",
+    "nativeTailorJobPrompt": "Propose fact-guarded line edits tailoring this resume to the target role JD.",
     "nativeCaptureWinBtn": "Capture Win / Reflection in Chat",
     "nativeCaptureWinPrompt": "Help me log a new work win or career reflection into my evidence library via career_broker_record_work_win (facts only).",
     "nativeCompareJobsBtn": "Evaluate in Chat",
     "nativeHuntJobsBtn": "Computer Use Patrol",
     "nativeHuntJobsPrompt": "Use DeepSeek Harness Computer Use to patrol my target job boards and career sites and import strong matches:",
     "nativeRecordProgressBtn": "Log Progress in Chat",
-    "nativeRecordProgressPrompt": "{ref} Update my application/interview progress and debrief notes for this role:"
+    "nativeRecordProgressPrompt": "Update my application/interview progress and debrief notes for this role:"
   }
 }

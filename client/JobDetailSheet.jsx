@@ -1439,9 +1439,7 @@ export default function JobDetailSheet({
               variant="ghost"
               size="sm"
               onClick={() => onStartSession?.({
-                prompt: t('workbench.nativeRecordProgressPrompt', {
-                  ref: `@[${[job.company, job.title].filter(Boolean).join(' · ') || job.id}](niuma-job:${job.id})`,
-                }),
+                prompt: t('workbench.nativeRecordProgressPrompt'),
                 job,
               })}
             >

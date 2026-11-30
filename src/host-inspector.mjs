@@ -232,6 +232,10 @@ export function createHostInspector({
     if (state.resume.resumeId) {
       const active = resumes.find(r => r.id === state.resume.resumeId)
       if (active) return active
+      if (!explicitResumeId) {
+        if (state.uiContext.resumeId === state.resume.resumeId) state.uiContext.resumeId = ''
+        state.resume.resumeId = ''
+      }
     }
     const primary = typeof resumeFor === 'function' ? resumeFor(core?.resumes ?? [], undefined, core?.defaultMasterTrackId) : null
     if (primary && !primary.archivedAt && (primary.status === 'pending' || primary.status === 'approved')) return primary
@@ -494,7 +498,7 @@ export function createHostInspector({
         lastUndo: null,
       }
     }
-    if (explicitResumeId || !state.resume.resumeId) {
+    if (!state.resume.resumeId) {
       state.resume.resumeId = target.id
     }
     let text
@@ -847,6 +851,7 @@ export function createHostInspector({
   function reset() {
     state.jobs = { jobIds: [], criteria: '', verdict: '', watchouts: [], rowsById: {}, updatedAt: null }
     state.resume = { resumeId: '', pendingProposal: null, lastUndo: null }
+    state.uiContext = { tab: 'resume', resumeId: '', jobId: '', updatedAt: null }
     state.activeIntent = 'jobs'
     bump()
   }

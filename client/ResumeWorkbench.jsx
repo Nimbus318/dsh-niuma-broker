@@ -1546,40 +1546,16 @@ function ResumeWorkbench({
         />}
         {editable && inSidebar && (() => {
           const linkedJob = item.opportunityId ? opportunities.find(o => o.id === item.opportunityId) || null : null
-          const resumeMention = `@[${item.title || item.id}](niuma-resume:${item.id})`
-          const jobMention = linkedJob ? `@[${[linkedJob.company, linkedJob.title].filter(Boolean).join(' · ') || linkedJob.id}](niuma-job:${linkedJob.id})` : ''
           return (
             <div className="ca-sb-native-actions" role="toolbar" aria-label={t('workbench.sidebarTitle')}>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => onStartSession?.({
-                  prompt: t('workbench.nativeRefineResumePrompt', { ref: resumeMention }),
-                  resume: item,
-                })}
-              >
+              <Button variant="outline" size="sm" onClick={() => onStartSession?.({ prompt: t('workbench.nativeRefineResumePrompt'), resume: item })}>
                 {t('workbench.nativeRefineResumeBtn')}
               </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => onStartSession?.({
-                  prompt: t('workbench.nativeDiagnoseResumePrompt', { ref: resumeMention }),
-                  resume: item,
-                })}
-              >
+              <Button variant="ghost" size="sm" onClick={() => onStartSession?.({ prompt: t('workbench.nativeDiagnoseResumePrompt'), resume: item })}>
                 {t('workbench.nativeDiagnoseResumeBtn')}
               </Button>
               {linkedJob && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => onStartSession?.({
-                    prompt: t('workbench.nativeTailorJobPrompt', { ref: resumeMention, jobRef: jobMention }),
-                    resume: item,
-                    job: linkedJob,
-                  })}
-                >
+                <Button variant="ghost" size="sm" onClick={() => onStartSession?.({ prompt: t('workbench.nativeTailorJobPrompt'), resume: item, job: linkedJob })}>
                   {t('workbench.nativeTailorJobBtn', { job: [linkedJob.company, linkedJob.title].filter(Boolean).join(' · ') || linkedJob.id })}
                 </Button>
               )}
@@ -1852,7 +1828,13 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
     const reply = await act('resume-import', { title: t('resume.blankResumeTitle'), text: md }, t('resume.toastBlankCreated'))
     if (reply?.result?.id) {
       await act('resume-review', { id: reply.result.id, decision: 'approve' })
-      if (withAgent) setAgentDraftSeed(t('resume.agentDraftStarterPrompt'))
+      if (withAgent) {
+        if (inSidebar && typeof onStartSession === 'function') {
+          onStartSession({ prompt: t('resume.agentDraftStarterPrompt'), resume: reply.result })
+        } else {
+          setAgentDraftSeed(t('resume.agentDraftStarterPrompt'))
+        }
+      }
       setSelected(reply.result.id)
     }
   }

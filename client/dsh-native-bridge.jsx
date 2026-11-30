@@ -325,13 +325,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     }
 
     let ok = refsAdded
-    let bodyPrompt = String(prompt || '').trim()
-    if (refsAdded && references.length > 0 && bodyPrompt) {
-      for (const r of references) {
-        if (r?.ref && bodyPrompt.includes(r.ref)) bodyPrompt = bodyPrompt.split(r.ref).join('')
-      }
-      bodyPrompt = bodyPrompt.replace(/^[ \t\n]+/u, '').replace(/[ \t]{2,}/gu, ' ')
-    }
+    const bodyPrompt = String(prompt || '').trim()
     let quoteAdded = false
     if (quote && typeof input.insertQuote === 'function') {
       try {
@@ -351,10 +345,13 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     }
     if (quoteAdded) ok = true
     if (bodyPrompt) {
+      const effectivePrompt = (!refsAdded && freshRefs.length > 0)
+        ? [freshRefs.map(r => r.ref).join(' '), bodyPrompt].filter(Boolean).join('\n')
+        : bodyPrompt
       if (typeof uiConv.input.requestDraftInitialization === 'function') {
         try {
           const res = uiConv.input.requestDraftInitialization(binding, {
-            prompt: bodyPrompt,
+            prompt: effectivePrompt,
             whenDraftExists: 'append',
           })
           if (res === 'blocked') return false
@@ -364,7 +361,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
         }
       } else if (!refsAdded && typeof input.setDraft === 'function' && !input.state?.getSnapshot?.()?.draft) {
         try {
-          input.setDraft([freshRefs.map(r => r.ref).join(' '), bodyPrompt].filter(Boolean).join('\n'))
+          input.setDraft(effectivePrompt)
           ok = true
         } catch {}
       } else if (refsAdded) {
@@ -497,8 +494,9 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
           const ref = formatJobMention(job)
           const label = [job.company, job.title].filter(Boolean).join(' · ') || job.id
           const targetSid = sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
-          const prompt = translate(getActiveLocale(), 'workbench.askJobQuotePrompt', { ref, quote: text })
+          const prompt = translate(getActiveLocale(), 'workbench.askJobQuotePrompt', { quote: text })
           if (targetSid && insertIntoSession(targetSid, {
+            prompt,
             references: [{ ref, label }],
             quote: { label: job.company || 'JD', title: label, text },
           })) {
@@ -506,7 +504,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
           }
           const ws = getService(ctx, 'uiWorkspace')
           if (typeof ws?.startSession === 'function') {
-            ws.startSession(undefined, { prompt, whenDraftExists: 'keep' })
+            ws.startSession(undefined, { prompt: `${ref} ${prompt}`.trim(), whenDraftExists: 'keep' })
             notifyFloatingChatExpand()
             return true
           }
@@ -802,17 +800,18 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
               const latest = list[list.length - 1]
               if (latest && !autoOpenedCalls.has(latest.callId)) {
                 autoOpenedCalls.add(latest.callId)
+                const sr = getService(ctx, 'sidebarRight')
+                const mountedId = sr?.mounted?.getSnapshot?.()
+                const isForeground = Boolean(mountedId && mountedId === sessionId)
                 if (typeof window !== 'undefined') {
                   window.dispatchEvent(new CustomEvent('niuma:inspector-bump'))
                   if (Number(latest.count || 0) > 0) {
                     window.dispatchEvent(new CustomEvent('niuma:workspace-reload', {
-                      detail: { resumeId: latest.resumeId || '' },
+                      detail: { resumeId: isForeground ? (latest.resumeId || '') : '' },
                     }))
                   }
                 }
-                const sr = getService(ctx, 'sidebarRight')
-                const mountedId = sr?.mounted?.getSnapshot?.()
-                if (mountedId && mountedId === sessionId) {
+                if (isForeground) {
                   openWorkbench({
                     sessionId,
                     tab: latest.intent === 'resume' ? 'resume' : 'jobs',
