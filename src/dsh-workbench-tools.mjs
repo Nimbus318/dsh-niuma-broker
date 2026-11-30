@@ -261,15 +261,7 @@ export function registerWorkbenchDshTools({
       const gateEpoch = captureGate()
       const requestedId = String(args?.resumeId || '').trim()
       const uiCtx = inspector.getUiContext?.() || {}
-      let targetId = requestedId || uiCtx.resumeId || ''
-      let snap
-      try {
-        snap = await inspector.buildResumeSnapshot(targetId, currentLocale())
-      } catch (err) {
-        if (requestedId) throw err
-        inspector.reset?.()
-        snap = await inspector.buildResumeSnapshot('', currentLocale())
-      }
+      const snap = await inspector.buildResumeSnapshot(requestedId, currentLocale())
       assertGateUnchanged(gateEpoch)
       if (snap.previewDenied || !snap.resume) {
         throw new Error(snap.error || '当前暂无可预览的简历版本，请先在牛马经纪人导入或生成简历。')

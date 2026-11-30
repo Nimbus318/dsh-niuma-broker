@@ -747,7 +747,7 @@ function NiumaEntryRedirect({ ctx }) {
 
 export function apply(ctx) {
   const startDshSession = prompt => {
-    const text = String(prompt || '').trim()
+    const text = prompt && typeof prompt === 'object' ? String(prompt.prompt || '').trim() : String(prompt || '').trim()
     const ws = readCtxService(ctx, 'uiWorkspace')
     if (ws && typeof ws.startSession === 'function') {
       ws.startSession(undefined, { prompt: text, whenDraftExists: 'keep' })

@@ -861,7 +861,7 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, i
                       </Button>
                     )}
                     {onStartSession && (
-                      <Button variant={inSidebar ? 'primary' : 'outline'} size="sm" onClick={() => launchDshSession({ prompt: activeStudyPrompt, job })}>
+                      <Button variant={inSidebar ? 'primary' : 'outline'} size="sm" onClick={() => launchDshSession(inSidebar ? { prompt: activeStudyPrompt, job } : activeStudyPrompt)}>
                         {t('jobDetail.openDshStudy')}
                       </Button>
                     )}
