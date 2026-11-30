@@ -27,6 +27,7 @@ export function registerWorkbenchDshTools({
   optionalService,
   getControl,
   isSendToModelAllowed,
+  getGateEpoch,
   store,
   inspector,
   getLocale = () => 'zh',
@@ -47,6 +48,20 @@ export function registerWorkbenchDshTools({
       )
     }
   }
+  const captureGate = () => {
+    assertModelAllowed()
+    return typeof getGateEpoch === 'function' ? Number(getGateEpoch() || 0) : 0
+  }
+  const assertGateUnchanged = startEpoch => {
+    assertModelAllowed()
+    if (typeof getGateEpoch === 'function' && Number(getGateEpoch() || 0) !== startEpoch) {
+      throw new Error(
+        currentLocale().startsWith('en')
+          ? 'Niuma Broker privacy gate changed while reading context; aborted in-flight tool call.'
+          : '读取上下文期间模型发送状态发生变更，已中止本次工具执行。',
+      )
+    }
+  }
 
   const listFocusJobsTool = {
     name: 'career_broker_list_focus_jobs',
@@ -61,10 +76,10 @@ export function registerWorkbenchDshTools({
     output: makeOutput(),
     isConcurrencySafe: () => true,
     execute: async (args = {}) => {
-      assertModelAllowed()
+      const gateEpoch = captureGate()
       const limit = Math.min(12, Math.max(1, Number(args?.limit) || 8))
       const { jobs } = await inspector.buildPickerData(args?.query || '', currentLocale())
-      assertModelAllowed()
+      assertGateUnchanged(gateEpoch)
       const picked = jobs.slice(0, limit).map(j => ({
         id: j.id,
         company: j.company,
@@ -232,16 +247,16 @@ export function registerWorkbenchDshTools({
     }),
     isConcurrencySafe: () => true,
     execute: async (args = {}) => {
-      assertModelAllowed()
+      const gateEpoch = captureGate()
       const requestedId = String(args?.resumeId || '').trim()
       if (requestedId) inspector.selectResumeInView(requestedId)
       const snap = await inspector.buildResumeSnapshot(requestedId, currentLocale())
-      assertModelAllowed()
+      assertGateUnchanged(gateEpoch)
       if (snap.previewDenied || !snap.resume) {
         throw new Error(snap.error || '当前暂无可预览的简历版本，请先在牛马经纪人导入或生成简历。')
       }
       const core = await store.summary()
-      assertModelAllowed()
+      assertGateUnchanged(gateEpoch)
       const shareableEvidence = (core.evidence ?? [])
         .filter(isShareableEvidence)
         .slice(-24)
@@ -314,15 +329,16 @@ export function registerWorkbenchDshTools({
       }
     },
     execute: async (args = {}) => {
-      assertModelAllowed()
+      const gateEpoch = captureGate()
       const res = await inspector.stageResumeProposal({
         resumeId: args?.resumeId,
         baseHash: args?.baseHash,
         summary: args?.summary,
         edits: args?.edits,
         locale: currentLocale(),
+        beforeCommit: () => assertGateUnchanged(gateEpoch),
       })
-      assertModelAllowed()
+      assertGateUnchanged(gateEpoch)
       return JSON.stringify({
         version: res.version,
         resumeId: res.proposal.resumeId,

@@ -3582,6 +3582,7 @@ ${uiLanguageDirective(loc)}`, {
       optionalService,
       getControl: () => control,
       isSendToModelAllowed: () => !closed && control.config.sendToModel === true && pendingSendToModelOff === 0,
+      getGateEpoch: () => revision,
       store,
       inspector,
       getLocale: () => activeLocale(),

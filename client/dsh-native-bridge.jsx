@@ -503,13 +503,13 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
           if (!intent) return null
           return { id: callId, role: 'start' }
         },
-        start: (_ctx, match) => {
-          const d = match.event.data || {}
+        start: (context, match) => {
+          const d = match?.event?.data || {}
           const meta = d.meta || {}
-          const cid = String(d.message?.source?.callId || d.message?.toolCallId || d.callId || d.subCallId || match.id || '')
+          const cid = String(d.message?.source?.callId || d.message?.toolCallId || d.callId || d.subCallId || context?.id || match?.id || '')
           const tname = String(d.name || d.message?.source?.toolName || recentCallNames.get(cid) || '')
           return {
-            callId: match.id,
+            callId: cid,
             intent: meta.intent || WORKBENCH_TOOL_INTENTS.get(tname) || 'jobs',
             title: meta.title || '',
             count: Number(meta.count || meta.acceptedCount || 0),

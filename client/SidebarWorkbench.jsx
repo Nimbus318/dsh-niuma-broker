@@ -221,10 +221,14 @@ export function SidebarResumeTab({
   onOpenMainResume,
 }) {
   const { locale, t } = useI18n()
+  const [activeResumeId, setActiveResumeId] = React.useState(explicitResumeId)
+  React.useEffect(() => {
+    setActiveResumeId(explicitResumeId)
+  }, [explicitResumeId])
   const { snapshot, loading, error, setError, postAction } = useInspectorSnapshot({
     visible,
     initialIntent: 'resume',
-    explicitResumeId,
+    explicitResumeId: activeResumeId,
   })
   const [mode, setMode] = React.useState('preview')
   const [resumesList, setResumesList] = React.useState([])
@@ -310,8 +314,10 @@ export function SidebarResumeTab({
         baseHash: draftBaseHash || resume.baseHash,
         ...(forceOverwrite ? { forceOverwrite: true } : {}),
       })
+      if (res?.resumeId) setActiveResumeId(res.resumeId)
       setDraftBaseHash(res?.baseHash || '')
       setDirty(false)
+      setDirtyResumeId(res?.resumeId || resume.id)
       setBaseConflict(false)
       showToast(t('workbench.savedToast'))
     } catch (err) {
@@ -328,13 +334,16 @@ export function SidebarResumeTab({
     setBusy(true)
     setError('')
     try {
-      await postAction({
+      const res = await postAction({
         type: 'apply-proposal',
         proposalId: pendingProposal.id,
         selectedIds: selectedEditIds,
         baseHash: resume.baseHash,
       })
+      if (res?.resumeId) setActiveResumeId(res.resumeId)
+      setDraftBaseHash(res?.baseHash || '')
       setDirty(false)
+      setDirtyResumeId(res?.resumeId || resume.id)
       setBaseConflict(false)
       showToast(t('workbench.appliedProposalToast'))
     } catch (err) {
@@ -399,7 +408,11 @@ export function SidebarResumeTab({
             <select
               className="ca-sb-select"
               value={resume.id}
-              onChange={e => void postAction({ type: 'select-resume', resumeId: e.target.value })}
+              onChange={e => {
+                const nextId = e.target.value
+                setActiveResumeId(nextId)
+                void postAction({ type: 'select-resume', resumeId: nextId })
+              }}
               aria-label={t('workbench.selectResumeLabel')}
             >
               {resumesList.map(r => (
@@ -513,7 +526,9 @@ export function SidebarResumeTab({
               setBusy(true)
               setError('')
               try {
-                await postAction({ type: 'undo-resume', resumeId: lastUndo.resumeId })
+                const res = await postAction({ type: 'undo-resume', resumeId: lastUndo.resumeId })
+                if (res?.resumeId) setActiveResumeId(res.resumeId)
+                setDraftBaseHash(res?.baseHash || '')
               } catch (err) {
                 setError(err.message)
               } finally {

@@ -431,7 +431,7 @@ export function createHostInspector({
     return { version, resumeId: state.resume.resumeId }
   }
 
-  async function stageResumeProposal({ resumeId = '', baseHash = '', summary = '', edits = [], locale = 'zh' } = {}) {
+  async function stageResumeProposal({ resumeId = '', baseHash = '', summary = '', edits = [], locale = 'zh', beforeCommit = null } = {}) {
     const core = await store.summary()
     const target = await resolveTargetResume(core, resumeId)
     if (!target) throw new Error('尚未找到可调整的简历版本。')
@@ -537,6 +537,7 @@ export function createHostInspector({
       items,
       rejected,
     }
+    beforeCommit?.()
     state.resume.resumeId = target.id
     state.resume.pendingProposal = proposal
     const version = bump('resume')
@@ -587,8 +588,7 @@ export function createHostInspector({
         inPlace: currentMeta?.status === 'pending' && currentMeta?.autoSaved === true,
         ...(evidenceIds.length ? { evidenceIds } : {}),
       })
-      const persistedText = await store.previewResume(revised.id)
-      const nextHash = hashResumeText(persistedText)
+      const nextHash = hashResumeText(revised.text ?? nextText)
       state.resume.lastUndo = {
         resumeId: revised.id,
         previousText: currentText,
@@ -632,8 +632,7 @@ export function createHostInspector({
         text: nextText,
         inPlace: target.status === 'pending' && target.autoSaved === true,
       })
-      const persistedText = await store.previewResume(revised.id)
-      const nextHash = hashResumeText(persistedText)
+      const nextHash = hashResumeText(revised.text ?? nextText)
       state.resume.lastUndo = {
         resumeId: revised.id,
         previousText: currentText,

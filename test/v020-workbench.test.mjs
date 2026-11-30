@@ -365,8 +365,10 @@ test('v0.2.0 Regressions: commit() version bump, picker resume query filter, en 
   assert.ok(enSnap.data.jobs.items[0].missingFlags.includes('Salary unlisted'))
   assert.ok(enSnap.data.jobs.items[0].missingFlags.includes('JD incomplete'))
 
-  // Mid-flight sendToModel=false revocation must abort career_broker_inspect_resume before returning text
+  // Mid-flight sendToModel=false revocation AND OFF->ON epoch flip must abort before returning text or staging proposal
   let allowed = true
+  let gateEpoch = 1
+  let stagedCount = 0
   let releaseRead
   const deferredRead = new Promise(resolve => { releaseRead = resolve })
   const registered = new Map()
@@ -375,6 +377,7 @@ test('v0.2.0 Regressions: commit() version bump, picker resume query filter, en 
     optionalService: name => name === 'tools' ? { register: def => { registered.set(def.name, def); return () => {} } } : null,
     getControl: () => ({ config: { sendToModel: allowed } }),
     isSendToModelAllowed: () => allowed,
+    getGateEpoch: () => gateEpoch,
     store: { summary: async () => ({ evidence: [] }) },
     inspector: {
       selectResumeInView() {},
@@ -382,15 +385,31 @@ test('v0.2.0 Regressions: commit() version bump, picker resume query filter, en 
         await deferredRead
         return { version: 2, resume: { id: 'r1', title: 'R', status: 'pending', baseHash: 'h1', text: 'SECRET' } }
       },
+      stageResumeProposal: async ({ beforeCommit }) => {
+        await deferredRead
+        beforeCommit?.()
+        stagedCount += 1
+        return { version: 3, proposal: { id: 'p1', resumeId: 'r1', rejected: [] }, acceptedCount: 1, rejectedCount: 0 }
+      },
     },
     getLocale: () => 'en',
   })
   t.after(() => disposeTools())
 
   const inFlight = registered.get('career_broker_inspect_resume').execute({})
+  const inFlightPropose = registered.get('career_broker_propose_resume_edits').execute({
+    resumeId: 'r1',
+    baseHash: 'h1',
+    edits: [{ originalLine: '- a', proposedLine: 'b' }],
+  })
   allowed = false
+  gateEpoch += 1
+  allowed = true // Simulated OFF->ON toggle mid-flight
+  gateEpoch += 1
   releaseRead()
-  await assert.rejects(() => inFlight, /sendToModel=false/)
+  await assert.rejects(() => inFlight, /privacy gate changed|sendToModel=false/)
+  await assert.rejects(() => inFlightPropose, /privacy gate changed|sendToModel=false/)
+  assert.equal(stagedCount, 0, 'Aborted propose_resume_edits must NEVER stage proposal into sidebar')
 })
 
 test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades cleanly on minimal ctx', async t => {
@@ -558,7 +577,8 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
     data: { message: { source: { callId: 'c-100' }, isError: false } },
   })
   assert.deepEqual(matched, { id: 'c-100', role: 'start' })
-  const started = evDef.start({}, { id: 'c-100', event: { type: 'tool/result', data: { message: { source: { callId: 'c-100' } } } } })
+  const started = evDef.start({ id: 'c-100' }, { event: { type: 'tool/result', data: { message: { source: { callId: 'c-100' } } } } })
+  assert.equal(started.callId, 'c-100')
   assert.equal(started.intent, 'jobs')
   assert.equal(evDef.match({
     type: 'tool/result',
