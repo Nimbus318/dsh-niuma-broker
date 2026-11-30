@@ -164,16 +164,6 @@
   font-size: 11.5px;
 }
 
-.ca-sb-bridge-diff-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: min(32vh, 240px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-right: 4px;
-}
-
 .ca-sb-bridge-compare-list {
   display: flex;
   flex-direction: column;
@@ -212,44 +202,6 @@
   color: var(--sb-ink);
   font-size: 11.5px;
   cursor: pointer;
-}
-
-.ca-sb-bridge-diff-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: 7px;
-  background: var(--sb-bg);
-  border: 1px solid var(--sb-line);
-}
-
-.ca-sb-bridge-diff-body {
-  min-width: 0;
-  flex: 1;
-  font-size: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.ca-sb-diff-del {
-  background: var(--sb-del-bg);
-  color: var(--sb-err);
-  padding: 1px 5px;
-  border-radius: 4px;
-}
-
-.ca-sb-diff-add {
-  background: var(--sb-add-bg);
-  color: var(--sb-ok);
-  padding: 1px 5px;
-  border-radius: 4px;
-}
-
-.ca-sb-diff-reason {
-  color: var(--sb-muted);
-  font-size: 11.5px;
 }
 
 .ca-sb-bridge-chip,

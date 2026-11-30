@@ -24,6 +24,7 @@ import { buildResumePlayback, ResumePlaybackControls, ResumePlaybackCursor, useR
 import ResumeGraphModal from './ResumeGraphModal.jsx'
 import VersionMenu from './ResumeVersionMenu.jsx'
 import { Evidence, Icon, LibrarySheet, ResumeForm } from './ResumeLibrary.jsx'
+import { EditorialDiff, GapsPanel, NativeProposalReview } from './EditorialReview.jsx'
 import { API_BASE as BASE, displayResume, list, readableDate, request, sourceLabel, stripBulletPrefix, stripMarkdownInline } from './shared.js'
 import { applyResumeConversation, applyTailoredSelection } from '../src/resume-apply.mjs'
 import {
@@ -32,120 +33,6 @@ import {
 } from '../src/resume-diff.mjs'
 import { normalizeResumeStyle } from '../src/resume-style.mjs'
 import { isArchivedResume, organizeResumeVersions } from '../src/resume-versions.mjs'
-
-function computeSpanDelta(before, after) {
-  if (before === after) return { changed: false }
-  let start = 0
-  const minLen = Math.min(before.length, after.length)
-  while (start < minLen && before[start] === after[start]) start += 1
-  let end = 0
-  while (end < minLen - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end += 1
-  const removed = before.slice(start, before.length - end)
-  const added = after.slice(start, after.length - end)
-  const localized = (start + end) >= Math.max(4, Math.floor(after.length * 0.3))
-  return { changed: true, start, end, removed, added, localized }
-}
-
-function EditorialDiff({ source, text, kept, rank, promoted }) {
-  const { t } = useI18n()
-  const before = stripMarkdownInline(stripBulletPrefix(source))
-  const after = stripMarkdownInline(stripBulletPrefix(text))
-  const delta = React.useMemo(() => computeSpanDelta(before, after), [before, after])
-
-  if (!kept) {
-    return <div className="ca-ed-card is-rejected">
-      <p className="ca-ed-main">{before}</p>
-      <span className="ca-ed-note">{t('resume.keptOriginalNote')}</span>
-    </div>
-  }
-
-  if (!delta.changed) {
-    return <div className="ca-ed-card">
-      <p className="ca-ed-main">{after}</p>
-      {promoted && <span className="ca-ed-note">{t('resume.promotedOnlyNote', { rank })}</span>}
-    </div>
-  }
-
-  const head = after.slice(0, delta.start)
-  const tail = delta.end > 0 ? after.slice(after.length - delta.end) : ''
-  const compactOld = delta.localized && delta.removed && delta.removed.length <= 18
-
-  return <div className="ca-ed-card">
-    <p className="ca-ed-main">
-      {delta.localized && delta.added ? (
-        <>{head}<mark className="ca-ed-mark">{delta.added}</mark>{tail}</>
-      ) : after}
-    </p>
-    {compactOld ? (
-      <span className="ca-ed-note">{t('resume.originalDeltaNote', { removed: delta.removed, added: delta.added || t('resume.trimmed') })}</span>
-    ) : (
-      <p className="ca-ed-origin">
-        <span>{t('resume.originalLine')}</span>
-        <span>{before}</span>
-      </p>
-    )}
-  </div>
-}
-
-function parseGapChips(raw = '') {
-  const clean = String(raw || '').trim()
-  if (!clean) return { lead: '', chips: [] }
-  // Split intro before "需确认：" / "缺少证据：" / "如下：" if followed by semicolon/newline list
-  let lead = ''
-  let body = clean
-  const colonMatch = /^(.{6,90}?[：:])\s*([\s\S]+)$/.exec(clean)
-  if (colonMatch && /[;；\n]/.test(colonMatch[2])) {
-    lead = colonMatch[1].replace(/[：:]\s*$/, '')
-    body = colonMatch[2]
-  }
-  const parts = body
-    .split(/[;；\n]+/u)
-    .map(s => s.replace(/^[\s•·\-–—\d.、]+|[。；;.\s]+$/gu, '').trim())
-    .filter(Boolean)
-  if (parts.length <= 1) return { lead: '', chips: [], prose: clean }
-  return { lead, chips: parts, prose: '' }
-}
-
-function GapsPanel({ gaps, onPickGap }) {
-  const { t } = useI18n()
-  const [expanded, setExpanded] = React.useState(false)
-  const parsed = React.useMemo(() => parseGapChips(gaps), [gaps])
-  if (!gaps) return null
-  const limit = 6
-  const visible = expanded ? parsed.chips : parsed.chips.slice(0, limit)
-  const hiddenCount = Math.max(0, parsed.chips.length - visible.length)
-
-  return <div className="ca-gaps-panel">
-    <div className="ca-gaps-head">
-      <div className="ca-inline">
-        <strong>{t('resume.gapsTitle')}</strong>
-        {parsed.chips.length > 0 && <span className="ca-gaps-count">{t('common.countItems', { count: parsed.chips.length })}</span>}
-      </div>
-      {onPickGap && <button type="button" className="ca-text-button" onClick={() => onPickGap(t('resume.askAiGapsPrompt'))}>{t('resume.askAiGaps')}</button>}
-    </div>
-    {parsed.lead && <p className="ca-gaps-lead">{parsed.lead}</p>}
-    {parsed.chips.length > 0 ? <>
-      <div className="ca-gaps-chips">
-        {visible.map((chip, idx) => (
-          <button key={idx} type="button" className="ca-gap-chip" title={t('resume.gapChipTitle')}
-            onClick={() => onPickGap?.(t('resume.gapChipSeed', { chip }))}>
-            <span className="ca-gap-plus" aria-hidden="true">+</span>
-            <span>{chip}</span>
-          </button>
-        ))}
-        {hiddenCount > 0 && (
-          <button type="button" className="ca-gap-chip is-more" onClick={() => setExpanded(true)}>
-            {t('resume.expandMoreGaps', { count: hiddenCount })}
-          </button>
-        )}
-        {expanded && parsed.chips.length > limit && (
-          <button type="button" className="ca-gap-chip is-more" onClick={() => setExpanded(false)}>{t('common.collapse')}</button>
-        )}
-      </div>
-      <p className="ca-gaps-tip">{t('resume.gapsTip')}</p>
-    </> : <p className="ca-gaps-prose">{parsed.prose}</p>}
-  </div>
-}
 
 function readSavedStyle() {
   try {
@@ -276,7 +163,7 @@ function ResumeWorkbench({
   onVersion, agent, playback, onReplay, onTriggerStagedPlayback, onEditorReady, retainedPreviewRef,
   onOpenImport, onOpenLibrary, evidenceCountTotal, pendingEvidence, unmergedCount, unmergedEvidence = [],
   hasSources, onSources, seedPrompt, onConsumeSeedPrompt,
-  inSidebar = false, onStartSession = null,
+  inSidebar = false, onStartSession = null, resumeProposalBridge = null,
 }) {
   const { t, locale } = useI18n()
   const ownerProfileRef = React.useRef(null)
@@ -422,6 +309,9 @@ function ResumeWorkbench({
     return rebaseReviewDecisions(draftText, stagedProposal.baseText, stagedProposal.items, stagedProposal.rejectedIds)
   }, [hasUnappliedStaged, draftText, stagedProposal])
 
+  const nativeProposal = resumeProposalBridge?.proposal?.items?.length ? resumeProposalBridge.proposal : null
+  const nativeProposalMatchesCurrent = Boolean(nativeProposal && (!nativeProposal.resumeId || nativeProposal.resumeId === item.id))
+
   // editorText is ALWAYS the real editable draft (or animated playback frame while read-only).
   // Unapproved staged suggestions NEVER enter the editor document, localStorage, auto-save, Cmd+S, or export.
   const editorText = React.useMemo(() => {
@@ -443,12 +333,32 @@ function ResumeWorkbench({
     return baseText
   }, [playback.active, playback.text, draftText, baseText, hasPartialSelection, resumes, item.baseId, item.variant, selectedIndices, items])
 
+  const nativeProposalPreviewText = React.useMemo(() => {
+    if (!nativeProposalMatchesCurrent || hasUnappliedStaged || !nativeProposal?.items?.length) return null
+    const selectedSet = new Set(Array.isArray(resumeProposalBridge?.selectedEditIds) ? resumeProposalBridge.selectedEditIds : [])
+    const chosen = nativeProposal.items.filter(row => selectedSet.has(row.id))
+    if (!chosen.length) return null
+    const lines = editorText.split(/\r?\n/u)
+    let changed = false
+    for (const row of chosen) {
+      const idx = (Number.isInteger(row.lineIndex) && lines[row.lineIndex] === row.originalLine)
+        ? row.lineIndex
+        : lines.indexOf(row.originalLine)
+      if (idx >= 0 && typeof row.proposedLine === 'string') {
+        lines[idx] = row.proposedLine
+        changed = true
+      }
+    }
+    return changed ? lines.join('\n') : null
+  }, [nativeProposalMatchesCurrent, hasUnappliedStaged, nativeProposal, resumeProposalBridge?.selectedEditIds, editorText])
+
   // previewText drives the right-hand A4 layout preview: shows unapproved staged lines visually without persisting them.
   const previewText = React.useMemo(() => {
     if (playback.active && playback.text !== undefined) return playback.text
     if (stagedPreviewText !== null) return stagedPreviewText
+    if (nativeProposalPreviewText !== null) return nativeProposalPreviewText
     return editorText
-  }, [playback.active, playback.text, stagedPreviewText, editorText])
+  }, [playback.active, playback.text, stagedPreviewText, nativeProposalPreviewText, editorText])
 
   const dirty = editable && !playback.active && draftText !== baseText
   latestRef.current = {
@@ -777,6 +687,20 @@ function ResumeWorkbench({
     if (idx < 0) idx = Math.max(0, Math.min(lines.length - 1, row.line ?? 0))
     setHighlightLine({ line: idx, token: Date.now() })
   }, [editorText, stagedProposal?.rejectedIds])
+
+  const jumpToNativeProposalItem = React.useCallback(row => {
+    const lines = editorText.split(/\r?\n/u)
+    let idx = (Number.isInteger(row.lineIndex) && (lines[row.lineIndex] === row.originalLine || lines[row.lineIndex] === row.proposedLine))
+      ? row.lineIndex
+      : lines.findIndex(line => {
+          const clean = stripBulletPrefix(line)
+          return line === row.originalLine
+            || line === row.proposedLine
+            || (row.originalLine && clean === stripBulletPrefix(row.originalLine))
+        })
+    if (idx < 0) idx = Math.max(0, Math.min(lines.length - 1, Number.isInteger(row.lineIndex) ? row.lineIndex : 0))
+    setHighlightLine({ line: idx, token: Date.now() })
+  }, [editorText])
 
   const previewUnmergedEvidence = React.useCallback(ev => {
     if (hasUnappliedStaged && stagedProposal.items.some(row => Array.isArray(row.evidenceIds) && row.evidenceIds.includes(ev.id))) {
@@ -1229,6 +1153,17 @@ function ResumeWorkbench({
               </Button>
             </div>
           )}
+          {!playback.active && (
+            <NativeProposalReview
+              bridge={resumeProposalBridge}
+              resumes={resumes}
+              currentResumeId={item.id}
+              busy={busy}
+              hasStagedOrUndo={Boolean(stagedProposal || lastAppliedUndo)}
+              onSelectVersion={onVersion}
+              onJumpToRow={jumpToNativeProposalItem}
+            />
+          )}
           {lastAppliedUndo && !stagedProposal && !playback.active && (
             <div className="ca-rebase-banner" role="status">
               <div className="ca-rebase-copy">
@@ -1568,7 +1503,7 @@ function ResumeWorkbench({
         <LocalTemplatePaper
           title={item.title}
           text={previewText}
-          previewingUnapplied={hasUnappliedStaged}
+          previewingUnapplied={hasUnappliedStaged || Boolean(nativeProposalPreviewText)}
           templates={templates}
           template={templateChoice}
           onSelectTemplate={selectTemplate}
@@ -1701,7 +1636,7 @@ function OnboardingModelCard({ config, busy, act }) {
   </section>
 }
 
-export default function Resume({ state, busy, act, silentAct, initialId, onSources, retainedPreviewRef, seedPrompt, onConsumeSeedPrompt, pendingTailor, onConsumeTailor, returnJob, onReturnToJob, onDismissReturnJob, inSidebar = false, onStartSession = null }) {
+export default function Resume({ state, busy, act, silentAct, initialId, onSources, retainedPreviewRef, seedPrompt, onConsumeSeedPrompt, pendingTailor, onConsumeTailor, returnJob, onReturnToJob, onDismissReturnJob, inSidebar = false, onStartSession = null, resumeProposalBridge = null }) {
   const { t, locale } = useI18n()
   const [sheet, setSheet] = React.useState('')
   const resumeProfileKey = state.profileKey || getActiveProfileKey()
@@ -1915,6 +1850,7 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
       onSources={onSources}
       inSidebar={inSidebar}
       onStartSession={onStartSession}
+      resumeProposalBridge={resumeProposalBridge}
       seedPrompt={agentDraftSeed || seedPrompt}
       onConsumeSeedPrompt={() => { setAgentDraftSeed(''); onConsumeSeedPrompt?.() }}
     />

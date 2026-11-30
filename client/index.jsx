@@ -241,14 +241,7 @@ function useWorkspace(workspaceCacheRef = null) {
 }
 
 
-function Panel({
-  onStartSession,
-  workspaceCacheRef = null,
-  inSidebar = false,
-  navState = null,
-  onTabChange = null,
-  inspectorBanner = null,
-}) {
+function Panel({ workspaceCacheRef = null, ...props }) {
   const { state, error, message, busy, act, silentAct, reload } = useWorkspace(workspaceCacheRef)
   const content = state && {
     ...state,
@@ -260,23 +253,7 @@ function Panel({
     },
   }
   const panelKey = content?.profileKey ? `${content.profileKey}:${content.profileGeneration ?? 0}` : 'boot'
-  return (
-    <PanelBody
-      key={panelKey}
-      content={content}
-      error={error}
-      message={message}
-      busy={busy}
-      act={act}
-      silentAct={silentAct}
-      reload={reload}
-      onStartSession={onStartSession}
-      inSidebar={inSidebar}
-      navState={navState}
-      onTabChange={onTabChange}
-      inspectorBanner={inspectorBanner}
-    />
-  )
+  return <PanelBody key={panelKey} content={content} error={error} message={message} busy={busy} act={act} silentAct={silentAct} reload={reload} {...props} />
 }
 
 function PanelBody({
@@ -292,6 +269,7 @@ function PanelBody({
   navState = null,
   onTabChange = null,
   inspectorBanner = null,
+  resumeProposalBridge = null,
 }) {
   const { t, bcp47 } = useI18n()
   const panelCtxRef = React.useRef(null)
@@ -602,6 +580,7 @@ function PanelBody({
       {content && (
         tab === 'resume' ? <Resume state={content} busy={busy} act={act} silentAct={silentAct} initialId={focusedResume}
           inSidebar={inSidebar} onStartSession={onStartSession}
+          resumeProposalBridge={resumeProposalBridge}
           onSources={openSources} retainedPreviewRef={retainedPreviewRef}
           seedPrompt={resumeSeedPrompt} onConsumeSeedPrompt={consumeSeedPrompt}
           pendingTailor={pendingTailor} onConsumeTailor={consumeTailor}

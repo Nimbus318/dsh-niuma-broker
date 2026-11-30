@@ -1,0 +1,276 @@
+import React from 'react'
+import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useI18n } from './i18n.jsx'
+import { stripBulletPrefix, stripMarkdownInline } from './shared.js'
+
+function computeSpanDelta(before, after) {
+  if (before === after) return { changed: false }
+  let start = 0
+  const minLen = Math.min(before.length, after.length)
+  while (start < minLen && before[start] === after[start]) start += 1
+  let end = 0
+  while (end < minLen - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end += 1
+  const removed = before.slice(start, before.length - end)
+  const added = after.slice(start, after.length - end)
+  const localized = (start + end) >= Math.max(4, Math.floor(after.length * 0.3))
+  return { changed: true, start, end, removed, added, localized }
+}
+
+/** Render a calm inline-highlight before/after comparison for one resume bullet edit. */
+export function EditorialDiff({ source, text, kept, rank, promoted }) {
+  const { t } = useI18n()
+  const before = stripMarkdownInline(stripBulletPrefix(source))
+  const after = stripMarkdownInline(stripBulletPrefix(text))
+  const delta = React.useMemo(() => computeSpanDelta(before, after), [before, after])
+
+  if (!kept) {
+    return (
+      <div className="ca-ed-card is-rejected">
+        <p className="ca-ed-main">{before}</p>
+        <span className="ca-ed-note">{t('resume.keptOriginalNote')}</span>
+      </div>
+    )
+  }
+
+  if (!delta.changed) {
+    return (
+      <div className="ca-ed-card">
+        <p className="ca-ed-main">{after}</p>
+        {promoted && <span className="ca-ed-note">{t('resume.promotedOnlyNote', { rank })}</span>}
+      </div>
+    )
+  }
+
+  const head = after.slice(0, delta.start)
+  const tail = delta.end > 0 ? after.slice(after.length - delta.end) : ''
+  const compactOld = delta.localized && delta.removed && delta.removed.length <= 18
+
+  return (
+    <div className="ca-ed-card">
+      <p className="ca-ed-main">
+        {delta.localized && delta.added ? (
+          <>{head}<mark className="ca-ed-mark">{delta.added}</mark>{tail}</>
+        ) : after}
+      </p>
+      {compactOld ? (
+        <span className="ca-ed-note">{t('resume.originalDeltaNote', { removed: delta.removed, added: delta.added || t('resume.trimmed') })}</span>
+      ) : (
+        <p className="ca-ed-origin">
+          <span>{t('resume.originalLine')}</span>
+          <span>{before}</span>
+        </p>
+      )}
+    </div>
+  )
+}
+
+function parseGapChips(raw = '') {
+  const clean = String(raw || '').trim()
+  if (!clean) return { lead: '', chips: [] }
+  let lead = ''
+  let body = clean
+  const colonMatch = /^(.{6,90}?[：:])\s*([\s\S]+)$/.exec(clean)
+  if (colonMatch && /[;；\n]/.test(colonMatch[2])) {
+    lead = colonMatch[1].replace(/[：:]\s*$/, '')
+    body = colonMatch[2]
+  }
+  const parts = body
+    .split(/[;；\n]+/u)
+    .map(s => s.replace(/^[\s•·\-–—\d.、]+|[。；;.\s]+$/gu, '').trim())
+    .filter(Boolean)
+  if (parts.length <= 1) return { lead: '', chips: [], prose: clean }
+  return { lead, chips: parts, prose: '' }
+}
+
+/** Interactive JD gap chips shown inside tailored resume review cards. */
+export function GapsPanel({ gaps, onPickGap }) {
+  const { t } = useI18n()
+  const [expanded, setExpanded] = React.useState(false)
+  const parsed = React.useMemo(() => parseGapChips(gaps), [gaps])
+  if (!gaps) return null
+  const limit = 6
+  const visible = expanded ? parsed.chips : parsed.chips.slice(0, limit)
+  const hiddenCount = Math.max(0, parsed.chips.length - visible.length)
+
+  return (
+    <div className="ca-gaps-panel">
+      <div className="ca-gaps-head">
+        <div className="ca-inline">
+          <strong>{t('resume.gapsTitle')}</strong>
+          {parsed.chips.length > 0 && <span className="ca-gaps-count">{t('common.countItems', { count: parsed.chips.length })}</span>}
+        </div>
+        {onPickGap && <button type="button" className="ca-text-button" onClick={() => onPickGap(t('resume.askAiGapsPrompt'))}>{t('resume.askAiGaps')}</button>}
+      </div>
+      {parsed.lead && <p className="ca-gaps-lead">{parsed.lead}</p>}
+      {parsed.chips.length > 0 ? (
+        <>
+          <div className="ca-gaps-chips">
+            {visible.map((chip, idx) => (
+              <button key={idx} type="button" className="ca-gap-chip" title={t('resume.gapChipTitle')}
+                onClick={() => onPickGap?.(t('resume.gapChipSeed', { chip }))}>
+                <span className="ca-gap-plus" aria-hidden="true">+</span>
+                <span>{chip}</span>
+              </button>
+            ))}
+            {hiddenCount > 0 && (
+              <button type="button" className="ca-gap-chip is-more" onClick={() => setExpanded(true)}>
+                {t('resume.expandMoreGaps', { count: hiddenCount })}
+              </button>
+            )}
+            {expanded && parsed.chips.length > limit && (
+              <button type="button" className="ca-gap-chip is-more" onClick={() => setExpanded(false)}>{t('common.collapse')}</button>
+            )}
+          </div>
+          <p className="ca-gaps-tip">{t('resume.gapsTip')}</p>
+        </>
+      ) : <p className="ca-gaps-prose">{parsed.prose}</p>}
+    </div>
+  )
+}
+
+/** Native editorial card & banners for AI line-level proposals staged via DSH bridge. */
+export function NativeProposalReview({
+  bridge,
+  resumes,
+  currentResumeId,
+  busy,
+  hasStagedOrUndo,
+  onSelectVersion,
+  onJumpToRow,
+}) {
+  const { t } = useI18n()
+  const [open, setOpen] = React.useState(true)
+  const proposal = bridge?.proposal?.items?.length ? bridge.proposal : null
+  const matchesCurrent = Boolean(proposal && (!proposal.resumeId || proposal.resumeId === currentResumeId))
+
+  React.useEffect(() => {
+    if (proposal?.id) setOpen(true)
+  }, [proposal?.id])
+
+  if (proposal && !matchesCurrent) {
+    const targetResume = resumes.find(r => r.id === proposal.resumeId)
+    return (
+      <div className="ca-rebase-banner" role="region" aria-label={t('workbench.proposalTitle', { count: proposal.items.length })}>
+        <div className="ca-rebase-copy">
+          <i className="ca-rebase-dot" aria-hidden="true" />
+          <strong>{t('workbench.proposalTitle', { count: proposal.items.length })}</strong>
+          {targetResume?.title && <span>{targetResume.title}</span>}
+        </div>
+        <div className="ca-inline" style={{ flexWrap: 'nowrap', flexShrink: 0 }}>
+          {proposal.resumeId && (
+            <Button variant="outline" size="sm" onClick={() => onSelectVersion?.(proposal.resumeId)}>
+              {t('common.open')}
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" disabled={!!bridge?.busy} onClick={() => bridge?.onDismissProposal?.()}>
+            {t('workbench.dismissProposal')}
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
+  if (matchesCurrent) {
+    const totalCount = proposal.items.length
+    const selectedSet = new Set(Array.isArray(bridge?.selectedEditIds) ? bridge.selectedEditIds : [])
+    const selectedCount = proposal.items.filter(row => selectedSet.has(row.id)).length
+    const rejectedList = Array.isArray(proposal.rejected) ? proposal.rejected : []
+    const isSingle = totalCount === 1
+    const allSelected = selectedCount === totalCount
+    const proposalBusy = Boolean(busy || bridge?.busy)
+    const footHint = selectedCount === 0
+      ? t('resume.stagedNoneHint')
+      : isSingle
+        ? t('resume.stagedSingleHint')
+        : t('resume.stagedMultiHint', { selected: selectedCount, total: totalCount })
+
+    return (
+      <section className={`ca-review-card${open ? ' is-open' : ''}`} data-surface="native-proposal-review" role="region" aria-label={t('workbench.proposalTitle', { count: totalCount })}>
+        <div className="ca-review-bar">
+          <button type="button" className="ca-review-bar-toggle" aria-expanded={open} onClick={() => setOpen(v => !v)}>
+            <svg className="ca-review-chevron" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span className="ca-review-bar-title">{t('workbench.proposalTitle', { count: totalCount })}</span>
+            <Tag tone="info">{t('resume.selectedEdits', { selected: selectedCount, total: totalCount })}</Tag>
+            <Tag tone="success">{t('workbench.guardBadge')}</Tag>
+          </button>
+          {!isSingle && (
+            <div className="ca-inline" style={{ flexWrap: 'nowrap', flexShrink: 0 }}>
+              <button type="button" className="ca-text-button" disabled={proposalBusy} onClick={() => bridge?.onToggleAll?.()}>
+                {allSelected ? t('resume.skipAllEdits') : t('resume.includeAllEdits')}
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="ca-review-collapse" aria-hidden={!open}>
+          <div className="ca-review-collapse-inner">
+            {(proposal.summary || rejectedList.length > 0 || bridge?.editorDirty) && (
+              <div className="ca-change-summary" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 8px' }}>
+                {proposal.summary && <span>{proposal.summary}</span>}
+                {rejectedList.length > 0 && <Tag tone="warning">{t('workbench.rejectedByGuard', { count: rejectedList.length })}</Tag>}
+                {bridge?.editorDirty && <span className="ca-dirty-pill" role="status">{t('workbench.saveDraftFirst')}</span>}
+              </div>
+            )}
+            <div className="ca-review-list">
+              {proposal.items.map((row, index) => {
+                const kept = selectedSet.has(row.id)
+                return (
+                  <div className="ca-ed-row" key={row.id || index} data-excluded={!kept || undefined} onClick={() => onJumpToRow?.(row)}>
+                    <span className="ca-ed-rank" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+                    <div className="ca-ed-body">
+                      <div className="ca-ed-row-head">
+                        <span className="ca-ed-kind is-edit">{t('agent.changeEdit')}</span>
+                        {row.reason && <span className="ca-ed-reason" title={row.reason}>{row.reason}</span>}
+                        <button type="button"
+                          className={`ca-ed-toggle${kept ? ' is-kept' : ''}`}
+                          aria-pressed={kept}
+                          disabled={proposalBusy}
+                          onClick={event => {
+                            event.stopPropagation()
+                            bridge?.onToggleEdit?.(row.id)
+                          }}>
+                          {kept ? <>✓ {t('resume.includeEditPill')}</> : t('resume.skippedEditPill')}
+                        </button>
+                      </div>
+                      <EditorialDiff source={row.originalLine} text={row.proposedLine} kept={kept} rank={index + 1} promoted={false} />
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+            <div className="ca-review-staged-foot">
+              <span className="ca-review-staged-foot-hint">{footHint}</span>
+              <div className="ca-review-staged-foot-actions">
+                <Button variant="ghost" size="sm" disabled={proposalBusy} onClick={() => bridge?.onDismissProposal?.()}>
+                  {t('workbench.dismissProposal')}
+                </Button>
+                <Button variant="primary" size="sm" disabled={proposalBusy || !!bridge?.editorDirty || selectedCount === 0}
+                  onClick={() => bridge?.onApplyProposal?.()}>
+                  {t('workbench.applySelected', { count: selectedCount })}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    )
+  }
+
+  if (!proposal && bridge?.lastUndo && !hasStagedOrUndo) {
+    return (
+      <div className="ca-rebase-banner" role="status">
+        <div className="ca-rebase-copy">
+          <strong>{t('workbench.appliedProposalToast')}</strong>
+        </div>
+        <Button variant="outline" size="sm" disabled={!!busy || !!bridge.busy || !!bridge.editorDirty}
+          onClick={() => bridge.onUndoApply?.()}>
+          {t('workbench.undoLastApply')}
+        </Button>
+      </div>
+    )
+  }
+
+  return null
+}

@@ -861,7 +861,13 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.match(wbSrc, /clear-compare/)
   assert.match(wbSrc, /niuma:cancel-resume-autosave/)
   assert.match(wbSrc, /onQuoteJob/)
-  assert.match(css, /\.ca-sb-bridge-diff-list[\s\S]*overflow-y:\s*auto/)
+  const rwSrc = readFileSync(new URL('../client/ResumeWorkbench.jsx', import.meta.url), 'utf8')
+  const erSrc = readFileSync(new URL('../client/EditorialReview.jsx', import.meta.url), 'utf8')
+  assert.match(wbSrc, /resumeProposalBridge/)
+  assert.match(rwSrc, /<NativeProposalReview/)
+  assert.match(erSrc, /data-surface="native-proposal-review"/)
+  assert.match(erSrc, /<EditorialDiff/)
+  assert.doesNotMatch(css, /\.ca-sb-bridge-diff-list|\.ca-sb-diff-del|\.ca-sb-diff-add/)
   assert.match(css, /\.ca-sb-native-actions/)
 
   // 0.2.0 native-only sidebar invariants: active-resume sync & 0 embedded composers in sidebar

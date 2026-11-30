@@ -81,81 +81,15 @@ function InspectorBridgeStrip({
   activeTab,
   snapshot,
   error,
-  busy,
-  editorDirty,
-  selectedEditIds,
-  onToggleEdit,
-  onApplyProposal,
-  onDismissProposal,
-  onUndoApply,
   onFocusJob,
   onQuoteJob,
   onClearCompare,
 }) {
   const { t } = useI18n()
-  const pendingProposal = snapshot?.pendingProposal || null
-  const lastUndo = snapshot?.lastUndo || null
   const jobsState = snapshot?.jobs || {}
   const compareItems = Array.isArray(jobsState.items) && jobsState.activeFilter === 'compare' ? jobsState.items : []
   const watchouts = Array.isArray(jobsState.watchouts) ? jobsState.watchouts : []
   const hasCompareBanner = Boolean(jobsState.verdict || jobsState.criteria || watchouts.length > 0 || compareItems.length > 0)
-
-  if (activeTab === 'resume' && pendingProposal?.items?.length) {
-    const rejected = Array.isArray(pendingProposal.rejected) ? pendingProposal.rejected : []
-    return (
-      <section className="ca-sb-bridge-card" role="region" aria-label={t('workbench.proposalTitle', { count: pendingProposal.items.length })}>
-        <div className="ca-sb-bridge-head">
-          <div className="ca-sb-bridge-title">
-            <strong>{t('workbench.proposalTitle', { count: pendingProposal.items.length })}</strong>
-            <span className="ca-sb-bridge-badge">{t('workbench.guardBadge')}</span>
-          </div>
-          <div className="ca-sb-bridge-actions">
-            <Button variant="primary" size="sm" disabled={busy || editorDirty || selectedEditIds.length === 0} onClick={onApplyProposal}>
-              {t('workbench.applySelected', { count: selectedEditIds.length })}
-            </Button>
-            <Button variant="ghost" size="sm" disabled={busy} onClick={onDismissProposal}>
-              {t('workbench.dismissProposal')}
-            </Button>
-          </div>
-        </div>
-        {editorDirty && <div className="ca-sb-bridge-warn" role="status">{t('workbench.saveDraftFirst')}</div>}
-        {pendingProposal.summary && <p className="ca-sb-bridge-summary">{pendingProposal.summary}</p>}
-        {rejected.length > 0 && (
-          <div className="ca-sb-bridge-warn">{t('workbench.rejectedByGuard', { count: rejected.length })}</div>
-        )}
-        <div className="ca-sb-bridge-diff-list">
-          {pendingProposal.items.map(item => (
-            <label key={item.id} className="ca-sb-bridge-diff-item">
-              <input
-                type="checkbox"
-                checked={selectedEditIds.includes(item.id)}
-                disabled={busy}
-                onChange={() => onToggleEdit(item.id)}
-              />
-              <div className="ca-sb-bridge-diff-body">
-                <div className="ca-sb-diff-del">- {item.originalLine}</div>
-                <div className="ca-sb-diff-add">+ {item.proposedLine}</div>
-                {item.reason && <div className="ca-sb-diff-reason">{item.reason}</div>}
-              </div>
-            </label>
-          ))}
-        </div>
-      </section>
-    )
-  }
-
-  if (activeTab === 'resume' && lastUndo) {
-    return (
-      <div className="ca-sb-bridge-strip">
-        <span>{t('workbench.appliedProposalToast')}</span>
-        <div className="ca-sb-bridge-actions">
-          <Button variant="ghost" size="sm" disabled={busy || editorDirty} onClick={onUndoApply}>
-            {t('workbench.undoLastApply')}
-          </Button>
-        </div>
-      </div>
-    )
-  }
 
   if (activeTab === 'jobs' && hasCompareBanner) {
     return (
@@ -352,18 +286,17 @@ export function SidebarWorkbench({
     }))
   }
 
-  const inspectorBanner = (
+  const jobsState = snapshot?.jobs || {}
+  const compareItems = Array.isArray(jobsState.items) && jobsState.activeFilter === 'compare' ? jobsState.items : []
+  const watchouts = Array.isArray(jobsState.watchouts) ? jobsState.watchouts : []
+  const hasCompareBanner = Boolean(jobsState.verdict || jobsState.criteria || watchouts.length > 0 || compareItems.length > 0)
+  const hasInspectorBanner = Boolean(error) || (activeTab === 'jobs' && hasCompareBanner)
+
+  const inspectorBanner = hasInspectorBanner ? (
     <InspectorBridgeStrip
       activeTab={activeTab}
       snapshot={snapshot}
       error={error}
-      busy={busy}
-      editorDirty={editorDirty}
-      selectedEditIds={selectedEditIds}
-      onToggleEdit={id => setSelectedEditIds(cur => (cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id]))}
-      onApplyProposal={() => void handleApplyProposal()}
-      onDismissProposal={() => void handleDismissProposal()}
-      onUndoApply={() => void handleUndoApply()}
       onFocusJob={jobId => bumpLocalNav({ tab: 'jobs', jobIds: [jobId] })}
       onQuoteJob={(job, quoteText) => onQuoteJob?.(job, quoteText)}
       onClearCompare={() => {
@@ -373,7 +306,23 @@ export function SidebarWorkbench({
         void reload()
       }}
     />
-  )
+  ) : null
+
+  const resumeProposalBridge = (snapshot?.pendingProposal?.items?.length || snapshot?.lastUndo) ? {
+    proposal: snapshot?.pendingProposal?.items?.length ? snapshot.pendingProposal : null,
+    lastUndo: snapshot?.lastUndo || null,
+    selectedEditIds,
+    busy,
+    editorDirty,
+    onToggleEdit: id => setSelectedEditIds(cur => (cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id])),
+    onToggleAll: () => {
+      const items = snapshot?.pendingProposal?.items || []
+      setSelectedEditIds(cur => (cur.length === items.length ? [] : items.map(it => it.id)))
+    },
+    onApplyProposal: () => void handleApplyProposal(),
+    onDismissProposal: () => void handleDismissProposal(),
+    onUndoApply: () => void handleUndoApply(),
+  } : null
 
   return (
     <div className="ca-sb-workbench-frame">
@@ -383,6 +332,7 @@ export function SidebarWorkbench({
         onTabChange: next => setActiveTab(next),
         onStartSession: prompt => onSendPrompt?.(prompt),
         inspectorBanner,
+        resumeProposalBridge,
       })}
     </div>
   )
