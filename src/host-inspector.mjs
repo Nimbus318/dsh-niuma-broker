@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { translate } from './i18n/index.mjs'
 import { isShareableEvidence } from './host-provenance.mjs'
 import { annotateJd } from './jd-highlight.mjs'
+import { localResumeTemplates } from './local-templates.mjs'
 import { projectOpportunityStage } from './opportunities.mjs'
 import { validateResumeEditLine } from './resume-fact-guard.mjs'
 
@@ -118,6 +119,7 @@ export function createHostInspector({
   resumeFor,
   commitControl,
   publish,
+  canExportPdf = () => false,
 }) {
   const state = {
     version: 1,
@@ -302,37 +304,48 @@ export function createHostInspector({
       const salaryHint = extractSalaryHint(job.jd)
       const signals = buildLocalSignals(job, intel)
       const highlighted = annotateJd(job.jd || '', signals)
+      const sentences = String(job.jd || '')
+        .split(/[。；;\r\n]+/u)
+        .map(s => s.replace(/^[-*•\d.)\s]+/u, '').trim())
+        .filter(s => s.length >= 12)
       const quotes = []
       const seenQuote = new Set()
       for (const block of highlighted.blocks || []) {
         for (const span of block.spans || []) {
           if (!span.category) continue
-          const text = String(span.text || '').trim()
-          if (text.length < 4 || seenQuote.has(text)) continue
+          const text = String(span.text || '').trim().split(/[。；;\r\n]+/u)[0]?.trim() || ''
+          if (text.length < 4 || text.length > 120 || seenQuote.has(text)) continue
           seenQuote.add(text)
           quotes.push({
             id: `${id}:q:${quotes.length}`,
-            text: text.slice(0, 160),
+            text: text.slice(0, 110),
             category: span.category,
           })
-          if (quotes.length >= 5) break
+          if (quotes.length >= 4) break
         }
-        if (quotes.length >= 5) break
+        if (quotes.length >= 4) break
       }
-      if (quotes.length === 0 && String(job.jd || '').trim()) {
-        const snippetLines = String(job.jd)
-          .split(/\r?\n/u)
-          .map(s => s.replace(/^[-*•\d.)\s]+/u, '').trim())
-          .filter(s => s.length >= 12)
-          .slice(0, 4)
-        for (const snippet of snippetLines) {
+      if (quotes.length === 0) {
+        for (const snippet of sentences.slice(0, 4)) {
           quotes.push({
             id: `${id}:q:${quotes.length}`,
-            text: snippet.slice(0, 160),
+            text: snippet.slice(0, 110),
             category: 'focus',
           })
         }
       }
+      const intelSummary = intel ? {
+        lead: String(intel.lead || '').trim().slice(0, 180),
+        insights: (Array.isArray(intel.insights) ? intel.insights : []).slice(0, 3).map(ins => ({
+          kind: ins.kind || 'scope',
+          label: String(ins.label || '').trim().slice(0, 48),
+          quote: String(ins.quote || '').trim().slice(0, 110),
+        })),
+        riskNotes: (Array.isArray(intel.riskNotes) ? intel.riskNotes : [])
+          .slice(0, 2)
+          .map(r => String(r || '').trim().slice(0, 110))
+          .filter(Boolean),
+      } : null
       return {
         id: job.id,
         company: job.company || '',
@@ -349,6 +362,7 @@ export function createHostInspector({
         closed: Boolean(job.closedAt),
         missingFlags: buildMissingFlags(job, salaryHint, locale),
         aiRow: state.jobs.rowsById?.[id] || null,
+        intel: intelSummary,
         quotes,
       }
     })
@@ -407,6 +421,8 @@ export function createHostInspector({
 
     return {
       version: state.version,
+      templates: localResumeTemplates,
+      pdfSupported: Boolean(canExportPdf?.()),
       resume: {
         id: target.id,
         title: target.title || '未命名简历',
@@ -714,6 +730,17 @@ export function createHostInspector({
         return saveResumeMarkdown({ resumeId: body.resumeId, text: body.text, baseHash: body.baseHash, forceOverwrite: body.forceOverwrite === true })
       case 'approve-resume':
         return approveResumeVersion(body.resumeId)
+      case 'update-appearance': {
+        return exclusive(async () => {
+          const id = String(body.resumeId || state.resume.resumeId || '').trim()
+          if (!id) throw new Error('未指定简历版本。')
+          const result = await store.updateResumeAppearance(id, {
+            template: body.template,
+            style: body.style,
+          })
+          return { version: bump('resume'), appearance: result?.appearance || null }
+        })
+      }
       case 'undo-resume':
         return undoResumeApply(body.resumeId, { forceOverwrite: body.forceOverwrite === true })
       case 'pin-job': {
@@ -759,6 +786,8 @@ export function createHostInspector({
       activeIntent: intent,
       jobs,
       resume: resumeSnap.resume,
+      templates: resumeSnap.templates || null,
+      pdfSupported: Boolean(resumeSnap.pdfSupported),
       pendingProposal: resumeSnap.pendingProposal,
       lastUndo: resumeSnap.lastUndo,
       ...(resumeSnap.previewDenied ? { previewDenied: true, resumeError: resumeSnap.error } : {}),

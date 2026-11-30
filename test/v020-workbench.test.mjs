@@ -365,6 +365,19 @@ test('v0.2.0 Regressions: commit() version bump, picker resume query filter, en 
   assert.ok(enSnap.data.jobs.items[0].missingFlags.includes('Salary unlisted'))
   assert.ok(enSnap.data.jobs.items[0].missingFlags.includes('JD incomplete'))
 
+  const resSnap = await callGet('inspector?view=snapshot&intent=resume')
+  assert.ok(Array.isArray(resSnap.data.templates) && resSnap.data.templates.length >= 18, 'resume snapshot exposes all 18 local templates')
+  const appRes = await callPost('inspector-action', {
+    type: 'update-appearance',
+    resumeId: resSnap.data.resume.id,
+    template: 'azurill',
+    style: { accent: '#0f766e', font: 'sans', density: 'compact' },
+  })
+  assert.equal(appRes.status, 200)
+  const afterApp = await callGet('inspector?view=snapshot&intent=resume')
+  assert.equal(afterApp.data.resume.template, 'azurill')
+  assert.equal(afterApp.data.resume.style.accent, '#0f766e')
+
   // Mid-flight sendToModel=false revocation AND OFF->ON epoch flip must abort before returning text or staging proposal
   let allowed = true
   let gateEpoch = 1
@@ -423,12 +436,22 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
     format: 'esm',
     platform: 'browser',
     outfile: outFile,
+    loader: { '.svg': 'dataurl' },
+    define: { __CAREER_AGENT_CSS__: JSON.stringify('.ca-sb-picker{display:flex}') },
     plugins: [{
       name: 'mock-host-libs',
       setup(b) {
         b.onResolve({ filter: /^(react|react\/jsx-runtime|react-dom|@deepseek-ai\/dsh-client-ui-primitives)$/ }, args => ({
           path: args.path,
           namespace: 'mock-lib',
+        }))
+        b.onResolve({ filter: /vendor\/reactive-resume-editor\/editor\.bundle\.js$/ }, args => ({
+          path: args.path,
+          namespace: 'mock-editor',
+        }))
+        b.onLoad({ filter: /.*/, namespace: 'mock-editor' }, () => ({
+          contents: 'export const createResumeEditor = () => ({ destroy() {} }); export const directionStyles = ""; export const requiresMarkdownSource = () => false;',
+          loader: 'js',
         }))
         b.onLoad({ filter: /.*/, namespace: 'mock-lib' }, args => {
           if (args.path === 'react') {
@@ -438,12 +461,15 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
                 export const Fragment = Symbol('Fragment')
                 export const useState = init => [typeof init === 'function' ? init() : init, () => {}]
                 export const useEffect = fn => { globalThis.__bridgeEffects?.push(fn) }
+                export const useLayoutEffect = () => {}
                 export const useMemo = fn => fn()
                 export const useRef = v => ({ current: v })
                 export const useCallback = fn => fn
+                export const useId = () => 'id1'
+                export const useImperativeHandle = () => {}
                 export const createContext = v => ({ Provider: ({ children }) => children, _default: v })
                 export const useContext = c => c?._default
-                export default { createElement, Fragment, useState, useEffect, useMemo, useRef, useCallback, createContext, useContext }
+                export default { createElement, Fragment, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useId, useImperativeHandle, createContext, useContext }
               `,
               loader: 'js',
             }
@@ -463,7 +489,7 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
             return { contents: 'export const createPortal = (node) => node', loader: 'js' }
           }
           return {
-            contents: 'export const Button = () => null; export const DshModal = () => null; export const DshBadge = () => null; export default {}',
+            contents: 'export const Button = () => null; export const SegmentedControl = () => null; export const FishLogo = () => null; export const Tag = () => null; export const useDismissOnOutsidePointer = () => {}; export const useModalLayer = () => {}; export const DshModal = () => null; export const DshBadge = () => null; export const TextShimmer = () => null; export const StateDot = () => null; export const ShortcutKeys = () => null; export const FenceCodeBlock = () => null; export const MarkdownDelegateProvider = () => null; export const MarkdownText = () => null; export const useClipboardCopy = () => ({ copied: false, copy() {} }); export const DisclosureRow = () => null; export default {}',
             loader: 'js',
           }
         })
@@ -489,7 +515,26 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
   assert.equal(typeof offMinimal, 'function')
   offMinimal()
 
-  // 2) Full DSH 0.2.3-alpha.3 contract verification
+  // 2) Full DSH 0.2.3-alpha.3 contract verification (including workbench CSS head injection)
+  const injectedStyles = []
+  const prevDoc = globalThis.document
+  globalThis.document = {
+    head: {
+      querySelector: sel => injectedStyles.find(s => sel.includes('data-niuma-css')) || null,
+      appendChild: el => { injectedStyles.push(el) },
+    },
+    createElement: tag => ({
+      tag,
+      attrs: {},
+      textContent: '',
+      setAttribute(k, v) { this.attrs[k] = v },
+      remove() { const idx = injectedStyles.indexOf(this); if (idx >= 0) injectedStyles.splice(idx, 1) },
+    }),
+  }
+  t.after(() => {
+    if (prevDoc === undefined) delete globalThis.document
+    else globalThis.document = prevDoc
+  })
   const registeredTabs = []
   const registeredSlots = new Map()
   const registeredCmds = []
@@ -554,6 +599,8 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
   }
 
   const dispose = installDshNativeBridge(fullCtx)
+  assert.equal(injectedStyles.length, 1, 'installDshNativeBridge MUST inject workbench stylesheet into document.head')
+  assert.match(injectedStyles[0].textContent, /\.ca-sb-picker/)
   assert.equal(registeredTabs.length, 2)
   for (const tab of registeredTabs) {
     assert.equal(tab.priority, 'extension')
@@ -610,4 +657,5 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
   assert.equal(openedTabs[0].kind, 'niuma-resume')
 
   dispose()
+  assert.equal(injectedStyles.length, 0, 'dispose MUST clean up injected workbench stylesheet')
 })

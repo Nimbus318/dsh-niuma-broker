@@ -25,7 +25,7 @@ import {
 import { sourceMatchesForgotten, useHasResumeChatStreaming, useHasRunningComposer } from './draft-hooks.jsx'
 import { LiveBeacon, SlidingTabs } from './Motion.jsx'
 import { connectHostLocale, translate } from '../src/i18n/index.mjs'
-import { installDshNativeBridge } from './dsh-native-bridge.jsx'
+import { CAREER_AGENT_CSS, installDshNativeBridge } from './dsh-native-bridge.jsx'
 import { version as CLIENT_VERSION } from '../package.json'
 
 const ID = 'niuma'
@@ -468,8 +468,9 @@ function PanelBody({ content, error, message, busy, act: rawAct, silentAct: rawS
   const hasActiveResume = list(content?.resumes).some(row => !row.archivedAt && row.status !== 'revoked' && row.status !== 'rejected')
   const studioMode = tab === 'resume' && !!content && hasActiveResume
 
+  const hasHeadCss = typeof document !== 'undefined' && Boolean(document.head?.querySelector?.('style[data-niuma-css="1"]'))
   return <div className="ca-page" lang={bcp47}>
-    <style>{__CAREER_AGENT_CSS__}</style>
+    {!hasHeadCss && <style>{CAREER_AGENT_CSS}</style>}
     <header className="ca-header" data-window-drag>
       <div className="ca-header-inner">
         <div className="ca-brand">

@@ -1,6 +1,9 @@
 import React from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import CompanyAvatar from './CompanyAvatar.jsx'
+import { BrokerBrandEmblem } from './Emblems.jsx'
+import { Icon } from './ResumeLibrary.jsx'
 import { useI18n } from './i18n.jsx'
 import { request } from './shared.js'
 
@@ -14,7 +17,7 @@ export function SidebarJobPicker({
   onInsertResume,
   onOpenSidebar,
 }) {
-  const { locale, t } = useI18n()
+  const { locale, bcp47, t } = useI18n()
   const [kind, setKind] = React.useState(initialKind === 'resume' ? 'resume' : 'jobs')
   const [query, setQuery] = React.useState('')
   const [loading, setLoading] = React.useState(false)
@@ -90,16 +93,19 @@ export function SidebarJobPicker({
   ].filter(g => g.items.length > 0)
 
   return createPortal(
-    <div className="ca-sb-picker-backdrop" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) onClose?.() }}>
+    <div className="ca-page ca-sb-host ca-sb-picker-backdrop" lang={bcp47} role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) onClose?.() }}>
       <div className="ca-sb-picker" role="dialog" aria-modal="true" aria-label={t('workbench.pickerTitle')}>
         <div className="ca-sb-picker-head">
-          <div className="ca-sb-seg">
-            <button type="button" className={kind === 'jobs' ? 'is-active' : ''} onClick={() => setKind('jobs')}>
-              {t('workbench.tabJobs')}
-            </button>
-            <button type="button" className={kind === 'resume' ? 'is-active' : ''} onClick={() => setKind('resume')}>
-              {t('workbench.tabResume')}
-            </button>
+          <div className="ca-sb-head-title">
+            <BrokerBrandEmblem size={18} />
+            <div className="ca-sb-seg">
+              <button type="button" className={kind === 'jobs' ? 'is-active' : ''} onClick={() => setKind('jobs')}>
+                {t('workbench.tabJobs')}
+              </button>
+              <button type="button" className={kind === 'resume' ? 'is-active' : ''} onClick={() => setKind('resume')}>
+                {t('workbench.tabResume')}
+              </button>
+            </div>
           </div>
           <button type="button" className="ca-sb-close" onClick={() => onClose?.()} aria-label={t('common.close')}>×</button>
         </div>
@@ -135,6 +141,7 @@ export function SidebarJobPicker({
                       onClick={() => toggleJob(job.id)}
                     >
                       <span className={`ca-sb-check${checked ? ' is-checked' : ''}`}>{checked ? '✓' : ''}</span>
+                      <CompanyAvatar company={job.company} url={job.url} size={28} />
                       <span className="ca-sb-picker-main">
                         <span className="ca-sb-picker-title">{job.company ? `${job.company} · ` : ''}{job.title}</span>
                         <span className="ca-sb-picker-sub">{[job.location, job.stageLabel, job.sourceSite].filter(Boolean).join(' · ')}</span>
@@ -155,6 +162,7 @@ export function SidebarJobPicker({
                   onClick={() => setSelectedResumeId(res.id)}
                 >
                   <span className={`ca-sb-radio${active ? ' is-checked' : ''}`} />
+                  <span className="ca-sb-picker-doc-ic"><Icon name="file" size={16} /></span>
                   <span className="ca-sb-picker-main">
                     <span className="ca-sb-picker-title">{res.title}</span>
                     <span className="ca-sb-picker-sub">{[res.isDefault ? t('workbench.defaultResume') : '', res.status === 'approved' ? t('workbench.approved') : t('workbench.pending')].filter(Boolean).join(' · ')}</span>

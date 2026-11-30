@@ -697,6 +697,7 @@ export async function apply(ctx) {
     resumeFor,
     commitControl: commit,
     publish,
+    canExportPdf: () => Boolean(findLocalPdfBrowser()),
   })
 
   async function summary(req = null, { deferMarket = false } = {}) {

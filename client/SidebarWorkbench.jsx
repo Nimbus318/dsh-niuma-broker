@@ -1,10 +1,13 @@
 import React from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
+import CompanyAvatar from './CompanyAvatar.jsx'
+import { BrokerBrandEmblem } from './Emblems.jsx'
+import { LocalRichEditor } from './LocalRichEditor.jsx'
+import LocalTemplatePaper from './LocalTemplatePaper.jsx'
+import { Icon } from './ResumeLibrary.jsx'
 import { useI18n } from './i18n.jsx'
-import { profileRequestHeaders } from './profile-storage.js'
-import { download, request, validatedLink } from './shared.js'
-
-const LOCAL_PREVIEW_DEBOUNCE_MS = 180
+import { normalizeResumeStyle } from '../src/resume-style.mjs'
+import { request, validatedLink } from './shared.js'
 
 function useInspectorSnapshot({ visible = true, initialIntent = 'jobs', explicitJobIds = null, explicitResumeId = '' }) {
   const { locale, t } = useI18n()
@@ -73,7 +76,7 @@ export function SidebarJobsTab({
   onOpenMainJob,
   onSwitchToResume,
 }) {
-  const { t } = useI18n()
+  const { bcp47, t } = useI18n()
   const { snapshot, loading, error, setError, reload, postAction } = useInspectorSnapshot({
     visible,
     initialIntent: 'jobs',
@@ -96,9 +99,10 @@ export function SidebarJobsTab({
   }
 
   return (
-    <div className="ca-sb-root">
+    <div className="ca-page ca-sb-host ca-sb-root" lang={bcp47}>
       <div className="ca-sb-head">
         <div className="ca-sb-head-title">
+          <BrokerBrandEmblem size={18} />
           <strong>{t('workbench.jobsHeading')}</strong>
           <span className="ca-sb-badge">{t('workbench.jobsCount', { count: items.length })}</span>
         </div>
@@ -136,9 +140,12 @@ export function SidebarJobsTab({
             return (
               <article key={job.id} className="ca-sb-card">
                 <div className="ca-sb-card-head">
-                  <div>
-                    <div className="ca-sb-card-company">{job.company || t('workbench.unknownCompany')}</div>
-                    <h3 className="ca-sb-card-title">{job.title}</h3>
+                  <div className="ca-sb-card-identity">
+                    <CompanyAvatar company={job.company} url={job.url} size={36} />
+                    <div className="ca-sb-card-titles">
+                      <div className="ca-sb-card-company">{job.company || t('workbench.unknownCompany')}</div>
+                      <h3 className="ca-sb-card-title">{job.title}</h3>
+                    </div>
                   </div>
                   <div className="ca-sb-pill-row">
                     <span className="ca-sb-pill is-stage">{job.stageLabel}</span>
@@ -155,6 +162,21 @@ export function SidebarJobsTab({
                 {job.missingFlags?.length > 0 && (
                   <div className="ca-sb-flags">
                     {job.missingFlags.map(f => <span key={f} className="ca-sb-flag">{f}</span>)}
+                  </div>
+                )}
+
+                {job.intel?.lead && (
+                  <div className="ca-sb-intel">
+                    <p className="ca-sb-intel-lead">{job.intel.lead}</p>
+                    {job.intel.insights?.length > 0 && (
+                      <div className="ca-sb-intel-pills">
+                        {job.intel.insights.map((ins, idx) => (
+                          <span key={idx} className={`ca-sb-pill ${ins.kind === 'edge' ? 'is-fit' : 'is-stage'}`}>
+                            {ins.label}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -186,23 +208,23 @@ export function SidebarJobsTab({
                 )}
 
                 <div className="ca-sb-card-actions">
-                  <Button variant="ghost" size="sm" disabled={busyId === job.id} onClick={() => void togglePin(job)}>
+                  <button type="button" className={`ca-sb-action-btn${job.pinned ? ' is-pinned' : ''}`} disabled={busyId === job.id} onClick={() => void togglePin(job)}>
                     {job.pinned ? t('workbench.unpin') : t('workbench.pin')}
-                  </Button>
+                  </button>
                   {safeUrl && (
-                    <a className="ca-sb-link-btn" href={safeUrl} target="_blank" rel="noreferrer noopener">
+                    <a className="ca-sb-action-btn is-accent" href={safeUrl} target="_blank" rel="noreferrer noopener">
                       {t('workbench.openSource')}
                     </a>
                   )}
                   {onSwitchToResume && (
-                    <Button variant="ghost" size="sm" onClick={() => onSwitchToResume(job)}>
-                      {t('workbench.tailorThisJob')}
-                    </Button>
+                    <button type="button" className="ca-sb-action-btn" onClick={() => onSwitchToResume(job)}>
+                      <Icon name="file" size={12} />{t('workbench.tailorThisJob')}
+                    </button>
                   )}
                   {onOpenMainJob && (
-                    <Button variant="ghost" size="sm" onClick={() => onOpenMainJob(job.id)}>
+                    <button type="button" className="ca-sb-action-btn" onClick={() => onOpenMainJob(job.id)}>
                       {t('workbench.openInMain')}
-                    </Button>
+                    </button>
                   )}
                 </div>
               </article>
@@ -220,11 +242,12 @@ export function SidebarResumeTab({
   onQuoteResumeLine,
   onOpenMainResume,
 }) {
-  const { locale, t } = useI18n()
+  const { bcp47, t } = useI18n()
   const [activeResumeId, setActiveResumeId] = React.useState(explicitResumeId)
   React.useEffect(() => {
     setActiveResumeId(explicitResumeId)
   }, [explicitResumeId])
+
   const { snapshot, loading, error, setError, postAction } = useInspectorSnapshot({
     visible,
     initialIntent: 'resume',
@@ -238,22 +261,32 @@ export function SidebarResumeTab({
   const [dirtyResumeId, setDirtyResumeId] = React.useState('')
   const [baseConflict, setBaseConflict] = React.useState(false)
   const [selectedEditIds, setSelectedEditIds] = React.useState([])
-  const [previewHtml, setPreviewHtml] = React.useState('')
   const [busy, setBusy] = React.useState(false)
   const [toast, setToast] = React.useState('')
+  const [exportState, setExportState] = React.useState({ ready: false, exporting: '' })
+  const paperExportRef = React.useRef(null)
+  const segId = React.useId()
 
   const resume = snapshot?.resume || null
   const pendingProposal = snapshot?.pendingProposal || null
   const lastUndo = snapshot?.lastUndo || null
+  const templates = Array.isArray(snapshot?.templates) ? snapshot.templates : []
+  const pdfSupported = Boolean(snapshot?.pdfSupported)
+
+  const modeOptions = React.useMemo(() => [
+    { value: 'preview', label: t('workbench.previewMode') },
+    { value: 'edit', label: t('workbench.editMode') },
+    { value: 'md', label: 'MD' },
+  ], [t])
 
   React.useEffect(() => {
     if (!visible) return undefined
     let active = true
-    void request('inspector?view=picker', null, undefined, { locale }).then(res => {
+    void request('inspector?view=picker', null, undefined, { locale: bcp47 }).then(res => {
       if (active) setResumesList(res?.resumes || [])
     }).catch(() => {})
     return () => { active = false }
-  }, [visible, snapshot?.version, locale])
+  }, [visible, snapshot?.version, bcp47])
 
   React.useEffect(() => {
     if (!resume) return
@@ -276,34 +309,13 @@ export function SidebarResumeTab({
     setSelectedEditIds(pendingProposal.items.filter(i => i.checked !== false).map(i => i.id))
   }, [pendingProposal?.id])
 
-  React.useEffect(() => {
-    if (!visible || !resume || mode !== 'preview') return undefined
-    const controller = new AbortController()
-    const timer = window.setTimeout(async () => {
-      try {
-        const res = await request('local-preview', {
-          id: dirty ? undefined : resume.id,
-          title: resume.title,
-          text: dirty ? draftText : resume.text,
-          template: resume.template || 'onyx',
-          ...(resume.style ? { style: resume.style } : {}),
-        }, controller.signal, { locale })
-        setPreviewHtml(res?.result?.html || '')
-      } catch {}
-    }, LOCAL_PREVIEW_DEBOUNCE_MS)
-    return () => {
-      window.clearTimeout(timer)
-      controller.abort()
-    }
-  }, [visible, mode, resume?.id, resume?.baseHash, resume?.template, dirty, draftText, locale])
-
   const showToast = msg => {
     setToast(msg)
     window.setTimeout(() => setToast(cur => cur === msg ? '' : cur), 3000)
   }
 
-  const saveMarkdown = async ({ forceOverwrite = false } = {}) => {
-    if (!resume) return
+  const saveMarkdown = React.useCallback(async ({ forceOverwrite = false } = {}) => {
+    if (!resume) return false
     setBusy(true)
     setError('')
     try {
@@ -320,13 +332,16 @@ export function SidebarResumeTab({
       setDirtyResumeId(res?.resumeId || resume.id)
       setBaseConflict(false)
       showToast(t('workbench.savedToast'))
+      return true
     } catch (err) {
       if (err?.code === 'REVISION_CHANGED') setBaseConflict(true)
       setError(err.message)
+      return false
     } finally {
       setBusy(false)
     }
-  }
+  }, [resume, draftText, draftBaseHash, postAction, setError, t])
+
   const handleSaveMd = () => saveMarkdown({ forceOverwrite: false })
 
   const handleApplyProposal = async () => {
@@ -353,47 +368,33 @@ export function SidebarResumeTab({
     }
   }
 
-  const handleExportPdf = async () => {
+  const updateAppearance = async ({ template, style } = {}) => {
     if (!resume) return
-    setBusy(true)
-    setError('')
     try {
-      let targetId = resume.id
-      if (resume.status !== 'approved') {
-        const approvedRes = await postAction({ type: 'approve-resume', resumeId: resume.id })
-        targetId = approvedRes?.resume?.id || targetId
-      }
-      const response = await fetch('api/career-agent/export-pdf', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: profileRequestHeaders({
-          'content-type': 'application/json',
-          'x-career-locale': locale,
-        }),
-        body: JSON.stringify({
-          id: targetId,
-          template: resume.template || 'onyx',
-          ...(resume.style ? { style: resume.style } : {}),
-        }),
+      await postAction({
+        type: 'update-appearance',
+        resumeId: resume.id,
+        template: template || resume.template || 'onyx',
+        style,
       })
-      if (!response.ok) {
-        const errData = await response.json().catch(() => null)
-        throw new Error(errData?.error || t('workbench.exportFailed'))
-      }
-      const blob = await response.blob()
-      const url = URL.createObjectURL(blob)
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = `${(resume.title || 'resume').replace(/[\\/:*?"<>|]/gu, '')}.pdf`
-      anchor.click()
-      setTimeout(() => URL.revokeObjectURL(url), 5000)
-      showToast(t('workbench.pdfExportedToast'))
     } catch (err) {
       setError(err.message)
-    } finally {
-      setBusy(false)
     }
   }
+
+  const handleBeforeExport = React.useCallback(async targetId => {
+    if (!resume) return false
+    if (dirty) {
+      const saved = await saveMarkdown({ forceOverwrite: false })
+      if (!saved) return false
+    }
+    const id = targetId || resume.id
+    if (resume.status !== 'approved') {
+      const approvedRes = await postAction({ type: 'approve-resume', resumeId: id })
+      if (approvedRes?.resume?.id) setActiveResumeId(approvedRes.resume.id)
+    }
+    return true
+  }, [resume, dirty, saveMarkdown, postAction])
 
   const bulletLines = React.useMemo(
     () => (resume?.lines || []).filter(l => /^\s*[-*•]\s+\S/.test(l.text)).slice(0, 10),
@@ -401,9 +402,10 @@ export function SidebarResumeTab({
   )
 
   return (
-    <div className="ca-sb-root">
+    <div className="ca-page ca-sb-host ca-sb-root is-resume" lang={bcp47}>
       <div className="ca-sb-head">
         <div className="ca-sb-head-title">
+          <BrokerBrandEmblem size={18} />
           {resumesList.length > 0 && resume ? (
             <select
               className="ca-sb-select"
@@ -427,16 +429,21 @@ export function SidebarResumeTab({
           )}
         </div>
         <div className="ca-sb-head-actions">
-          <div className="ca-sb-seg">
-            <button type="button" className={mode === 'preview' ? 'is-active' : ''} onClick={() => setMode('preview')}>
-              {t('workbench.previewMode')}
-            </button>
-            <button type="button" className={mode === 'md' ? 'is-active' : ''} onClick={() => setMode('md')}>
-              MD
-            </button>
-          </div>
+          <SegmentedControl
+            id={`${segId}-mode`}
+            label={t('workbench.tabResume')}
+            className="ca-compact-seg"
+            value={mode}
+            options={modeOptions}
+            onChange={setMode}
+          />
           {resume && (
-            <Button variant="ghost" size="sm" disabled={busy || dirty} onClick={() => void handleExportPdf()}>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy || dirty || Boolean(exportState.exporting)}
+              onClick={() => void paperExportRef.current?.downloadPdf(resume.id)}
+            >
               {resume.status === 'approved' ? t('workbench.exportPdf') : t('workbench.approveAndExport')}
             </Button>
           )}
@@ -452,7 +459,7 @@ export function SidebarResumeTab({
             <Button variant="ghost" size="sm" onClick={() => { setDraftText(resume?.text || ''); setDraftBaseHash(resume?.baseHash || ''); setDirty(false); setBaseConflict(false); setError('') }}>
               {t('workbench.reloadLatest')}
             </Button>
-            {mode === 'md' && (
+            {(mode === 'md' || mode === 'edit') && (
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => void saveMarkdown({ forceOverwrite: true })}>
                 {t('workbench.overwriteSave')}
               </Button>
@@ -541,6 +548,20 @@ export function SidebarResumeTab({
         </div>
       )}
 
+      {dirty && (
+        <div className="ca-sb-save-bar">
+          <span className="ca-sb-muted">{t('workbench.unsaved')}</span>
+          <div className="ca-sb-btn-row">
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setDraftText(resume?.text || ''); setDraftBaseHash(resume?.baseHash || ''); setDirty(false); setBaseConflict(false); setError('') }}>
+              {t('workbench.revertDraft')}
+            </Button>
+            <Button variant="primary" size="sm" disabled={busy || baseConflict} onClick={() => void handleSaveMd()}>
+              {t('workbench.saveMd')}
+            </Button>
+          </div>
+        </div>
+      )}
+
       {loading && !snapshot ? (
         <div className="ca-sb-empty">{t('workbench.loading')}</div>
       ) : !resume ? (
@@ -562,39 +583,56 @@ export function SidebarResumeTab({
             }}
             spellCheck={false}
           />
-          <div className="ca-sb-editor-foot">
-            <Button variant="ghost" size="sm" disabled={busy || !dirty} onClick={() => { setDraftText(resume.text || ''); setDraftBaseHash(resume.baseHash || ''); setDirty(false); setBaseConflict(false); setError('') }}>
-              {t('workbench.revertDraft')}
-            </Button>
-            <Button variant="primary" size="sm" disabled={busy || !dirty || baseConflict} onClick={() => void handleSaveMd()}>
-              {t('workbench.saveMd')}
-            </Button>
-          </div>
+        </div>
+      ) : mode === 'edit' ? (
+        <div className="ca-sb-rich-wrap">
+          <LocalRichEditor
+            text={draftText}
+            onChange={next => {
+              if (next !== draftText) {
+                setDraftText(next)
+                setDirty(true)
+              }
+            }}
+            onSaveShortcut={() => void handleSaveMd()}
+            disabled={busy}
+          />
         </div>
       ) : (
-        <div className="ca-sb-preview-wrap">
-          {previewHtml ? (
-            <iframe
-              className="ca-sb-preview-frame"
-              title={resume.title}
-              srcDoc={previewHtml}
-              sandbox="allow-same-origin"
-            />
-          ) : (
-            <pre className="ca-sb-raw-fallback">{resume.text}</pre>
-          )}
+        <div className="ca-sb-studio-stage">
+          <LocalTemplatePaper
+            title={resume.title}
+            text={dirty ? draftText : resume.text}
+            previewingUnapplied={dirty || resume.status !== 'approved'}
+            templates={templates}
+            template={resume.template || 'onyx'}
+            onSelectTemplate={nextTpl => void updateAppearance({ template: nextTpl, style: resume.style })}
+            styleOverrides={resume.style}
+            onStyleChange={patch => {
+              const merged = normalizeResumeStyle({ ...(resume.style || {}), ...patch }, resume.template || 'onyx')
+              void updateAppearance({ template: resume.template || 'onyx', style: merged })
+            }}
+            onStyleReset={() => void updateAppearance({ template: resume.template || 'onyx', style: {} })}
+            resumeId={resume.id}
+            pdfSupported={pdfSupported}
+            beforeExport={handleBeforeExport}
+            externalExportRef={paperExportRef}
+            onExportState={setExportState}
+          />
           {bulletLines.length > 0 && onQuoteResumeLine && (
-            <div className="ca-sb-quick-lines">
-              <div className="ca-sb-subhead">{t('workbench.quickAskResumeTitle')}</div>
-              {bulletLines.map(line => (
-                <div key={line.lineNumber} className="ca-sb-quick-line">
-                  <span className="ca-sb-quick-line-text">L{line.lineNumber}: {line.text}</span>
-                  <button type="button" className="ca-sb-quote-ask" onClick={() => onQuoteResumeLine(resume, line)}>
-                    {t('workbench.askResumeLineBtn')}
-                  </button>
-                </div>
-              ))}
-            </div>
+            <details className="ca-sb-quick-details">
+              <summary>{t('workbench.quickAskResumeTitle')}</summary>
+              <div className="ca-sb-quick-lines">
+                {bulletLines.map(line => (
+                  <div key={line.lineNumber} className="ca-sb-quick-line">
+                    <span className="ca-sb-quick-line-text">L{line.lineNumber}: {line.text}</span>
+                    <button type="button" className="ca-sb-quote-ask" onClick={() => onQuoteResumeLine(resume, line)}>
+                      {t('workbench.askResumeLineBtn')}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </details>
           )}
         </div>
       )}

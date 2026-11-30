@@ -10,6 +10,8 @@ const JOBS_TAB_ID = 'dsh-niuma-broker/jobs'
 const RESUME_TAB_ID = 'dsh-niuma-broker/resume'
 const JOBS_KIND = 'niuma-jobs'
 const RESUME_KIND = 'niuma-resume'
+const STYLE_ATTR = 'data-niuma-css'
+export const CAREER_AGENT_CSS = typeof __CAREER_AGENT_CSS__ === 'string' ? __CAREER_AGENT_CSS__ : ''
 const WORKBENCH_TOOL_INTENTS = new Map([
   ['career_broker_compare_jobs', 'jobs'],
   ['career_broker_inspect_resume', 'resume'],
@@ -17,6 +19,39 @@ const WORKBENCH_TOOL_INTENTS = new Map([
 ])
 
 let activeBridgeHandle = null
+
+function JobsGlyph({ size = 16, className }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true" className={className}>
+      <rect x="2" y="4.5" width="12" height="9" rx="1.8" stroke="currentColor" strokeWidth="1.25" />
+      <path d="M5.5 4.5V3.3c0-.72.58-1.3 1.3-1.3h2.4c.72 0 1.3.58 1.3 1.3v1.2M2 8.2h12" stroke="currentColor" strokeWidth="1.25" />
+    </svg>
+  )
+}
+
+function ResumeGlyph({ size = 16, className }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true" className={className}>
+      <path d="M4 2h5.2L12.5 5.3V13a1.2 1.2 0 0 1-1.2 1.2H4A1.2 1.2 0 0 1 2.8 13V3.2A1.2 1.2 0 0 1 4 2Z" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" />
+      <path d="M9 2v3.5h3.5M5.2 8.2h5.6M5.2 10.8h4" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function mountWorkbenchStyles() {
+  if (typeof document === 'undefined' || !document.head) return () => {}
+  if (!CAREER_AGENT_CSS) return () => {}
+  let styleEl = document.head.querySelector(`style[${STYLE_ATTR}="1"]`)
+  if (!styleEl) {
+    styleEl = document.createElement('style')
+    styleEl.setAttribute(STYLE_ATTR, '1')
+    document.head.appendChild(styleEl)
+  }
+  styleEl.textContent = CAREER_AGENT_CSS
+  return () => {
+    try { styleEl?.remove?.() } catch {}
+  }
+}
 
 export function formatJobMention({ id, company = '', title = '' }) {
   const safeId = String(id || '').trim()
@@ -90,6 +125,7 @@ export function triggerWorkbenchJobsSend(jobs = []) {
 
 export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } = {}) {
   const disposers = []
+  disposers.push(mountWorkbenchStyles())
   const listeners = new Set()
   let pickerState = { open: false, sessionId: '', initialKind: 'jobs' }
   const setPicker = next => {
@@ -118,29 +154,53 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
     if (!input) return false
 
     if (quote && typeof input.insertQuote === 'function') {
-      const ok = input.insertQuote(quote.text, quote.summary ? { title: quote.summary } : undefined)
-      if (ok && typeof input.focus === 'function') input.focus()
-      return ok
+      try {
+        const summaryObj = typeof quote.summary === 'object' && quote.summary
+          ? quote.summary
+          : quote.summary
+            ? { label: quote.label || 'JD', title: quote.summary, body: quote.body || quote.text }
+            : undefined
+        const ok = input.insertQuote(quote.text, summaryObj)
+        if (ok) {
+          if (typeof input.focus === 'function') input.focus()
+          return true
+        }
+      } catch {}
+      if (typeof input.captureInsertion === 'function' && typeof input.insertText === 'function') {
+        try {
+          const span = input.captureInsertion()
+          const ok = input.insertText(`${quote.text} `, span)
+          if (ok && typeof input.focus === 'function') input.focus()
+          return ok
+        } catch {}
+      }
+      return false
     }
     if (references.length > 0) {
       if (typeof input.canInsertReferences === 'function' && !input.canInsertReferences()) return false
       if (typeof input.addReferences === 'function') {
-        const ok = input.addReferences(references.map(ref => ({
-          source: 'niuma-workbench',
-          ref: ref.ref,
-          label: ref.label,
-          appearance: 'file',
-          clipboardText: ref.ref,
-        })))
-        if (ok && typeof input.focus === 'function') input.focus()
-        return ok
+        try {
+          const ok = input.addReferences(references.map(ref => ({
+            source: 'niuma-workbench',
+            ref: ref.ref,
+            label: ref.label,
+            appearance: 'file',
+            clipboardText: ref.ref,
+          })))
+          if (ok) {
+            if (typeof input.focus === 'function') input.focus()
+            return true
+          }
+        } catch {}
       }
       const line = references.map(r => r.ref).join(' ')
       if (typeof input.captureInsertion === 'function' && typeof input.insertText === 'function') {
-        const span = input.captureInsertion()
-        const ok = input.insertText(`${line} `, span)
-        if (ok && typeof input.focus === 'function') input.focus()
-        return ok
+        try {
+          const span = input.captureInsertion()
+          const ok = input.insertText(`${line} `, span)
+          if (ok && typeof input.focus === 'function') input.focus()
+          return ok
+        } catch {}
       }
     }
     return false
@@ -189,6 +249,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
         guide: [{
           id: 'niuma-jobs',
           order: 70,
+          icon: JobsGlyph,
           title: () => t('workbench.tabJobs'),
           description: () => t('workbench.guideJobsDesc'),
         }],
@@ -202,15 +263,16 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
         guide: [{
           id: 'niuma-resume',
           order: 71,
+          icon: ResumeGlyph,
           title: () => t('workbench.tabResume'),
           description: () => t('workbench.guideResumeDesc'),
         }],
       })
 
-      const JobsTabBody = ({ useTabInfo }) => {
+      const JobsTabBody = ({ sessionId: slotSessionId, useTabInfo }) => {
         const info = typeof useTabInfo === 'function' ? useTabInfo() : null
         const visible = info ? Boolean(info.tab?.visible) : true
-        const sessionId = info?.tab?.sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
+        const sessionId = slotSessionId || info?.tab?.sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
         const explicitJobIds = Array.isArray(info?.tab?.navigation?.params?.jobIds)
           ? info.tab.navigation.params.jobIds
           : null
@@ -226,7 +288,18 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
                   ref,
                   quote: quoteText.slice(0, 100),
                 })
-                insertIntoSession(sessionId, { quote: { text: body, summary: `${job.company || ''} · ${quoteText.slice(0, 32)}` } })
+                const jobTitle = [job.company, job.title].filter(Boolean).join(' · ') || 'JD'
+                insertIntoSession(sessionId, {
+                  quote: {
+                    text: body,
+                    summary: {
+                      label: String(job.company || 'JD').trim().slice(0, 12),
+                      title: jobTitle,
+                      detail: job.location || job.stageLabel || undefined,
+                      body: quoteText.slice(0, 120),
+                    },
+                  },
+                })
               }}
               onOpenMainJob={id => {
                 if (onOpenMainJob) { onOpenMainJob(id); return }
@@ -246,10 +319,10 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
         )
       }
 
-      const ResumeTabBody = ({ useTabInfo }) => {
+      const ResumeTabBody = ({ sessionId: slotSessionId, useTabInfo }) => {
         const info = typeof useTabInfo === 'function' ? useTabInfo() : null
         const visible = info ? Boolean(info.tab?.visible) : true
-        const sessionId = info?.tab?.sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
+        const sessionId = slotSessionId || info?.tab?.sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
         const explicitResumeId = String(info?.tab?.navigation?.params?.resumeId || '')
         return (
           <I18nProvider>
@@ -263,7 +336,18 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
                   line: line.lineNumber,
                   text: line.text.slice(0, 90),
                 })
-                insertIntoSession(sessionId, { quote: { text: body, summary: `L${line.lineNumber} · ${resume.title}` } })
+                const cleanLine = line.text.replace(/^\s*[-*•]\s+/u, '').slice(0, 120)
+                insertIntoSession(sessionId, {
+                  quote: {
+                    text: body,
+                    summary: {
+                      label: `L${line.lineNumber}`,
+                      title: resume.title || 'Resume',
+                      detail: `L${line.lineNumber}`,
+                      body: cleanLine,
+                    },
+                  },
+                })
               }}
               onOpenMainResume={() => {
                 if (onOpenMainResume) { onOpenMainResume(); return }
@@ -355,6 +439,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
         name: 'niuma-jobs',
         label: () => t('workbench.cmdJobsLabel'),
         description: () => t('workbench.cmdJobsDesc'),
+        icon: JobsGlyph,
         available: () => true,
         ui: {
           kind: 'action',
@@ -365,6 +450,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
         name: 'niuma-resume',
         label: () => t('workbench.cmdResumeLabel'),
         description: () => t('workbench.cmdResumeDesc'),
+        icon: ResumeGlyph,
         available: () => true,
         ui: {
           kind: 'action',
@@ -415,6 +501,7 @@ export function installDshNativeBridge(ctx, { onOpenMainJob, onOpenMainResume } 
               source: 'niuma-workbench',
               ref: candidate.value,
               label: candidate.label || candidate.name,
+              appearance: 'file',
               clipboardText: candidate.value,
             },
           }
