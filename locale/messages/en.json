@@ -2268,6 +2268,7 @@
     "turnCardJobsSync": "Jobs workbench synced in right sidebar",
     "turnCardResumeSync": "Resume workbench synced in right sidebar",
     "spotlightHint": "Niuma Broker moved to the Right Sidebar — linked live with your chat",
+    "saveDraftFirst": "Unsaved editor changes active; wait for autosave or revert before applying AI edits.",
     "openRight": "View Right",
     "sendToMainChat": "Compare in Chat",
     "sidebarTitle": "Niuma Broker",

@@ -76,6 +76,7 @@ function InspectorBridgeStrip({
   snapshot,
   error,
   busy,
+  editorDirty,
   selectedEditIds,
   onToggleEdit,
   onApplyProposal,
@@ -83,6 +84,7 @@ function InspectorBridgeStrip({
   onUndoApply,
   onNavigateTab,
   onFocusJob,
+  onQuoteJob,
   onClearCompare,
 }) {
   const { t } = useI18n()
@@ -90,7 +92,8 @@ function InspectorBridgeStrip({
   const lastUndo = snapshot?.lastUndo || null
   const jobsState = snapshot?.jobs || {}
   const compareItems = Array.isArray(jobsState.items) && jobsState.activeFilter === 'compare' ? jobsState.items : []
-  const hasCompareBanner = Boolean(jobsState.verdict || jobsState.criteria || compareItems.length > 0)
+  const watchouts = Array.isArray(jobsState.watchouts) ? jobsState.watchouts : []
+  const hasCompareBanner = Boolean(jobsState.verdict || jobsState.criteria || watchouts.length > 0 || compareItems.length > 0)
 
   if (activeTab === 'resume' && pendingProposal?.items?.length) {
     const rejected = Array.isArray(pendingProposal.rejected) ? pendingProposal.rejected : []
@@ -102,7 +105,7 @@ function InspectorBridgeStrip({
             <span className="ca-sb-bridge-badge">{t('workbench.guardBadge')}</span>
           </div>
           <div className="ca-sb-bridge-actions">
-            <Button variant="primary" size="sm" disabled={busy || selectedEditIds.length === 0} onClick={onApplyProposal}>
+            <Button variant="primary" size="sm" disabled={busy || editorDirty || selectedEditIds.length === 0} onClick={onApplyProposal}>
               {t('workbench.applySelected', { count: selectedEditIds.length })}
             </Button>
             <Button variant="ghost" size="sm" disabled={busy} onClick={onDismissProposal}>
@@ -110,6 +113,7 @@ function InspectorBridgeStrip({
             </Button>
           </div>
         </div>
+        {editorDirty && <div className="ca-sb-bridge-warn" role="status">{t('workbench.saveDraftFirst')}</div>}
         {pendingProposal.summary && <p className="ca-sb-bridge-summary">{pendingProposal.summary}</p>}
         {rejected.length > 0 && (
           <div className="ca-sb-bridge-warn">{t('workbench.rejectedByGuard', { count: rejected.length })}</div>
@@ -161,19 +165,48 @@ function InspectorBridgeStrip({
           </div>
         </div>
         {jobsState.verdict && <p className="ca-sb-bridge-summary">{jobsState.verdict}</p>}
+        {watchouts.length > 0 && (
+          <div className="ca-sb-bridge-warn">{watchouts.join(' · ')}</div>
+        )}
         {compareItems.length > 0 && (
-          <div className="ca-sb-bridge-chips">
-            {compareItems.map(job => (
-              <button
-                key={job.id}
-                type="button"
-                className="ca-sb-bridge-chip"
-                onClick={() => onFocusJob(job.id)}
-              >
-                {[job.company, job.title].filter(Boolean).join(' · ') || job.id}
-                {job.aiRow?.fit ? ` (${job.aiRow.fit})` : ''}
-              </button>
-            ))}
+          <div className="ca-sb-bridge-compare-list">
+            {compareItems.map(job => {
+              const title = [job.company, job.title].filter(Boolean).join(' · ') || job.id
+              const fit = job.aiRow?.fit || job.matchTierLabel || ''
+              const highlight = job.aiRow?.highlight || job.matchReason || ''
+              const gap = job.aiRow?.gap || job.matchCaution || ''
+              const citeList = [
+                ...(job.aiRow?.quote ? [{ id: `${job.id}:ai`, text: job.aiRow.quote }] : []),
+                ...(Array.isArray(job.quotes) ? job.quotes.filter(q => q?.text && q.text !== job.aiRow?.quote) : []),
+              ].slice(0, 2)
+              return (
+                <div key={job.id} className="ca-sb-bridge-compare-item">
+                  <div className="ca-sb-bridge-chips">
+                    <button type="button" className="ca-sb-bridge-chip" onClick={() => onFocusJob(job.id)}>
+                      {title}{fit ? ` (${fit})` : ''}
+                    </button>
+                  </div>
+                  {highlight && <div className="ca-sb-bridge-compare-meta">+ {highlight}</div>}
+                  {gap && <div className="ca-sb-bridge-warn">- {gap}</div>}
+                  {citeList.length > 0 && (
+                    <div className="ca-sb-bridge-quotes">
+                      {citeList.map(q => (
+                        <button
+                          key={q.id}
+                          type="button"
+                          className="ca-sb-quote-btn"
+                          onClick={() => onQuoteJob?.(job, q.text)}
+                          title={t('workbench.askQuoteBtn')}
+                        >
+                          <span>“{q.text}”</span>
+                          <strong>· {t('workbench.askQuoteBtn')}</strong>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
           </div>
         )}
       </section>
@@ -192,14 +225,23 @@ export function SidebarWorkbench({
   navState = null,
   renderFullPanel,
   onSendPrompt,
+  onQuoteJob,
   onSyncExternalAction,
 }) {
   const [activeTab, setActiveTab] = React.useState(navState?.tab === 'jobs' || navState?.tab === 'insights' ? navState.tab : 'resume')
   const [explicitJobIds, setExplicitJobIds] = React.useState(() => (Array.isArray(navState?.jobIds) ? navState.jobIds : null))
   const [explicitResumeId, setExplicitResumeId] = React.useState(() => String(navState?.resumeId || ''))
   const [selectedEditIds, setSelectedEditIds] = React.useState([])
+  const [editorDirty, setEditorDirty] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
   const [localNav, setLocalNav] = React.useState(navState)
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    const onDirty = event => setEditorDirty(Boolean(event?.detail?.dirty))
+    window.addEventListener('niuma:resume-dirty', onDirty)
+    return () => window.removeEventListener('niuma:resume-dirty', onDirty)
+  }, [])
 
   React.useEffect(() => {
     if (!navState) return
@@ -227,21 +269,32 @@ export function SidebarWorkbench({
     setSelectedEditIds(Array.isArray(items) ? items.filter(i => i.checked !== false).map(i => i.id) : [])
   }, [snapshot?.pendingProposal?.id])
 
-  const notifyWorkspaceReload = () => {
-    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:workspace-reload'))
+  const cancelEditorAutosave = (clearDraft = false) => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('niuma:cancel-resume-autosave', { detail: { clearDraft } }))
+    }
+  }
+
+  const notifyWorkspaceReload = (resumeId = '') => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('niuma:workspace-reload', { detail: { resumeId } }))
+    }
   }
 
   const handleApplyProposal = async () => {
-    if (!snapshot?.resume || busy) return
+    if (!snapshot?.resume || busy || editorDirty) return
     setBusy(true)
+    cancelEditorAutosave(true)
     try {
-      await postAction({
+      const result = await postAction({
         type: 'apply-proposal',
         selectedIds: selectedEditIds,
         proposalId: snapshot?.pendingProposal?.id || '',
         baseHash: snapshot.resume.baseHash || '',
       })
-      notifyWorkspaceReload()
+      const nextResumeId = String(result?.resumeId || snapshot.resume.id || '').trim()
+      if (nextResumeId) setExplicitResumeId(nextResumeId)
+      notifyWorkspaceReload(nextResumeId)
       onSyncExternalAction?.()
     } finally {
       setBusy(false)
@@ -261,9 +314,12 @@ export function SidebarWorkbench({
   const handleUndoApply = async () => {
     if (!snapshot?.resume || busy) return
     setBusy(true)
+    cancelEditorAutosave(true)
     try {
-      await postAction({ type: 'undo-resume', resumeId: snapshot.resume.id })
-      notifyWorkspaceReload()
+      const result = await postAction({ type: 'undo-resume', resumeId: snapshot.resume.id })
+      const nextResumeId = String(result?.resumeId || snapshot.resume.id || '').trim()
+      if (nextResumeId) setExplicitResumeId(nextResumeId)
+      notifyWorkspaceReload(nextResumeId)
       onSyncExternalAction?.()
     } finally {
       setBusy(false)
@@ -286,6 +342,7 @@ export function SidebarWorkbench({
       snapshot={snapshot}
       error={error}
       busy={busy}
+      editorDirty={editorDirty}
       selectedEditIds={selectedEditIds}
       onToggleEdit={id => setSelectedEditIds(cur => (cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id]))}
       onApplyProposal={() => void handleApplyProposal()}
@@ -293,6 +350,7 @@ export function SidebarWorkbench({
       onUndoApply={() => void handleUndoApply()}
       onNavigateTab={next => setActiveTab(next)}
       onFocusJob={jobId => bumpLocalNav({ tab: 'jobs', jobIds: [jobId] })}
+      onQuoteJob={(job, quoteText) => onQuoteJob?.(job, quoteText)}
       onClearCompare={() => {
         setExplicitJobIds(null)
         void postAction({ type: 'clear-compare' }).catch(() => {})

@@ -159,9 +159,16 @@ export function triggerSidebarSpotlight() {
   let ro = null
   let frames = 0
 
-  const findTarget = () => document.querySelector('[data-niuma-sidebar-root="1"]')
-    || document.querySelector('[data-sidebar-right-panel]')
-    || document.querySelector('[data-rightbar-col]')
+  const findTarget = () => {
+    const selectors = ['[data-niuma-sidebar-root="1"]', '[data-sidebar-right-panel]', '[data-rightbar-col]']
+    for (const sel of selectors) {
+      for (const el of document.querySelectorAll(sel)) {
+        const r = el.getBoundingClientRect()
+        if (r.width > 40 && r.height > 80) return el
+      }
+    }
+    return null
+  }
 
   const syncBounds = () => {
     if (disposed) return false
@@ -243,7 +250,9 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
   const navListeners = new Set()
   const openWorkbench = ({ sessionId = '', tab = 'resume', jobIds = null, resumeId = '', resetSelection = false } = {}) => {
     const sr = getService(ctx, 'sidebarRight')
-    const targetSessionId = String(sessionId || sr?.mounted?.getSnapshot?.() || '')
+    const mountedSessionId = String(sr?.mounted?.getSnapshot?.() || '')
+    const targetSessionId = String(sessionId || mountedSessionId)
+    if (sessionId && mountedSessionId && mountedSessionId !== String(sessionId)) return false
     const nextNav = {
       seq: ++navSeq,
       tab: tab === 'insights' ? 'insights' : tab === 'jobs' ? 'jobs' : 'resume',
@@ -449,6 +458,28 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
           return false
         }
 
+        const handleQuoteJob = (job, quoteText) => {
+          const text = String(quoteText || '').trim()
+          if (!job?.id || !text) return false
+          const ref = formatJobMention(job)
+          const label = [job.company, job.title].filter(Boolean).join(' · ') || job.id
+          const targetSid = sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
+          const prompt = translate(getActiveLocale(), 'workbench.askJobQuotePrompt', { ref, quote: text })
+          if (targetSid && insertIntoSession(targetSid, {
+            references: [{ ref, label }],
+            quote: { label: job.company || 'JD', title: label, text },
+          })) {
+            return true
+          }
+          const ws = getService(ctx, 'uiWorkspace')
+          if (typeof ws?.startSession === 'function') {
+            ws.startSession(undefined, { prompt, whenDraftExists: 'keep' })
+            notifyFloatingChatExpand()
+            return true
+          }
+          return false
+        }
+
         return (
           <I18nProvider>
             <SidebarWorkbench
@@ -456,6 +487,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
               navState={localNav}
               renderFullPanel={renderFullWorkbench}
               onSendPrompt={handleSendPrompt}
+              onQuoteJob={handleQuoteJob}
             />
           </I18nProvider>
         )

@@ -356,6 +356,18 @@ function PanelBody({
   }, [navState?.seq, navState?.tab])
 
   React.useEffect(() => {
+    const onReloadResume = event => {
+      const nextResumeId = String(event?.detail?.resumeId || '').trim()
+      if (!nextResumeId) return
+      setFocusedJob(null)
+      setFocusedResume(nextResumeId)
+      setTabState('resume')
+    }
+    window.addEventListener('niuma:workspace-reload', onReloadResume)
+    return () => window.removeEventListener('niuma:workspace-reload', onReloadResume)
+  }, [])
+
+  React.useEffect(() => {
     if (!content?.profileKey || navState?.tab) return
     const saved = readProfileSession(ACTIVE_TAB_KEY)
     if (saved === 'jobs' || saved === 'insights' || saved === 'resume') setTabState(saved)
@@ -631,9 +643,13 @@ async function launchNiumaSidebarRedirect(ctx) {
   const sr = readCtxService(ctx, 'sidebarRight')
 
   const pickDefaultWs = () => {
-    const items = wsSvc?.list?.getSnapshot?.()?.items || []
-    return items.find(w => w?.isDefault)
-      || items.find(w => w?.title === 'default-workspace' || String(w?.cwd || '').endsWith('/default-workspace'))
+    const snap = wsSvc?.list?.getSnapshot?.()
+    const items = snap?.items || []
+    const defaultId = String(wsSvc?.defaultWorkspaceId || wsSvc?.defaultId || snap?.defaultWorkspaceId || '').trim()
+    return (defaultId && items.find(w => w?.workspaceId === defaultId))
+      || items.find(w => w?.isDefault)
+      || items.find(w => /[/\\]default-workspace$/i.test(String(w?.path || w?.cwd || '')))
+      || items.find(w => w?.title === 'default-workspace')
       || items[0]
       || null
   }
@@ -656,9 +672,16 @@ async function launchNiumaSidebarRedirect(ctx) {
 
   let openedSid = ''
   if (typeof uiWs?.openWorkspace === 'function' && defaultWs?.workspaceId) {
+    let beforeOpenRan = false
     try {
-      await uiWs.openWorkspace(defaultWs.workspaceId, sid => { openedSid = sid || '' })
-    } catch {}
+      await uiWs.openWorkspace(defaultWs.workspaceId, sid => {
+        beforeOpenRan = true
+        openedSid = sid || ''
+      })
+    } catch {
+      return
+    }
+    if (!beforeOpenRan) return
   } else if (typeof uiWs?.startSession === 'function') {
     try { uiWs.startSession(defaultWs?.workspaceId) } catch {}
   }

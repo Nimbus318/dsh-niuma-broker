@@ -558,6 +558,23 @@ function ResumeWorkbench({
   }, [])
 
   React.useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    window.dispatchEvent(new CustomEvent('niuma:resume-dirty', { detail: { dirty, resumeId: item.id } }))
+    return () => {
+      window.dispatchEvent(new CustomEvent('niuma:resume-dirty', { detail: { dirty: false, resumeId: item.id } }))
+    }
+  }, [dirty, item.id])
+
+  React.useEffect(() => {
+    const onCancelAutoSave = event => {
+      window.clearTimeout(autoSaveTimerRef.current)
+      autoSaveSeqRef.current += 1
+      if (event?.detail?.clearDraft) {
+        clearLocalDraft(latestRef.current.id, editorOpts)
+        setDraftText(latestRef.current.baseText)
+        setSaveState('idle')
+      }
+    }
     const onForgotten = () => {
       window.clearTimeout(autoSaveTimerRef.current)
       clearAllLocalDrafts(editorOpts)
@@ -567,8 +584,12 @@ function ResumeWorkbench({
       if (retainedPreviewRef) retainedPreviewRef.current = null
       setSaveState('idle')
     }
+    window.addEventListener('niuma:cancel-resume-autosave', onCancelAutoSave)
     window.addEventListener('niuma:source-forgotten', onForgotten)
-    return () => window.removeEventListener('niuma:source-forgotten', onForgotten)
+    return () => {
+      window.removeEventListener('niuma:cancel-resume-autosave', onCancelAutoSave)
+      window.removeEventListener('niuma:source-forgotten', onForgotten)
+    }
   }, [retainedPreviewRef])
 
   const stageReviewProposal = React.useCallback((proposedMarkdown, meta = {}) => {

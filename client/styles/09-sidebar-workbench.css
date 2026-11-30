@@ -69,6 +69,12 @@
   color: var(--sb-ink);
 }
 
+.ca-sb-bridge-card {
+  max-height: min(46vh, 380px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .ca-sb-bridge-strip {
   flex-direction: row;
   align-items: center;
@@ -129,6 +135,50 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: min(32vh, 240px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
+.ca-sb-bridge-compare-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ca-sb-bridge-compare-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: var(--sb-bg);
+  border: 1px solid var(--sb-line);
+}
+
+.ca-sb-bridge-compare-meta {
+  font-size: 12px;
+  color: var(--sb-muted);
+}
+
+.ca-sb-bridge-quotes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ca-sb-quote-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--sb-line);
+  background: var(--sb-layer);
+  color: var(--sb-ink);
+  font-size: 11.5px;
+  cursor: pointer;
 }
 
 .ca-sb-bridge-diff-item {

@@ -2268,6 +2268,7 @@
     "turnCardJobsSync": "右侧已同步岗位工作台",
     "turnCardResumeSync": "右侧已同步简历工作台",
     "spotlightHint": "牛马经纪人已迁移至右侧工作台，可与左侧对话实时联动",
+    "saveDraftFirst": "编辑器有未保存修改，请等待自动保存或点击还原后再应用 AI 提案。",
     "openRight": "在右侧查看",
     "sendToMainChat": "主对话对比",
     "sidebarTitle": "牛马经纪人",
