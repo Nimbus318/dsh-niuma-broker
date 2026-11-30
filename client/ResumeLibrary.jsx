@@ -467,7 +467,7 @@ const SEVERITY_SPECS = {
   neutral: { labelKey: 'evidence.sentimentNeutralObs', tone: 'neutral' },
 }
 
-export function LibrarySheet({ evidence, reflections, state, config, busy, act, onResume, onSources, onClose }) {
+export function LibrarySheet({ evidence, reflections, state, config, busy, act, onResume, onSources, onClose, inSidebar = false, onStartSession = null }) {
   const { t, locale } = useI18n()
   const uid = React.useId()
   const [libTab, setLibTab] = React.useState('evidence')
@@ -624,21 +624,36 @@ export function LibrarySheet({ evidence, reflections, state, config, busy, act, 
         </div>
       )}
 
-      {/* Embedded natural-language quick capture right inside Library */}
-      <Composer
-        compact
-        surface="library"
-        config={config}
-        act={act}
-        busy={busy}
-        intakes={libraryIntakes}
-        placeholderOverride={t('evidence.libraryPlaceholder')}
-        fallbackOverride={t('evidence.libraryFallback')}
-        onApplied={kind => {
-          if (kind === 'reflection') setLibTab('reflections')
-          else if (kind === 'evidence') setLibTab('evidence')
-        }}
-      />
+      {/* Embedded natural-language quick capture when standalone; route to native DSH chat when inside sidebar */}
+      {!inSidebar ? (
+        <Composer
+          compact
+          surface="library"
+          config={config}
+          act={act}
+          busy={busy}
+          intakes={libraryIntakes}
+          placeholderOverride={t('evidence.libraryPlaceholder')}
+          fallbackOverride={t('evidence.libraryFallback')}
+          onApplied={kind => {
+            if (kind === 'reflection') setLibTab('reflections')
+            else if (kind === 'evidence') setLibTab('evidence')
+          }}
+        />
+      ) : (
+        <div className="ca-sb-native-actions">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              onStartSession?.({ prompt: t('workbench.nativeCaptureWinPrompt') })
+              onClose?.()
+            }}
+          >
+            {t('workbench.nativeCaptureWinBtn')}
+          </Button>
+        </div>
+      )}
 
       {/* Segmented tabs + manual add trigger */}
       <div className="ca-library-tabs-row">

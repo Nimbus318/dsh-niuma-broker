@@ -241,8 +241,16 @@ export function SidebarWorkbench({
   React.useEffect(() => {
     if (typeof window === 'undefined') return undefined
     const onDirty = event => setEditorDirty(Boolean(event?.detail?.dirty))
+    const onActiveResume = event => {
+      const nextId = String(event?.detail?.resumeId || '').trim()
+      if (nextId) setExplicitResumeId(nextId)
+    }
     window.addEventListener('niuma:resume-dirty', onDirty)
-    return () => window.removeEventListener('niuma:resume-dirty', onDirty)
+    window.addEventListener('niuma:active-resume-changed', onActiveResume)
+    return () => {
+      window.removeEventListener('niuma:resume-dirty', onDirty)
+      window.removeEventListener('niuma:active-resume-changed', onActiveResume)
+    }
   }, [])
 
   React.useEffect(() => {

@@ -712,7 +712,7 @@ function JobLinkedRecordings({ recordings, job, config, defaultRound, busy, act 
 }
 
 export default function JobDetailSheet({
-  job, initialSection = '', state, busy, act, onClose, onResume, onTailorJob, onResumeWithPrompt, onSources, onStartSession,
+  job, initialSection = '', inSidebar = false, state, busy, act, onClose, onResume, onTailorJob, onResumeWithPrompt, onSources, onStartSession,
 }) {
   const { t, locale } = useI18n()
   const [section, setSection] = React.useState(() => resolveInitialSection(job, initialSection))
@@ -1412,16 +1412,43 @@ export default function JobDetailSheet({
           }}
         />}
 
-        {/* Compact natural-language / email paste quick recorder */}
-        <Composer
-          compact
-          config={config}
-          act={act}
-          busy={busy}
-          placeholderOverride={t('jobDetail.pasteEmailPlaceholder')}
-          intakes={(state.intakes ?? []).filter(entry => entry.data?.opportunityId === job.id || entry.opportunityId === job.id)}
-          opportunity={job}
-        />
+        {/* Compact natural-language / email paste quick recorder (standalone) OR native DSH triggers (sidebar) */}
+        {!inSidebar ? (
+          <Composer
+            compact
+            config={config}
+            act={act}
+            busy={busy}
+            placeholderOverride={t('jobDetail.pasteEmailPlaceholder')}
+            intakes={(state.intakes ?? []).filter(entry => entry.data?.opportunityId === job.id || entry.opportunityId === job.id)}
+            opportunity={job}
+          />
+        ) : (
+          <div className="ca-sb-native-actions">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onStartSession?.({
+                prompt: t('workbench.researchJobPrompt'),
+                job,
+              })}
+            >
+              {t('workbench.researchJobBtn')}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => onStartSession?.({
+                prompt: t('workbench.nativeRecordProgressPrompt', {
+                  ref: `@[${[job.company, job.title].filter(Boolean).join(' · ') || job.id}](niuma-job:${job.id})`,
+                }),
+                job,
+              })}
+            >
+              {t('workbench.nativeRecordProgressBtn')}
+            </Button>
+          </div>
+        )}
 
         {/* Native Calendar / Things / Reminders sync status — real per-item status & failure retry */}
         {(syncItems.length > 0 || (connectedApps.length > 0 && activeStep >= 2)) && <div className="ca-sync-strip">
@@ -1615,7 +1642,7 @@ export default function JobDetailSheet({
           {!jdHydrating && <Button variant="outline" size="sm" onClick={() => void hydrateJobJd(true)}>{t('jobDetail.retryFetchJd')}</Button>}
         </div>}
         {job.jdPreview && job.jd ? <p style={{ whiteSpace: 'pre-line' }}>{job.jd}</p> : job.jd
-          ? <AnnotatedJd job={job} state={state} tailoredResumes={tailoredResumes} busy={busy} act={act} dismiss={dismiss} onStartSession={onStartSession} />
+          ? <AnnotatedJd job={job} state={state} tailoredResumes={tailoredResumes} busy={busy} act={act} dismiss={dismiss} inSidebar={inSidebar} onStartSession={onStartSession} />
           : jdHydrating
             ? <div className="ca-jd-hydrating-box" role="status" aria-live="polite">
                 <StateDot state="ongoing" size={10} />

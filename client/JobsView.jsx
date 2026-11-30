@@ -840,7 +840,7 @@ function GoalEditorPanel({ config, patrolProfile, act, busy, isFirstTime, onDone
   )
 }
 
-export default function Jobs({ state, act, busy, focusedJob, onClearFocus, onOpenJob, onResume, onTailorJob, onResumeWithPrompt, onSources, onStartSession, onOpenResumeTab, pendingJobFilter, onConsumeJobFilter }) {
+export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, onClearFocus, onOpenJob, onResume, onTailorJob, onResumeWithPrompt, onSources, onStartSession, onOpenResumeTab, pendingJobFilter, onConsumeJobFilter }) {
   const { t, locale } = useI18n()
   const { config } = state
   const [manual, setManual] = React.useState(false)
@@ -1773,27 +1773,48 @@ export default function Jobs({ state, act, busy, focusedJob, onClearFocus, onOpe
           onManageBoards={openBoards}
           onEditGoal={openGoalEditor}
           onSources={onSources}
-          onSeedPrompt={prompt => setSeedPrompt(cur => ({ text: prompt, nonce: cur.nonce + 1 }))}
+          onSeedPrompt={prompt => (inSidebar && typeof onStartSession === 'function'
+            ? onStartSession(prompt)
+            : setSeedPrompt(cur => ({ text: prompt, nonce: cur.nonce + 1 })))}
         />
 
-        {/* Natural-language career command bar right inside Jobs (filter, compare, multi-job Offer evaluation + follow-up inquiry, receipts!) */}
-        <Composer config={config} act={act} busy={busy} intakes={state.intakes} opportunities={state.opportunities}
-          viewSourceIds={companyFilter?.sourceIds}
-          initialText={seedPrompt.text}
-          initialTextKey={seedPrompt.nonce}
-          onSeedConsumed={clearSeedPrompt}
-          onApplyFilter={applyAiFilter}
-          onOpenJob={onOpenJob}
-          onApplied={(kind, data) => {
-            clearSeedPrompt()
-            if (kind === 'resume') onResume?.()
-            if (kind === 'search') {
-              selectViewMode('all', { persist: false })
-              resetToAllActive()
-              const sourceIds = planJobSources(data)
-              if (sourceIds.length) setCompanyFilter(channelFilter(sourceIds))
-            }
-          }} />
+        {/* Standalone career command bar OR native DSH chat triggers inside sidebar */}
+        {!inSidebar ? (
+          <Composer config={config} act={act} busy={busy} intakes={state.intakes} opportunities={state.opportunities}
+            viewSourceIds={companyFilter?.sourceIds}
+            initialText={seedPrompt.text}
+            initialTextKey={seedPrompt.nonce}
+            onSeedConsumed={clearSeedPrompt}
+            onApplyFilter={applyAiFilter}
+            onOpenJob={onOpenJob}
+            onApplied={(kind, data) => {
+              clearSeedPrompt()
+              if (kind === 'resume') onResume?.()
+              if (kind === 'search') {
+                selectViewMode('all', { persist: false })
+                resetToAllActive()
+                const sourceIds = planJobSources(data)
+                if (sourceIds.length) setCompanyFilter(channelFilter(sourceIds))
+              }
+            }} />
+        ) : (
+          <div className="ca-sb-native-actions ca-sb-native-rail">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onStartSession?.(t('workbench.nativeHuntJobsPrompt'))}
+            >
+              {t('workbench.nativeHuntJobsBtn')}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => onStartSession?.(t('workbench.discoverJobsPrompt'))}
+            >
+              {t('workbench.nativeCompareJobsBtn')}
+            </Button>
+          </div>
+        )}
 
         <RecordingQueue recordings={state.recordings} opportunities={state.opportunities} config={config}
           busy={busy} act={act} onOpenJob={onOpenJob} />
@@ -1819,6 +1840,7 @@ export default function Jobs({ state, act, busy, focusedJob, onClearFocus, onOpe
     {activeJob && <JobDetailSheet
       job={activeJob}
       initialSection={focusedJobSection}
+      inSidebar={inSidebar}
       state={state}
       busy={busy}
       act={act}

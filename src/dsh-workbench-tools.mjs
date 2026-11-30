@@ -78,6 +78,7 @@ export function registerWorkbenchDshTools({
     execute: async (args = {}) => {
       const gateEpoch = captureGate()
       const limit = Math.min(12, Math.max(1, Number(args?.limit) || 8))
+      const uiCtx = inspector.getUiContext?.() || {}
       const { jobs } = await inspector.buildPickerData(args?.query || '', currentLocale())
       assertGateUnchanged(gateEpoch)
       const picked = jobs.slice(0, limit).map(j => ({
@@ -89,7 +90,17 @@ export function registerWorkbenchDshTools({
         pinned: j.pinned,
         closed: j.closed,
       }))
-      return JSON.stringify({ count: picked.length, jobs: picked })
+      const activeJob = uiCtx.jobId ? picked.find(j => j.id === uiCtx.jobId) || jobs.find(j => j.id === uiCtx.jobId) || null : null
+      return JSON.stringify({
+        count: picked.length,
+        sidebarContext: {
+          activeTab: uiCtx.tab || 'jobs',
+          activeResumeId: uiCtx.resumeId || '',
+          activeJobId: uiCtx.jobId || '',
+          activeJobTitle: activeJob ? `${activeJob.company ? `${activeJob.company} · ` : ''}${activeJob.title}` : '',
+        },
+        jobs: picked,
+      })
     },
   }
 
@@ -249,8 +260,10 @@ export function registerWorkbenchDshTools({
     execute: async (args = {}) => {
       const gateEpoch = captureGate()
       const requestedId = String(args?.resumeId || '').trim()
+      const uiCtx = inspector.getUiContext?.() || {}
+      const targetId = requestedId || uiCtx.resumeId || ''
       if (requestedId) inspector.selectResumeInView(requestedId)
-      const snap = await inspector.buildResumeSnapshot(requestedId, currentLocale())
+      const snap = await inspector.buildResumeSnapshot(targetId, currentLocale())
       assertGateUnchanged(gateEpoch)
       if (snap.previewDenied || !snap.resume) {
         throw new Error(snap.error || '当前暂无可预览的简历版本，请先在牛马经纪人导入或生成简历。')
@@ -265,12 +278,20 @@ export function registerWorkbenchDshTools({
           title: ev.title || '',
           impact: ev.impact || ev.summary || '',
         }))
+      const linkedJob = snap.resume.opportunityId
+        ? (core.opportunities ?? []).find(o => o.id === snap.resume.opportunityId) || null
+        : null
       return JSON.stringify({
         version: snap.version,
         resumeId: snap.resume.id,
         title: snap.resume.title,
         status: snap.resume.status,
         baseHash: snap.resume.baseHash,
+        sidebarContext: {
+          activeTab: uiCtx.tab || 'resume',
+          activeJobId: uiCtx.jobId || '',
+          linkedJobTitle: linkedJob ? `${linkedJob.company ? `${linkedJob.company} · ` : ''}${linkedJob.title}` : '',
+        },
         numberedLines: formatLineNumberedMarkdown(snap.resume.text),
         shareableEvidence,
       })

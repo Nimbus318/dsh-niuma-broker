@@ -113,7 +113,7 @@ export function parseWorkbenchMentions(text, from = 0) {
 export function summarizeTurnArtifacts(items = []) {
   const list = (Array.isArray(items) ? items : []).filter(item => item && typeof item === 'object')
   if (list.length === 0) return []
-  const primary = list.filter(item => Boolean(item.hasWorkbenchMeta) || Number(item.count || 0) > 0)
+  const primary = list.filter(item => Number(item.count || 0) > 0)
   if (primary.length > 0) {
     const byIntent = new Map()
     for (const item of primary) byIntent.set(item.intent === 'resume' ? 'resume' : 'jobs', item)
@@ -325,6 +325,13 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     }
 
     let ok = refsAdded
+    let bodyPrompt = String(prompt || '').trim()
+    if (refsAdded && references.length > 0 && bodyPrompt) {
+      for (const r of references) {
+        if (r?.ref && bodyPrompt.includes(r.ref)) bodyPrompt = bodyPrompt.split(r.ref).join('')
+      }
+      bodyPrompt = bodyPrompt.replace(/^[ \t\n]+/u, '').replace(/[ \t]{2,}/gu, ' ')
+    }
     let quoteAdded = false
     if (quote && typeof input.insertQuote === 'function') {
       try {
@@ -343,11 +350,11 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
       } catch {}
     }
     if (quoteAdded) ok = true
-    if (prompt) {
+    if (bodyPrompt) {
       if (typeof uiConv.input.requestDraftInitialization === 'function') {
         try {
           const res = uiConv.input.requestDraftInitialization(binding, {
-            prompt,
+            prompt: bodyPrompt,
             whenDraftExists: 'append',
           })
           if (res === 'blocked') return false
@@ -357,7 +364,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
         }
       } else if (!refsAdded && typeof input.setDraft === 'function' && !input.state?.getSnapshot?.()?.draft) {
         try {
-          input.setDraft([freshRefs.map(r => r.ref).join(' '), prompt].filter(Boolean).join('\n'))
+          input.setDraft([freshRefs.map(r => r.ref).join(' '), bodyPrompt].filter(Boolean).join('\n'))
           ok = true
         } catch {}
       } else if (refsAdded) {
@@ -448,14 +455,36 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
           return () => navListeners.delete(onNav)
         }, [sessionId])
 
-        const handleSendPrompt = prompt => {
-          const clean = String(prompt || '').trim()
-          if (!clean) return false
+        const handleSendPrompt = payload => {
+          const isObj = payload && typeof payload === 'object'
+          const clean = String(isObj ? (payload.prompt || '') : (payload || '')).trim()
+          const job = isObj ? payload.job : null
+          const resume = isObj ? payload.resume : null
+          const quote = isObj ? payload.quote : null
+          const refs = []
+          if (resume?.id) {
+            refs.push({
+              ref: formatResumeMention(resume),
+              label: resume.title || resume.id,
+            })
+          }
+          if (job?.id) {
+            refs.push({
+              ref: formatJobMention(job),
+              label: [job.company, job.title].filter(Boolean).join(' · ') || job.id,
+            })
+          }
+          if (!clean && refs.length === 0 && !quote) return false
           const targetSid = sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
-          if (targetSid && insertIntoSession(targetSid, { prompt: clean })) return true
+          if (targetSid && insertIntoSession(targetSid, { references: refs, quote, prompt: clean })) {
+            return true
+          }
           const ws = getService(ctx, 'uiWorkspace')
+          const fallbackPrompt = [refs.map(r => r.ref).join(' '), quote?.text ? `「${quote.text}」` : '', clean]
+            .filter(Boolean)
+            .join(' ')
           if (typeof ws?.startSession === 'function') {
-            ws.startSession(undefined, { prompt: clean, whenDraftExists: 'keep' })
+            ws.startSession(undefined, { prompt: fallbackPrompt, whenDraftExists: 'keep' })
             notifyFloatingChatExpand()
             return true
           }
@@ -735,6 +764,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
             callId: cid,
             intent: meta.intent || WORKBENCH_TOOL_INTENTS.get(tname) || 'jobs',
             title: meta.title || '',
+            resumeId: String(meta.resumeId || ''),
             count: Number(meta.count || meta.acceptedCount || 0),
             hasWorkbenchMeta: Boolean(meta?.niumaWorkbench),
           }
@@ -772,11 +802,23 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
               const latest = list[list.length - 1]
               if (latest && !autoOpenedCalls.has(latest.callId)) {
                 autoOpenedCalls.add(latest.callId)
-                if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:inspector-bump'))
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('niuma:inspector-bump'))
+                  if (Number(latest.count || 0) > 0) {
+                    window.dispatchEvent(new CustomEvent('niuma:workspace-reload', {
+                      detail: { resumeId: latest.resumeId || '' },
+                    }))
+                  }
+                }
                 const sr = getService(ctx, 'sidebarRight')
                 const mountedId = sr?.mounted?.getSnapshot?.()
                 if (mountedId && mountedId === sessionId) {
-                  openWorkbench({ sessionId, tab: latest.intent === 'resume' ? 'resume' : 'jobs', resetSelection: true })
+                  openWorkbench({
+                    sessionId,
+                    tab: latest.intent === 'resume' ? 'resume' : 'jobs',
+                    resumeId: latest.resumeId || '',
+                    resetSelection: !latest.resumeId,
+                  })
                 }
               }
             }

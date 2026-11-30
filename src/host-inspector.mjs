@@ -156,6 +156,12 @@ export function createHostInspector({
       pendingProposal: null,
       lastUndo: null,
     },
+    uiContext: {
+      tab: 'resume',
+      resumeId: '',
+      jobId: '',
+      updatedAt: null,
+    },
   }
 
   function bump(intent = null) {
@@ -227,7 +233,7 @@ export function createHostInspector({
       const active = resumes.find(r => r.id === state.resume.resumeId)
       if (active) return active
     }
-    const primary = resumeFor(core?.resumes ?? [], undefined, core?.defaultMasterTrackId)
+    const primary = typeof resumeFor === 'function' ? resumeFor(core?.resumes ?? [], undefined, core?.defaultMasterTrackId) : null
     if (primary && !primary.archivedAt && (primary.status === 'pending' || primary.status === 'approved')) return primary
     return resumes[0] || null
   }
@@ -488,7 +494,9 @@ export function createHostInspector({
         lastUndo: null,
       }
     }
-    state.resume.resumeId = target.id
+    if (explicitResumeId || !state.resume.resumeId) {
+      state.resume.resumeId = target.id
+    }
     let text
     try {
       text = await store.previewResume(target.id)
@@ -542,9 +550,37 @@ export function createHostInspector({
   }
 
   function selectResumeInView(resumeId = '') {
-    state.resume.resumeId = String(resumeId || '').trim()
+    const cleanId = String(resumeId || '').trim()
+    if (cleanId === state.resume.resumeId && state.uiContext.resumeId === cleanId) {
+      return { version: state.version, resumeId: cleanId }
+    }
+    state.resume.resumeId = cleanId
+    state.uiContext = {
+      ...state.uiContext,
+      resumeId: cleanId,
+      updatedAt: new Date().toISOString(),
+    }
     const version = bump('resume')
     return { version, resumeId: state.resume.resumeId }
+  }
+
+  function syncUiContext({ tab = '', resumeId = '', jobId } = {}) {
+    const nextTab = tab === 'jobs' || tab === 'insights' || tab === 'resume' ? tab : state.uiContext.tab
+    const cleanResumeId = String(resumeId || '').trim()
+    const cleanJobId = typeof jobId === 'string' ? jobId.trim() : state.uiContext.jobId
+    const nextResumeId = cleanResumeId || state.resume.resumeId || state.uiContext.resumeId || ''
+    const changed = nextTab !== state.uiContext.tab
+      || cleanJobId !== state.uiContext.jobId
+      || nextResumeId !== state.resume.resumeId
+    state.uiContext = {
+      tab: nextTab,
+      resumeId: nextResumeId,
+      jobId: cleanJobId,
+      updatedAt: new Date().toISOString(),
+    }
+    if (cleanResumeId) state.resume.resumeId = cleanResumeId
+    if (changed) bump(nextTab === 'jobs' ? 'jobs' : nextTab === 'resume' ? 'resume' : null)
+    return { version: state.version, uiContext: { ...state.uiContext } }
   }
 
   async function stageResumeProposal({ resumeId = '', baseHash = '', summary = '', edits = [], locale = 'zh', beforeCommit = null } = {}) {
@@ -826,6 +862,8 @@ export function createHostInspector({
       }
       case 'select-resume':
         return selectResumeInView(body.resumeId)
+      case 'sync-ui-context':
+        return syncUiContext(body)
       case 'apply-proposal':
         return applyResumeProposal({ proposalId: body.proposalId, selectedIds: body.selectedIds, baseHash: body.baseHash })
       case 'dismiss-proposal':
@@ -922,6 +960,8 @@ export function createHostInspector({
     setJobsComparison,
     buildJobsSnapshot,
     selectResumeInView,
+    syncUiContext,
+    getUiContext: () => ({ ...state.uiContext, resumeId: state.resume.resumeId || state.uiContext.resumeId || '' }),
     buildResumeSnapshot,
     stageResumeProposal,
     applyResumeProposal,

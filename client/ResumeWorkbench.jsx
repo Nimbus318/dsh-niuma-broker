@@ -24,7 +24,7 @@ import { buildResumePlayback, ResumePlaybackControls, ResumePlaybackCursor, useR
 import ResumeGraphModal from './ResumeGraphModal.jsx'
 import VersionMenu from './ResumeVersionMenu.jsx'
 import { Evidence, Icon, LibrarySheet, ResumeForm } from './ResumeLibrary.jsx'
-import { API_BASE as BASE, displayResume, list, readableDate, sourceLabel, stripBulletPrefix, stripMarkdownInline } from './shared.js'
+import { API_BASE as BASE, displayResume, list, readableDate, request, sourceLabel, stripBulletPrefix, stripMarkdownInline } from './shared.js'
 import { applyResumeConversation, applyTailoredSelection } from '../src/resume-apply.mjs'
 import {
   applyReviewDecisions, attachStagedReviewProvenance, buildUnifiedPlaybackSteps, computeReviewableLineChanges,
@@ -276,6 +276,7 @@ function ResumeWorkbench({
   onVersion, agent, playback, onReplay, onTriggerStagedPlayback, onEditorReady, retainedPreviewRef,
   onOpenImport, onOpenLibrary, evidenceCountTotal, pendingEvidence, unmergedCount, unmergedEvidence = [],
   hasSources, onSources, seedPrompt, onConsumeSeedPrompt,
+  inSidebar = false, onStartSession = null,
 }) {
   const { t, locale } = useI18n()
   const ownerProfileRef = React.useRef(null)
@@ -1472,7 +1473,13 @@ function ResumeWorkbench({
                   })}
                 </div>
 
-                <GapsPanel gaps={item.gaps} onPickGap={prompt => setLocalSeedPrompt(prompt)} />
+                <GapsPanel gaps={item.gaps} onPickGap={prompt => {
+                  if (inSidebar && typeof onStartSession === 'function') {
+                    onStartSession({ prompt, resume: item })
+                  } else {
+                    setLocalSeedPrompt(prompt)
+                  }
+                }} />
               </div>
             </div>
           </section>}
@@ -1507,7 +1514,7 @@ function ResumeWorkbench({
           </div>
         </div>
 
-        {editable && <FloatingResumeCommandBar
+        {editable && !inSidebar && <FloatingResumeCommandBar
           resumeId={item.id}
           resumeVersion={`${item.id}:${item.updatedAt || item.createdAt || ''}:${item.versionTag || ''}:${baseText.length}`}
           resumeTitle={item.title || ''}
@@ -1537,6 +1544,48 @@ function ResumeWorkbench({
           seedPrompt={localSeedPrompt || seedPrompt}
           onConsumeSeedPrompt={() => { setLocalSeedPrompt(''); onConsumeSeedPrompt?.() }}
         />}
+        {editable && inSidebar && (() => {
+          const linkedJob = item.opportunityId ? opportunities.find(o => o.id === item.opportunityId) || null : null
+          const resumeMention = `@[${item.title || item.id}](niuma-resume:${item.id})`
+          const jobMention = linkedJob ? `@[${[linkedJob.company, linkedJob.title].filter(Boolean).join(' · ') || linkedJob.id}](niuma-job:${linkedJob.id})` : ''
+          return (
+            <div className="ca-sb-native-actions" role="toolbar" aria-label={t('workbench.sidebarTitle')}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onStartSession?.({
+                  prompt: t('workbench.nativeRefineResumePrompt', { ref: resumeMention }),
+                  resume: item,
+                })}
+              >
+                {t('workbench.nativeRefineResumeBtn')}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onStartSession?.({
+                  prompt: t('workbench.nativeDiagnoseResumePrompt', { ref: resumeMention }),
+                  resume: item,
+                })}
+              >
+                {t('workbench.nativeDiagnoseResumeBtn')}
+              </Button>
+              {linkedJob && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onStartSession?.({
+                    prompt: t('workbench.nativeTailorJobPrompt', { ref: resumeMention, jobRef: jobMention }),
+                    resume: item,
+                    job: linkedJob,
+                  })}
+                >
+                  {t('workbench.nativeTailorJobBtn', { job: [linkedJob.company, linkedJob.title].filter(Boolean).join(' · ') || linkedJob.id })}
+                </Button>
+              )}
+            </div>
+          )
+        })()}
       </div>
 
       <div className="ca-studio-right">
@@ -1676,7 +1725,7 @@ function OnboardingModelCard({ config, busy, act }) {
   </section>
 }
 
-export default function Resume({ state, busy, act, silentAct, initialId, onSources, retainedPreviewRef, seedPrompt, onConsumeSeedPrompt, pendingTailor, onConsumeTailor, returnJob, onReturnToJob, onDismissReturnJob }) {
+export default function Resume({ state, busy, act, silentAct, initialId, onSources, retainedPreviewRef, seedPrompt, onConsumeSeedPrompt, pendingTailor, onConsumeTailor, returnJob, onReturnToJob, onDismissReturnJob, inSidebar = false, onStartSession = null }) {
   const { t, locale } = useI18n()
   const [sheet, setSheet] = React.useState('')
   const resumeProfileKey = state.profileKey || getActiveProfileKey()
@@ -1735,10 +1784,13 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
   const current = activeResumes.find(row => row.id === selected) ?? defaultResume
 
   React.useEffect(() => {
-    if (current?.id) {
-      writeProfileLocal(SELECTED_RESUME_KEY, current.id, { profileKey: resumeProfileKey })
+    if (!current?.id) return
+    writeProfileLocal(SELECTED_RESUME_KEY, current.id, { profileKey: resumeProfileKey })
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('niuma:active-resume-changed', { detail: { resumeId: current.id } }))
     }
-  }, [current?.id, resumeProfileKey])
+    void request('inspector-action', { type: 'select-resume', resumeId: current.id }, undefined, { locale }).catch(() => {})
+  }, [current?.id, resumeProfileKey, locale])
 
   const activeSources = list(state.config?.sources)
   const isSourceUsable = item => {
@@ -1879,6 +1931,8 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
       unmergedEvidence={unmergedEvidence}
       hasSources={hasSources}
       onSources={onSources}
+      inSidebar={inSidebar}
+      onStartSession={onStartSession}
       seedPrompt={agentDraftSeed || seedPrompt}
       onConsumeSeedPrompt={() => { setAgentDraftSeed(''); onConsumeSeedPrompt?.() }}
     />
@@ -1889,6 +1943,7 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
     </SideSheet>}
     {sheet === 'library' && <LibrarySheet evidence={evidence} reflections={reflections}
       state={state} config={state.config} busy={busy} act={act}
+      inSidebar={inSidebar} onStartSession={onStartSession}
       onResume={id => setSelected(id)} onSources={onSources} onClose={() => setSheet('')} />}
   </div>
 }

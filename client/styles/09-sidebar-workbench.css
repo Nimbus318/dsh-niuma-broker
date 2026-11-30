@@ -38,6 +38,35 @@
   .ca-page.ca-in-sidebar .ca-content {
     padding: 12px 14px 24px;
   }
+
+  .ca-page.ca-in-sidebar .ca-studio,
+  .ca-page.ca-in-sidebar .ca-studio-bar,
+  .ca-page.ca-in-sidebar .ca-narrow-switcher,
+  .ca-page.ca-in-sidebar .ca-studio-split,
+  .ca-page.ca-in-sidebar .ca-paper-stage-scroll {
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    overflow-x: hidden;
+  }
+}
+
+.ca-sb-native-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px 10px;
+  border-top: 0.5px solid var(--dsw-alias-border-l3, rgba(23, 25, 28, 0.1));
+  background: var(--dsw-alias-bg-base, #ffffff);
+}
+
+.ca-sb-native-actions.ca-sb-native-rail {
+  padding: 10px 12px;
+  border-top: 0;
+  border: 1px solid var(--dsw-alias-border-l3, rgba(23, 25, 28, 0.1));
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-1, #f7f8fa);
 }
 
 .ca-sb-bridge-wrap {

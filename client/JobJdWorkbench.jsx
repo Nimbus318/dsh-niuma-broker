@@ -30,7 +30,7 @@ function buildEscalatedStudyPrompt({ job, term, isBonus, matched, probe, locale,
 
 export const AUTO_INTEL_ATTEMPTED = new Set()
 
-export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, onStartSession }) {
+export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, inSidebar = false, onStartSession }) {
   const { t, locale } = useI18n()
   const catalog = useModels()
   // Editorial highlight filter: 'all' | 'match' | 'learn' | 'risk' | 'off'
@@ -967,38 +967,46 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
                         </div>
                       </div>
 
-                      <form className="ca-jd-study-composer" onSubmit={e => { e.preventDefault(); void submitStudyQuestion() }}>
-                        <div className="ca-jd-study-ghost">
-                          <GhostInput
-                            inputRef={studyInputRef}
-                            surface="jd-study"
-                            value={studyInput}
-                            onChange={setStudyInput}
-                            onSubmit={() => void submitStudyQuestion()}
-                            disabled={probing || studyStreaming}
-                            minRows={1}
-                            maxLength={1200}
-                            ariaLabel={t('jobDetail.studyInputAria', { term: activeProbeTerm })}
-                            placeholder={t('jobDetail.studyInputPlaceholder', { term: activeProbeTerm })}
-                            suggestContext={studySuggestContext}
-                            fallbackSuggestion={studyFallbackHint}
-                          />
+                      {!inSidebar ? (
+                        <form className="ca-jd-study-composer" onSubmit={e => { e.preventDefault(); void submitStudyQuestion() }}>
+                          <div className="ca-jd-study-ghost">
+                            <GhostInput
+                              inputRef={studyInputRef}
+                              surface="jd-study"
+                              value={studyInput}
+                              onChange={setStudyInput}
+                              onSubmit={() => void submitStudyQuestion()}
+                              disabled={probing || studyStreaming}
+                              minRows={1}
+                              maxLength={1200}
+                              ariaLabel={t('jobDetail.studyInputAria', { term: activeProbeTerm })}
+                              placeholder={t('jobDetail.studyInputPlaceholder', { term: activeProbeTerm })}
+                              suggestContext={studySuggestContext}
+                              fallbackSuggestion={studyFallbackHint}
+                            />
+                          </div>
+                          <div className="ca-jd-study-foot">
+                            <span className="ca-compose-hint">
+                              {studyStreaming ? t('jobDetail.mentorThinkingShort') : ''}
+                            </span>
+                            {studyStreaming ? (
+                              <Button type="button" variant="outline" size="sm" onClick={abortStudyStream}>
+                                {t('common.stop')}
+                              </Button>
+                            ) : (
+                              <Button type="submit" variant="primary" size="sm" disabled={probing || !studyInput.trim()}>
+                                {t('jobDetail.askBtn')}
+                              </Button>
+                            )}
+                          </div>
+                        </form>
+                      ) : (
+                        <div className="ca-sb-native-actions">
+                          <Button variant="primary" size="sm" onClick={() => launchDshSession({ prompt: activeStudyPrompt, job })}>
+                            {t('jobDetail.escalateBtn')}
+                          </Button>
                         </div>
-                        <div className="ca-jd-study-foot">
-                          <span className="ca-compose-hint">
-                            {studyStreaming ? t('jobDetail.mentorThinkingShort') : ''}
-                          </span>
-                          {studyStreaming ? (
-                            <Button type="button" variant="outline" size="sm" onClick={abortStudyStream}>
-                              {t('common.stop')}
-                            </Button>
-                          ) : (
-                            <Button type="submit" variant="primary" size="sm" disabled={probing || !studyInput.trim()}>
-                              {t('jobDetail.askBtn')}
-                            </Button>
-                          )}
-                        </div>
-                      </form>
+                      )}
                     </div>
                   })()}
                 </> : null}

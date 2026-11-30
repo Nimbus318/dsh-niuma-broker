@@ -515,6 +515,13 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
     ['niuma-job', 'job-123'],
     ['niuma-resume', 'res-456'],
   ])
+  assert.deepEqual(
+    summarizeTurnArtifacts([
+      { callId: 'c1', intent: 'resume', count: 0, hasWorkbenchMeta: true },
+      { callId: 'c2', intent: 'jobs', count: 0, hasWorkbenchMeta: true },
+    ]),
+    [{ callId: 'c2', intent: 'jobs', count: 0, hasWorkbenchMeta: true, syncOnly: true }],
+  )
 
   // 1) Minimal 0.2.2-rc.5 ctx (no inject, no sidebarRight) -> zero throws
   const offMinimal = installDshNativeBridge({})
@@ -843,6 +850,7 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.match(bridgeSrc, /if \(res === 'blocked'\) return false/)
   assert.match(bridgeSrc, /resetSelection:\s*true/)
   assert.match(bridgeSrc, /summarizeTurnArtifacts/)
+  assert.match(bridgeSrc, /bodyPrompt\.split\(r\.ref\)\.join\(''\)/)
   assert.match(bridgeSrc, /data-niuma-spotlight/)
   assert.match(bridgeSrc, /querySelectorAll/)
   assert.match(bridgeSrc, /mountedSessionId !== String\(sessionId\)/)
@@ -853,4 +861,39 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.match(wbSrc, /niuma:cancel-resume-autosave/)
   assert.match(wbSrc, /onQuoteJob/)
   assert.match(css, /\.ca-sb-bridge-diff-list[\s\S]*overflow-y:\s*auto/)
+  assert.match(css, /\.ca-sb-native-actions/)
+
+  // 0.2.0 native-only sidebar invariants: active-resume sync & 0 embedded composers in sidebar
+  const syncInspector = createHostInspector({
+    store: {
+      summary: async () => ({
+        defaultMasterTrackId: 'res-master',
+        resumes: [
+          { id: 'res-master', title: '基础主简历', status: 'approved', updatedAt: '2026-11-30T10:00:00Z' },
+          { id: 'res-bili', title: '哔哩哔哩 · 资深后端开发工程师', status: 'pending', updatedAt: '2026-11-30T11:00:00Z' },
+        ],
+      }),
+      previewResume: async id => (id === 'res-bili' ? '# 哔哩哔哩定向版' : '# 基础主简历'),
+    },
+    getControl: () => ({ opportunities: [], intels: [], receipts: [], jobFeedback: {} }),
+    resumeFor: (list, _oppId, trackId) => list.find(r => r.id === trackId || r.trackId === trackId) || list[0],
+  })
+  const defaultSnap = await syncInspector.readView(new URL('http://local/inspector?view=snapshot&intent=resume'), 'zh')
+  assert.equal(defaultSnap.resume.id, 'res-master')
+  await syncInspector.handleAction({ type: 'select-resume', resumeId: 'res-bili' })
+  await syncInspector.handleAction({ type: 'sync-ui-context', tab: 'resume', jobId: '' })
+  const syncedSnap = await syncInspector.readView(new URL('http://local/inspector?view=snapshot&intent=resume'), 'zh')
+  assert.equal(syncedSnap.resume.id, 'res-bili')
+  assert.equal(syncInspector.getUiContext().resumeId, 'res-bili')
+
+  const resumeWbSrc = readFileSync(new URL('../client/ResumeWorkbench.jsx', import.meta.url), 'utf8')
+  const libSrc = readFileSync(new URL('../client/ResumeLibrary.jsx', import.meta.url), 'utf8')
+  const jobsSrc = readFileSync(new URL('../client/JobsView.jsx', import.meta.url), 'utf8')
+  const detailSrc = readFileSync(new URL('../client/JobDetailSheet.jsx', import.meta.url), 'utf8')
+  const jdSrc = readFileSync(new URL('../client/JobJdWorkbench.jsx', import.meta.url), 'utf8')
+  assert.match(resumeWbSrc, /\{editable && !inSidebar && <FloatingResumeCommandBar/)
+  assert.match(libSrc, /!inSidebar \? \(\s*<Composer/)
+  assert.match(jobsSrc, /!inSidebar \? \(\s*<Composer/)
+  assert.match(detailSrc, /!inSidebar \? \(\s*<Composer/)
+  assert.match(jdSrc, /!inSidebar \? \(\s*<form className="ca-jd-study-composer"/)
 })

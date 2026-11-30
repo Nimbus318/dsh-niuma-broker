@@ -373,6 +373,19 @@ function PanelBody({
     if (saved === 'jobs' || saved === 'insights' || saved === 'resume') setTabState(saved)
   }, [content?.profileKey])
 
+  const lastUiSyncRef = React.useRef('')
+  React.useEffect(() => {
+    if (!inSidebar || !content?.profileKey) return
+    const key = `${tab}:${focusedJob?.id || ''}`
+    if (lastUiSyncRef.current === key) return
+    lastUiSyncRef.current = key
+    void request('inspector-action', {
+      type: 'sync-ui-context',
+      tab,
+      jobId: focusedJob?.id || '',
+    }, undefined, { locale: getActiveLocale() }).catch(() => {})
+  }, [inSidebar, content?.profileKey, tab, focusedJob?.id])
+
   // Sync persisted server locale preference into live client i18n store when state/profile loads/updates.
   const syncedLocaleProfileRef = React.useRef('')
   React.useEffect(() => {
@@ -588,6 +601,7 @@ function PanelBody({
 
       {content && (
         tab === 'resume' ? <Resume state={content} busy={busy} act={act} silentAct={silentAct} initialId={focusedResume}
+          inSidebar={inSidebar} onStartSession={onStartSession}
           onSources={openSources} retainedPreviewRef={retainedPreviewRef}
           seedPrompt={resumeSeedPrompt} onConsumeSeedPrompt={consumeSeedPrompt}
           pendingTailor={pendingTailor} onConsumeTailor={consumeTailor}
@@ -606,6 +620,7 @@ function PanelBody({
           </div>
           : <div className="ca-width ca-content ca-content-jobs">
             <Jobs state={content} busy={busy} act={act} focusedJob={focusedJob}
+              inSidebar={inSidebar}
               onClearFocus={clearFocusedJob} onOpenJob={openJob} onResume={openResume}
               onTailorJob={openResumeForTailor}
               onResumeWithPrompt={openResumeWithPrompt} onSources={openSources}
