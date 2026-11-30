@@ -473,6 +473,8 @@ function ResumeWorkbench({
 
   React.useEffect(() => {
     const onCancelAutoSave = event => {
+      const targetResumeId = String(event?.detail?.targetResumeId || '').trim()
+      if (targetResumeId && targetResumeId !== latestRef.current.id) return
       window.clearTimeout(autoSaveTimerRef.current)
       autoSaveSeqRef.current += 1
       if (event?.detail?.clearDraft) {
