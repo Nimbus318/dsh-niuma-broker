@@ -1108,9 +1108,11 @@ export function projectOpportunityStage(receipts, opportunityId) {
 }
 
 export function prepareApplicationHandoff(opportunity, { material, message = '' } = {}) {
-  const { provider, slug, externalId, cursorUrl } = opportunityIdentity(opportunity);
+  const { provider, slug, externalId, cursorUrl, verifiedUrl } = opportunityIdentity(opportunity);
   const url = cursorUrl || canonicalPostingUrl(provider, slug, externalId, opportunity.publicId, opportunity.deptCodes);
-  if (opportunity.url !== url) throw new TypeError('The opportunity URL does not match its verified board posting.');
+  if (opportunity.url !== url && opportunity.url !== verifiedUrl) {
+    throw new TypeError('The opportunity URL does not match its verified board posting.');
+  }
   return {
     status: 'draft_only', opportunityId: opportunity.id, url,
     company: requiredText(opportunity.company, 'company', 160), title: requiredText(opportunity.title, 'title', 300),
@@ -1138,10 +1140,14 @@ function opportunityIdentity(opportunity) {
     return { provider, slug: findCompanyBoard(provider, slug) ? slug : label, externalId };
   }
   const expected = canonicalPostingUrl(provider, slug, externalId, opportunity.publicId, opportunity.deptCodes);
-  if (!url || opportunity.url !== expected) {
+  const legacyExpected = provider === 'alibaba' && !['group-campus', 'aliyun-campus'].includes(slug)
+    ? `${slug === 'aliyun' ? 'https://careers.aliyun.com' : 'https://talent-holding.alibaba.com'}/off-campus/position-detail?positionId=${externalId}`
+    : '';
+  const verifiedUrl = opportunity.url === expected ? expected : (legacyExpected && opportunity.url === legacyExpected ? legacyExpected : '');
+  if (!url || !verifiedUrl) {
     throw new TypeError('Invalid public board opportunity.');
   }
-  return { provider, slug, externalId };
+  return { provider, slug, externalId, verifiedUrl };
 }
 
 function icsText(text) {

@@ -80,6 +80,7 @@ test('Feishu hosted portals and root links retain the specific verified company 
   assert.equal(parseBoardInput('https://example.jobs.feishu.cn/experienced/position/123/detail').slug,'example__experienced')
   assert.equal(parseBoardInput('https://zhipu-ai.jobs.feishu.cn/index/position/123').slug, 'zhipu-ai')
   assert.equal(parseBoardInput('https://talent.alibaba.com/jobs').slug,'group')
+  assert.equal(parseBoardInput('https://talent.alibaba.com/off-campus/position-list?circleCodes=60002').slug,'aliyun')
 })
 
 test('Ashby dotted tenants work for both public links and explicit IDs, without admitting path segments', () => {

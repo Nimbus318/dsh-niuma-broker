@@ -267,6 +267,21 @@ test('supports expanded Chinese big-tech boards (Alibaba, Aliyun, Baidu, Xiaohon
   for (const job of res.opportunities) {
     assert.equal(prepareApplicationHandoff(job, { material: 'v1' }).url, job.url);
   }
+  const legacyAliyun = {
+    ...res.opportunities.find(o => o.sourceId === 'alibaba:aliyun'),
+    url: 'https://careers.aliyun.com/off-campus/position-detail?positionId=10009999',
+  };
+  assert.equal(
+    prepareApplicationHandoff(legacyAliyun, { material: 'v1' }).url,
+    'https://talent.alibaba.com/off-campus/position-detail?positionId=10009999',
+  );
+  assert.throws(
+    () => prepareApplicationHandoff({
+      ...legacyAliyun,
+      url: 'https://evil.example/off-campus/position-detail?positionId=10009999',
+    }, { material: 'v1' }),
+    /Invalid public board opportunity/,
+  );
 });
 
 test('mihoyo enriches beyond the first 12 postings, skips already-cached IDs, and supports on-demand JD detail hydration', async () => {
