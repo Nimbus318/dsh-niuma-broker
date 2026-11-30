@@ -1,0 +1,464 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { createFetchHarness } from './_fetch-harness.mjs'
+import { apply } from '../src/host.mjs'
+import { formatJobMention, formatResumeMention, parseWorkbenchMentions } from '../src/host-inspector.mjs'
+
+async function mountHostFixture(t, { sendToModel = false } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-v020-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const harness = createFetchHarness()
+  const registeredTools = new Map()
+  const effects = []
+  const events = []
+
+  const ctx = {
+    profileContext: { dir },
+    connection: harness.connection,
+    sessionQuery: {
+      listSessions: async () => [],
+      readTitleSnapshots: async () => [],
+      readSession: async () => ({ events: [] }),
+    },
+    llm: {
+      listProviders: () => [],
+      listModels: async () => [],
+    },
+    tools: {
+      register(def) {
+        registeredTools.set(def.name, def)
+        return () => registeredTools.delete(def.name)
+      },
+    },
+    emit(type, payload) {
+      events.push({ type, payload })
+    },
+    on() {
+      return () => {}
+    },
+    provide() {},
+    get(key) {
+      return key === 'tools' ? ctx.tools : null
+    },
+    effect(fn) {
+      const dispose = fn()
+      if (typeof dispose === 'function') effects.push(dispose)
+      return dispose
+    },
+  }
+
+  // Pre-seed control state cleanly via action endpoints after apply
+  await apply(ctx)
+  t.after(async () => {
+    for (const fn of effects.splice(0)) await fn()
+  })
+
+  const callGet = async path => {
+    const res = await harness.dispatch(`/api/career-agent/${path}`, { method: 'GET' })
+    return { status: res.status, data: await res.json() }
+  }
+  const callPost = async (path, body) => {
+    const res = await harness.dispatch(`/api/career-agent/${path}`, {
+      method: 'POST',
+      headers: { 'x-career-agent': '1' },
+      body: JSON.stringify(body),
+    })
+    return { status: res.status, data: await res.json() }
+  }
+
+  if (sendToModel) {
+    const cfgRes = await callPost('action', { action: 'configure', config: { sendToModel: true } })
+    assert.equal(cfgRes.status, 200)
+  }
+
+  return { dir, harness, registeredTools, events, callGet, callPost }
+}
+
+test('v0.2.0 mention grammar round-trips job and resume mentions safely', () => {
+  const jm = formatJobMention({ id: 'job-123', company: 'Acme [AI]', title: 'Senior Infra (GPU)' })
+  const rm = formatResumeMention({ id: 'res-456', title: '张三 · 主简历' })
+  assert.equal(jm, '@[Acme AI · Senior Infra GPU](niuma-job:job-123)')
+  assert.equal(rm, '@[张三 · 主简历](niuma-resume:res-456)')
+  const parsed = parseWorkbenchMentions(`请对比 ${jm} 并调整 ${rm}`)
+  assert.deepEqual(parsed.map(x => [x.kind, x.id]), [
+    ['niuma-job', 'job-123'],
+    ['niuma-resume', 'res-456'],
+  ])
+})
+
+test('v0.2.0 workbench tools enforce sendToModel=false strictly while local inspector HTTP routes still work', async t => {
+  const { registeredTools, callGet, callPost } = await mountHostFixture(t, { sendToModel: false })
+
+  // Seed jobs and resume locally
+  await callPost('action', {
+    action: 'job-add',
+    job: {
+      company: 'AcmeCloud',
+      title: 'GPU Platform Engineer',
+      location: 'Shanghai',
+      url: 'https://acme.example.com/jobs/1',
+      jd: '负责 Kubernetes GPU 调度与推理服务性能优化，要求 3 年 Go 经验。薪资 45-65K。',
+    },
+  })
+  await callPost('action', {
+    action: 'resume-import',
+    title: '林予安 · 主简历',
+    text: '# 林予安\n\n## 工作经历\n- 优化 Kubernetes GPU 调度器延迟降低 35%。\n',
+  })
+
+  const picker = await callGet('inspector?view=picker')
+  assert.equal(picker.status, 200)
+  assert.equal(picker.data.jobs.length, 1)
+  assert.equal(picker.data.resumes.length, 1)
+  const jobId = picker.data.jobs[0].id
+
+  // All 5 model tools MUST refuse with zero payload when sendToModel=false
+  for (const name of [
+    'career_broker_list_focus_jobs',
+    'career_broker_compare_jobs',
+    'career_broker_read_jd_span',
+    'career_broker_inspect_resume',
+    'career_broker_propose_resume_edits',
+  ]) {
+    const tool = registeredTools.get(name)
+    assert.ok(tool, `Expected tool ${name} to be registered`)
+    await assert.rejects(
+      () => tool.execute({ jobIds: [jobId], jobId }),
+      /sendToModel=false/,
+    )
+  }
+
+  // Meanwhile local right sidebar snapshot works completely locally without touching LLM!
+  const snap = await callGet('inspector?view=snapshot&intent=jobs')
+  assert.equal(snap.status, 200)
+  assert.equal(snap.data.jobs.items[0].company, 'AcmeCloud')
+  assert.equal(snap.data.jobs.items[0].salaryHint, '45-65K')
+})
+
+test('v0.2.0 picker ranking, exact-selection compare_jobs, and receipt-note / private-evidence isolation', async t => {
+  const { dir, registeredTools, callGet, callPost } = await mountHostFixture(t, { sendToModel: true })
+
+  // Add 3 jobs: J1 normal active, J2 will receive a receipt, J3 will be pinned
+  await callPost('action', {
+    action: 'job-add',
+    jobs: [
+      { company: 'Alpha', title: 'Role A', location: 'Beijing', url: 'https://alpha.example/a', jd: 'Alpha JD text only 要求分布式系统与 Go 编程' },
+      { company: 'Beta', title: 'Role B', location: 'Shanghai', url: 'https://beta.example/b', jd: 'Beta JD text only 要求 GPU 虚拟化与 CUDA 优化' },
+      { company: 'Gamma', title: 'Role C', location: 'Shenzhen', url: 'https://gamma.example/c', jd: 'Gamma JD secret phrase DO_NOT_LEAK_GAMMA' },
+    ],
+  })
+  const allPicker = await callGet('inspector?view=picker')
+  const byTitle = new Map(allPicker.data.jobs.map(j => [j.title, j]))
+  const jA = byTitle.get('Role A').id
+  const jB = byTitle.get('Role B').id
+  const jC = byTitle.get('Role C').id
+
+  // Pin Role A, record a private receipt note on Role B
+  const pinRes = await callPost('inspector-action', { type: 'pin-job', jobId: jA, pinned: true })
+  assert.equal(pinRes.status, 200)
+  const recRes = await callPost('action', {
+    action: 'receipt',
+    receipt: {
+      id: 'rec-b-1',
+      opportunityId: jB,
+      type: 'interview_invited',
+      round: '一面',
+      occurredAt: '2030-01-01T10:00:00Z',
+      source: 'manual',
+      confirmed: true,
+      evidence: 'PRIVATE_HR_SALARY_NOTES_SECRET_999',
+    },
+  })
+  assert.equal(recRes.status, 200)
+
+  // Mark Role C closed in control.json? Wait: verify pinned sorts first, progress second!
+  const sortedPicker = await callGet('inspector?view=picker')
+  assert.equal(sortedPicker.data.jobs[0].id, jA, 'Pinned job should sort first')
+  assert.equal(sortedPicker.data.jobs[1].id, jB, 'Job with receipt progress should sort ahead of plain discovered jobs')
+
+  // Seed 2 evidence items: one private (shareable=false), one public shareable
+  await callPost('action', { action: 'mode', mode: 'observe' })
+  await callPost('action', { action: 'sources', sources: [{ id: 'manual', projects: ['personal'] }] })
+  await callPost('action', {
+    action: 'intake',
+    type: 'evidence',
+    data: { title: 'PRIVATE_EV_DO_NOT_LEAK', text: 'Internal salary dispute details SECRET_EVIDENCE' },
+  })
+  // Default manual intake evidence has status=pending, shareable=false -> must NEVER leak
+  await callPost('action', {
+    action: 'resume-import',
+    title: 'Master',
+    text: '# Candidate\n\n## Experience\n- Built scheduler reducing tail latency by 30%.\n',
+  })
+
+  const inspectRaw = await registeredTools.get('career_broker_inspect_resume').execute({})
+  assert.doesNotMatch(inspectRaw, /PRIVATE_EV_DO_NOT_LEAK/)
+  assert.doesNotMatch(inspectRaw, /SECRET_EVIDENCE/)
+
+  // Compare strictly J1 & J2 — must NOT include Gamma or private receipt note!
+  const compareRaw = await registeredTools.get('career_broker_compare_jobs').execute({
+    jobIds: [jA, jB],
+    criteria: '成长优先',
+    verdict: 'Role B 已约面且贴合 GPU 方向',
+    rows: [
+      { jobId: jA, fit: '备选', highlight: '分布式匹配', gap: '暂无', quote: '分布式系统' },
+      { jobId: jC, fit: '幽灵串单', highlight: '不该出现', gap: '', quote: '' },
+    ],
+  })
+  assert.doesNotMatch(compareRaw, /DO_NOT_LEAK_GAMMA/)
+  assert.doesNotMatch(compareRaw, /幽灵串单/)
+  assert.doesNotMatch(compareRaw, /PRIVATE_HR_SALARY_NOTES_SECRET_999/)
+
+  const jdSpan = await registeredTools.get('career_broker_read_jd_span').execute({ jobId: jB })
+  assert.doesNotMatch(jdSpan, /PRIVATE_HR_SALARY_NOTES_SECRET_999/)
+  assert.match(jdSpan, /CUDA 优化/)
+
+  const snap = await callGet('inspector?view=snapshot&intent=jobs')
+  assert.deepEqual(snap.data.jobs.items.map(i => i.id), [jA, jB])
+  assert.equal(snap.data.jobs.verdict, 'Role B 已约面且贴合 GPU 方向')
+  void dir
+})
+
+test('v0.2.0 resume proposal enforces fact-guard, baseline conflict 409, selective apply, and 1-click undo', async t => {
+  const { registeredTools, callGet, callPost } = await mountHostFixture(t, { sendToModel: true })
+
+  await callPost('action', {
+    action: 'resume-import',
+    title: '主简历',
+    text: '# 林予安\n\n## 工作经历\n- 负责分布式训练调度，将集群 GPU 利用率提升至 72%。\n- 主导研发推理服务弹性扩缩容模块。\n',
+  })
+
+  const inspected = JSON.parse(await registeredTools.get('career_broker_inspect_resume').execute({}))
+  assert.ok(inspected.baseHash)
+
+  // Stage 2 edits: one truthful wording polish + one fabricated new percentage "提升至 99%" -> guard must reject #2!
+  const stageRes = JSON.parse(await registeredTools.get('career_broker_propose_resume_edits').execute({
+    resumeId: inspected.resumeId,
+    baseHash: inspected.baseHash,
+    summary: '突出 GPU 调度与扩缩容贡献',
+    edits: [
+      {
+        originalLine: '- 主导研发推理服务弹性扩缩容模块。',
+        proposedLine: '主导设计与落地推理服务弹性扩缩容模块，提升资源交付稳定性。',
+        reason: '对齐岗位交付职责表达',
+      },
+      {
+        originalLine: '- 负责分布式训练调度，将集群 GPU 利用率提升至 72%。',
+        proposedLine: '负责分布式训练调度，将集群 GPU 利用率提升至 99% 并节省 500 万成本。',
+        reason: '夸大指标（应被事实护栏拦截）',
+      },
+    ],
+  }))
+  assert.equal(stageRes.acceptedCount, 1)
+  assert.equal(stageRes.rejectedCount, 1)
+
+  const snapAfterStage = await callGet('inspector?view=snapshot&intent=resume')
+  assert.equal(snapAfterStage.data.pendingProposal.items.length, 1)
+  assert.equal(snapAfterStage.data.pendingProposal.rejected.length, 1)
+  const proposalId = snapAfterStage.data.pendingProposal.id
+
+  // Concurrent MD edit conflict must return 409 REVISION_CHANGED without clobbering
+  const staleMd = await callPost('inspector-action', {
+    type: 'save-resume-md',
+    resumeId: inspected.resumeId,
+    baseHash: 'stale_wrong_hash_00',
+    text: '# 林予安\n\n## 工作经历\n- 并发修改冲突测试。\n',
+  })
+  assert.equal(staleMd.status, 409)
+  assert.equal(staleMd.data.code, 'REVISION_CHANGED')
+
+  // Apply proposal cleanly
+  const applied = await callPost('inspector-action', {
+    type: 'apply-proposal',
+    proposalId,
+    baseHash: inspected.baseHash,
+  })
+  assert.equal(applied.status, 200)
+  assert.equal(applied.data.result.appliedCount, 1)
+
+  const afterApply = await callGet('inspector?view=snapshot&intent=resume')
+  assert.match(afterApply.data.resume.text, /提升资源交付稳定性/)
+  assert.equal(afterApply.data.pendingProposal, null)
+  assert.ok(afterApply.data.lastUndo)
+
+  // Undo last apply restores exact original text
+  const undone = await callPost('inspector-action', {
+    type: 'undo-resume',
+    resumeId: afterApply.data.resume.id,
+  })
+  assert.equal(undone.status, 200)
+  const afterUndo = await callGet('inspector?view=snapshot&intent=resume')
+  assert.match(afterUndo.data.resume.text, /- 主导研发推理服务弹性扩缩容模块。/)
+})
+
+test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades cleanly on minimal ctx', async t => {
+  const esbuild = await import('esbuild')
+  const buildDir = await mkdtemp(join(tmpdir(), 'niuma-bridge-test-'))
+  t.after(() => rm(buildDir, { recursive: true, force: true }))
+  const outFile = join(buildDir, 'bridge.mjs')
+  await esbuild.build({
+    entryPoints: [join(process.cwd(), 'client/dsh-native-bridge.jsx')],
+    bundle: true,
+    format: 'esm',
+    platform: 'browser',
+    outfile: outFile,
+    plugins: [{
+      name: 'mock-host-libs',
+      setup(b) {
+        b.onResolve({ filter: /^(react|react\/jsx-runtime|react-dom|@deepseek-ai\/dsh-client-ui-primitives)$/ }, args => ({
+          path: args.path,
+          namespace: 'mock-lib',
+        }))
+        b.onLoad({ filter: /.*/, namespace: 'mock-lib' }, args => {
+          if (args.path === 'react') {
+            return {
+              contents: `
+                export const createElement = (type, props, ...children) => ({ type, props: props || {}, children })
+                export const Fragment = Symbol('Fragment')
+                export const useState = init => [typeof init === 'function' ? init() : init, () => {}]
+                export const useEffect = fn => { globalThis.__bridgeEffects?.push(fn) }
+                export const useMemo = fn => fn()
+                export const useRef = v => ({ current: v })
+                export const useCallback = fn => fn
+                export const createContext = v => ({ Provider: ({ children }) => children, _default: v })
+                export const useContext = c => c?._default
+                export default { createElement, Fragment, useState, useEffect, useMemo, useRef, useCallback, createContext, useContext }
+              `,
+              loader: 'js',
+            }
+          }
+          if (args.path === 'react/jsx-runtime') {
+            return {
+              contents: `
+                export const Fragment = Symbol('Fragment')
+                export const jsx = (type, props) => ({ type, props: props || {} })
+                export const jsxs = jsx
+                export const jsxDEV = jsx
+              `,
+              loader: 'js',
+            }
+          }
+          if (args.path === 'react-dom') {
+            return { contents: 'export const createPortal = (node) => node', loader: 'js' }
+          }
+          return {
+            contents: 'export const Button = () => null; export const DshModal = () => null; export const DshBadge = () => null; export default {}',
+            loader: 'js',
+          }
+        })
+      },
+    }],
+  })
+
+  const { pathToFileURL } = await import('node:url')
+  const { installDshNativeBridge, formatJobMention } = await import(pathToFileURL(outFile).href)
+
+  // 1) Minimal 0.2.2-rc.5 ctx (no inject, no sidebarRight) -> zero throws
+  const offMinimal = installDshNativeBridge({})
+  assert.equal(typeof offMinimal, 'function')
+  offMinimal()
+
+  // 2) Full DSH 0.2.3-alpha.3 contract verification
+  const registeredTabs = []
+  const registeredSlots = new Map()
+  const registeredCmds = []
+  const registeredSources = []
+  const registeredRules = []
+  const registeredEvents = []
+  const openedTabs = []
+  const insertedRefs = []
+  let mountedSession = 'sess-active'
+
+  const fakeServices = {
+    sidebarRight: {
+      mounted: { getSnapshot: () => mountedSession },
+      openTab(kind, opts) { openedTabs.push({ kind, opts }) },
+    },
+    layout: { selectPanel() {} },
+    sessions: {
+      binding: sid => ({ ctx: { sid } }),
+    },
+    conversation: {
+      input: {
+        for: () => ({
+          canInsertReferences: () => true,
+          addReferences: refs => { insertedRefs.push(...refs); return true },
+          focus() {},
+        }),
+      },
+    },
+    sidebarRightTabs: {
+      register: def => { registeredTabs.push(def); return () => {} },
+    },
+    slots: {
+      inject: (_slot, factory) => factory(),
+      register: (meta, comp) => { registeredSlots.set(`${meta.name}:${meta.key || meta.id}`, { meta, comp }); return () => {} },
+    },
+    commandUi: {
+      register: cmd => { registeredCmds.push(cmd); return () => {} },
+    },
+    inputTriggers: {
+      registerSource: src => { registeredSources.push(src); return () => {} },
+    },
+    uiConversation: {
+      userText: { register: rule => { registeredRules.push(rule); return () => {} } },
+      events: { register: def => { registeredEvents.push(def); return () => {} } },
+      binding: b => ({
+        target: () => ({
+          getSnapshot: () => ({
+            nodes: {
+              turnDataSource: () => ({
+                getSnapshot: () => [{ callId: `call-${b?.ctx?.sid || 'x'}`, intent: 'resume', count: 2 }],
+                subscribe: () => () => {},
+              }),
+            },
+          }),
+        }),
+      }),
+    },
+  }
+  const fullCtx = {
+    get: k => fakeServices[k] ?? null,
+    inject(_deps, fn) { return fn(fakeServices) },
+  }
+
+  const dispose = installDshNativeBridge(fullCtx)
+  assert.equal(registeredTabs.length, 2)
+  for (const tab of registeredTabs) {
+    assert.equal(tab.priority, 'extension')
+    assert.ok(Array.isArray(tab.guide) && tab.guide.length === 1)
+  }
+  assert.equal(registeredCmds.length, 2)
+  assert.equal(registeredSources.length, 1)
+  assert.equal(registeredRules.length, 1)
+  assert.equal(registeredEvents.length, 1)
+
+  // Verify UserTextNodeProps ({ node: { data }, raw }) rendering
+  const chipReg = registeredSlots.get('conversation.user.text.node:niuma-workbench')
+  assert.ok(chipReg)
+  const mentionRaw = formatJobMention({ id: 'job_99', company: 'Acme', title: 'SRE' })
+  const chipVnode = chipReg.comp({
+    node: { data: { kind: 'niuma-job', entityId: 'job_99', label: 'Acme · SRE', raw: mentionRaw } },
+    raw: mentionRaw,
+  })
+  assert.equal(chipVnode.type, 'button')
+  assert.equal(chipVnode.children?.[0] ?? chipVnode.props?.children, 'Acme · SRE')
+
+  // Verify turnTail auto-open only fires when sidebarRight.mounted === sessionId
+  const tailReg = registeredSlots.get('conversation.chat.turnTail:dsh-niuma-broker/workbench-tail')
+  assert.ok(tailReg)
+  globalThis.__bridgeEffects = []
+  tailReg.comp({ turn: { turn: 1 }, sessionId: 'sess-other' })
+  for (const fx of globalThis.__bridgeEffects.splice(0)) fx()
+  assert.equal(openedTabs.length, 0, 'Inactive background session must NOT steal Right Sidebar')
+
+  tailReg.comp({ turn: { turn: 1 }, sessionId: 'sess-active' })
+  for (const fx of globalThis.__bridgeEffects.splice(0)) fx()
+  assert.equal(openedTabs.length, 1)
+  assert.equal(openedTabs[0].kind, 'niuma-resume')
+
+  dispose()
+})

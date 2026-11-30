@@ -392,7 +392,12 @@ test('Scheme B staging drawer, duplicate in-place updates, DSH native tools, and
   // Verify clean teardown disposes registered tools & skills
   await dispose()
   assert.deepEqual(toolDisposed.sort(), [
+    'career_broker_compare_jobs',
     'career_broker_import_opportunity',
+    'career_broker_inspect_resume',
+    'career_broker_list_focus_jobs',
+    'career_broker_propose_resume_edits',
+    'career_broker_read_jd_span',
     'career_broker_record_work_win',
     'career_broker_register_ats_board',
   ])
