@@ -1,0 +1,816 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { isShareableEvidence } from './host-provenance.mjs'
+import { annotateJd } from './jd-highlight.mjs'
+import { projectOpportunityStage } from './opportunities.mjs'
+import { validateResumeEditLine } from './resume-fact-guard.mjs'
+
+const MAX_COMPARE_JOBS = 5
+const MAX_PICKER_JOBS = 80
+const MAX_PROPOSAL_EDITS = 15
+const BULLET_PREFIX_RE = /^(\s*(?:[-*•]|\d+[.)])\s+)(.*)$/u
+
+export function hashResumeText(text) {
+  return createHash('sha256').update(String(text || ''), 'utf8').digest('hex').slice(0, 16)
+}
+
+export function formatJobMention({ id, company = '', title = '' }) {
+  const safeId = String(id || '').trim()
+  const rawLabel = [company, title].filter(Boolean).join(' · ') || safeId
+  const label = rawLabel.replace(/[\[\]()\r\n]/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, 72)
+  return `@[${label}](niuma-job:${safeId})`
+}
+
+export function formatResumeMention({ id, title = '' }) {
+  const safeId = String(id || '').trim()
+  const label = (String(title || '').trim() || safeId).replace(/[\[\]()\r\n]/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, 72)
+  return `@[${label}](niuma-resume:${safeId})`
+}
+
+export function parseWorkbenchMentions(text, from = 0) {
+  const raw = String(text || '')
+  const re = /@\[([^\]\r\n]+)\]\((niuma-job|niuma-resume):([^\s)]+)\)/gu
+  re.lastIndex = Math.max(0, Number(from) || 0)
+  const out = []
+  let m
+  while ((m = re.exec(raw)) !== null) {
+    out.push({
+      kind: m[2],
+      id: m[3],
+      label: m[1],
+      raw: m[0],
+      start: m.index,
+      end: m.index + m[0].length,
+    })
+  }
+  return out
+}
+
+function conflictError(message) {
+  const err = new Error(message)
+  err.status = 409
+  err.code = 'REVISION_CHANGED'
+  return err
+}
+
+function splitLeadingBullet(line) {
+  const raw = String(line || '')
+  const match = BULLET_PREFIX_RE.exec(raw)
+  if (!match) return { prefix: '', body: raw.trim() }
+  return { prefix: match[1], body: match[2].trim() }
+}
+
+function extractSalaryHint(jd) {
+  const text = String(jd || '')
+  const patterns = [
+    /(?:\d{1,3}\s*[-~～]\s*\d{1,3}\s*[kKwW万](?:\s*[×*·]\s*\d{1,2}\s*薪)?)/u,
+    /(?:\$\s*\d{2,3}[kK]?\s*[-~–]\s*\$?\s*\d{2,3}[kK])/u,
+    /(?:年薪|月薪|薪资|Base)\s*[:：]?\s*[^\n。；;]{3,28}/iu,
+  ]
+  for (const re of patterns) {
+    const m = re.exec(text)
+    if (m?.[0]) return m[0].trim().slice(0, 40)
+  }
+  return ''
+}
+
+function buildMissingFlags(job, salaryHint) {
+  const flags = []
+  if (!salaryHint) flags.push('未标薪资')
+  const jdLen = String(job?.jd || '').trim().length
+  if (jdLen < 80 || job?.jdPreview) flags.push('JD 待补全')
+  if (job?.closedAt) flags.push('已关闭')
+  return flags
+}
+
+function stageLabel(stage, locale = 'zh') {
+  const isEn = String(locale || '').toLowerCase().startsWith('en')
+  const zh = {
+    discovered: '新发现',
+    contacted: '已联系',
+    resume_sent: '已投简历',
+    submitted: '已网申',
+    acknowledged: '已确认收到',
+    invited: '邀约面试',
+    interview_confirmed: '待面试',
+    interview_completed: '已面完',
+    offer_received: '拿到 Offer',
+    offer_accepted: '已接 Offer',
+    started: '已入职',
+    rejected: '未通过',
+    withdrawn: '已撤回',
+    offer_declined: '已婉拒 Offer',
+  }
+  const en = {
+    discovered: 'Discovered',
+    contacted: 'Contacted',
+    resume_sent: 'Resume Sent',
+    submitted: 'Submitted',
+    acknowledged: 'Acknowledged',
+    invited: 'Invited',
+    interview_confirmed: 'Interviewing',
+    interview_completed: 'Interviewed',
+    offer_received: 'Offer',
+    offer_accepted: 'Accepted',
+    started: 'Started',
+    rejected: 'Rejected',
+    withdrawn: 'Withdrawn',
+    offer_declined: 'Declined',
+  }
+  const table = isEn ? en : zh
+  return table[stage] || (isEn ? 'Open' : '在看')
+}
+
+function buildLocalSignals(job, intel) {
+  const signals = []
+  if (Array.isArray(intel?.insights)) {
+    for (const item of intel.insights) {
+      if (item?.quote && typeof item.quote === 'string') {
+        const cat = item.kind === 'gap' ? 'gap' : item.kind === 'edge' ? 'matched' : 'focus'
+        signals.push({ term: item.quote, category: cat, priority: 90 })
+      }
+    }
+  }
+  if (Array.isArray(intel?.lookupTerms)) {
+    for (const t of intel.lookupTerms.slice(0, 6)) {
+      const term = typeof t === 'string' ? t : t?.term
+      if (term) signals.push({ term, category: 'learn', priority: 70 })
+    }
+  }
+  const jdText = String(job?.jd || '')
+  if (signals.length === 0 && jdText) {
+    const lines = jdText
+      .split(/\r?\n/u)
+      .map(s => s.replace(/^[-*•\d.)\s]+/u, '').trim())
+      .filter(s => s.length >= 14 && s.length <= 160)
+      .slice(0, 6)
+    for (const line of lines) {
+      signals.push({ term: line, category: 'focus', priority: 60 })
+    }
+  }
+  return signals
+}
+
+function latestReceiptMap(receipts = []) {
+  const byOpp = new Map()
+  for (const row of receipts || []) {
+    if (!row?.opportunityId) continue
+    const ts = String(row.occurredAt || row.at || row.createdAt || '')
+    const prev = byOpp.get(row.opportunityId)
+    if (!prev || ts > prev.latestAt) {
+      byOpp.set(row.opportunityId, {
+        count: (prev?.count || 0) + 1,
+        latestAt: ts,
+      })
+    } else {
+      prev.count += 1
+    }
+  }
+  return byOpp
+}
+
+export function createHostInspector({
+  store,
+  getControl,
+  exclusive,
+  resumeFor,
+  commitControl,
+  publish,
+}) {
+  const state = {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    activeIntent: 'jobs',
+    jobs: {
+      jobIds: [],
+      criteria: '',
+      verdict: '',
+      watchouts: [],
+      rowsById: {},
+      updatedAt: null,
+    },
+    resume: {
+      resumeId: '',
+      pendingProposal: null,
+      lastUndo: null,
+    },
+  }
+
+  function bump(intent = null) {
+    state.version += 1
+    state.updatedAt = new Date().toISOString()
+    if (intent === 'jobs' || intent === 'resume') state.activeIntent = intent
+    publish?.('inspector.changed', { version: state.version, activeIntent: state.activeIntent })
+    return state.version
+  }
+
+  function rankJobs(control, query = '') {
+    const needle = String(query || '').trim().toLowerCase()
+    const receipts = Array.isArray(control?.receipts) ? control.receipts : []
+    const feedbackMap = control?.jobFeedback ?? {}
+    const rMap = latestReceiptMap(receipts)
+    const rows = []
+    for (const job of control?.opportunities ?? []) {
+      if (!job?.id) continue
+      const fb = feedbackMap[job.id]
+      if (fb?.status === 'dismissed' && !needle) continue
+      const haystack = `${job.company || ''} ${job.title || ''} ${job.location || ''} ${job.sourceSite || ''}`.toLowerCase()
+      if (needle && !haystack.includes(needle)) continue
+      const rInfo = rMap.get(job.id)
+      const pinned = fb?.status === 'pinned'
+      const stage = projectOpportunityStage(receipts, job.id)?.stage || 'discovered'
+      const hasProgress = Boolean(rInfo?.count > 0 || (stage && stage !== 'discovered'))
+      rows.push({
+        id: job.id,
+        company: job.company || '',
+        title: job.title || '',
+        location: job.location || '',
+        sourceSite: job.sourceSite || job.provider || '',
+        stage,
+        stageLabel: stageLabel(stage),
+        pinned,
+        hasProgress,
+        closed: Boolean(job.closedAt),
+        updatedAt: rInfo?.latestAt || job.verifiedAt || job.firstSeenAt || '',
+        url: job.url || '',
+      })
+    }
+    rows.sort((a, b) =>
+      Number(b.pinned) - Number(a.pinned)
+      || Number(b.hasProgress) - Number(a.hasProgress)
+      || Number(!b.closed) - Number(!a.closed)
+      || String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
+      || a.id.localeCompare(b.id)
+    )
+    return rows.slice(0, MAX_PICKER_JOBS)
+  }
+
+  async function resolveTargetResume(core, explicitResumeId = '') {
+    const resumes = (core?.resumes ?? []).filter(r => r && !r.archivedAt && r.status !== 'revoked')
+    if (explicitResumeId) {
+      const exact = resumes.find(r => r.id === explicitResumeId)
+      if (!exact) throw new Error('找不到指定的简历版本。')
+      return exact
+    }
+    if (state.resume.resumeId) {
+      const active = resumes.find(r => r.id === state.resume.resumeId)
+      if (active) return active
+    }
+    const primary = resumeFor(core?.resumes ?? [], undefined, core?.defaultMasterTrackId)
+    if (primary && !primary.archivedAt && primary.status !== 'revoked') return primary
+    return resumes[0] || null
+  }
+
+  async function buildPickerData(query = '') {
+    const control = getControl()
+    const core = await store.summary()
+    const jobs = rankJobs(control, query)
+    const defaultMasterTrackId = core.defaultMasterTrackId || ''
+    const resumes = (core.resumes ?? [])
+      .filter(r => r && !r.archivedAt && r.status !== 'revoked')
+      .map(r => ({
+        id: r.id,
+        title: r.title || '未命名简历',
+        kind: r.kind || 'import',
+        opportunityId: r.opportunityId || '',
+        status: r.status || 'pending',
+        isDefault: Boolean(r.trackId && r.trackId === defaultMasterTrackId),
+        updatedAt: r.updatedAt || r.createdAt || '',
+      }))
+      .sort((a, b) =>
+        Number(b.isDefault) - Number(a.isDefault)
+        || String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
+      )
+      .slice(0, 30)
+    return {
+      version: state.version,
+      jobs,
+      resumes,
+    }
+  }
+
+  function setJobsComparison({ jobIds = [], criteria = '', verdict = '', watchouts = [], rows = [] } = {}) {
+    const control = getControl()
+    const byId = new Map((control?.opportunities ?? []).map(job => [job.id, job]))
+    const validIds = []
+    for (const rawId of Array.isArray(jobIds) ? jobIds : []) {
+      const id = String(rawId || '').trim()
+      if (!id || !byId.has(id) || validIds.includes(id)) continue
+      validIds.push(id)
+      if (validIds.length >= MAX_COMPARE_JOBS) break
+    }
+    if (validIds.length === 0) throw new Error('请至少选择一个有效岗位进行对比。')
+    const validSet = new Set(validIds)
+    const rowsById = {}
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const id = String(row?.jobId || row?.id || '').trim()
+      if (!id || !validSet.has(id)) continue
+      rowsById[id] = {
+        jobId: id,
+        fit: String(row.fit || '').trim().slice(0, 60),
+        highlight: String(row.highlight || '').trim().slice(0, 180),
+        gap: String(row.gap || '').trim().slice(0, 180),
+        quote: String(row.quote || '').trim().slice(0, 180),
+      }
+    }
+    state.jobs = {
+      jobIds: validIds,
+      criteria: String(criteria || '').trim().slice(0, 120),
+      verdict: String(verdict || '').trim().slice(0, 420),
+      watchouts: (Array.isArray(watchouts) ? watchouts : [])
+        .map(w => String(w || '').trim().slice(0, 160))
+        .filter(Boolean)
+        .slice(0, 4),
+      rowsById,
+      updatedAt: new Date().toISOString(),
+    }
+    const version = bump('jobs')
+    return { version, jobIds: validIds }
+  }
+
+  function selectJobsInView(jobIds = []) {
+    return setJobsComparison({ jobIds })
+  }
+
+  function buildJobsSnapshot(locale = 'zh', explicitJobIds = null) {
+    const control = getControl()
+    const opportunities = control?.opportunities ?? []
+    const byId = new Map(opportunities.map(j => [j.id, j]))
+    const receipts = Array.isArray(control?.receipts) ? control.receipts : []
+    const feedbackMap = control?.jobFeedback ?? {}
+    const intels = new Map((control?.intels ?? []).filter(r => r?.opportunityId).map(r => [r.opportunityId, r]))
+
+    let activeIds = Array.isArray(explicitJobIds) && explicitJobIds.length > 0
+      ? explicitJobIds.filter(id => byId.has(id)).slice(0, MAX_COMPARE_JOBS)
+      : state.jobs.jobIds.filter(id => byId.has(id))
+
+    if (activeIds.length === 0) {
+      activeIds = rankJobs(control).slice(0, 3).map(r => r.id)
+    }
+
+    const items = activeIds.map(id => {
+      const job = byId.get(id)
+      const intel = intels.get(id) || null
+      const stage = projectOpportunityStage(receipts, id)?.stage || 'discovered'
+      const salaryHint = extractSalaryHint(job.jd)
+      const signals = buildLocalSignals(job, intel)
+      const highlighted = annotateJd(job.jd || '', signals)
+      const quotes = []
+      const seenQuote = new Set()
+      for (const block of highlighted.blocks || []) {
+        for (const span of block.spans || []) {
+          if (!span.category) continue
+          const text = String(span.text || '').trim()
+          if (text.length < 4 || seenQuote.has(text)) continue
+          seenQuote.add(text)
+          quotes.push({
+            id: `${id}:q:${quotes.length}`,
+            text: text.slice(0, 160),
+            category: span.category,
+          })
+          if (quotes.length >= 5) break
+        }
+        if (quotes.length >= 5) break
+      }
+      if (quotes.length === 0 && String(job.jd || '').trim()) {
+        const snippetLines = String(job.jd)
+          .split(/\r?\n/u)
+          .map(s => s.replace(/^[-*•\d.)\s]+/u, '').trim())
+          .filter(s => s.length >= 12)
+          .slice(0, 4)
+        for (const snippet of snippetLines) {
+          quotes.push({
+            id: `${id}:q:${quotes.length}`,
+            text: snippet.slice(0, 160),
+            category: 'focus',
+          })
+        }
+      }
+      return {
+        id: job.id,
+        company: job.company || '',
+        title: job.title || '',
+        location: job.location || '',
+        stage,
+        stageLabel: stageLabel(stage, locale),
+        salaryHint,
+        sourceSite: job.sourceSite || job.provider || '',
+        firstSeenAt: job.firstSeenAt || '',
+        verifiedAt: job.verifiedAt || '',
+        url: job.url || '',
+        pinned: feedbackMap[id]?.status === 'pinned',
+        closed: Boolean(job.closedAt),
+        missingFlags: buildMissingFlags(job, salaryHint),
+        aiRow: state.jobs.rowsById?.[id] || null,
+        quotes,
+      }
+    })
+
+    return {
+      version: state.version,
+      criteria: state.jobs.criteria,
+      verdict: state.jobs.verdict,
+      watchouts: state.jobs.watchouts,
+      updatedAt: state.jobs.updatedAt,
+      items,
+    }
+  }
+
+  async function buildResumeSnapshot(explicitResumeId = '') {
+    const core = await store.summary()
+    const target = await resolveTargetResume(core, explicitResumeId)
+    if (!target) {
+      return {
+        version: state.version,
+        resume: null,
+        pendingProposal: null,
+        lastUndo: null,
+      }
+    }
+    state.resume.resumeId = target.id
+    let text = ''
+    try {
+      text = await store.previewResume(target.id)
+    } catch {
+      text = String(target.text || '')
+    }
+    const baseHash = hashResumeText(text)
+    const pending = state.resume.pendingProposal
+      && state.resume.pendingProposal.resumeId === target.id
+      && state.resume.pendingProposal.baseHash === baseHash
+      ? state.resume.pendingProposal
+      : null
+    const lastUndo = state.resume.lastUndo && state.resume.lastUndo.resumeId === target.id
+      ? { resumeId: target.id, appliedAt: state.resume.lastUndo.appliedAt, summary: state.resume.lastUndo.summary }
+      : null
+
+    const lines = text.split(/\r?\n/u).map((line, index) => ({
+      lineIndex: index,
+      lineNumber: index + 1,
+      text: line,
+      editable: Boolean(line.trim() && !/^#{1,6}\s/u.test(line.trim())),
+    }))
+
+    return {
+      version: state.version,
+      resume: {
+        id: target.id,
+        title: target.title || '未命名简历',
+        kind: target.kind || 'import',
+        status: target.status || 'pending',
+        opportunityId: target.opportunityId || '',
+        template: target.appearance?.template || 'onyx',
+        style: target.appearance?.style || null,
+        updatedAt: target.updatedAt || target.createdAt || '',
+        baseHash,
+        text,
+        lines,
+      },
+      pendingProposal: pending,
+      lastUndo,
+    }
+  }
+
+  function selectResumeInView(resumeId = '') {
+    state.resume.resumeId = String(resumeId || '').trim()
+    const version = bump('resume')
+    return { version, resumeId: state.resume.resumeId }
+  }
+
+  async function stageResumeProposal({ resumeId = '', baseHash = '', summary = '', edits = [], locale = 'zh' } = {}) {
+    const core = await store.summary()
+    const target = await resolveTargetResume(core, resumeId)
+    if (!target) throw new Error('尚未找到可调整的简历版本。')
+    const currentText = await store.previewResume(target.id)
+    const currentHash = hashResumeText(currentText)
+    if (baseHash && baseHash !== currentHash) {
+      throw conflictError('简历在提案期间已被修改（版本基线不一致），请重新读取最新简历后重试。')
+    }
+
+    const evidenceById = new Map((core.evidence ?? []).map(ev => [ev.id, ev]))
+    const rawLines = currentText.split(/\r?\n/u)
+    const items = []
+    const rejected = []
+    const usedLineIndices = new Set()
+
+    for (const rawEdit of (Array.isArray(edits) ? edits : []).slice(0, MAX_PROPOSAL_EDITS)) {
+      const origInput = String(rawEdit?.originalLine || '').trim()
+      const nextInputRaw = String(rawEdit?.proposedLine || '').trim()
+      const reason = String(rawEdit?.reason || '').trim().slice(0, 200)
+      const evidenceId = String(rawEdit?.evidenceId || '').trim()
+      if (!origInput || !nextInputRaw) {
+        rejected.push({ originalLine: origInput, proposedLine: nextInputRaw, reason: '原句与建议文本均不能为空。' })
+        continue
+      }
+
+      let matches = rawLines.reduce((acc, line, idx) => {
+        if (line === origInput) acc.push(idx)
+        return acc
+      }, [])
+      if (matches.length === 0) {
+        const origBody = splitLeadingBullet(origInput).body
+        matches = rawLines.reduce((acc, line, idx) => {
+          if (line.trim() === origInput || (origBody && splitLeadingBullet(line).body === origBody)) acc.push(idx)
+          return acc
+        }, [])
+      }
+      if (matches.length !== 1) {
+        rejected.push({
+          originalLine: origInput,
+          proposedLine: nextInputRaw,
+          reason: matches.length === 0 ? '未在当前简历中找到匹配的原文行。' : '原文行存在多处匹配，无法唯一定位。',
+        })
+        continue
+      }
+      const lineIndex = matches[0]
+      if (usedLineIndices.has(lineIndex)) {
+        rejected.push({ originalLine: origInput, proposedLine: nextInputRaw, reason: '同一行不能在同一提案中重复修改。' })
+        continue
+      }
+
+      const matchedLine = rawLines[lineIndex]
+      const { prefix: matchedPrefix, body: matchedBody } = splitLeadingBullet(matchedLine)
+      const { body: nextBody } = splitLeadingBullet(nextInputRaw)
+      if (!matchedBody) {
+        rejected.push({ originalLine: matchedLine, proposedLine: nextInputRaw, reason: '不能改写空行。' })
+        continue
+      }
+      if (!nextBody || nextBody === matchedBody) {
+        rejected.push({ originalLine: matchedLine, proposedLine: nextInputRaw, reason: '建议文本与原文无实质改动。' })
+        continue
+      }
+
+      let resolvedEvidence = null
+      if (evidenceId) {
+        const ev = evidenceById.get(evidenceId)
+        if (!ev || !isShareableEvidence(ev)) {
+          rejected.push({ originalLine: matchedLine, proposedLine: nextInputRaw, reason: '引用的成果证据未批准或未授权对外使用。' })
+          continue
+        }
+        resolvedEvidence = ev
+      }
+
+      const guard = validateResumeEditLine({
+        original: matchedLine,
+        rewritten: nextBody,
+        locale,
+      })
+      if (!guard.ok) {
+        rejected.push({ originalLine: matchedLine, proposedLine: nextInputRaw, reason: guard.reason })
+        continue
+      }
+
+      usedLineIndices.add(lineIndex)
+      items.push({
+        id: randomUUID(),
+        lineIndex,
+        lineNumber: lineIndex + 1,
+        originalLine: matchedLine,
+        proposedLine: `${matchedPrefix}${nextBody}`,
+        reason,
+        evidenceId: resolvedEvidence?.id || '',
+        evidenceTitle: resolvedEvidence?.title || '',
+        checked: true,
+      })
+    }
+
+    const proposal = {
+      id: randomUUID(),
+      resumeId: target.id,
+      baseHash: currentHash,
+      summary: String(summary || '').trim().slice(0, 240),
+      createdAt: new Date().toISOString(),
+      items,
+      rejected,
+    }
+    state.resume.resumeId = target.id
+    state.resume.pendingProposal = proposal
+    const version = bump('resume')
+    return {
+      version,
+      proposal,
+      acceptedCount: items.length,
+      rejectedCount: rejected.length,
+    }
+  }
+
+  async function applyResumeProposal({ proposalId = '', selectedIds = null, baseHash = '' } = {}) {
+    return exclusive(async () => {
+      const proposal = state.resume.pendingProposal
+      if (!proposal || (proposalId && proposal.id !== proposalId)) {
+        throw new Error('待审提案已过期或不存在，请重新发起。')
+      }
+      const currentText = await store.previewResume(proposal.resumeId)
+      const currentHash = hashResumeText(currentText)
+      const expectedHash = baseHash || proposal.baseHash
+      if (currentHash !== expectedHash || currentHash !== proposal.baseHash) {
+        state.resume.pendingProposal = null
+        bump('resume')
+        throw conflictError('简历内容在应用前已被其他编辑修改，已取消覆盖，请重新生成提案。')
+      }
+
+      const selectedSet = Array.isArray(selectedIds) && selectedIds.length > 0
+        ? new Set(selectedIds.map(String))
+        : null
+      const chosen = proposal.items
+        .filter(item => (selectedSet ? selectedSet.has(item.id) : item.checked !== false))
+        .sort((a, b) => b.lineIndex - a.lineIndex)
+      if (chosen.length === 0) throw new Error('请至少勾选一条待应用的修改建议。')
+
+      const lines = currentText.split(/\r?\n/u)
+      for (const item of chosen) {
+        if (lines[item.lineIndex] !== item.originalLine) {
+          state.resume.pendingProposal = null
+          bump('resume')
+          throw conflictError('目标简历行内容已发生变化，已停止写入以防误覆盖。')
+        }
+        lines[item.lineIndex] = item.proposedLine
+      }
+      const nextText = lines.join('\n')
+      const evidenceIds = [...new Set(chosen.map(i => i.evidenceId).filter(Boolean))]
+      const currentMeta = (await store.summary()).resumes.find(r => r.id === proposal.resumeId)
+      const revised = await store.reviseResume(proposal.resumeId, {
+        text: nextText,
+        inPlace: currentMeta?.status === 'pending' && currentMeta?.autoSaved === true,
+        ...(evidenceIds.length ? { evidenceIds } : {}),
+      })
+      state.resume.lastUndo = {
+        resumeId: revised.id,
+        previousText: currentText,
+        appliedAt: new Date().toISOString(),
+        summary: proposal.summary || `应用 ${chosen.length} 处简历调整`,
+      }
+      state.resume.resumeId = revised.id
+      state.resume.pendingProposal = null
+      const version = bump('resume')
+      return {
+        version,
+        resumeId: revised.id,
+        appliedCount: chosen.length,
+        baseHash: hashResumeText(nextText),
+      }
+    })
+  }
+
+  function dismissResumeProposal(proposalId = '') {
+    if (state.resume.pendingProposal && (!proposalId || state.resume.pendingProposal.id === proposalId)) {
+      state.resume.pendingProposal = null
+      return { version: bump('resume'), dismissed: true }
+    }
+    return { version: state.version, dismissed: false }
+  }
+
+  async function saveResumeMarkdown({ resumeId = '', text = '', baseHash = '' } = {}) {
+    return exclusive(async () => {
+      const core = await store.summary()
+      const target = await resolveTargetResume(core, resumeId)
+      if (!target) throw new Error('找不到目标简历。')
+      const currentText = await store.previewResume(target.id)
+      const currentHash = hashResumeText(currentText)
+      if (baseHash && baseHash !== currentHash) {
+        throw conflictError('检测到外部或 AI 刚更新了这份简历，请先刷新再保存，避免互相覆盖。')
+      }
+      const nextText = String(text || '')
+      if (!nextText.trim()) throw new Error('简历内容不能为空。')
+      const revised = await store.reviseResume(target.id, {
+        text: nextText,
+        inPlace: target.status === 'pending' && target.autoSaved === true,
+      })
+      state.resume.lastUndo = {
+        resumeId: revised.id,
+        previousText: currentText,
+        appliedAt: new Date().toISOString(),
+        summary: '侧边栏 Markdown 快改',
+      }
+      state.resume.resumeId = revised.id
+      if (state.resume.pendingProposal?.resumeId === target.id) {
+        state.resume.pendingProposal = null
+      }
+      const version = bump('resume')
+      return {
+        version,
+        resumeId: revised.id,
+        baseHash: hashResumeText(nextText),
+      }
+    })
+  }
+
+  async function approveResumeVersion(resumeId = '') {
+    return exclusive(async () => {
+      const id = String(resumeId || state.resume.resumeId || '').trim()
+      if (!id) throw new Error('未指定简历版本。')
+      const result = await store.reviewResume(id, { action: 'approve' })
+      state.resume.resumeId = result.id || id
+      return { version: bump('resume'), resume: result }
+    })
+  }
+
+  async function undoResumeApply(resumeId = '') {
+    return exclusive(async () => {
+      const undo = state.resume.lastUndo
+      if (!undo || (resumeId && undo.resumeId !== resumeId)) {
+        throw new Error('当前没有可撤销的侧边栏写入。')
+      }
+      const core = await store.summary()
+      const target = await resolveTargetResume(core, undo.resumeId)
+      if (!target) throw new Error('目标简历版本已不存在。')
+      const revised = await store.reviseResume(target.id, {
+        text: undo.previousText,
+        inPlace: target.status === 'pending' && target.autoSaved === true,
+      })
+      state.resume.resumeId = revised.id
+      state.resume.lastUndo = null
+      const version = bump('resume')
+      return {
+        version,
+        resumeId: revised.id,
+        baseHash: hashResumeText(undo.previousText),
+      }
+    })
+  }
+
+  function reset() {
+    state.jobs = { jobIds: [], criteria: '', verdict: '', watchouts: [], rowsById: {}, updatedAt: null }
+    state.resume = { resumeId: '', pendingProposal: null, lastUndo: null }
+    state.activeIntent = 'jobs'
+    bump()
+  }
+
+  async function handleAction(body = {}, { recordJobFeedback } = {}) {
+    const type = String(body?.type || '').trim()
+    switch (type) {
+      case 'select-jobs':
+        return selectJobsInView(body.jobIds)
+      case 'select-resume':
+        return selectResumeInView(body.resumeId)
+      case 'apply-proposal':
+        return applyResumeProposal({ proposalId: body.proposalId, selectedIds: body.selectedIds, baseHash: body.baseHash })
+      case 'dismiss-proposal':
+        return dismissResumeProposal(body.proposalId)
+      case 'save-resume-md':
+        return saveResumeMarkdown({ resumeId: body.resumeId, text: body.text, baseHash: body.baseHash })
+      case 'approve-resume':
+        return approveResumeVersion(body.resumeId)
+      case 'undo-resume':
+        return undoResumeApply(body.resumeId)
+      case 'pin-job': {
+        if (typeof recordJobFeedback !== 'function') throw new Error('不支持收藏操作。')
+        const outcome = await recordJobFeedback({ id: body.jobId, status: body.pinned ? 'pinned' : 'clear' })
+        return { version: bump('jobs'), ...outcome }
+      }
+      default:
+        throw new Error('不支持的检查器操作类型。')
+    }
+  }
+
+  async function readView(url, reqLocale = 'zh') {
+    const view = String(url?.searchParams?.get('view') || 'snapshot').trim()
+    if (view === 'version') {
+      return {
+        version: state.version,
+        updatedAt: state.updatedAt,
+        activeIntent: state.activeIntent,
+        hasPendingProposal: Boolean(state.resume.pendingProposal?.items?.length),
+      }
+    }
+    if (view === 'picker') {
+      return buildPickerData(url?.searchParams?.get('q') || '')
+    }
+    const intentParam = String(url?.searchParams?.get('intent') || '').trim()
+    const intent = intentParam === 'resume' || intentParam === 'jobs' ? intentParam : state.activeIntent
+    const jobIdsParam = String(url?.searchParams?.get('jobIds') || '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean)
+    const resumeIdParam = String(url?.searchParams?.get('resumeId') || '').trim()
+    const resumeSnap = await buildResumeSnapshot(resumeIdParam)
+    return {
+      version: state.version,
+      updatedAt: state.updatedAt,
+      activeIntent: intent,
+      jobs: buildJobsSnapshot(reqLocale, jobIdsParam.length ? jobIdsParam : null),
+      resume: resumeSnap.resume,
+      pendingProposal: resumeSnap.pendingProposal,
+      lastUndo: resumeSnap.lastUndo,
+    }
+  }
+
+  return {
+    getVersion: () => state.version,
+    touch: () => bump(),
+    buildPickerData,
+    setJobsComparison,
+    selectJobsInView,
+    buildJobsSnapshot,
+    selectResumeInView,
+    buildResumeSnapshot,
+    stageResumeProposal,
+    applyResumeProposal,
+    dismissResumeProposal,
+    saveResumeMarkdown,
+    approveResumeVersion,
+    undoResumeApply,
+    handleAction,
+    readView,
+    reset,
+  }
+}

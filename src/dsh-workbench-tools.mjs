@@ -1,0 +1,335 @@
+import { isShareableEvidence } from './host-provenance.mjs'
+
+const MAX_JD_EXCERPT = 1200
+
+function makeOutput(projector = null) {
+  return {
+    schema: { type: 'string' },
+    render: (_args, value) => [{ type: 'text', text: String(value ?? '') }],
+    ...(typeof projector === 'function' ? { presentationMeta: projector } : {}),
+  }
+}
+
+function formatLineNumberedMarkdown(text, maxLines = 180) {
+  const lines = String(text || '').split(/\r?\n/u)
+  const limited = lines.slice(0, maxLines)
+  const numbered = limited.map((line, idx) => `L${idx + 1}: ${line}`).join('\n')
+  return lines.length > maxLines
+    ? `${numbered}\n... (${lines.length - maxLines} more lines)`
+    : numbered
+}
+
+/**
+ * Registers the 5 scoped, privacy-gated native DSH workbench tools on `ctx.tools`.
+ */
+export function registerWorkbenchDshTools({
+  ctx,
+  optionalService,
+  getControl,
+  store,
+  inspector,
+  locale = 'zh',
+}) {
+  const toolsSvc = optionalService?.('tools')
+  if (typeof toolsSvc?.register !== 'function') return () => {}
+
+  const assertModelAllowed = () => {
+    const cfg = getControl?.()?.config
+    if (cfg?.sendToModel !== true) {
+      throw new Error(
+        locale === 'en'
+          ? 'Niuma Broker privacy gate is OFF (sendToModel=false). Refused to read jobs/resumes/evidence for the model; enable model sending in Niuma Broker -> Sources or compare locally in the sidebar.'
+          : '牛马经纪人「模型发送开关」当前为关闭（sendToModel=false），已严格拒绝向模型读取岗位/简历/证据内容；可在牛马经纪人「来源与授权」开启，或直接在右侧栏做纯本地对照。',
+      )
+    }
+  }
+
+  const listFocusJobsTool = {
+    name: 'career_broker_list_focus_jobs',
+    description: 'Read-only ranked list of pinned, active-progress, and open Niuma Broker job postings (metadata only, up to 12). Use when the user asks which roles they are tracking or wants to pick roles to compare.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional keyword filter across company, title, or location' },
+        limit: { type: 'integer', description: 'Max roles to return (1-12, default 8)' },
+      },
+    },
+    output: makeOutput(),
+    isConcurrencySafe: () => true,
+    execute: async (args = {}) => {
+      assertModelAllowed()
+      const limit = Math.min(12, Math.max(1, Number(args?.limit) || 8))
+      const { jobs } = await inspector.buildPickerData(args?.query || '')
+      const picked = jobs.slice(0, limit).map(j => ({
+        id: j.id,
+        company: j.company,
+        title: j.title,
+        location: j.location,
+        stage: j.stageLabel,
+        pinned: j.pinned,
+        closed: j.closed,
+      }))
+      return JSON.stringify({ count: picked.length, jobs: picked })
+    },
+  }
+
+  const compareJobsTool = {
+    name: 'career_broker_compare_jobs',
+    description: 'Push a curated 1..5 job comparison + verdict into Niuma Broker Right Sidebar workbench so the user visually inspects structured diffs and exact JD quotes. Call this whenever comparing/ranking specific jobs, and keep your chat reply concise (<= 200 chars of decisive judgment + trade-offs).',
+    parameters: {
+      type: 'object',
+      properties: {
+        jobIds: {
+          type: 'array',
+          items: { type: 'string' },
+          minItems: 1,
+          maxItems: 5,
+          description: 'Exact 1..5 job IDs to compare side-by-side.',
+        },
+        criteria: { type: 'string', description: 'Current decision criteria (e.g. "成长性优先，但接受单程 <= 45 分钟")' },
+        verdict: { type: 'string', description: 'Concise 1-2 sentence conclusion across the compared jobs' },
+        watchouts: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Up to 4 missing items or diligence watchouts',
+        },
+        rows: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              jobId: { type: 'string' },
+              fit: { type: 'string', description: 'Short tier/verdict label (no 0-100 pseudo-scores)' },
+              highlight: { type: 'string', description: 'Strongest grounded match/upside' },
+              gap: { type: 'string', description: 'Key missing requirement or trade-off' },
+              quote: { type: 'string', description: 'Short verbatim JD phrase supporting this point' },
+            },
+            required: ['jobId'],
+          },
+        },
+      },
+      required: ['jobIds'],
+    },
+    output: makeOutput((args, value) => {
+      try {
+        const parsed = JSON.parse(String(value || '{}'))
+        return {
+          niumaWorkbench: true,
+          intent: 'jobs',
+          version: parsed.version,
+          jobIds: parsed.jobIds,
+          count: Array.isArray(parsed.jobIds) ? parsed.jobIds.length : 0,
+        }
+      } catch {
+        return { niumaWorkbench: true, intent: 'jobs', jobIds: Array.isArray(args?.jobIds) ? args.jobIds : [] }
+      }
+    }),
+    presentCall: args => ({
+      card: 'generic',
+      kind: 'edit',
+      title: `更新右侧岗位对照 (${Array.isArray(args?.jobIds) ? args.jobIds.length : 0} 岗)`,
+    }),
+    execute: async (args = {}) => {
+      assertModelAllowed()
+      const res = inspector.setJobsComparison({
+        jobIds: args?.jobIds,
+        criteria: args?.criteria,
+        verdict: args?.verdict,
+        watchouts: args?.watchouts,
+        rows: args?.rows,
+      })
+      const snap = inspector.buildJobsSnapshot(locale, res.jobIds)
+      return JSON.stringify({
+        version: res.version,
+        jobIds: res.jobIds,
+        summary: snap.items.map(item => ({
+          id: item.id,
+          company: item.company,
+          title: item.title,
+          location: item.location,
+          stage: item.stageLabel,
+          salaryHint: item.salaryHint,
+          missingFlags: item.missingFlags,
+          topQuotes: item.quotes.slice(0, 3).map(q => q.text),
+        })),
+        instruction: '右侧对照工作台已同步刷新，请在左侧对话仅用 <=200 字给出关键取舍与结论，不要复读完整清单。',
+      })
+    },
+  }
+
+  const readJdSpanTool = {
+    name: 'career_broker_read_jd_span',
+    description: 'Read a bounded excerpt (<= 1200 chars) of ONE explicit job JD for deep verification. Never dumps receipt notes or private evidence.',
+    parameters: {
+      type: 'object',
+      properties: {
+        jobId: { type: 'string', description: 'Target job ID' },
+        query: { type: 'string', description: 'Optional keyword to center the JD excerpt around' },
+        offset: { type: 'integer', description: 'Optional character offset (used when query is omitted)' },
+      },
+      required: ['jobId'],
+    },
+    output: makeOutput(),
+    isConcurrencySafe: () => true,
+    execute: async (args = {}) => {
+      assertModelAllowed()
+      const id = String(args?.jobId || '').trim()
+      const job = (getControl()?.opportunities ?? []).find(j => j.id === id)
+      if (!job) throw new Error(`找不到指定岗位：${id}`)
+      const jd = String(job.jd || '').trim()
+      if (!jd) return JSON.stringify({ jobId: id, company: job.company, title: job.title, excerpt: '', empty: true })
+      const q = String(args?.query || '').trim()
+      let start = Math.max(0, Math.min(jd.length, Number(args?.offset) || 0))
+      if (q) {
+        const hit = jd.toLowerCase().indexOf(q.toLowerCase())
+        if (hit >= 0) start = Math.max(0, hit - 180)
+      }
+      const excerpt = jd.slice(start, start + MAX_JD_EXCERPT)
+      return JSON.stringify({
+        jobId: id,
+        company: job.company || '',
+        title: job.title || '',
+        location: job.location || '',
+        totalLength: jd.length,
+        start,
+        excerpt,
+        hasMore: start + excerpt.length < jd.length,
+      })
+    },
+  }
+
+  const inspectResumeTool = {
+    name: 'career_broker_inspect_resume',
+    description: 'Inspect current (or specified) Niuma Broker resume with line numbers and baseHash, plus ONLY approved shareable work evidence. Automatically focuses the Right Sidebar Resume Preview.',
+    parameters: {
+      type: 'object',
+      properties: {
+        resumeId: { type: 'string', description: 'Optional specific resume ID; omits to inspect active resume' },
+      },
+    },
+    output: makeOutput((_args, value) => {
+      try {
+        const parsed = JSON.parse(String(value || '{}'))
+        return {
+          niumaWorkbench: true,
+          intent: 'resume',
+          version: parsed.version,
+          resumeId: parsed.resumeId,
+          title: parsed.title,
+        }
+      } catch {
+        return { niumaWorkbench: true, intent: 'resume' }
+      }
+    }),
+    isConcurrencySafe: () => true,
+    execute: async (args = {}) => {
+      assertModelAllowed()
+      const requestedId = String(args?.resumeId || '').trim()
+      if (requestedId) inspector.selectResumeInView(requestedId)
+      const snap = await inspector.buildResumeSnapshot(requestedId)
+      if (!snap.resume) throw new Error('当前暂无可预览的简历版本，请先在牛马经纪人导入或生成简历。')
+      const core = await store.summary()
+      const shareableEvidence = (core.evidence ?? [])
+        .filter(isShareableEvidence)
+        .slice(-24)
+        .map(ev => ({
+          id: ev.id,
+          title: ev.title || '',
+          impact: ev.impact || ev.summary || '',
+        }))
+      return JSON.stringify({
+        version: snap.version,
+        resumeId: snap.resume.id,
+        title: snap.resume.title,
+        status: snap.resume.status,
+        baseHash: snap.resume.baseHash,
+        numberedLines: formatLineNumberedMarkdown(snap.resume.text),
+        shareableEvidence,
+      })
+    },
+  }
+
+  const proposeResumeEditsTool = {
+    name: 'career_broker_propose_resume_edits',
+    description: 'Stage guarded line-by-line resume edit proposals into Niuma Broker Right Sidebar for human review (NEVER overwrites disk directly; enforced by resume-fact-guard against fabricated metrics/facts and baseline conflict). Call career_broker_inspect_resume first to get exact originalLine and baseHash.',
+    parameters: {
+      type: 'object',
+      properties: {
+        resumeId: { type: 'string', description: 'Target resume ID from career_broker_inspect_resume' },
+        baseHash: { type: 'string', description: 'Exact baseHash from career_broker_inspect_resume' },
+        summary: { type: 'string', description: '1-sentence summary of this tailoring pass' },
+        edits: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 15,
+          items: {
+            type: 'object',
+            properties: {
+              originalLine: { type: 'string', description: 'Exact verbatim single line from the current resume' },
+              proposedLine: { type: 'string', description: 'Single-line replacement wording without newly invented numbers or URLs' },
+              reason: { type: 'string', description: 'Why this edit fits the target role' },
+              evidenceId: { type: 'string', description: 'Optional shareable evidence ID supporting any new factual detail' },
+            },
+            required: ['originalLine', 'proposedLine'],
+          },
+        },
+      },
+      required: ['resumeId', 'baseHash', 'edits'],
+    },
+    output: makeOutput((args, value) => {
+      try {
+        const parsed = JSON.parse(String(value || '{}'))
+        return {
+          niumaWorkbench: true,
+          intent: 'resume',
+          version: parsed.version,
+          resumeId: parsed.resumeId,
+          proposalId: parsed.proposalId,
+          acceptedCount: parsed.acceptedCount,
+          rejectedCount: parsed.rejectedCount,
+        }
+      } catch {
+        return { niumaWorkbench: true, intent: 'resume', resumeId: args?.resumeId || '' }
+      }
+    }),
+    presentCall: args => ({
+      card: 'generic',
+      kind: 'edit',
+      title: `暂存简历行级建议 (${Array.isArray(args?.edits) ? args.edits.length : 0} 处)`,
+    }),
+    execute: async (args = {}) => {
+      assertModelAllowed()
+      const res = await inspector.stageResumeProposal({
+        resumeId: args?.resumeId,
+        baseHash: args?.baseHash,
+        summary: args?.summary,
+        edits: args?.edits,
+        locale,
+      })
+      return JSON.stringify({
+        version: res.version,
+        resumeId: res.proposal.resumeId,
+        proposalId: res.proposal.id,
+        acceptedCount: res.acceptedCount,
+        rejectedCount: res.rejectedCount,
+        rejectedReasons: res.proposal.rejected.map(r => r.reason),
+        instruction: '建议已推送到右侧「简历预览」Diff 面板等待用户一键应用；请只在左侧简洁总结调整思路（<=180字），如有被事实护栏拦截的条目请坦诚说明。',
+      })
+    },
+  }
+
+  const disposers = []
+  for (const tool of [listFocusJobsTool, compareJobsTool, readJdSpanTool, inspectResumeTool, proposeResumeEditsTool]) {
+    try {
+      const off = toolsSvc.register(tool)
+      if (typeof off === 'function') disposers.push(off)
+      else if (typeof off?.dispose === 'function') disposers.push(() => off.dispose())
+    } catch {}
+  }
+
+  return () => {
+    for (const off of disposers.splice(0)) {
+      try { off() } catch {}
+    }
+  }
+}

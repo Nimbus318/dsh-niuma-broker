@@ -60,6 +60,8 @@ import { createHostReceipts, personalScheduleItems } from './host-receipts.mjs'
 import { createHostDiscovery } from './host-discovery.mjs'
 import { createHostWatch, indexByOpportunity, mergeBoards, RUN_SCOPES } from './host-watch.mjs'
 import { createHostPostRouteHandler, jsonResponse, readJsonRequestBody, requestHeader } from './host-routes.mjs'
+import { createHostInspector } from './host-inspector.mjs'
+import { registerWorkbenchDshTools } from './dsh-workbench-tools.mjs'
 
 export { attributeChatResumeProvenance, personalScheduleItems }
 
@@ -68,6 +70,7 @@ export const inject = ['profileContext', 'connection', 'sessionQuery', 'llm']
 const API_PREFIX = '/api/career-agent'
 export const FETCH_ROUTES = Object.freeze([
   { slug: 'state', methods: ['GET'], requestBody: 'buffered' },
+  { slug: 'inspector', methods: ['GET'], requestBody: 'buffered' },
   { slug: 'resume-activity', methods: ['GET'], requestBody: 'buffered' },
   { slug: 'models', methods: ['GET'], requestBody: 'buffered' },
   { slug: 'personal-targets', methods: ['GET'], requestBody: 'buffered' },
@@ -76,6 +79,7 @@ export const FETCH_ROUTES = Object.freeze([
   { slug: 'sessions', methods: ['GET'], requestBody: 'buffered' },
   { slug: 'workspaces', methods: ['GET'], requestBody: 'buffered' },
   { slug: 'action', methods: ['POST'], requestBody: 'streaming' },
+  { slug: 'inspector-action', methods: ['POST'], requestBody: 'streaming' },
   { slug: 'local-preview', methods: ['POST'], requestBody: 'streaming' },
   { slug: 'export-pdf', methods: ['POST'], requestBody: 'streaming' },
   { slug: 'resume-chat', methods: ['POST'], requestBody: 'streaming' },
@@ -481,6 +485,7 @@ export async function apply(ctx) {
   let marketInsightAbort = null
   let lastAutoInsightAttemptAt = 0
   let lastClientLocale = ''
+  let inspector = null
   const recordingSources = new Map()
   const recordingReviews = new Map()
   const appIconCache = new Map()
@@ -531,6 +536,7 @@ export async function apply(ctx) {
       cachedView = null
       cachedMarket = null
     })
+    inspector?.touch?.()
   }
 
   function publish(type, facts = {}) {
@@ -681,6 +687,15 @@ export async function apply(ctx) {
     picked,
     string,
     modelText,
+  })
+
+  inspector = createHostInspector({
+    store,
+    getControl: () => control,
+    exclusive,
+    resumeFor,
+    commitControl: commit,
+    publish,
   })
 
   async function summary(req = null, { deferMarket = false } = {}) {
@@ -1406,6 +1421,7 @@ export async function apply(ctx) {
     cachedMarket = null
     cachedCua = null
     triage.clearPreviews()
+    inspector?.reset?.()
     run?.abort.abort()
     triage.abort()
     marketInsightAbort?.abort()
@@ -3350,6 +3366,9 @@ ${uiLanguageDirective(loc)}`, {
         const id = url.searchParams.get('id')
         return jsonResponse(200, id && activityIdPattern.test(id) ? resumeActivity(id) : null)
       }
+      if (method === 'GET' && slug === 'inspector') {
+        return jsonResponse(200, await inspector.readView(url, reqLocale))
+      }
       if (method === 'GET' && slug === 'models') {
         const providers = ctx.llm.listProviders().slice(0, 16)
         const resolveModelMeta = typeof ctx.llm.resolveModelInfo === 'function'
@@ -3488,7 +3507,7 @@ ${uiLanguageDirective(loc)}`, {
         'local-preview', 'export-pdf', 'resume-chat', 'jd-study-chat',
         'suggest', 'suggest-directions', 'parse-resume-file',
       ])
-      if (method === 'POST' && (postRoutes.has(slug) || slug === 'action')) {
+      if (method === 'POST' && (postRoutes.has(slug) || slug === 'action' || slug === 'inspector-action')) {
         const contentType = requestHeader(request, 'content-type') || ''
         const lowerContentType = contentType.toLowerCase()
         const isJsonReq = lowerContentType.startsWith('application/json')
@@ -3509,9 +3528,14 @@ ${uiLanguageDirective(loc)}`, {
             error: isEn ? 'Active profile changed. Ignored stale request from another profile.' : '当前配置档已切换，已忽略来自另一配置档的延迟写入。',
           })
         }
+        if (slug === 'inspector-action') {
+          return jsonResponse(200, { ok: true, result: await inspector.handleAction(body, { recordJobFeedback }) })
+        }
         const handled = await handlePostRoute({ slug, request, body, reqLocale, isEn, isBinaryUpload })
         if (handled) return handled
-        return jsonResponse(200, { ok: true, result: await action(body, reqLocale, request.signal) })
+        const result = await action(body, reqLocale, request.signal)
+        if (String(body?.action || '').startsWith('resume-')) inspector?.touch?.()
+        return jsonResponse(200, { ok: true, result })
       }
       return jsonResponse(404, { ok: false, error: isEn ? 'Endpoint not found.' : '找不到此操作。' })
     } catch (error) {
@@ -3552,6 +3576,14 @@ ${uiLanguageDirective(loc)}`, {
       ensureManualAuthorized,
       publish,
     })
+    const disposeWorkbenchTools = registerWorkbenchDshTools({
+      ctx,
+      optionalService,
+      getControl: () => control,
+      store,
+      inspector,
+      locale: activeLocale(),
+    })
     const runBackgroundLoop = () => {
       tick().catch(error => ctx.logger?.warn?.('牛马经纪人后台检查未完成: %s', error.message))
       synchronize().catch(() => ctx.logger?.warn?.('牛马经纪人未能记录个人日程同步结果。'))
@@ -3576,6 +3608,7 @@ ${uiLanguageDirective(loc)}`, {
       if (startupWarmupTimer) clearTimeout(startupWarmupTimer)
       if (marketWarmupTimer) clearImmediate(marketWarmupTimer)
       invalidate()
+      try { disposeWorkbenchTools?.() } catch {}
       try { disposeBrokerTools?.() } catch {}
       try { stopLoop?.() } catch {}
       await Promise.all(removeRoutes.splice(0).map(fn => Promise.resolve(fn?.()).catch(() => {})))
