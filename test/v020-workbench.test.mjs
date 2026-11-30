@@ -725,8 +725,28 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.match(css, /\.ca-page\.ca-sb-host\s+\.ca-local-rich-source\s+textarea\b/)
   assert.match(css, /\.ca-page\.ca-sb-host\s+\.ca-sb-editor\b/)
 
-  // SidebarWorkbench isolates LocalRichEditor per resume.id & supports edit/md/!pdfSupported export
+  // SidebarWorkbench isolates LocalRichEditor per resume.id, guards versionRef, & supports prepare-export
   const wbSrc = readFileSync(new URL('../client/SidebarWorkbench.jsx', import.meta.url), 'utf8')
-  assert.match(wbSrc, /<LocalRichEditor[\s\S]*?key=\{resume\.id\}/)
+  assert.match(wbSrc, /<LocalRichEditor[\s\S]*?key=\{resume\.id\}[\s\S]*?text=\{editorText\}/)
   assert.match(wbSrc, /exportResumeArtifact/)
+  assert.match(wbSrc, /nextVer === versionRef\.current \+ 1/)
+  assert.match(wbSrc, /type:\s*'prepare-export'/)
+
+  // host-inspector prepare-export enforces store.exportResume approval check (blocks revoked resumes)
+  const inspector3 = createHostInspector({
+    store: {
+      summary: async () => ({ resumes: [] }),
+      exportResume: async id => {
+        if (id === 'revoked-1') throw new Error('Only a human-approved resume version can be exported.')
+        return '# Verified Approved Text'
+      },
+    },
+    getControl: () => ({ opportunities: [], intels: [], receipts: [], jobFeedback: [] }),
+  })
+  await assert.rejects(
+    () => inspector3.handleAction({ type: 'prepare-export', resumeId: 'revoked-1' }),
+    /human-approved/,
+  )
+  const okExport = await inspector3.handleAction({ type: 'prepare-export', resumeId: 'approved-1' })
+  assert.equal(okExport.text, '# Verified Approved Text')
 })

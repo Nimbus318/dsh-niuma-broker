@@ -736,6 +736,12 @@ export function createHostInspector({
         return saveResumeMarkdown({ resumeId: body.resumeId, text: body.text, baseHash: body.baseHash, forceOverwrite: body.forceOverwrite === true })
       case 'approve-resume':
         return approveResumeVersion(body.resumeId)
+      case 'prepare-export': {
+        const id = String(body.resumeId || state.resume.resumeId || '').trim()
+        if (!id) throw new Error('未指定简历版本。')
+        const text = await store.exportResume(id)
+        return { resumeId: id, text }
+      }
       case 'update-appearance': {
         return exclusive(async () => {
           const id = String(body.resumeId || state.resume.resumeId || '').trim()

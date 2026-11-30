@@ -68,9 +68,10 @@ function useInspectorSnapshot({ visible = true, initialIntent = 'jobs', explicit
   const silentAction = React.useCallback(async payload => {
     const res = await request('inspector-action', payload, undefined, { locale })
     const nextVer = Number(res?.result?.version || 0)
-    if (nextVer > versionRef.current) versionRef.current = nextVer
+    if (nextVer === versionRef.current + 1) versionRef.current = nextVer
+    else if (nextVer > versionRef.current + 1) void loadSnapshot()
     return res?.result
-  }, [locale])
+  }, [loadSnapshot, locale])
 
   return { snapshot, loading, error, setError, reload: loadSnapshot, postAction, silentAction }
 }
@@ -287,6 +288,9 @@ export function SidebarResumeTab({
   const segId = React.useId()
 
   const resume = snapshot?.resume || null
+  const isCurrentDraft = Boolean(resume && dirtyResumeId === resume.id)
+  const editorText = isCurrentDraft ? draftText : (resume?.text || '')
+  const isDirty = Boolean(dirty && isCurrentDraft)
   const pendingProposal = snapshot?.pendingProposal || null
   const lastUndo = snapshot?.lastUndo || null
   const templates = Array.isArray(snapshot?.templates) ? snapshot.templates : []
@@ -430,8 +434,8 @@ export function SidebarResumeTab({
   const handleBeforeExport = React.useCallback(async targetId => {
     if (!resume) return false
     let id = targetId || resume.id
-    const needsApprove = dirty || resume.status !== 'approved'
-    if (dirty) {
+    const needsApprove = isDirty || resume.status !== 'approved'
+    if (isDirty) {
       const savedId = await saveMarkdown({ forceOverwrite: false })
       if (!savedId) return false
       id = savedId
@@ -443,8 +447,9 @@ export function SidebarResumeTab({
         setActiveResumeId(id)
       }
     }
-    return { targetId: id, text: draftText || resume.text || '' }
-  }, [resume, dirty, draftText, saveMarkdown, postAction])
+    const verified = await request('inspector-action', { type: 'prepare-export', resumeId: id }, undefined, { locale: bcp47 })
+    return { targetId: id, text: verified?.result?.text || editorText || resume.text || '' }
+  }, [resume, isDirty, editorText, saveMarkdown, postAction, bcp47])
 
   const handleExportClick = async () => {
     if (!resume || busy || directExporting || exportState.exporting) return
@@ -463,7 +468,7 @@ export function SidebarResumeTab({
         title: resume.title,
         template: localTemplate,
         style: normalizeResumeStyle(localStyle, localTemplate),
-        text: draftText || resume.text || '',
+        text: editorText || resume.text || '',
         beforeExport: handleBeforeExport,
         t,
       })
@@ -501,8 +506,8 @@ export function SidebarResumeTab({
             </select>
           ) : <strong>{t('workbench.tabResume')}</strong>}
           {resume && (
-            <span className={`ca-sb-badge ${dirty ? 'is-dirty' : resume.status === 'approved' ? 'is-ok' : 'is-pending'}`}>
-              {dirty ? t('workbench.unsaved') : resume.status === 'approved' ? t('workbench.approved') : t('workbench.pending')}
+            <span className={`ca-sb-badge ${isDirty ? 'is-dirty' : resume.status === 'approved' ? 'is-ok' : 'is-pending'}`}>
+              {isDirty ? t('workbench.unsaved') : resume.status === 'approved' ? t('workbench.approved') : t('workbench.pending')}
             </span>
           )}
         </div>
@@ -522,7 +527,7 @@ export function SidebarResumeTab({
               disabled={busy || Boolean(directExporting) || Boolean(exportState.exporting)}
               onClick={() => void handleExportClick()}
             >
-              {dirty
+              {isDirty
                 ? (pdfSupported ? t('resume.saveExportPdf') : t('resume.saveExport'))
                 : (resume.status === 'approved' ? (pdfSupported ? t('workbench.exportPdf') : 'HTML') : t('workbench.approveAndExport'))}
             </Button>
@@ -536,7 +541,7 @@ export function SidebarResumeTab({
         <div className="ca-sb-conflict">
           <span>{t('workbench.concurrentConflict')}</span>
           <div className="ca-sb-btn-row">
-            <Button variant="ghost" size="sm" onClick={() => { setDraftText(resume?.text || ''); setDraftBaseHash(resume?.baseHash || ''); setDirty(false); setBaseConflict(false); setError('') }}>
+            <Button variant="ghost" size="sm" onClick={() => { setDraftText(resume?.text || ''); setDraftBaseHash(resume?.baseHash || ''); setDirty(false); setDirtyResumeId(resume?.id || ''); setBaseConflict(false); setError('') }}>
               {t('workbench.reloadLatest')}
             </Button>
             {(mode === 'md' || mode === 'edit') && (
@@ -592,7 +597,7 @@ export function SidebarResumeTab({
           )}
 
           <div className="ca-sb-proposal-actions">
-            <Button variant="primary" size="sm" disabled={busy || dirty || selectedEditIds.length === 0} onClick={() => void handleApplyProposal()}>
+            <Button variant="primary" size="sm" disabled={busy || isDirty || selectedEditIds.length === 0} onClick={() => void handleApplyProposal()}>
               {t('workbench.applySelected', { count: selectedEditIds.length })}
             </Button>
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => void postAction({ type: 'dismiss-proposal', proposalId: pendingProposal.id })}>
@@ -628,11 +633,11 @@ export function SidebarResumeTab({
         </div>
       )}
 
-      {dirty && (
+      {isDirty && (
         <div className="ca-sb-save-bar">
           <span className="ca-sb-muted">{t('workbench.unsaved')}</span>
           <div className="ca-sb-btn-row">
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setDraftText(resume?.text || ''); setDraftBaseHash(resume?.baseHash || ''); setDirty(false); setBaseConflict(false); setError('') }}>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setDraftText(resume?.text || ''); setDraftBaseHash(resume?.baseHash || ''); setDirty(false); setDirtyResumeId(resume?.id || ''); setBaseConflict(false); setError('') }}>
               {t('workbench.revertDraft')}
             </Button>
             <Button variant="primary" size="sm" disabled={busy || baseConflict} onClick={() => void handleSaveMd()}>
@@ -653,8 +658,8 @@ export function SidebarResumeTab({
         <div className="ca-sb-editor-wrap">
           <textarea
             className="ca-sb-editor"
-            value={draftText}
-            onChange={e => { setDraftText(e.target.value); setDirty(true) }}
+            value={editorText}
+            onChange={e => { setDraftText(e.target.value); setDirty(true); setDirtyResumeId(resume.id) }}
             onKeyDown={e => {
               if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
                 e.preventDefault()
@@ -668,11 +673,12 @@ export function SidebarResumeTab({
         <div className="ca-sb-rich-wrap">
           <LocalRichEditor
             key={resume.id}
-            text={draftText}
+            text={editorText}
             onChange={next => {
-              if (next !== draftText) {
+              if (next !== editorText) {
                 setDraftText(next)
                 setDirty(true)
+                setDirtyResumeId(resume.id)
               }
             }}
             onSaveShortcut={() => void handleSaveMd()}
@@ -683,8 +689,8 @@ export function SidebarResumeTab({
         <div className="ca-sb-studio-stage">
           <LocalTemplatePaper
             title={resume.title}
-            text={dirty ? draftText : resume.text}
-            previewingUnapplied={dirty || resume.status !== 'approved'}
+            text={isDirty ? editorText : resume.text}
+            previewingUnapplied={isDirty || resume.status !== 'approved'}
             templates={templates}
             template={localTemplate}
             onSelectTemplate={nextTpl => persistAppearance(nextTpl, localStyle)}
