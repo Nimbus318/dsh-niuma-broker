@@ -15,6 +15,7 @@
   border-left: 0.5px solid var(--ca-line-subtle);
   color: var(--ca-ink);
   background: var(--ca-bg);
+  container: ca-sheet / inline-size;
   overflow: hidden;
   box-shadow: -16px 0 48px rgba(15, 23, 42, 0.14);
   animation: ca-sheet-in 220ms var(--ca-out) both;
@@ -64,6 +65,11 @@
 .ca-sheet-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: nowrap; }
 .ca-sheet-actions > .ca-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ca-sheet-actions > .ca-inline { flex: none; flex-wrap: nowrap; white-space: nowrap; }
+@container ca-sheet (max-width: 420px) {
+  .ca-sheet-actions { flex-wrap: wrap; }
+  .ca-sheet-actions > .ca-meta { flex: 1 1 100%; }
+  .ca-sheet-actions > .ca-inline { flex-wrap: wrap; white-space: normal; }
+}
 
 .ca-sheet-group { display: grid; gap: 8px; padding: 0; margin: 0; border: 0; }
 .ca-sheet-group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -267,14 +273,38 @@
 @keyframes ca-orbit { to { transform: rotate(360deg); } }
 @keyframes ca-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 
-@container (max-width: 860px) {
+@container ca-page (max-width: 860px) {
   .ca-narrow-switcher { display: flex; }
   .ca-studio-split { grid-template-columns: 1fr; }
   .ca-studio-right { border-left: 0; }
   .ca-studio-split[data-mobile-pane='edit'] .ca-studio-right { display: none; }
-  .ca-studio-split[data-mobile-pane='preview'] .ca-studio-left { display: none; }
+  .ca-studio-split[data-mobile-pane='preview'] {
+    display: flex;
+    flex-direction: column;
+  }
+  .ca-studio-split[data-mobile-pane='preview'] .ca-studio-left { display: contents; }
+  .ca-studio-split[data-mobile-pane='preview'] .ca-editor-host { display: none; }
+  .ca-studio-split[data-mobile-pane='preview'] .ca-studio-left-scroll {
+    order: 1;
+    flex: 0 1 auto;
+    max-height: 42%;
+    border-bottom: 0.5px solid var(--ca-line-subtle);
+  }
+  .ca-studio-split[data-mobile-pane='preview'] .ca-studio-left-scroll:not(:has(> :not(.ca-editor-host))) {
+    display: none;
+  }
+  .ca-studio-split[data-mobile-pane='preview'] .ca-studio-right {
+    order: 2;
+    flex: 1 1 0;
+    min-height: 0;
+  }
+  .ca-studio-split[data-mobile-pane='preview'] .ca-sb-native-actions,
+  .ca-studio-split[data-mobile-pane='preview'] .ca-command-dock {
+    order: 3;
+    flex: none;
+  }
 }
-@container (max-width: 660px) {
+@container ca-page (max-width: 660px) {
   .ca-header-inner { grid-template-columns: 1fr auto; row-gap: 6px; padding: 8px 14px; }
   .ca-nav { grid-area: 2 / 1 / 3 / 3; justify-self: start; }
   .ca-row { flex-wrap: wrap; }
@@ -288,6 +318,7 @@
     transition: none !important;
   }
   .ca-loading-shell { opacity: 1; }
+  .ca-model-disclosure[data-open='true'] > .ca-model-disclosure-inner { overflow: visible; }
 }
 
 /* ==========================================================================
@@ -446,10 +477,14 @@
   flex-wrap: nowrap;
   white-space: nowrap;
 }
-@container (max-width: 660px) {
+@container ca-page (max-width: 660px) {
   .ca-dsh-page-head {
     flex-wrap: wrap;
     gap: 10px;
+  }
+  .ca-dsh-page-head > .ca-inline {
+    flex-wrap: wrap;
+    white-space: normal;
   }
 }
 .ca-dsh-page-head h2 {
@@ -665,7 +700,14 @@
 /* Wide SideSheet for Job Detail Workspace */
 .ca-source-sheet.is-wide { width: min(680px, 95vw); }
 .ca-sheet-heading-text { display: grid; gap: 2px; min-width: 0; }
-.ca-sheet-heading-text h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ca-sheet-heading-text h2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+  line-height: 1.32;
+}
 
 /* Keyword Term Box inside BoardSubscribeSheet */
 
@@ -841,7 +883,7 @@
 }
 .ca-debrief-quad strong { font-size: 11.5px; font-weight: 600; color: var(--ca-muted); }
 
-@media (max-width: 640px) {
+@container ca-sheet (max-width: 560px) {
   .ca-debrief-grid { grid-template-columns: 1fr; }
 }
 
@@ -1521,7 +1563,7 @@
   white-space: nowrap;
 }
 
-@media (max-width: 720px) {
+@container ca-page (max-width: 720px) {
   .ca-watch-head { flex-wrap: wrap; }
 }
 
@@ -1631,8 +1673,6 @@
 }
 .ca-effort-pop {
   min-width: 148px;
-  left: auto;
-  right: 0;
 }
 .ca-select-trigger {
   width: 100%;
@@ -1706,6 +1746,10 @@
   max-height: 220px;
   overflow-y: auto;
   animation: ca-pop-up 150ms var(--ca-out) both !important;
+}
+.ca-select-pop.ca-effort-pop {
+  left: auto;
+  right: 0;
 }
 .ca-select-pop.is-down {
   top: calc(100% + 6px);

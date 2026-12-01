@@ -454,3 +454,15 @@ test('client CSS manifest covers all style files cleanly and enforces zero-orpha
     ['ca-unused-dead-rule']
   )
 })
+
+test('narrow sidebar container queries replace viewport @media width rules and default sidebar Resume to preview', async () => {
+  const [css, resumeSrc] = await Promise.all([
+    readClientCss(),
+    readFile(join(ROOT, 'client', 'ResumeWorkbench.jsx'), 'utf8'),
+  ])
+  const widthMediaMatches = css.match(/@media[^{]*\b(?:max|min)-width\s*:/gi) || []
+  assert.deepEqual(widthMediaMatches, [], `Unexpected viewport width @media rules found: ${widthMediaMatches.join(', ')}`)
+  assert.match(css, /container:\s*ca-page\s*\/\s*inline-size/)
+  assert.match(css, /container:\s*ca-sheet\s*\/\s*inline-size/)
+  assert.match(resumeSrc, /useState\(\(\)\s*=>\s*\(inSidebar\s*\?\s*'preview'\s*:\s*'edit'\)\)/)
+})

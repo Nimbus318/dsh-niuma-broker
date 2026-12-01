@@ -28,11 +28,17 @@
   padding-bottom: 0;
 }
 
-@container (max-width: 680px) {
+@container ca-page (max-width: 680px) {
   .ca-page.ca-in-sidebar .ca-header-inner {
     grid-template-columns: auto 1fr auto;
-    gap: 8px;
+    gap: 6px;
+    min-height: 46px;
     padding: 6px 12px;
+  }
+
+  .ca-page.ca-in-sidebar .ca-nav {
+    grid-area: auto;
+    justify-self: center;
   }
 
   .ca-page.ca-in-sidebar .ca-brand h1 {
@@ -44,14 +50,106 @@
   }
 
   .ca-page.ca-in-sidebar .ca-studio,
-  .ca-page.ca-in-sidebar .ca-studio-bar,
   .ca-page.ca-in-sidebar .ca-narrow-switcher,
-  .ca-page.ca-in-sidebar .ca-studio-split,
-  .ca-page.ca-in-sidebar .ca-paper-stage-scroll {
+  .ca-page.ca-in-sidebar .ca-studio-split {
     max-width: 100%;
     min-width: 0;
     box-sizing: border-box;
     overflow-x: hidden;
+  }
+
+  .ca-page.ca-in-sidebar .ca-studio-bar {
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    overflow: visible;
+    padding: 6px 12px;
+    gap: 6px;
+  }
+
+  .ca-page.ca-in-sidebar .ca-paper-stage-scroll {
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 10px 10px 18px;
+    scrollbar-gutter: auto;
+  }
+
+  .ca-page.ca-in-sidebar .ca-review-card {
+    margin: 10px 12px 8px;
+  }
+
+  .ca-page.ca-in-sidebar .ca-review-bar {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .ca-page.ca-in-sidebar .ca-sb-native-actions {
+    padding: 8px 12px;
+    gap: 5px;
+  }
+}
+
+@container ca-page (max-width: 640px) {
+  .ca-jobs-toolbar {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  .ca-job-card > .ca-feedback-bar {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .ca-jobs-search {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+@container ca-page (max-width: 560px) {
+  .ca-ins-quad-readout {
+    height: auto;
+    min-height: 32px;
+    flex-wrap: wrap;
+    padding: 6px 10px;
+  }
+}
+
+@container ca-page (max-width: 480px) {
+  .ca-page.ca-in-sidebar .ca-source-trigger {
+    padding: 0 8px;
+    gap: 5px;
+  }
+
+  .ca-page.ca-in-sidebar .ca-source-trigger-label {
+    display: none;
+  }
+
+  .ca-page.ca-in-sidebar .ca-nav button {
+    padding: 0 9px;
+    font-size: 12.5px;
+  }
+}
+
+@container ca-sheet (max-width: 420px) {
+  .ca-model-select-pair {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ca-effort-wrap {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .ca-sheet-body {
+    padding: 14px 14px 24px;
+  }
+
+  .ca-sheet-heading {
+    padding: 12px 14px;
   }
 }
 
@@ -683,6 +781,36 @@
   background: rgba(37, 99, 235, 0.1);
   color: var(--ca-blue);
   font-weight: 500;
+}
+
+.ca-paper-stage-scroll[data-zoomed='true'] .ca-paper-stage {
+  justify-content: flex-start;
+}
+
+.ca-paper-stage-scroll[data-zoomed='true'] .ca-paper-sheet-box {
+  flex: none;
+  margin-inline: auto;
+}
+
+.ca-detail-tabs-sticky {
+  position: sticky;
+  top: -16px;
+  z-index: 4;
+  background: var(--ca-bg);
+  padding: 6px 0;
+  margin: -6px 0;
+}
+
+.ca-ins-hm-corner,
+.ca-ins-hm-rowhead {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--ca-bg);
+}
+
+.ca-page .ca-tip-pop {
+  max-width: min(282px, calc(100cqi - 32px));
 }
 
 [data-ds-dark-theme] .ca-sb-turn-card-icon {

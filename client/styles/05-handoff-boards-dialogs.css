@@ -6,7 +6,10 @@
   gap: 16px;
   align-items: stretch;
 }
-@media (max-width: 680px) {
+.ca-handoff-split:not(:has(.ca-mini-paper-col)) {
+  grid-template-columns: 1fr;
+}
+@container ca-sheet (max-width: 580px) {
   .ca-handoff-split {
     grid-template-columns: 1fr;
   }
@@ -942,8 +945,8 @@
   font-variant-numeric: tabular-nums;
 }
 .ca-ver-menu-list.is-structured {
-  width: 388px !important;
-  max-width: min(388px, 90vw) !important;
+  width: min(388px, calc(100cqi - 24px)) !important;
+  max-width: calc(100cqi - 24px) !important;
   max-height: min(540px, 74vh);
   padding: 0 !important;
   overflow: hidden !important;
@@ -2230,7 +2233,7 @@
   to { transform: rotate(360deg); }
 }
 
-@container (max-width: 840px) {
+@container ca-page (max-width: 840px) {
   .ca-sm-dock {
     flex-wrap: wrap;
     gap: 6px;
@@ -2247,6 +2250,12 @@
   }
   .ca-sm-archive {
     flex: 1 1 100%;
+  }
+}
+@container (max-width: 440px) {
+  .ca-sm-node {
+    padding: 7px 8px;
+    gap: 6px;
   }
 }
 
@@ -2553,7 +2562,22 @@
   }
 }
 
-@media (hover: none), (max-width: 680px) {
+@media (hover: none) {
+  .ca-job-card {
+    align-items: flex-start;
+  }
+  .ca-job-card-side {
+    min-height: 0;
+    gap: 8px;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+  .ca-job-card-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+@container ca-page (max-width: 640px) {
   .ca-job-card {
     align-items: flex-start;
   }
@@ -2747,7 +2771,7 @@
 .ca-detail-journey.is-closed .ca-detail-journey-stop {
   opacity: 0.72;
 }
-@media (max-width: 440px) {
+@container ca-sheet (max-width: 460px) {
   .ca-detail-journey-rail {
     display: none;
   }

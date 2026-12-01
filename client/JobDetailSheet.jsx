@@ -1041,7 +1041,9 @@ export default function JobDetailSheet({
         </div>
       </div>
 
-      <SegmentedControl id={`${uid}-sec`} label={t('jobDetail.workspaceTabsAria')} value={section} options={sectionOptions} onChange={setSection} />
+      <div className="ca-detail-tabs-sticky">
+        <SegmentedControl id={`${uid}-sec`} label={t('jobDetail.workspaceTabsAria')} value={section} options={sectionOptions} onChange={setSection} />
+      </div>
 
       {section === 'progress' && <div className="ca-detail-section" ref={progressRef}>
         {/* Calm, focused stage action card (unified Apply Prep Studio at Step 0) */}

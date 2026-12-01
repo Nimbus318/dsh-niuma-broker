@@ -853,6 +853,13 @@ export default function MarketInsights({
   const [scope, setScope] = React.useState('target') // 'target' | 'all'
   const [skillFilter, setSkillFilter] = React.useState('all') // 'all' | 'covered' | 'in_work_only' | 'gap'
   const [skillView, setSkillView] = React.useState('quadrant') // 'quadrant' | 'table'
+  const insightsRootRef = React.useRef(null)
+  const skillViewTouchedRef = React.useRef(false)
+  React.useLayoutEffect(() => {
+    if (skillViewTouchedRef.current) return
+    const pageW = insightsRootRef.current?.closest?.('.ca-page')?.clientWidth
+    if (pageW && pageW < 540) setSkillView('table')
+  }, [])
   const [strategyTab, setStrategyTab] = React.useState('align') // 'align' | 'trends' | 'tiers'
   const [strategyCollapsed, setStrategyCollapsedState] = React.useState(() => readProfileSession('insightBriefCollapsed') === '1')
   React.useEffect(() => subscribeProfileChange(() => {
@@ -1067,7 +1074,7 @@ export default function MarketInsights({
     })
 
   return (
-    <div className="ca-insights-screen" data-surface="insights">
+    <div ref={insightsRootRef} className="ca-insights-screen" data-surface="insights">
       {/* Page Header */}
       <div className="ca-dsh-page-head">
         <div className="ca-insights-head-left">
@@ -1573,7 +1580,7 @@ export default function MarketInsights({
                 role="tab"
                 aria-selected={skillView === 'quadrant'}
                 className={`ca-insights-filter-pill${skillView === 'quadrant' ? ' is-active' : ''}`}
-                onClick={() => setSkillView('quadrant')}
+                onClick={() => { skillViewTouchedRef.current = true; setSkillView('quadrant') }}
               >
                 {t('insights.viewQuadrant')}
               </button>
@@ -1582,7 +1589,7 @@ export default function MarketInsights({
                 role="tab"
                 aria-selected={skillView === 'table'}
                 className={`ca-insights-filter-pill${skillView === 'table' ? ' is-active' : ''}`}
-                onClick={() => setSkillView('table')}
+                onClick={() => { skillViewTouchedRef.current = true; setSkillView('table') }}
               >
                 {t('insights.viewTable')}
               </button>

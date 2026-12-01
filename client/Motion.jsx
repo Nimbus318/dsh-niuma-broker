@@ -188,9 +188,13 @@ export function InfoTip({ text, down = false, wide = false, question = true, onC
       }
     }
     updatePosition()
+    const container = el.closest?.('.ca-sheet-shell, .ca-page')
+    const ro = (typeof ResizeObserver === 'function' && container) ? new ResizeObserver(updatePosition) : null
+    if (ro && container) ro.observe(container)
     window.addEventListener('resize', updatePosition)
     window.addEventListener('scroll', updatePosition, true)
     return () => {
+      ro?.disconnect()
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
     }

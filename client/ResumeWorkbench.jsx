@@ -181,7 +181,7 @@ function ResumeWorkbench({
   const [stagedOpen, setStagedOpen] = React.useState(true)
   const [lastAppliedUndo, setLastAppliedUndo] = React.useState(null)
   const [evidenceSourcePreviews, setEvidenceSourcePreviews] = React.useState({})
-  const [mobilePane, setMobilePane] = React.useState('edit')
+  const [mobilePane, setMobilePane] = React.useState(() => (inSidebar ? 'preview' : 'edit'))
   const [templateChoice, setTemplateChoice] = React.useState(() => initialApp.template)
   const [styleOverrides, setStyleOverrides] = React.useState(() => initialApp.style)
   const [highlightLine, setHighlightLine] = React.useState(null)
@@ -698,7 +698,10 @@ function ResumeWorkbench({
     }
     if (idx < 0 && fallbackSection) idx = lines.findIndex(line => line.trim().includes(fallbackSection))
     if (idx < 0 && fallbackLine !== null) idx = Math.max(0, Math.min(lines.length - 1, fallbackLine))
-    if (idx >= 0) setHighlightLine({ line: idx, token: Date.now() })
+    if (idx >= 0) {
+      setMobilePane('edit')
+      setHighlightLine({ line: idx, token: Date.now() })
+    }
   }, [editorText])
 
   const jumpToStagedItem = React.useCallback(row => {
@@ -885,7 +888,10 @@ function ResumeWorkbench({
       const hits = tokens.filter(t => lower.includes(t)).length
       if (hits > bestHits) { bestHits = hits; bestIdx = idx }
     })
-    if (bestIdx >= 0) setHighlightLine({ line: bestIdx, token: Date.now() })
+    if (bestIdx >= 0) {
+      setMobilePane('edit')
+      setHighlightLine({ line: bestIdx, token: Date.now() })
+    }
   }, [editorText])
 
   const handleSmartMergeEvidence = React.useCallback(async () => {
@@ -1135,10 +1141,19 @@ function ResumeWorkbench({
     </div>}
 
     <div className="ca-narrow-switcher" role="tablist" aria-label={t('resume.switchPaneAria')}>
-      <button type="button" role="tab" aria-selected={mobilePane === 'edit'} onClick={() => setMobilePane('edit')}>{t('resume.editBody')}</button>
-      <button type="button" role="tab" aria-selected={mobilePane === 'preview'} onClick={() => setMobilePane('preview')}>
-        {t('resume.layoutPreview')}{activeTemplate ? ` · ${activeTemplate.label}` : ''}
-      </button>
+      {(inSidebar ? ['preview', 'edit'] : ['edit', 'preview']).map(pane => (
+        <button
+          key={pane}
+          type="button"
+          role="tab"
+          aria-selected={mobilePane === pane}
+          onClick={() => setMobilePane(pane)}
+        >
+          {pane === 'preview'
+            ? <>{t('resume.layoutPreview')}{activeTemplate ? ` · ${activeTemplate.label}` : ''}</>
+            : <>{t('resume.editBody')}{dirty ? ' ·' : ''}</>}
+        </button>
+      ))}
     </div>
 
     <div className="ca-studio-split" data-mobile-pane={mobilePane} data-agent-paper>

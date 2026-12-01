@@ -637,7 +637,7 @@
     color: var(--ca-ink);
   }
 }
-@media (max-width: 560px) {
+@container ca-sheet (max-width: 520px) {
   .ca-jd-insight-row {
     grid-template-columns: 1fr;
     gap: 3px;
@@ -1757,7 +1757,7 @@ button.ca-job-card-stage:focus-visible {
     background: color-mix(in srgb, var(--ca-ink) 5%, transparent);
   }
 }
-@media (max-width: 680px) {
+@container ca-page (max-width: 640px) {
   .ca-job-card {
     flex-wrap: wrap;
   }
@@ -1766,7 +1766,7 @@ button.ca-job-card-stage:focus-visible {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    padding-left: 48px;
+    padding-left: 0;
   }
 }
 

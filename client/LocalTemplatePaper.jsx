@@ -206,6 +206,7 @@ export default function LocalTemplatePaper({
     setStripOpen(readProfileLocal('templateStripOpen') === '1')
   }), [])
   const [fitPage, setFitPage] = React.useState(true)
+  const [zoomed, setZoomed] = React.useState(false)
   const [styleOpen, setStyleOpen] = React.useState(false)
   const [buffers, setBuffers] = React.useState(() => [
     retainedHtml ? { key: '__retained__', html: retainedHtml } : null,
@@ -417,10 +418,17 @@ export default function LocalTemplatePaper({
   const pageBreaks = Array.from({ length: Math.max(0, pageCount - 1) }, (_, index) => index + 1)
   const fitWidthScale = Math.min(1, Math.max(0.32, (stageWidth - 2) / A4_WIDTH))
   const fitPageScale = Math.min(1, Math.max(0.32, Math.max(260, stageHeight - 36) / rawHeight))
-  const canToggleFit = !stripOpen && pageCount === 1 && fitPageScale < fitWidthScale - 0.02
-  const scale = (!stripOpen && pageCount === 1 && fitPage)
-    ? Math.min(fitWidthScale, fitPageScale)
-    : fitWidthScale
+  const narrowZoomMode = !stripOpen && fitWidthScale < 0.68
+  const canToggleFit = narrowZoomMode || (!stripOpen && pageCount === 1 && fitPageScale < fitWidthScale - 0.02)
+  const isZoomedReading = narrowZoomMode ? zoomed : (!stripOpen && pageCount === 1 && !fitPage)
+  React.useEffect(() => {
+    if (fitWidthScale >= 0.72 && zoomed) setZoomed(false)
+  }, [fitWidthScale, zoomed])
+  const scale = narrowZoomMode
+    ? (zoomed ? Math.min(1, Math.max(fitWidthScale * 1.45, 0.72)) : (pageCount === 1 && fitPage ? Math.min(fitWidthScale, fitPageScale) : fitWidthScale))
+    : ((!stripOpen && pageCount === 1 && fitPage)
+        ? Math.min(fitWidthScale, fitPageScale)
+        : fitWidthScale)
   const scaledWidth = Math.round(A4_WIDTH * scale)
   const scaledHeight = Math.round(rawHeight * scale)
 
@@ -477,9 +485,10 @@ export default function LocalTemplatePaper({
           />}
         </div>
 
-        {canToggleFit && <Button variant="ghost" size="sm" onClick={() => setFitPage(v => !v)}
-          title={fitPage ? t('template.zoomInTitle') : t('template.fitPageTitle')}>
-          {fitPage ? t('template.zoomIn') : t('template.fitPage')}
+        {canToggleFit && <Button variant="ghost" size="sm"
+          onClick={() => (narrowZoomMode ? setZoomed(v => !v) : setFitPage(v => !v))}
+          title={isZoomedReading ? t('template.fitPageTitle') : t('template.zoomInTitle')}>
+          {isZoomedReading ? t('template.fitPage') : t('template.zoomIn')}
         </Button>}
       </div>
     </div>
@@ -503,7 +512,13 @@ export default function LocalTemplatePaper({
                 aria-label={t('template.applyTemplateAria', { label: templateDisplayName(item, locale), layout: layoutTag(item, t) })}
                 tabIndex={stripOpen ? 0 : -1}
                 disabled={playing}
-                onClick={() => onSelectTemplate(item.id)}>
+                onClick={() => {
+                  onSelectTemplate(item.id)
+                  if (stageWidth < 560) {
+                    setStripOpen(false)
+                    writeProfileLocal('templateStripOpen', '0')
+                  }
+                }}>
                 <span className="ca-strip-thumb">
                   <img src={templatePreviews[item.id]} alt="" width="240" height="339" loading="lazy" draggable="false"
                     style={{ filter: accentToThumbFilter(thumbHex) }} />
@@ -522,7 +537,12 @@ export default function LocalTemplatePaper({
 
     {error && <p className="ca-form-error ca-paper-error" role="alert">{error}</p>}
 
-    <div className="ca-paper-stage-scroll" ref={scrollRef} data-fit-page={!stripOpen && pageCount === 1 && fitPage ? 'true' : undefined}>
+    <div
+      className="ca-paper-stage-scroll"
+      ref={scrollRef}
+      data-fit-page={!stripOpen && pageCount === 1 && fitPage && !zoomed ? 'true' : undefined}
+      data-zoomed={isZoomedReading && scaledWidth > stageWidth ? 'true' : undefined}
+    >
       <div className="ca-paper-stage" ref={stageRef}>
         {!activeBuffer && !error && <div className="ca-paper-skeleton" role="status" style={{ width: scaledWidth, height: Math.round(A4_HEIGHT * scale) }}>
           <span>{t('template.rendering', { label: templateDisplayName(selected, locale) })}</span>
