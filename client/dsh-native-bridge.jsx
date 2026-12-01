@@ -938,15 +938,22 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
                 : !card.syncOnly && card.action === 'work-win'
                   ? 'workbench.reviewWorkWinCta'
                   : 'workbench.openRight'
+              const Glyph = targetTab === 'resume' ? ResumeGlyph : JobsGlyph
               return (
                 <button
                   type="button"
                   key={card.callId}
-                  className="ca-sb-turn-card"
+                  className={`ca-sb-turn-card${card.syncOnly ? ' is-quiet' : ''}`}
                   onClick={() => openWorkbench({ sessionId, tab: targetTab, drawer: targetDrawer, resetSelection: true })}
                 >
-                  <span>{labelText}</span>
-                  <span className="ca-sb-turn-card-cta">{translate(getActiveLocale(), ctaKey)} →</span>
+                  <span className="ca-sb-turn-card-icon" aria-hidden="true"><Glyph size={13} /></span>
+                  <span className="ca-sb-turn-card-label">{labelText}</span>
+                  <span className="ca-sb-turn-card-cta">
+                    <span>{translate(getActiveLocale(), ctaKey)}</span>
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                      <path d="M4.5 2.75 7.75 6 4.5 9.25" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
                 </button>
               )
             })}

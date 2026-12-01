@@ -494,29 +494,97 @@
 /* Conversation Turn Result Card */
 .ca-sb-turn-cards {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
 }
 
 .ca-sb-turn-card {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 12px;
-  border-radius: 8px;
+  gap: 9px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 5px 10px 5px 6px;
+  border-radius: 10px;
   border: 1px solid var(--sb-line);
-  background: var(--sb-layer);
+  background: var(--sb-bg);
   color: var(--sb-ink);
+  font-family: inherit;
   font-size: 12.5px;
+  line-height: 1.4;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.ca-sb-turn-card:hover {
+  border-color: rgba(49, 91, 214, 0.3);
+  background: var(--sb-layer);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+
+.ca-sb-turn-card.is-quiet {
+  background: var(--sb-layer);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.ca-sb-turn-card.is-quiet:hover {
+  border-color: var(--sb-line);
+  background: var(--sb-layer-2);
+}
+
+.ca-sb-turn-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 7px;
+  background: rgba(49, 91, 214, 0.1);
+  color: var(--sb-blue);
+}
+
+.ca-sb-turn-card.is-quiet .ca-sb-turn-card-icon {
+  background: var(--sb-layer-2);
+  color: var(--sb-muted);
+}
+
+.ca-sb-turn-card-label {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ca-sb-turn-card-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  padding-left: 8px;
+  border-left: 1px solid var(--sb-line);
   color: var(--sb-blue);
+  font-size: 12px;
   font-weight: 500;
+}
+
+.ca-sb-turn-card.is-quiet .ca-sb-turn-card-cta {
+  color: var(--sb-muted);
+}
+
+.ca-sb-turn-card:hover .ca-sb-turn-card-cta {
+  color: var(--sb-blue);
+}
+
+.ca-sb-turn-card-cta svg {
+  transition: transform 140ms ease;
+}
+
+.ca-sb-turn-card:hover .ca-sb-turn-card-cta svg {
+  transform: translateX(2px);
 }
 
 /* Left-entry migration redirect & blue sidebar spotlight */
@@ -615,6 +683,10 @@
   background: rgba(37, 99, 235, 0.1);
   color: var(--ca-blue);
   font-weight: 500;
+}
+
+[data-ds-dark-theme] .ca-sb-turn-card-icon {
+  background: rgba(96, 146, 255, 0.16);
 }
 
 [data-ds-dark-theme] .ca-sb-bridge-card,

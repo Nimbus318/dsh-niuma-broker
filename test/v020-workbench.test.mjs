@@ -1008,7 +1008,14 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.match(css, /width:\s*min\(440px,\s*100%\)/)
   assert.match(css, /width:\s*min\(680px,\s*100%\)/)
   assert.match(css, /\.ca-sb-inline-chip-text/)
+  assert.match(css, /\.ca-sb-turn-card-icon/)
+  assert.match(css, /\.ca-sb-turn-card-label/)
+  assert.match(css, /width:\s*fit-content/)
   assert.match(css, /\.ca-source-sheet\.is-inline/)
+  const zhMsg = JSON.parse(readFileSync(new URL('../locale/messages/zh.json', import.meta.url), 'utf8'))
+  for (const k of ['openRight', 'turnCardJobs', 'turnCardResume', 'turnCardJobsSync', 'turnCardResumeSync']) {
+    assert.doesNotMatch(zhMsg.workbench[k], /右侧/, `turn card key ${k} must avoid directional wording`)
+  }
   assert.match(css, /\.ca-job-compare-btn/)
 
   assert.match(bridgeSrc, /seededChatDrafts/)
