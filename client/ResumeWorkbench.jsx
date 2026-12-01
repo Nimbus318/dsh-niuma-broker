@@ -163,7 +163,7 @@ function ResumeWorkbench({
   onVersion, agent, playback, onReplay, onTriggerStagedPlayback, onEditorReady, retainedPreviewRef,
   onOpenImport, onOpenLibrary, evidenceCountTotal, pendingEvidence, unmergedCount, unmergedEvidence = [],
   hasSources, onSources, seedPrompt, onConsumeSeedPrompt,
-  inSidebar = false, onStartSession = null, resumeProposalBridge = null,
+  inSidebar = false, onStartSession = null, resumeProposalBridge = null, returnJob = null,
 }) {
   const { t, locale } = useI18n()
   const ownerProfileRef = React.useRef(null)
@@ -243,6 +243,21 @@ function ResumeWorkbench({
     else if (directive.patch && Object.keys(directive.patch).length > 0) setStyleOverrides(nextStyle)
     persistVersionAppearance(nextTpl, nextStyle)
   }, [templateChoice, styleOverrides, persistVersionAppearance])
+
+  const activeSeed = localSeedPrompt || seedPrompt
+  React.useEffect(() => {
+    if (!inSidebar || typeof onStartSession !== 'function' || !activeSeed) return
+    const seedText = typeof activeSeed === 'string'
+      ? activeSeed
+      : (activeSeed && typeof activeSeed === 'object' ? String(activeSeed.text || '') : '')
+    if (!seedText) return
+    const seedJob = (activeSeed && typeof activeSeed === 'object' && activeSeed.job?.id ? activeSeed.job : null)
+      || (returnJob?.id ? returnJob : null)
+      || (item.opportunityId ? opportunities.find(o => o.id === item.opportunityId) || null : null)
+    onStartSession({ prompt: seedText, resume: item, ...(seedJob ? { job: seedJob } : {}) })
+    setLocalSeedPrompt('')
+    onConsumeSeedPrompt?.()
+  }, [inSidebar, activeSeed, item, opportunities, onStartSession, onConsumeSeedPrompt])
 
   React.useEffect(() => {
     if (prevIdRef.current !== item.id || prevBaseTextRef.current !== baseText) {
@@ -1584,7 +1599,7 @@ function OnboardingModelCard({ config, busy, act }) {
   </section>
 }
 
-export default function Resume({ state, busy, act, silentAct, initialId, onSources, retainedPreviewRef, seedPrompt, onConsumeSeedPrompt, pendingTailor, onConsumeTailor, returnJob, onReturnToJob, onDismissReturnJob, inSidebar = false, onStartSession = null, resumeProposalBridge = null }) {
+export default function Resume({ state, busy, act, silentAct, initialId, onSources, retainedPreviewRef, seedPrompt, onConsumeSeedPrompt, pendingTailor, onConsumeTailor, returnJob, onReturnToJob, onDismissReturnJob, inSidebar = false, onStartSession = null, resumeProposalBridge = null, navDrawer = null }) {
   const { t, locale } = useI18n()
   const [sheet, setSheet] = React.useState('')
   const resumeProfileKey = state.profileKey || getActiveProfileKey()
@@ -1722,6 +1737,21 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
     }
   }
 
+  React.useEffect(() => {
+    if (navDrawer?.drawer === 'library') setSheet('library')
+  }, [navDrawer?.seq, navDrawer?.drawer])
+
+  React.useEffect(() => {
+    if (current || !inSidebar || typeof onStartSession !== 'function' || !seedPrompt) return
+    const seedText = typeof seedPrompt === 'string'
+      ? seedPrompt
+      : (seedPrompt && typeof seedPrompt === 'object' ? String(seedPrompt.text || '') : '')
+    if (!seedText) return
+    const seedJob = (seedPrompt && typeof seedPrompt === 'object' && seedPrompt.job?.id ? seedPrompt.job : null) || (returnJob?.id ? returnJob : null)
+    onStartSession({ prompt: seedText, ...(seedJob ? { job: seedJob } : {}) })
+    onConsumeSeedPrompt?.()
+  }, [current, inSidebar, seedPrompt, onStartSession, onConsumeSeedPrompt])
+
   if (!current) {
     return <div className="ca-width ca-content">
       <AgentTailorBanner activity={agent.activity} onDismiss={agent.dismiss} />
@@ -1799,6 +1829,7 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
       inSidebar={inSidebar}
       onStartSession={onStartSession}
       resumeProposalBridge={resumeProposalBridge}
+      returnJob={returnJob}
       seedPrompt={agentDraftSeed || seedPrompt}
       onConsumeSeedPrompt={() => { setAgentDraftSeed(''); onConsumeSeedPrompt?.() }}
     />

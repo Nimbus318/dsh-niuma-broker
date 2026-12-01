@@ -166,13 +166,15 @@ export function registerBrokerDshTools({
   store,
   ensureManualAuthorized,
   publish,
+  inspector = null,
 }) {
   const disposers = []
   const toolsSvc = optionalService?.('tools')
   if (typeof toolsSvc?.register === 'function') {
-    const makeStringOutput = () => ({
+    const makeStringOutput = (projector = null) => ({
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: String(value ?? '') }],
+      ...(typeof projector === 'function' ? { presentationMeta: projector } : {}),
     })
 
     const importTool = {
@@ -206,12 +208,22 @@ export function registerBrokerDshTools({
           sourceSite: { type: 'string', description: 'Single job shortcut: source platform name (always pass when known, e.g. 牛客, BOSS直聘, 脉脉, 猎聘, LinkedIn, 官网)' },
         },
       },
-      output: makeStringOutput(),
+      output: makeStringOutput((args, value) => {
+        const m = /已暂存\s+(\d+)\s+个岗位/u.exec(String(value || ''))
+        const fallback = Array.isArray(args?.jobs) ? args.jobs.length : (args?.company || args?.title ? 1 : 0)
+        return {
+          niumaWorkbench: true,
+          intent: 'jobs',
+          action: 'staged-jobs',
+          count: m ? Number(m[1]) : fallback,
+        }
+      }),
       execute: async (rawArgs = {}) => exclusive(async () => {
         const items = Array.isArray(rawArgs?.jobs)
           ? rawArgs.jobs
           : (rawArgs?.company || rawArgs?.title ? [rawArgs] : [])
         const { count } = await stageOpportunities(items, { captureMode: 'dsh-agent' })
+        if (count > 0) inspector?.bump?.('jobs')
         return `已暂存 ${count} 个岗位到牛马经纪人「待确认」抽屉（含完整字段与来源标记），请前往牛马经纪人「岗位机会」页核对后点击入库。`
       }),
     }
@@ -231,7 +243,13 @@ export function registerBrokerDshTools({
         },
         required: ['title', 'text'],
       },
-      output: makeStringOutput(),
+      output: makeStringOutput((args, value) => ({
+        niumaWorkbench: true,
+        intent: 'resume',
+        action: 'work-win',
+        title: String(args?.title || '').slice(0, 80),
+        count: String(value || '').includes('待审区') ? 1 : 0,
+      })),
       execute: async (rawArgs = {}) => exclusive(async () => {
         const title = String(rawArgs?.title || '').trim().slice(0, 180)
         const text = String(rawArgs?.text || '').trim().slice(0, 6000)
@@ -255,7 +273,10 @@ export function registerBrokerDshTools({
           }],
         }
         const saved = await store.ingestEvents([ev], { explicitManual: true })
-        if (saved.accepted) publish?.('evidence.proposed', { eventId, count: saved.evidence.length })
+        if (saved.accepted) {
+          publish?.('evidence.proposed', { eventId, count: saved.evidence.length })
+          inspector?.bump?.('resume')
+        }
         return `已将工作成果「${title}」放入牛马经纪人待审区（默认仅本地可见，经你确认「写入简历」后才会用于简历生成）。`
       }),
     }
@@ -275,7 +296,16 @@ export function registerBrokerDshTools({
         },
         required: ['url'],
       },
-      output: makeStringOutput(),
+      output: makeStringOutput((_args, value) => {
+        const m = /(?:已将\s+(\d+)\s+个岗位写入|staged\s+(\d+)\s+roles)/iu.exec(String(value || ''))
+        const count = m ? Number(m[1] || m[2] || 0) : 0
+        return {
+          niumaWorkbench: true,
+          intent: 'jobs',
+          action: count > 0 ? 'staged-jobs' : 'ats-board',
+          count,
+        }
+      }),
       execute: async (rawArgs = {}) => {
         if (typeof registerAtsBoard !== 'function') {
           return 'nextAction: continue_cua — 当前环境未启用原生招聘板移交，请继续使用 CUA 读取页面岗位。'
@@ -288,6 +318,7 @@ export function registerBrokerDshTools({
           limit: rawArgs?.limit,
           subscribe: rawArgs?.subscribe === true,
         })
+        if (Number(res?.stagedCount || 0) > 0) inspector?.bump?.('jobs')
         return `${res?.message || ''}${res?.nextAction ? ` [nextAction=${res.nextAction}]` : ''}`.trim()
       },
     }

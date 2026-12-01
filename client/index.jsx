@@ -18,7 +18,7 @@ import {
   writeProfileLocal, writeProfileSession,
 } from './profile-storage.js'
 import { sourceMatchesForgotten, useHasResumeChatStreaming, useHasRunningComposer } from './draft-hooks.jsx'
-import { LiveBeacon, SlidingTabs } from './Motion.jsx'
+import { LiveBeacon, SidebarSurfaceContext, SlidingTabs } from './Motion.jsx'
 import { connectHostLocale, translate } from '../src/i18n/index.mjs'
 import { CAREER_AGENT_CSS, installDshNativeBridge, openWorkbenchFromBridge, triggerSidebarSpotlight } from './dsh-native-bridge.jsx'
 import { version as CLIENT_VERSION } from '../package.json'
@@ -511,8 +511,9 @@ function PanelBody({
   const hasActiveResume = list(content?.resumes).some(row => !row.archivedAt && row.status !== 'revoked' && row.status !== 'rejected')
   const studioMode = tab === 'resume' && !!content && hasActiveResume
 
+  const navDrawer = navState?.drawer ? { drawer: navState.drawer, seq: navState.seq } : null
   const hasHeadCss = typeof document !== 'undefined' && Boolean(document.head?.querySelector?.('style[data-niuma-css="1"]'))
-  return <div
+  return <SidebarSurfaceContext.Provider value={Boolean(inSidebar)}><div
     className={inSidebar ? 'ca-page ca-in-sidebar' : 'ca-page'}
     data-niuma-sidebar-root={inSidebar ? '1' : undefined}
     lang={bcp47}
@@ -575,7 +576,7 @@ function PanelBody({
       {content && (
         tab === 'resume' ? <Resume state={content} busy={busy} act={act} silentAct={silentAct} initialId={focusedResume}
           inSidebar={inSidebar} onStartSession={onStartSession}
-          resumeProposalBridge={resumeProposalBridge}
+          resumeProposalBridge={resumeProposalBridge} navDrawer={navDrawer}
           onSources={openSources} retainedPreviewRef={retainedPreviewRef}
           seedPrompt={resumeSeedPrompt} onConsumeSeedPrompt={consumeSeedPrompt}
           pendingTailor={pendingTailor} onConsumeTailor={consumeTailor}
@@ -594,7 +595,7 @@ function PanelBody({
           </div>
           : <div className="ca-width ca-content ca-content-jobs">
             <Jobs state={content} busy={busy} act={act} focusedJob={focusedJob}
-              inSidebar={inSidebar}
+              inSidebar={inSidebar} navDrawer={navDrawer}
               onClearFocus={clearFocusedJob} onOpenJob={openJob} onResume={openResume}
               onTailorJob={openResumeForTailor}
               onResumeWithPrompt={openResumeWithPrompt} onSources={openSources}
@@ -608,7 +609,7 @@ function PanelBody({
 
     {message && !sourcesOpen && <div className="ca-toast" role="status"><Icon name="check" size={14} /><span>{message}</span></div>}
     {sourcesOpen && content && <Sources state={content} busy={busy} act={act} toast={message} focusSection={sourcesFocus} onClose={closeSources} error={error} />}
-  </div>
+  </div></SidebarSurfaceContext.Provider>
 }
 
 export const inject = ['slots']

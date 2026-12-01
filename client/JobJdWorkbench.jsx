@@ -211,7 +211,7 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, i
 
   const launchDshSession = prompt => {
     if (!prompt) return
-    dismiss?.()
+    if (!inSidebar) dismiss?.()
     onStartSession?.(prompt)
   }
 
@@ -1090,7 +1090,7 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, i
             )}
             <div className="ca-jd-diligence-actions">
               {onStartSession && (
-                <Button variant="primary" size="sm" onClick={() => launchDshSession(diligencePrompt)}>
+                <Button variant="primary" size="sm" onClick={() => launchDshSession(inSidebar ? { prompt: diligencePrompt, job } : diligencePrompt)}>
                   {t('jobDetail.openDshDiligence')}
                 </Button>
               )}

@@ -691,6 +691,15 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
   assert.equal(passiveOnly[0].syncOnly, true)
   assert.equal(passiveOnly[0].callId, 'c3')
 
+  // Batched staged-jobs calls in one turn accumulate total job count
+  assert.deepEqual(
+    summarizeTurnArtifacts([
+      { callId: 'c1', intent: 'jobs', action: 'staged-jobs', count: 3 },
+      { callId: 'c2', intent: 'jobs', action: 'staged-jobs', count: 4 },
+    ]),
+    [{ callId: 'c2', intent: 'jobs', action: 'staged-jobs', count: 7 }],
+  )
+
   dispose()
   assert.equal(injectedStyles.length, 0, 'dispose MUST clean up injected workbench stylesheet')
 })
@@ -841,13 +850,16 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
     'career_broker_read_jd_span',
     'career_broker_inspect_resume',
     'career_broker_propose_resume_edits',
+    'career_broker_import_opportunity',
+    'career_broker_register_ats_board',
+    'career_broker_record_work_win',
   ]) {
     assert.ok(bridgeSrc.includes(tname), `Missing workbench intent mapping for ${tname}`)
   }
   assert.match(bridgeSrc, /dsh:floating-chat-expand/)
   assert.match(bridgeSrc, /requestDraftInitialization/)
   assert.match(bridgeSrc, /navBySession/)
-  assert.match(bridgeSrc, /if \(res === 'blocked'\) return false/)
+  assert.match(bridgeSrc, /else if \(!refsAdded\) return false/)
   assert.match(bridgeSrc, /resetSelection:\s*true/)
   assert.match(bridgeSrc, /summarizeTurnArtifacts/)
   assert.match(bridgeSrc, /const effectivePrompt = \(!refsAdded && freshRefs\.length > 0\)/)
@@ -979,4 +991,61 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.match(jobsSrc, /!inSidebar \? \(\s*<Composer/)
   assert.match(detailSrc, /!inSidebar \? \(\s*<Composer/)
   assert.match(jdSrc, /\{!inSidebar && studyOpen &&/)
+
+  // Smooth left<->right linkage checks: non-modal inline SideSheet, broker tool meta & inspector bumps, debrief & multi-select compare
+  const motionSrc = readFileSync(new URL('../client/Motion.jsx', import.meta.url), 'utf8')
+  assert.match(motionSrc, /export const SidebarSurfaceContext = React\.createContext\(false\)/)
+  assert.match(motionSrc, /ca-source-sheet is-inline/)
+  assert.match(motionSrc, /dialog\.current\?\.contains\(active\)/)
+  assert.match(jdSrc, /if \(!inSidebar\) dismiss\?\.\(\)/)
+  assert.match(css, /\.ca-source-sheet\.is-inline/)
+  assert.match(css, /\.ca-job-compare-btn/)
+
+  assert.match(resumeWbSrc, /const activeSeed = localSeedPrompt \|\| seedPrompt/)
+  assert.match(resumeWbSrc, /returnJob=\{returnJob\}/)
+  assert.match(resumeWbSrc, /onStartSession\(\{\s*prompt:\s*seedText,\s*resume:\s*item/)
+  assert.match(jobsSrc, /navDrawer\?\.drawer === 'pending-imports'/)
+  assert.match(jobsSrc, /triggerWorkbenchJobsSend\(picks,\s*\{\s*prompt:\s*comparePrompt\s*\}\)/)
+
+  // registerBrokerDshTools emits presentationMeta and bumps inspector while preserving text contracts
+  const { registerBrokerDshTools } = await import('../src/dsh-tools.mjs')
+  const registered = new Map()
+  const bumpCalls = []
+  const disposeBroker = registerBrokerDshTools({
+    ctx: {},
+    optionalService: name => (name === 'tools' ? { register: def => { registered.set(def.name, def); return () => registered.delete(def.name) } } : null),
+    exclusive: fn => fn(),
+    stageOpportunities: async items => ({ count: items.length, staged: items }),
+    registerAtsBoard: async () => ({ stagedCount: 2, nextAction: 'stop', message: '已成功切换为 feishu 原生高速直连，已将 2 个岗位写入「待确认」抽屉。' }),
+    store: { ingestEvents: async evs => ({ accepted: true, evidence: evs }) },
+    ensureManualAuthorized: async () => {},
+    publish: () => {},
+    inspector: { bump: intent => bumpCalls.push(intent) },
+  })
+  try {
+    const impTool = registered.get('career_broker_import_opportunity')
+    const impReply = await impTool.execute({ jobs: [{ company: 'MiniMax', title: 'Infra' }, { company: 'ByteDance', title: 'Go' }] })
+    assert.match(impReply, /^已暂存 2 个岗位/)
+    assert.deepEqual(impTool.output.presentationMeta({ jobs: [{}, {}] }, impReply), {
+      niumaWorkbench: true, intent: 'jobs', action: 'staged-jobs', count: 2,
+    })
+
+    const atsTool = registered.get('career_broker_register_ats_board')
+    const atsReply = await atsTool.execute({ url: 'https://demo.jobs.feishu.cn/demo' })
+    assert.match(atsReply, /\[nextAction=stop\]$/)
+    assert.deepEqual(atsTool.output.presentationMeta({}, atsReply), {
+      niumaWorkbench: true, intent: 'jobs', action: 'staged-jobs', count: 2,
+    })
+
+    const winTool = registered.get('career_broker_record_work_win')
+    const winReply = await winTool.execute({ title: 'KV 缓存优化', text: '将首字延迟降低 30%' })
+    assert.match(winReply, /已将工作成果「KV 缓存优化」放入牛马经纪人待审区/)
+    assert.deepEqual(winTool.output.presentationMeta({ title: 'KV 缓存优化' }, winReply), {
+      niumaWorkbench: true, intent: 'resume', action: 'work-win', title: 'KV 缓存优化', count: 1,
+    })
+
+    assert.deepEqual(bumpCalls, ['jobs', 'jobs', 'resume'])
+  } finally {
+    disposeBroker()
+  }
 })

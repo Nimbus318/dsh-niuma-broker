@@ -3577,6 +3577,7 @@ ${uiLanguageDirective(loc)}`, {
       store,
       ensureManualAuthorized,
       publish,
+      inspector,
     })
     const disposeWorkbenchTools = registerWorkbenchDshTools({
       ctx,

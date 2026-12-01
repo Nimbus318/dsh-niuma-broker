@@ -83,7 +83,7 @@ function nextStepHintForStage(stage, t) {
   }
 }
 
-function JobCard({ item, config, personalSync, activeOperations = null, basisResume = null, aiReason = '', act, busy, onSelect, onResume, onTailorJob, onRecheckMatch }) {
+function JobCard({ item, config, personalSync, activeOperations = null, basisResume = null, aiReason = '', act, busy, onSelect, onResume, onTailorJob, onRecheckMatch, compareSelected = false, compareDisabled = false, onToggleCompare = null }) {
   const { t, locale } = useI18n()
   const [dismissOpen, setDismissOpen] = React.useState(false)
   const [scoreOpen, setScoreOpen] = React.useState(false)
@@ -202,6 +202,12 @@ function JobCard({ item, config, personalSync, activeOperations = null, basisRes
           const reply = await act('tailor-resume', { id: item.id }, t('jobs.tailorResumeToast'))
           if (reply?.result?.id) onResume(reply.result.id)
         }}>{t('jobs.tailorResume')}</Button>}
+        {onToggleCompare && (
+          <button type="button" className={`ca-job-compare-btn${compareSelected ? ' is-selected' : ''}`}
+            aria-pressed={compareSelected} disabled={!!busy || compareDisabled} onClick={onToggleCompare}>
+            {compareSelected ? t('workbench.compareToggleSelected') : t('workbench.compareToggleLabel')}
+          </button>
+        )}
         {isFresh && !isDismissed && (
           <Button variant="ghost" size="sm" disabled={!!busy}
             onClick={() => setDismissOpen(v => !v)}>{t('jobs.hideJob')}</Button>
@@ -840,15 +846,24 @@ function GoalEditorPanel({ config, patrolProfile, act, busy, isFirstTime, onDone
   )
 }
 
-export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, onClearFocus, onOpenJob, onResume, onTailorJob, onResumeWithPrompt, onSources, onStartSession, onOpenResumeTab, pendingJobFilter, onConsumeJobFilter }) {
+export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, navDrawer = null, onClearFocus, onOpenJob, onResume, onTailorJob, onResumeWithPrompt, onSources, onStartSession, onOpenResumeTab, pendingJobFilter, onConsumeJobFilter }) {
   const { t, locale } = useI18n()
   const { config } = state
   const [manual, setManual] = React.useState(false)
   const [pendingDrawerOpen, setPendingDrawerOpen] = React.useState(false)
   const [collectOpen, setCollectOpen] = React.useState(false)
+  const [compareIds, setCompareIds] = React.useState([])
+  const toggleCompareJob = React.useCallback(id => setCompareIds(cur => cur.includes(id) ? cur.filter(x => x !== id) : (cur.length >= 5 ? cur : [...cur, id])), [])
   const pendingOpportunities = list(state.pendingOpportunities)
   const cuaCap = state.capabilities?.cua ?? null
   const prevPendingCountRef = React.useRef(pendingOpportunities.length)
+  React.useEffect(() => {
+    if (navDrawer?.drawer === 'pending-imports') {
+      setPendingDrawerOpen(true)
+      setCollectOpen(false)
+      setManual(false)
+    }
+  }, [navDrawer?.seq, navDrawer?.drawer])
   React.useEffect(() => {
     if (pendingOpportunities.length > prevPendingCountRef.current) {
       setPendingDrawerOpen(true)
@@ -1192,6 +1207,11 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const visibleLimit = DEFAULT_JOB_LIMIT + extraVisible
   const visibleJobs = filtered.slice(0, visibleLimit)
   const hiddenJobCount = Math.max(0, filtered.length - visibleJobs.length)
+  const selectedCompareJobs = React.useMemo(
+    () => compareIds.map(id => opportunities.find(j => j.id === id && j.feedback?.status !== 'dismissed' && !j.closedAt)).filter(Boolean),
+    [compareIds, opportunities],
+  )
+  const compareIdSet = React.useMemo(() => new Set(selectedCompareJobs.map(j => j.id)), [selectedCompareJobs])
 
   const handleNextSpotlightBatch = React.useCallback(() => {
     const unactedIds = displayedSpotlightItems
@@ -1497,21 +1517,30 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
         </Button>
         {opportunities.length > 0 && (
           <Button
-            variant="ghost"
+            variant={selectedCompareJobs.length > 0 ? 'primary' : 'ghost'}
             size="sm"
             className="ca-nowrap-btn"
             onClick={() => {
+              const sourcePool = (viewMode === 'spotlight' ? displayedSpotlightItems : visibleJobs).filter(j => !j.closedAt && j.feedback?.status !== 'dismissed')
               const pinned = opportunities.filter(j => j.feedback?.status === 'pinned' && !j.closedAt)
-              const pool = pinned.length > 0 ? pinned : opportunities.filter(j => !j.closedAt && j.feedback?.status !== 'dismissed')
-              const picks = (pool.length > 0 ? pool : opportunities).slice(0, 3)
-              if (!triggerWorkbenchJobsSend(picks) && onStartSession) {
-                const refs = picks.map(formatJobMention).join(' ')
-                onStartSession(`${refs}\n请对比以上 ${picks.length} 个岗位，调用 career_broker_compare_jobs 同步右侧对比视图，并给出 <=200 字的关键取舍。`)
+              const activePool = opportunities.filter(j => !j.closedAt && j.feedback?.status !== 'dismissed')
+              const picks = selectedCompareJobs.length > 0
+                ? selectedCompareJobs.slice(0, 5)
+                : (sourcePool.length > 0 ? sourcePool : (pinned.length > 0 ? pinned : (activePool.length > 0 ? activePool : opportunities))).slice(0, 3)
+              const comparePrompt = t('workbench.compareJobsPrompt', { count: picks.length })
+              if (!triggerWorkbenchJobsSend(picks, { prompt: comparePrompt }) && onStartSession) {
+                onStartSession(`${picks.map(formatJobMention).join(' ')}\n${comparePrompt}`)
               }
+              if (selectedCompareJobs.length > 0) setCompareIds([])
             }}
           >
-            {t('workbench.sendToMainChat')}
+            {selectedCompareJobs.length > 0 ? t('workbench.sendSelectedToMainChat', { count: selectedCompareJobs.length }) : t('workbench.sendToMainChat')}
           </Button>
+        )}
+        {selectedCompareJobs.length > 0 && (
+          <button type="button" className="ca-text-button ca-nowrap-btn" onClick={() => setCompareIds([])}>
+            {t('workbench.compareClearSelection')}
+          </button>
         )}
       </div>
     </div>
@@ -1670,6 +1699,9 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                     onResume={onResume}
                     onTailorJob={onTailorJob}
                     onRecheckMatch={recheckSingleJob}
+                    compareSelected={compareIdSet.has(item.id)}
+                    compareDisabled={compareIdSet.size >= 5 && !compareIdSet.has(item.id)}
+                    onToggleCompare={onStartSession && !item.closedAt && item.feedback?.status !== 'dismissed' ? () => toggleCompareJob(item.id) : null}
                   />
                 ))}
               </div>

@@ -265,8 +265,12 @@ export function LiveBeacon({ state = 'idle' }) {
   </span>
 }
 
-export function SideSheet({ title, subtitle, leading = null, wide = false, children, onClose }) {
+export const SidebarSurfaceContext = React.createContext(false)
+
+export function SideSheet({ title, subtitle, leading = null, wide = false, inline = undefined, children, onClose }) {
   const { t, bcp47 } = useI18n()
+  const inSidebarSurface = React.useContext(SidebarSurfaceContext)
+  const isInline = inline ?? inSidebarSurface
   const dialog = React.useRef(null)
   const closeButton = React.useRef(null)
   const [leaving, setLeaving] = React.useState(false)
@@ -274,6 +278,20 @@ export function SideSheet({ title, subtitle, leading = null, wide = false, child
   React.useLayoutEffect(() => {
     const element = dialog.current
     const origin = document.activeElement
+    if (!element) return undefined
+    if (isInline) {
+      const raf = window.requestAnimationFrame(() => {
+        if (element.isConnected && origin instanceof HTMLElement && origin.closest?.('.ca-in-sidebar')) {
+          closeButton.current?.focus()
+        }
+      })
+      return () => {
+        window.cancelAnimationFrame(raf)
+        if (origin instanceof HTMLElement && origin.isConnected && document.activeElement instanceof Node && element.contains(document.activeElement)) {
+          origin.focus()
+        }
+      }
+    }
     // Suspend macOS Electron window-drag regions underneath the open sheet so the top-right × button is always clickable.
     const dragRegions = [...document.querySelectorAll('.ca-header[data-window-drag]')]
     for (const node of dragRegions) node.removeAttribute('data-window-drag')
@@ -287,7 +305,21 @@ export function SideSheet({ title, subtitle, leading = null, wide = false, child
       if (element.open) element.close()
       if (origin instanceof HTMLElement && origin.isConnected) origin.focus()
     }
-  }, [])
+  }, [isInline])
+
+  React.useEffect(() => {
+    if (!isInline) return undefined
+    const onKeyDown = event => {
+      if (event.key !== 'Escape') return
+      const active = document.activeElement
+      if (active instanceof Node && dialog.current?.contains(active)) {
+        event.preventDefault()
+        setLeaving(true)
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [isInline])
 
   React.useEffect(() => {
     if (!leaving) return
@@ -295,9 +327,7 @@ export function SideSheet({ title, subtitle, leading = null, wide = false, child
     return () => window.clearTimeout(timer)
   }, [leaving, onClose])
 
-  return <dialog className={`ca-source-sheet${wide ? ' is-wide' : ''}`} lang={bcp47} data-leaving={leaving} data-window-drag-exclude="true" ref={dialog} aria-labelledby="ca-sheet-title"
-    onCancel={event => { event.preventDefault(); setLeaving(true) }}
-    onClick={event => { if (event.target === dialog.current) setLeaving(true) }}>
+  const shell = (
     <div className="ca-sheet-shell" data-window-drag-exclude="true">
       <header className="ca-sheet-heading" data-window-drag-exclude="true">
         <div className="ca-sheet-heading-lead">
@@ -313,5 +343,19 @@ export function SideSheet({ title, subtitle, leading = null, wide = false, child
       </header>
       {children({ dismiss: () => setLeaving(true) })}
     </div>
+  )
+
+  if (isInline) {
+    return (
+      <section className={`ca-source-sheet is-inline${wide ? ' is-wide' : ''}`} role="region" lang={bcp47} data-leaving={leaving} data-window-drag-exclude="true" ref={dialog} aria-labelledby="ca-sheet-title">
+        {shell}
+      </section>
+    )
+  }
+
+  return <dialog className={`ca-source-sheet${wide ? ' is-wide' : ''}`} lang={bcp47} data-leaving={leaving} data-window-drag-exclude="true" ref={dialog} aria-labelledby="ca-sheet-title"
+    onCancel={event => { event.preventDefault(); setLeaving(true) }}
+    onClick={event => { if (event.target === dialog.current) setLeaving(true) }}>
+    {shell}
   </dialog>
 }

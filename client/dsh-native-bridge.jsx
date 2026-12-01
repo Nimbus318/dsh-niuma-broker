@@ -15,6 +15,9 @@ const WORKBENCH_TOOL_INTENTS = new Map([
   ['career_broker_read_jd_span', 'jobs'],
   ['career_broker_inspect_resume', 'resume'],
   ['career_broker_propose_resume_edits', 'resume'],
+  ['career_broker_import_opportunity', 'jobs'],
+  ['career_broker_register_ats_board', 'jobs'],
+  ['career_broker_record_work_win', 'resume'],
 ])
 
 let activeBridgeHandle = null
@@ -116,7 +119,15 @@ export function summarizeTurnArtifacts(items = []) {
   const primary = list.filter(item => Number(item.count || 0) > 0)
   if (primary.length > 0) {
     const byIntent = new Map()
-    for (const item of primary) byIntent.set(item.intent === 'resume' ? 'resume' : 'jobs', item)
+    for (const item of primary) {
+      const key = item.intent === 'resume' ? 'resume' : 'jobs'
+      const prev = byIntent.get(key)
+      if (prev && prev.action === 'staged-jobs' && item.action === 'staged-jobs') {
+        byIntent.set(key, { ...item, count: Number(prev.count || 0) + Number(item.count || 0) })
+      } else {
+        byIntent.set(key, item)
+      }
+    }
     const merged = Array.from(byIntent.values())
     return [merged[merged.length - 1]]
   }
@@ -232,8 +243,8 @@ function getService(ctx, key) {
   }
 }
 
-export function triggerWorkbenchJobsSend(jobs = []) {
-  return activeBridgeHandle?.sendJobsToChat?.(jobs) ?? false
+export function triggerWorkbenchJobsSend(jobs = [], opts = {}) {
+  return activeBridgeHandle?.sendJobsToChat?.(jobs, opts) ?? false
 }
 
 export function openWorkbenchFromBridge(opts = {}) {
@@ -253,7 +264,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
   let navSeq = 0
   const navBySession = new Map()
   const navListeners = new Set()
-  const openWorkbench = ({ sessionId = '', tab = 'resume', jobIds = null, resumeId = '', resetSelection = false } = {}) => {
+  const openWorkbench = ({ sessionId = '', tab = 'resume', jobIds = null, resumeId = '', drawer = '', resetSelection = false } = {}) => {
     const sr = getService(ctx, 'sidebarRight')
     const mountedSessionId = String(sr?.mounted?.getSnapshot?.() || '')
     const targetSessionId = String(sessionId || mountedSessionId)
@@ -263,6 +274,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
       tab: tab === 'insights' ? 'insights' : tab === 'jobs' ? 'jobs' : 'resume',
       jobIds: Array.isArray(jobIds) ? jobIds : null,
       resumeId: String(resumeId || ''),
+      drawer: drawer === 'pending-imports' || drawer === 'library' ? drawer : '',
       resetSelection: Boolean(resetSelection),
     }
     if (targetSessionId) navBySession.set(targetSessionId, nextNav)
@@ -274,6 +286,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
           tab: nextNav.tab,
           ...(nextNav.jobIds ? { jobIds: nextNav.jobIds } : {}),
           ...(nextNav.resumeId ? { resumeId: nextNav.resumeId } : {}),
+          ...(nextNav.drawer ? { drawer: nextNav.drawer } : {}),
           ...(nextNav.resetSelection ? { resetSelection: true } : {}),
         },
       })
@@ -355,10 +368,10 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
             prompt: effectivePrompt,
             whenDraftExists: 'append',
           })
-          if (res === 'blocked') return false
-          ok = true
+          if (res !== 'blocked') ok = true
+          else if (!refsAdded) return false
         } catch {
-          return false
+          if (!refsAdded) return false
         }
       } else if (!refsAdded && typeof input.setDraft === 'function' && !input.state?.getSnapshot?.()?.draft) {
         try {
@@ -379,7 +392,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     return ok ? finishSuccess() : false
   }
 
-  const sendJobsToChat = (jobs = [], { sessionId = '' } = {}) => {
+  const sendJobsToChat = (jobs = [], { sessionId = '', prompt = '' } = {}) => {
     const picked = (Array.isArray(jobs) ? jobs : []).slice(0, 5).filter(j => j?.id)
     if (picked.length === 0) return false
     void request('inspector-action', { type: 'select-jobs', jobIds: picked.map(j => j.id) }, undefined, { locale: getActiveLocale() }).catch(() => {})
@@ -390,13 +403,13 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     const sr = getService(ctx, 'sidebarRight')
     const layout = getService(ctx, 'layout')
     const targetSessionId = sessionId || sr?.mounted?.getSnapshot?.() || ''
-    if (targetSessionId && insertIntoSession(targetSessionId, { references: refs })) {
+    if (targetSessionId && insertIntoSession(targetSessionId, { references: refs, prompt })) {
       try { layout?.selectPanel?.(null) } catch {}
       openWorkbench({ tab: 'jobs', jobIds: picked.map(j => j.id) })
       return true
     }
     const ws = getService(ctx, 'uiWorkspace')
-    const promptText = `${refs.map(r => r.ref).join(' ')} `
+    const promptText = [refs.map(r => r.ref).join(' '), String(prompt || '').trim()].filter(Boolean).join('\n') || `${refs.map(r => r.ref).join(' ')} `
     if (typeof ws?.startSession === 'function') {
       ws.startSession(undefined, { prompt: promptText, whenDraftExists: 'keep' })
       try { layout?.selectPanel?.(null) } catch {}
@@ -434,12 +447,13 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
         const sessionId = slotSessionId || info?.tab?.sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
         const [localNav, setLocalNav] = React.useState(() => {
           const p = info?.tab?.navigation?.params
-          if (p && typeof p === 'object' && (p.tab || p.jobIds || p.resumeId || p.resetSelection)) {
+          if (p && typeof p === 'object' && (p.tab || p.jobIds || p.resumeId || p.drawer || p.resetSelection)) {
             return {
               seq: 0,
               tab: p.tab === 'insights' ? 'insights' : p.tab === 'jobs' ? 'jobs' : 'resume',
               jobIds: Array.isArray(p.jobIds) ? p.jobIds : null,
               resumeId: String(p.resumeId || ''),
+              drawer: p.drawer === 'pending-imports' || p.drawer === 'library' ? p.drawer : '',
               resetSelection: Boolean(p.resetSelection),
             }
           }
@@ -759,9 +773,17 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
           const meta = d.meta || {}
           const cid = String(d.message?.source?.callId || d.message?.toolCallId || d.callId || d.subCallId || context?.id || match?.id || '')
           const tname = String(d.name || d.message?.source?.toolName || recentCallNames.get(cid) || '')
+          const action = String(
+            meta.action || (
+              tname === 'career_broker_import_opportunity' ? 'staged-jobs'
+                : tname === 'career_broker_record_work_win' ? 'work-win'
+                  : tname === 'career_broker_register_ats_board' ? 'ats-board' : ''
+            ),
+          )
           return {
             callId: cid,
             intent: meta.intent || WORKBENCH_TOOL_INTENTS.get(tname) || 'jobs',
+            action,
             title: meta.title || '',
             resumeId: String(meta.resumeId || ''),
             count: Number(meta.count || meta.acceptedCount || 0),
@@ -806,17 +828,21 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
                 const isForeground = Boolean(mountedId && mountedId === sessionId)
                 if (typeof window !== 'undefined') {
                   window.dispatchEvent(new CustomEvent('niuma:inspector-bump'))
-                  if (Number(latest.count || 0) > 0) {
+                  if (Number(latest.count || 0) > 0 || latest.action === 'staged-jobs' || latest.action === 'work-win' || latest.action === 'ats-board') {
                     window.dispatchEvent(new CustomEvent('niuma:workspace-reload', {
                       detail: { resumeId: isForeground ? (latest.resumeId || '') : '' },
                     }))
                   }
                 }
                 if (isForeground) {
+                  const drawer = latest.action === 'staged-jobs' && Number(latest.count || 0) > 0
+                    ? 'pending-imports'
+                    : latest.action === 'work-win' ? 'library' : ''
                   openWorkbench({
                     sessionId,
                     tab: latest.intent === 'resume' ? 'resume' : 'jobs',
                     resumeId: latest.resumeId || '',
+                    drawer,
                     resetSelection: !latest.resumeId,
                   })
                 }
@@ -833,23 +859,37 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
         if (!summaryCards.length) return null
         return (
           <div className="ca-sb-turn-cards">
-            {summaryCards.map(card => (
-              <button
-                type="button"
-                key={card.callId}
-                className="ca-sb-turn-card"
-                onClick={() => openWorkbench({ sessionId, tab: card.intent === 'resume' ? 'resume' : 'jobs', resetSelection: true })}
-              >
-                <span>
-                  {card.syncOnly
-                    ? translate(getActiveLocale(), card.intent === 'resume' ? 'workbench.turnCardResumeSync' : 'workbench.turnCardJobsSync')
-                    : card.intent === 'resume'
+            {summaryCards.map(card => {
+              const targetTab = card.intent === 'resume' ? 'resume' : 'jobs'
+              const targetDrawer = card.action === 'staged-jobs' && !card.syncOnly
+                ? 'pending-imports'
+                : card.action === 'work-win' && !card.syncOnly ? 'library' : ''
+              const labelText = card.syncOnly
+                ? translate(getActiveLocale(), targetTab === 'resume' ? 'workbench.turnCardResumeSync' : 'workbench.turnCardJobsSync')
+                : card.action === 'staged-jobs'
+                  ? translate(getActiveLocale(), 'workbench.turnCardStagedJobs', { count: card.count || 0 })
+                  : card.action === 'work-win'
+                    ? translate(getActiveLocale(), 'workbench.turnCardWorkWin')
+                    : targetTab === 'resume'
                       ? translate(getActiveLocale(), 'workbench.turnCardResume', { count: card.count || 0 })
-                      : translate(getActiveLocale(), 'workbench.turnCardJobs', { count: card.count || 0 })}
-                </span>
-                <span className="ca-sb-turn-card-cta">{translate(getActiveLocale(), 'workbench.openRight')} →</span>
-              </button>
-            ))}
+                      : translate(getActiveLocale(), 'workbench.turnCardJobs', { count: card.count || 0 })
+              const ctaKey = !card.syncOnly && card.action === 'staged-jobs'
+                ? 'workbench.reviewStagedJobsCta'
+                : !card.syncOnly && card.action === 'work-win'
+                  ? 'workbench.reviewWorkWinCta'
+                  : 'workbench.openRight'
+              return (
+                <button
+                  type="button"
+                  key={card.callId}
+                  className="ca-sb-turn-card"
+                  onClick={() => openWorkbench({ sessionId, tab: targetTab, drawer: targetDrawer, resetSelection: true })}
+                >
+                  <span>{labelText}</span>
+                  <span className="ca-sb-turn-card-cta">{translate(getActiveLocale(), ctaKey)} →</span>
+                </button>
+              )
+            })}
           </div>
         )
       }

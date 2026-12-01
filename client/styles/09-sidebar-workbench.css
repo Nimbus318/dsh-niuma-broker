@@ -519,6 +519,44 @@
   }
 }
 
+.ca-source-sheet.is-inline,
+.ca-source-sheet.is-inline.is-wide {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  border-left: 0;
+  box-shadow: none;
+}
+
+.ca-job-compare-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ca-line);
+  background: transparent;
+  color: var(--ca-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.ca-job-compare-btn:hover {
+  background: var(--ca-hover);
+  color: var(--ca-ink);
+}
+
+.ca-job-compare-btn.is-selected {
+  border-color: var(--ca-blue);
+  background: rgba(37, 99, 235, 0.1);
+  color: var(--ca-blue);
+  font-weight: 500;
+}
+
 [data-ds-dark-theme] .ca-sb-bridge-card,
 [data-ds-dark-theme] .ca-sb-bridge-strip,
 [data-ds-dark-theme] .ca-sb-picker,
