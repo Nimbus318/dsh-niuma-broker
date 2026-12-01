@@ -655,7 +655,10 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
     raw: mentionRaw,
   })
   assert.equal(chipVnode.type, 'button')
-  assert.equal(chipVnode.children?.[0] ?? chipVnode.props?.children, 'Acme · SRE')
+  const chipChildren = chipVnode.children ?? chipVnode.props?.children ?? []
+  const textSpan = (Array.isArray(chipChildren) ? chipChildren : [chipChildren]).find(c => c?.type === 'span')
+  assert.equal(textSpan?.props?.className, 'ca-sb-inline-chip-text')
+  assert.equal(textSpan?.children?.[0] ?? textSpan?.props?.children, 'Acme · SRE')
 
   // Verify turnTail auto-open only fires when sidebarRight.mounted === sessionId
   const tailReg = registeredSlots.get('conversation.chat.turnTail:dsh-niuma-broker/workbench-tail')
@@ -996,10 +999,15 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   const motionSrc = readFileSync(new URL('../client/Motion.jsx', import.meta.url), 'utf8')
   assert.match(motionSrc, /export const SidebarSurfaceContext = React\.createContext\(false\)/)
   assert.match(motionSrc, /document\.addEventListener\('keydown',\s*onKeyDown,\s*true\)/)
+  assert.match(motionSrc, /ca-inline-sheet-layer/)
   assert.match(motionSrc, /ca-source-sheet is-inline/)
   assert.match(motionSrc, /dialog\.current\?\.contains\(event\.target\)/)
   assert.match(motionSrc, /createPortal\(inlineEl,\s*portalHost\)/)
   assert.match(jdSrc, /if \(!inSidebar\) dismiss\?\.\(\)/)
+  assert.match(css, /\.ca-inline-sheet-layer/)
+  assert.match(css, /width:\s*min\(440px,\s*100%\)/)
+  assert.match(css, /width:\s*min\(680px,\s*100%\)/)
+  assert.match(css, /\.ca-sb-inline-chip-text/)
   assert.match(css, /\.ca-source-sheet\.is-inline/)
   assert.match(css, /\.ca-job-compare-btn/)
 

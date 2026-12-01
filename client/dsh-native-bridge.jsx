@@ -766,10 +766,12 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
       })
       const ChipComp = ({ node, raw, data }) => {
         const info = node?.data ?? data
+        const Glyph = info?.kind === 'niuma-resume' ? ResumeGlyph : JobsGlyph
         return (
           <button
             type="button"
             className="ca-sb-inline-chip"
+            data-kind={info?.kind || ''}
             onClick={() => {
               if (info?.kind === 'niuma-job') {
                 void request('inspector-action', { type: 'select-jobs', jobIds: [info.entityId] }, undefined, { locale: getActiveLocale() })
@@ -780,7 +782,8 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
               }
             }}
           >
-            {info?.label || info?.raw || raw}
+            <Glyph size={13} />
+            <span className="ca-sb-inline-chip-text">{info?.label || info?.raw || raw}</span>
           </button>
         )
       }

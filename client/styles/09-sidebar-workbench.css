@@ -211,8 +211,7 @@
   cursor: pointer;
 }
 
-.ca-sb-bridge-chip,
-.ca-sb-inline-chip {
+.ca-sb-bridge-chip {
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
@@ -222,6 +221,53 @@
   color: var(--dsw-alias-state-business-primary, #315bd6);
   font-size: 12px;
   cursor: pointer;
+}
+
+.ca-sb-inline-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  margin: 0 4px 4px 0;
+  padding: 2px 9px 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(49, 91, 214, 0.16);
+  background: rgba(49, 91, 214, 0.09);
+  color: var(--dsw-alias-state-business-primary, #2b52c7);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  vertical-align: -1px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.ca-sb-inline-chip:hover {
+  background: rgba(49, 91, 214, 0.16);
+  border-color: rgba(49, 91, 214, 0.28);
+}
+
+.ca-sb-inline-chip svg {
+  flex: none;
+  opacity: 0.85;
+}
+
+.ca-sb-inline-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-ds-dark-theme] .ca-sb-inline-chip {
+  border-color: rgba(110, 159, 255, 0.26);
+  background: rgba(96, 146, 255, 0.16);
+  color: var(--dsw-alias-state-business-primary, #8ab4ff);
+}
+
+[data-ds-dark-theme] .ca-sb-inline-chip:hover {
+  background: rgba(96, 146, 255, 0.24);
+  border-color: rgba(110, 159, 255, 0.4);
 }
 
 /* Shared Picker Dialog (`SidebarJobPicker.jsx`) */
@@ -519,16 +565,30 @@
   }
 }
 
-.ca-source-sheet.is-inline,
-.ca-source-sheet.is-inline.is-wide {
+.ca-inline-sheet-layer {
   position: absolute;
   inset: 0;
   z-index: 40;
-  width: 100%;
+  display: flex;
+  justify-content: flex-end;
+  background: rgba(15, 18, 24, 0.22);
+  animation: ca-fade-in 160ms ease both;
+}
+
+.ca-inline-sheet-layer[data-leaving='true'] {
+  animation: ca-fade-out 150ms ease both;
+}
+
+.ca-source-sheet.is-inline {
+  position: relative;
+  inset: auto;
+  width: min(440px, 100%);
   max-width: 100%;
   height: 100%;
-  border-left: 0;
-  box-shadow: none;
+}
+
+.ca-source-sheet.is-inline.is-wide {
+  width: min(680px, 100%);
 }
 
 .ca-job-compare-btn {

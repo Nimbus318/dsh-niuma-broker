@@ -334,25 +334,32 @@ export function SideSheet({ title, subtitle, leading = null, wide = false, inlin
 
   if (isInline) {
     const inlineEl = (
-      <section
-        className={`ca-source-sheet is-inline${wide ? ' is-wide' : ''}`}
-        role="region"
-        tabIndex={-1}
-        lang={bcp47}
+      <div
+        className="ca-inline-sheet-layer"
         data-leaving={leaving}
         data-window-drag-exclude="true"
-        ref={dialog}
-        aria-labelledby="ca-sheet-title"
-        onKeyDown={event => {
-          if (event.key === 'Escape' && !event.defaultPrevented && event.target instanceof Node && dialog.current?.contains(event.target)) {
-            event.preventDefault()
-            event.stopPropagation()
-            setLeaving(true)
-          }
-        }}
+        onClick={event => { if (event.target === event.currentTarget) setLeaving(true) }}
       >
-        {shell}
-      </section>
+        <section
+          className={`ca-source-sheet is-inline${wide ? ' is-wide' : ''}`}
+          role="region"
+          tabIndex={-1}
+          lang={bcp47}
+          data-leaving={leaving}
+          data-window-drag-exclude="true"
+          ref={dialog}
+          aria-labelledby="ca-sheet-title"
+          onKeyDown={event => {
+            if (event.key === 'Escape' && !event.defaultPrevented && event.target instanceof Node && dialog.current?.contains(event.target)) {
+              event.preventDefault()
+              event.stopPropagation()
+              setLeaving(true)
+            }
+          }}
+        >
+          {shell}
+        </section>
+      </div>
     )
     return portalHost ? createPortal(inlineEl, portalHost) : inlineEl
   }
