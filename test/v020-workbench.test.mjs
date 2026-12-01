@@ -858,6 +858,10 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.match(indexSrc, /launchNiumaSidebarRedirect/)
   assert.match(indexSrc, /if \(!beforeOpenRan\) return/)
   assert.match(indexSrc, /workbench\.openingRightSidebar/)
+  assert.match(indexSrc, /holdSidebarGuideAutoSeen/)
+  assert.match(indexSrc, /stateCtrl\.abort\(\)/)
+  assert.match(wbSrc, /isSidebarGuideAutoSeenHeld/)
+  assert.match(wbSrc, /detail\?\.profileKey/)
   assert.match(bridgeSrc, /workbench\.spotlightWelcome/)
 
   // New-user vs returning-user sidebar entry coachmark logic

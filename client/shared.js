@@ -374,6 +374,13 @@ export function extractCustomReceiptEvidence(evidence, { label = '', company = '
 }
 
 export const SIDEBAR_ENTRY_GUIDE_KEY = 'sidebarEntryGuideSeen'
+let redirectGuideHoldCount = 0
+
+export function holdSidebarGuideAutoSeen(active) {
+  redirectGuideHoldCount = Math.max(0, redirectGuideHoldCount + (active ? 1 : -1))
+}
+
+export function isSidebarGuideAutoSeenHeld() { return redirectGuideHoldCount > 0 }
 
 /** Decide first-click left-entry spotlight variant and default tab from user data state. */
 export function resolveSidebarEntryGuide({ state = null, seenBefore = false } = {}) {

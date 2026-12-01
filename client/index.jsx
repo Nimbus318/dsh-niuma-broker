@@ -10,7 +10,7 @@ import { AUTO_INTEL_ATTEMPTED } from './JobJdWorkbench.jsx'
 import { JD_HYDRATE_ATTEMPTED } from './JobDetailSheet.jsx'
 import Resume from './ResumeWorkbench.jsx'
 import Jobs from './JobsView.jsx'
-import { displayResume, list, request, resolveSidebarEntryGuide, SIDEBAR_ENTRY_GUIDE_KEY } from './shared.js'
+import { displayResume, holdSidebarGuideAutoSeen, list, request, resolveSidebarEntryGuide, SIDEBAR_ENTRY_GUIDE_KEY } from './shared.js'
 import { getActiveLocale, getBrandTitle, I18nProvider, setActiveHostLocale, setActiveLocalePreference, setHostLocaleBound, subscribeLocale, useI18n } from './i18n.jsx'
 import {
   activateProfileScope, captureProfileContext, getActiveProfileKey, isProfileContextCurrent,
@@ -631,97 +631,94 @@ async function launchNiumaSidebarRedirect(ctx, workspaceCacheRef = null) {
   const layout = readCtxService(ctx, 'layout')
   const sr = readCtxService(ctx, 'sidebarRight')
 
-  const cachedState = workspaceCacheRef?.current?.state || null
-  const statePromise = cachedState
-    ? Promise.resolve(cachedState)
-    : Promise.race([
-      request('state?deferMarket=1', null, undefined, { locale: getActiveLocale() }).then(res => {
-        const snap = res?.state ?? res
-        if (snap?.profileKey) {
-          activateProfileScope(snap.profileKey)
-          if (workspaceCacheRef) workspaceCacheRef.current = { profileKey: snap.profileKey, state: snap }
-        }
-        return snap || null
-      }).catch(() => null),
-      new Promise(resolve => window.setTimeout(() => resolve(null), 500)),
-    ])
-
-  const pickDefaultWs = () => {
-    const snap = wsSvc?.list?.getSnapshot?.()
-    const items = snap?.items || []
-    const defaultId = String(wsSvc?.defaultWorkspaceId || wsSvc?.defaultId || snap?.defaultWorkspaceId || '').trim()
-    return (defaultId && items.find(w => w?.workspaceId === defaultId))
-      || items.find(w => w?.isDefault)
-      || items.find(w => /[/\\]deepseek-harness[/\\]default-workspace$/i.test(String(w?.path || w?.cwd || '')))
-      || items.find(w => /[/\\]default-workspace$/i.test(String(w?.path || w?.cwd || '')))
-      || items.find(w => w?.title === 'default-workspace')
-      || items[0]
-      || null
-  }
-
-  let defaultWs = pickDefaultWs()
-  if (!defaultWs && wsSvc?.list?.subscribe) {
-    await new Promise(resolve => {
-      const timer = window.setTimeout(() => { try { unsub?.() } catch {}; resolve() }, 1500)
-      const unsub = wsSvc.list.subscribe(() => {
-        if (pickDefaultWs()) {
+  holdSidebarGuideAutoSeen(true)
+  const stateCtrl = new AbortController()
+  try {
+    const cachedState = workspaceCacheRef?.current?.state || null
+    const statePromise = cachedState
+      ? Promise.resolve(cachedState)
+      : new Promise(resolve => {
+        const timer = window.setTimeout(() => { stateCtrl.abort(); resolve(null) }, 500)
+        request('state?deferMarket=1', null, stateCtrl.signal, { locale: getActiveLocale() }).then(res => {
           window.clearTimeout(timer)
-          try { unsub?.() } catch {}
-          resolve()
+          const snap = res?.state ?? res
+          if (stateCtrl.signal.aborted || isStale()) return resolve(null)
+          if (snap?.profileKey) {
+            activateProfileScope(snap.profileKey)
+            if (workspaceCacheRef) workspaceCacheRef.current = { profileKey: snap.profileKey, state: snap }
+          }
+          resolve(snap || null)
+        }).catch(() => { window.clearTimeout(timer); resolve(null) })
+      })
+
+    const pickDefaultWs = () => {
+      const snap = wsSvc?.list?.getSnapshot?.()
+      const items = snap?.items || []
+      const defaultId = String(wsSvc?.defaultWorkspaceId || wsSvc?.defaultId || snap?.defaultWorkspaceId || '').trim()
+      return (defaultId && items.find(w => w?.workspaceId === defaultId)) || items.find(w => w?.isDefault)
+        || items.find(w => /[/\\]deepseek-harness[/\\]default-workspace$/i.test(String(w?.path || w?.cwd || '')))
+        || items.find(w => /[/\\]default-workspace$/i.test(String(w?.path || w?.cwd || '')))
+        || items.find(w => w?.title === 'default-workspace') || items[0] || null
+    }
+
+    let defaultWs = pickDefaultWs()
+    if (!defaultWs && wsSvc?.list?.subscribe) {
+      await new Promise(resolve => {
+        const timer = window.setTimeout(() => { try { unsub?.() } catch {}; resolve() }, 1500)
+        const unsub = wsSvc.list.subscribe(() => {
+          if (pickDefaultWs()) { window.clearTimeout(timer); try { unsub?.() } catch {}; resolve() }
+        })
+      })
+      defaultWs = pickDefaultWs()
+    }
+    if (isStale()) return
+
+    let openedSid = ''
+    if (typeof uiWs?.openWorkspace === 'function' && defaultWs?.workspaceId) {
+      let beforeOpenRan = false
+      try {
+        await uiWs.openWorkspace(defaultWs.workspaceId, sid => { beforeOpenRan = true; openedSid = sid || '' })
+      } catch { return }
+      if (!beforeOpenRan) return
+    } else if (typeof uiWs?.startSession === 'function') {
+      try { uiWs.startSession(defaultWs?.workspaceId) } catch {}
+    }
+    if (isStale()) return
+    try { layout?.selectPanel?.(null) } catch {}
+
+    const snap = await statePromise
+    if (isStale()) return
+    const pk = snap?.profileKey || ''
+    const seenBefore = Boolean(pk && readProfileLocal(SIDEBAR_ENTRY_GUIDE_KEY, { profileKey: pk }) === '1')
+    const guide = resolveSidebarEntryGuide({ state: snap, seenBefore })
+    const savedTab = readProfileSession(ACTIVE_TAB_KEY)
+    const initialTab = savedTab === 'jobs' || savedTab === 'insights' || savedTab === 'resume'
+      ? savedTab
+      : (guide.isReturning ? 'jobs' : 'resume')
+
+    const tryOpenRightTab = () => {
+      const targetSid = openedSid || sr?.mounted?.getSnapshot?.() || ''
+      const opened = openWorkbenchFromBridge({ sessionId: targetSid, tab: initialTab })
+      if (!opened) return false
+      if (typeof sr?.isExpanded === 'function' && !sr.isExpanded()) return false
+      return true
+    }
+
+    const deadline = Date.now() + 3000
+    while (!isStale()) {
+      if (tryOpenRightTab()) {
+        if (guide.variant !== 'none') {
+          triggerSidebarSpotlight(guide.variant)
+          if (pk) writeProfileLocal(SIDEBAR_ENTRY_GUIDE_KEY, '1', { profileKey: pk })
         }
-      })
-    })
-    defaultWs = pickDefaultWs()
-  }
-  if (isStale()) return
-
-  let openedSid = ''
-  if (typeof uiWs?.openWorkspace === 'function' && defaultWs?.workspaceId) {
-    let beforeOpenRan = false
-    try {
-      await uiWs.openWorkspace(defaultWs.workspaceId, sid => {
-        beforeOpenRan = true
-        openedSid = sid || ''
-      })
-    } catch {
-      return
-    }
-    if (!beforeOpenRan) return
-  } else if (typeof uiWs?.startSession === 'function') {
-    try { uiWs.startSession(defaultWs?.workspaceId) } catch {}
-  }
-  if (isStale()) return
-  try { layout?.selectPanel?.(null) } catch {}
-
-  const snap = await statePromise
-  if (isStale()) return
-  const pk = snap?.profileKey || getActiveProfileKey()
-  const seenBefore = Boolean(pk && readProfileLocal(SIDEBAR_ENTRY_GUIDE_KEY, { profileKey: pk }) === '1')
-  const guide = resolveSidebarEntryGuide({ state: snap, seenBefore })
-  const savedTab = readProfileSession(ACTIVE_TAB_KEY)
-  const initialTab = savedTab === 'jobs' || savedTab === 'insights' || savedTab === 'resume'
-    ? savedTab
-    : (guide.isReturning ? 'jobs' : 'resume')
-
-  const tryOpenRightTab = () => {
-    const targetSid = openedSid || sr?.mounted?.getSnapshot?.() || ''
-    const opened = openWorkbenchFromBridge({ sessionId: targetSid, tab: initialTab })
-    if (!opened) return false
-    if (typeof sr?.isExpanded === 'function' && !sr.isExpanded()) return false
-    return true
-  }
-
-  const deadline = Date.now() + 3000
-  while (!isStale()) {
-    if (tryOpenRightTab()) {
-      if (guide.variant !== 'none') {
-        triggerSidebarSpotlight(guide.variant)
-        if (pk) writeProfileLocal(SIDEBAR_ENTRY_GUIDE_KEY, '1', { profileKey: pk })
+        return
       }
-      return
+      if (Date.now() >= deadline) break
+      await new Promise(resolve => window.setTimeout(resolve, 50))
     }
-    if (Date.now() >= deadline) break
-    await new Promise(resolve => window.setTimeout(resolve, 50))
+  } finally {
+    stateCtrl.abort()
+    holdSidebarGuideAutoSeen(false)
   }
 }
 

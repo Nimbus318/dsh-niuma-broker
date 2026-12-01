@@ -1,7 +1,7 @@
 import React from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useI18n } from './i18n.jsx'
-import { request, SIDEBAR_ENTRY_GUIDE_KEY } from './shared.js'
+import { isSidebarGuideAutoSeenHeld, request, SIDEBAR_ENTRY_GUIDE_KEY } from './shared.js'
 import { getActiveProfileKey, subscribeProfileChange, writeProfileLocal } from './profile-storage.js'
 
 function useInspectorSnapshot({ visible = true, explicitJobIds = null, explicitResumeId = '' }) {
@@ -222,10 +222,10 @@ export function SidebarWorkbench({
   React.useEffect(() => {
     if (!visible) return undefined
     const markSeen = (pk = getActiveProfileKey()) => {
-      if (pk) writeProfileLocal(SIDEBAR_ENTRY_GUIDE_KEY, '1', { profileKey: pk })
+      if (pk && !isSidebarGuideAutoSeenHeld()) writeProfileLocal(SIDEBAR_ENTRY_GUIDE_KEY, '1', { profileKey: pk })
     }
     markSeen()
-    return subscribeProfileChange(pk => markSeen(pk))
+    return subscribeProfileChange(detail => markSeen(detail?.profileKey || getActiveProfileKey()))
   }, [visible])
 
   React.useEffect(() => {

@@ -78,18 +78,25 @@
 }
 
 .ca-sb-bridge-card,
-.ca-sb-bridge-strip {
+.ca-sb-bridge-strip,
+.ca-sb-picker,
+.ca-sb-turn-cards {
   --sb-bg: var(--dsw-alias-bg-base, #ffffff);
   --sb-layer: var(--dsw-alias-bg-layer-1, #f7f8fa);
+  --sb-layer-2: var(--dsw-alias-bg-layer-2, #f1f3f6);
   --sb-ink: var(--dsw-alias-label-primary, #17191c);
   --sb-muted: var(--dsw-alias-label-secondary, #5c6370);
+  --sb-subtle: var(--dsw-alias-label-tertiary, #848c99);
   --sb-line: var(--dsw-alias-border-l3, rgba(23, 25, 28, 0.12));
   --sb-blue: var(--dsw-alias-state-business-primary, #315bd6);
   --sb-ok: var(--dsw-alias-state-success-primary, #1d834e);
   --sb-err: var(--dsw-alias-state-error-primary, #c4323f);
   --sb-warn: var(--dsw-static-amber-600, #c47614);
   --sb-add-bg: var(--dsw-alias-code-diff-added, rgba(29, 131, 78, 0.08));
-  --sb-del-bg: var(--dsw-alias-code-diff-deleted, rgba(196, 50, 63, 0.08));
+}
+
+.ca-sb-bridge-card,
+.ca-sb-bridge-strip {
   border: 1px solid var(--sb-line);
   border-left: 3px solid var(--sb-blue);
   border-radius: 10px;
@@ -220,14 +227,6 @@
 /* Shared Picker Dialog (`SidebarJobPicker.jsx`) */
 .ca-sb-picker,
 .ca-sb-turn-cards {
-  --sb-bg: var(--dsw-alias-bg-base, #ffffff);
-  --sb-layer: var(--dsw-alias-bg-layer-1, #f7f8fa);
-  --sb-layer-2: var(--dsw-alias-bg-layer-2, #f1f3f6);
-  --sb-ink: var(--dsw-alias-label-primary, #17191c);
-  --sb-muted: var(--dsw-alias-label-secondary, #5c6370);
-  --sb-subtle: var(--dsw-alias-label-tertiary, #848c99);
-  --sb-line: var(--dsw-alias-border-l3, rgba(23, 25, 28, 0.12));
-  --sb-blue: var(--dsw-alias-state-business-primary, #315bd6);
   color: var(--sb-ink);
   font-family: var(--dsw-font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
   font-size: 13px;
@@ -497,6 +496,7 @@
   top: 10px;
   left: 50%;
   transform: translateX(-50%);
+  width: max-content;
   max-width: calc(100% - 24px);
   padding: 6px 14px;
   border-radius: 999px;

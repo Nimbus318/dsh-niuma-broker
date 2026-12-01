@@ -668,38 +668,40 @@ function ResumeWorkbench({
     }
   }, [lastAppliedUndo, persistDraftNow, editorOpts])
 
-  const jumpToStagedItem = React.useCallback(row => {
+  const jumpToMatchingLine = React.useCallback((candidates = [], { fallbackSection = '', fallbackLine = null, exactIdx = -1 } = {}) => {
     const lines = editorText.split(/\r?\n/u)
+    let idx = exactIdx
+    if (idx < 0) {
+      for (const raw of candidates) {
+        if (!raw) continue
+        const clean = stripBulletPrefix(raw)
+        idx = lines.findIndex(line => line === raw || stripBulletPrefix(line) === clean)
+        if (idx >= 0) break
+      }
+    }
+    if (idx < 0 && fallbackSection) idx = lines.findIndex(line => line.trim().includes(fallbackSection))
+    if (idx < 0 && fallbackLine !== null) idx = Math.max(0, Math.min(lines.length - 1, fallbackLine))
+    if (idx >= 0) setHighlightLine({ line: idx, token: Date.now() })
+  }, [editorText])
+
+  const jumpToStagedItem = React.useCallback(row => {
     const rejected = stagedProposal?.rejectedIds?.includes(row.id)
-    const candidates = [
-      (!rejected && row.text) ? stripBulletPrefix(row.text) : '',
-      row.source ? stripBulletPrefix(row.source) : '',
-    ].filter(Boolean)
-    let idx = -1
-    for (const targetText of candidates) {
-      idx = lines.findIndex(line => stripBulletPrefix(line) === targetText || line === row.text || line === row.source)
-      if (idx >= 0) break
-    }
-    if (idx < 0 && row.section) {
-      idx = lines.findIndex(line => line.trim().includes(row.section))
-    }
-    if (idx < 0) idx = Math.max(0, Math.min(lines.length - 1, row.line ?? 0))
-    setHighlightLine({ line: idx, token: Date.now() })
-  }, [editorText, stagedProposal?.rejectedIds])
+    jumpToMatchingLine([(!rejected && row.text) || '', row.source || ''], {
+      fallbackSection: row.section,
+      fallbackLine: row.line ?? 0,
+    })
+  }, [jumpToMatchingLine, stagedProposal?.rejectedIds])
 
   const jumpToNativeProposalItem = React.useCallback(row => {
     const lines = editorText.split(/\r?\n/u)
-    let idx = (Number.isInteger(row.lineIndex) && (lines[row.lineIndex] === row.originalLine || lines[row.lineIndex] === row.proposedLine))
+    const exactIdx = (Number.isInteger(row.lineIndex) && (lines[row.lineIndex] === row.originalLine || lines[row.lineIndex] === row.proposedLine))
       ? row.lineIndex
-      : lines.findIndex(line => {
-          const clean = stripBulletPrefix(line)
-          return line === row.originalLine
-            || line === row.proposedLine
-            || (row.originalLine && clean === stripBulletPrefix(row.originalLine))
-        })
-    if (idx < 0) idx = Math.max(0, Math.min(lines.length - 1, Number.isInteger(row.lineIndex) ? row.lineIndex : 0))
-    setHighlightLine({ line: idx, token: Date.now() })
-  }, [editorText])
+      : -1
+    jumpToMatchingLine([row.originalLine, row.proposedLine], {
+      exactIdx,
+      fallbackLine: Number.isInteger(row.lineIndex) ? row.lineIndex : 0,
+    })
+  }, [editorText, jumpToMatchingLine])
 
   const previewUnmergedEvidence = React.useCallback(ev => {
     if (hasUnappliedStaged && stagedProposal.items.some(row => Array.isArray(row.evidenceIds) && row.evidenceIds.includes(ev.id))) {
@@ -837,18 +839,13 @@ function ResumeWorkbench({
     else if (reply) agent.dismiss()
   }
 
-  const jumpToChange = row => {
-    const lines = editorText.split(/\r?\n/u)
-    const stripped = stripBulletPrefix(row.text)
-    const idx = lines.findIndex(line => stripBulletPrefix(line) === stripped || line === row.source)
-    if (idx >= 0) setHighlightLine({ line: idx, token: Date.now() })
-  }
+  const jumpToChange = row => jumpToMatchingLine([row.text, row.source])
 
   const jumpToPlacement = placement => {
-    const lines = editorText.split(/\r?\n/u)
     const target = stripBulletPrefix(placement?.bullet || '')
     if (!target) return
     const head = target.slice(0, 18)
+    const lines = editorText.split(/\r?\n/u)
     const idx = lines.findIndex(line => {
       const clean = stripBulletPrefix(line)
       return clean === target || (head.length >= 6 && clean.includes(head))
