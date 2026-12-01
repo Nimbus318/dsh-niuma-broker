@@ -117,7 +117,7 @@
   }
 }
 
-@container ca-page (max-width: 480px) {
+@container ca-page (max-width: 550px) {
   .ca-page.ca-in-sidebar .ca-source-trigger {
     padding: 0 8px;
     gap: 5px;
