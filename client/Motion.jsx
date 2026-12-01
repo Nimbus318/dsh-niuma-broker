@@ -23,10 +23,10 @@ export function useMenuDismiss(rootRef, open, onClose, { onEscape, closeOnBlur =
       escapeRef.current?.()
     }
     const onWindowBlur = () => { closeRef.current?.() }
-    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('keydown', onKeyDown, true)
     if (closeOnBlur) window.addEventListener('blur', onWindowBlur)
     return () => {
-      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('keydown', onKeyDown, true)
       if (closeOnBlur) window.removeEventListener('blur', onWindowBlur)
     }
   }, [open, closeOnBlur])
@@ -269,8 +269,9 @@ export const SidebarSurfaceContext = React.createContext(false)
 
 export function SideSheet({ title, subtitle, leading = null, wide = false, inline = undefined, children, onClose }) {
   const { t, bcp47 } = useI18n()
-  const inSidebarSurface = React.useContext(SidebarSurfaceContext)
-  const isInline = inline ?? inSidebarSurface
+  const surfCtx = React.useContext(SidebarSurfaceContext)
+  const isInline = inline ?? (typeof surfCtx === 'object' && surfCtx ? Boolean(surfCtx.inline) : Boolean(surfCtx))
+  const portalHost = typeof surfCtx === 'object' ? surfCtx?.container : null
   const dialog = React.useRef(null)
   const closeButton = React.useRef(null)
   const [leaving, setLeaving] = React.useState(false)
@@ -308,20 +309,6 @@ export function SideSheet({ title, subtitle, leading = null, wide = false, inlin
   }, [isInline])
 
   React.useEffect(() => {
-    if (!isInline) return undefined
-    const onKeyDown = event => {
-      if (event.key !== 'Escape') return
-      const active = document.activeElement
-      if (active instanceof Node && dialog.current?.contains(active)) {
-        event.preventDefault()
-        setLeaving(true)
-      }
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [isInline])
-
-  React.useEffect(() => {
     if (!leaving) return
     const timer = window.setTimeout(onClose, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 170)
     return () => window.clearTimeout(timer)
@@ -346,11 +333,28 @@ export function SideSheet({ title, subtitle, leading = null, wide = false, inlin
   )
 
   if (isInline) {
-    return (
-      <section className={`ca-source-sheet is-inline${wide ? ' is-wide' : ''}`} role="region" lang={bcp47} data-leaving={leaving} data-window-drag-exclude="true" ref={dialog} aria-labelledby="ca-sheet-title">
+    const inlineEl = (
+      <section
+        className={`ca-source-sheet is-inline${wide ? ' is-wide' : ''}`}
+        role="region"
+        tabIndex={-1}
+        lang={bcp47}
+        data-leaving={leaving}
+        data-window-drag-exclude="true"
+        ref={dialog}
+        aria-labelledby="ca-sheet-title"
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.defaultPrevented && event.target instanceof Node && dialog.current?.contains(event.target)) {
+            event.preventDefault()
+            event.stopPropagation()
+            setLeaving(true)
+          }
+        }}
+      >
         {shell}
       </section>
     )
+    return portalHost ? createPortal(inlineEl, portalHost) : inlineEl
   }
 
   return <dialog className={`ca-source-sheet${wide ? ' is-wide' : ''}`} lang={bcp47} data-leaving={leaving} data-window-drag-exclude="true" ref={dialog} aria-labelledby="ca-sheet-title"

@@ -995,15 +995,21 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   // Smooth left<->right linkage checks: non-modal inline SideSheet, broker tool meta & inspector bumps, debrief & multi-select compare
   const motionSrc = readFileSync(new URL('../client/Motion.jsx', import.meta.url), 'utf8')
   assert.match(motionSrc, /export const SidebarSurfaceContext = React\.createContext\(false\)/)
+  assert.match(motionSrc, /document\.addEventListener\('keydown',\s*onKeyDown,\s*true\)/)
   assert.match(motionSrc, /ca-source-sheet is-inline/)
-  assert.match(motionSrc, /dialog\.current\?\.contains\(active\)/)
+  assert.match(motionSrc, /dialog\.current\?\.contains\(event\.target\)/)
+  assert.match(motionSrc, /createPortal\(inlineEl,\s*portalHost\)/)
   assert.match(jdSrc, /if \(!inSidebar\) dismiss\?\.\(\)/)
   assert.match(css, /\.ca-source-sheet\.is-inline/)
   assert.match(css, /\.ca-job-compare-btn/)
 
+  assert.match(bridgeSrc, /seededChatDrafts/)
+  assert.match(bridgeSrc, /niuma:source-forgotten/)
+  assert.match(bridgeSrc, /\.ca-in-sidebar \.ca-source-sheet/)
   assert.match(resumeWbSrc, /const activeSeed = localSeedPrompt \|\| seedPrompt/)
   assert.match(resumeWbSrc, /returnJob=\{returnJob\}/)
-  assert.match(resumeWbSrc, /onStartSession\(\{\s*prompt:\s*seedText,\s*resume:\s*item/)
+  assert.match(resumeWbSrc, /const sheetOverlays = <>/)
+  assert.match(resumeWbSrc, /onStartSession\(\{\s*prompt:\s*seedText,\s*sourceIds,\s*resume:\s*item/)
   assert.match(jobsSrc, /navDrawer\?\.drawer === 'pending-imports'/)
   assert.match(jobsSrc, /triggerWorkbenchJobsSend\(picks,\s*\{\s*prompt:\s*comparePrompt\s*\}\)/)
 

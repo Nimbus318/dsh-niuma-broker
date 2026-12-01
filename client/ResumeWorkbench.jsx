@@ -254,7 +254,9 @@ function ResumeWorkbench({
     const seedJob = (activeSeed && typeof activeSeed === 'object' && activeSeed.job?.id ? activeSeed.job : null)
       || (returnJob?.id ? returnJob : null)
       || (item.opportunityId ? opportunities.find(o => o.id === item.opportunityId) || null : null)
-    onStartSession({ prompt: seedText, resume: item, ...(seedJob ? { job: seedJob } : {}) })
+    const sourceIds = activeSeed && typeof activeSeed === 'object' && Array.isArray(activeSeed.sourceIds)
+      ? activeSeed.sourceIds.filter(Boolean) : []
+    onStartSession({ prompt: seedText, sourceIds, resume: item, ...(seedJob ? { job: seedJob } : {}) })
     setLocalSeedPrompt('')
     onConsumeSeedPrompt?.()
   }, [inSidebar, activeSeed, item, opportunities, onStartSession, onConsumeSeedPrompt])
@@ -1748,37 +1750,54 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
       : (seedPrompt && typeof seedPrompt === 'object' ? String(seedPrompt.text || '') : '')
     if (!seedText) return
     const seedJob = (seedPrompt && typeof seedPrompt === 'object' && seedPrompt.job?.id ? seedPrompt.job : null) || (returnJob?.id ? returnJob : null)
-    onStartSession({ prompt: seedText, ...(seedJob ? { job: seedJob } : {}) })
+    const sourceIds = seedPrompt && typeof seedPrompt === 'object' && Array.isArray(seedPrompt.sourceIds)
+      ? seedPrompt.sourceIds.filter(Boolean) : []
+    onStartSession({ prompt: seedText, sourceIds, ...(seedJob ? { job: seedJob } : {}) })
     onConsumeSeedPrompt?.()
   }, [current, inSidebar, seedPrompt, onStartSession, onConsumeSeedPrompt])
 
+  const sheetOverlays = <>
+    {sheet === 'import' && <SideSheet title={t('resume.importSheetTitle')} onClose={() => setSheet('')}>
+      {({ dismiss }) => <div className="ca-sheet-body">
+        <ResumeForm busy={busy} act={act} onDone={id => { setSelected(id); dismiss() }} />
+      </div>}
+    </SideSheet>}
+    {sheet === 'library' && <LibrarySheet evidence={evidence} reflections={reflections}
+      state={state} config={state.config} busy={busy} act={act}
+      inSidebar={inSidebar} onStartSession={onStartSession}
+      onResume={id => setSelected(id)} onSources={onSources} onClose={() => setSheet('')} />}
+  </>
+
   if (!current) {
-    return <div className="ca-width ca-content">
-      <AgentTailorBanner activity={agent.activity} onDismiss={agent.dismiss} />
-      <section className="ca-resume-onboarding" data-surface="resume-onboarding">
-        <OnboardingModelCard config={state.config} busy={busy} act={act} />
-        <div className="ca-resume-onboarding-head is-split">
-          <h2>{t('resume.emptyTitle')}</h2>
-          <div className="ca-inline">
-            {shareableEvidence.length > 0 && (
-              <Button variant="primary" size="sm" disabled={!!busy} onClick={async () => {
-                const reply = await act('resume-generate', {}, t('resume.toastGenerated'))
-                if (reply?.result?.id) setSelected(reply.result.id)
-              }}>{t('resume.generateFromEvidence', { count: shareableEvidence.length })}</Button>
-            )}
-            <Button variant="outline" size="sm" disabled={!!busy} onClick={() => void createBlankResume({ withAgent: true })}>
-              {t('resume.onboardingChatTitle')}
-            </Button>
-            <button type="button" className="ca-text-button ca-nowrap-btn" disabled={!!busy} onClick={() => void createBlankResume()}>
-              {t('resume.skipToBlankEditor')}
-            </button>
+    return <>
+      <div className="ca-width ca-content">
+        <AgentTailorBanner activity={agent.activity} onDismiss={agent.dismiss} />
+        <section className="ca-resume-onboarding" data-surface="resume-onboarding">
+          <OnboardingModelCard config={state.config} busy={busy} act={act} />
+          <div className="ca-resume-onboarding-head is-split">
+            <h2>{t('resume.emptyTitle')}</h2>
+            <div className="ca-inline">
+              {shareableEvidence.length > 0 && (
+                <Button variant="primary" size="sm" disabled={!!busy} onClick={async () => {
+                  const reply = await act('resume-generate', {}, t('resume.toastGenerated'))
+                  if (reply?.result?.id) setSelected(reply.result.id)
+                }}>{t('resume.generateFromEvidence', { count: shareableEvidence.length })}</Button>
+              )}
+              <Button variant="outline" size="sm" disabled={!!busy} onClick={() => void createBlankResume({ withAgent: true })}>
+                {t('resume.onboardingChatTitle')}
+              </Button>
+              <button type="button" className="ca-text-button ca-nowrap-btn" disabled={!!busy} onClick={() => void createBlankResume()}>
+                {t('resume.skipToBlankEditor')}
+              </button>
+            </div>
           </div>
-        </div>
-        <div className="ca-formbox">
-          <ResumeForm busy={busy} act={act} onDone={id => setSelected(id)} />
-        </div>
-      </section>
-    </div>
+          <div className="ca-formbox">
+            <ResumeForm busy={busy} act={act} onDone={id => setSelected(id)} />
+          </div>
+        </section>
+      </div>
+      {sheetOverlays}
+    </>
   }
 
   return <div className="ca-resume-canvas" ref={canvas}>
@@ -1833,14 +1852,6 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
       seedPrompt={agentDraftSeed || seedPrompt}
       onConsumeSeedPrompt={() => { setAgentDraftSeed(''); onConsumeSeedPrompt?.() }}
     />
-    {sheet === 'import' && <SideSheet title={t('resume.importSheetTitle')} onClose={() => setSheet('')}>
-      {({ dismiss }) => <div className="ca-sheet-body">
-        <ResumeForm busy={busy} act={act} onDone={id => { setSelected(id); dismiss() }} />
-      </div>}
-    </SideSheet>}
-    {sheet === 'library' && <LibrarySheet evidence={evidence} reflections={reflections}
-      state={state} config={state.config} busy={busy} act={act}
-      inSidebar={inSidebar} onStartSession={onStartSession}
-      onResume={id => setSelected(id)} onSources={onSources} onClose={() => setSheet('')} />}
+    {sheetOverlays}
   </div>
 }

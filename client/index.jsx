@@ -511,9 +511,11 @@ function PanelBody({
   const hasActiveResume = list(content?.resumes).some(row => !row.archivedAt && row.status !== 'revoked' && row.status !== 'rejected')
   const studioMode = tab === 'resume' && !!content && hasActiveResume
 
+  const [pageEl, setPageEl] = React.useState(null)
+  const sidebarSurface = React.useMemo(() => (inSidebar ? { inline: true, container: pageEl } : false), [inSidebar, pageEl])
   const navDrawer = navState?.drawer ? { drawer: navState.drawer, seq: navState.seq } : null
   const hasHeadCss = typeof document !== 'undefined' && Boolean(document.head?.querySelector?.('style[data-niuma-css="1"]'))
-  return <SidebarSurfaceContext.Provider value={Boolean(inSidebar)}><div
+  return <SidebarSurfaceContext.Provider value={sidebarSurface}><div ref={setPageEl}
     className={inSidebar ? 'ca-page ca-in-sidebar' : 'ca-page'}
     data-niuma-sidebar-root={inSidebar ? '1' : undefined}
     lang={bcp47}

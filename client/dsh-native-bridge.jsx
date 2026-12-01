@@ -2,6 +2,7 @@ import React from 'react'
 import { getActiveLocale, I18nProvider } from './i18n.jsx'
 import { translate } from '../src/i18n/index.mjs'
 import { request } from './shared.js'
+import { sourceMatchesForgotten } from './draft-store.js'
 import { SidebarJobPicker } from './SidebarJobPicker.jsx'
 import { SidebarWorkbench } from './SidebarWorkbench.jsx'
 
@@ -300,7 +301,34 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('dsh:floating-chat-expand'))
   }
 
-  const insertIntoSession = (sessionId, { references = [], quote = null, prompt = '' } = {}) => {
+  const seededChatDrafts = new Map()
+  if (typeof window !== 'undefined') {
+    const onForgotten = event => {
+      const forgottenId = typeof event?.detail?.sourceId === 'string' ? event.detail.sourceId.trim() : ''
+      const sessions = getService(ctx, 'sessions')
+      const uiConv = getService(ctx, 'conversation')
+      const norm = s => String(s || '').replace(/\s+/gu, ' ').trim()
+      for (const [sid, entry] of seededChatDrafts.entries()) {
+        if (!sourceMatchesForgotten(entry.sourceIds, forgottenId)) continue
+        seededChatDrafts.delete(sid)
+        try {
+          const binding = sessions?.binding?.(sid)
+          const input = binding?.ctx ? uiConv?.input?.for?.(binding.ctx) : null
+          const rawDraft = String(input?.state?.getSnapshot?.()?.draft || '')
+          const curDraft = norm(rawDraft)
+          const seedNorm = norm(entry.text)
+          if (curDraft && seedNorm && (curDraft === seedNorm || curDraft.includes(seedNorm))) {
+            const nextDraft = rawDraft.includes(entry.text) ? rawDraft.replace(entry.text, '').trim() : ''
+            input?.setDraft?.(nextDraft)
+          }
+        } catch {}
+      }
+    }
+    window.addEventListener('niuma:source-forgotten', onForgotten)
+    disposers.push(() => window.removeEventListener('niuma:source-forgotten', onForgotten))
+  }
+
+  const insertIntoSession = (sessionId, { references = [], quote = null, prompt = '', sourceIds = [] } = {}) => {
     const sessions = getService(ctx, 'sessions')
     const uiConv = getService(ctx, 'conversation')
     if (!sessionId || typeof sessions?.binding !== 'function' || !uiConv?.input?.for) return false
@@ -389,6 +417,9 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
       } catch {}
     }
 
+    if (ok && bodyPrompt && Array.isArray(sourceIds) && sourceIds.length > 0) {
+      seededChatDrafts.set(sessionId, { text: bodyPrompt, sourceIds: sourceIds.filter(Boolean) })
+    }
     return ok ? finishSuccess() : false
   }
 
@@ -486,9 +517,10 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
               label: [job.company, job.title].filter(Boolean).join(' · ') || job.id,
             })
           }
+          const sourceIds = isObj && Array.isArray(payload.sourceIds) ? payload.sourceIds : []
           if (!clean && refs.length === 0 && !quote) return false
           const targetSid = sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
-          if (targetSid && insertIntoSession(targetSid, { references: refs, quote, prompt: clean })) {
+          if (targetSid && insertIntoSession(targetSid, { references: refs, quote, prompt: clean, sourceIds })) {
             return true
           }
           const ws = getService(ctx, 'uiWorkspace')
@@ -834,7 +866,8 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
                     }))
                   }
                 }
-                if (isForeground) {
+                const sheetOpen = typeof document?.querySelector === 'function' && Boolean(document.querySelector('.ca-in-sidebar .ca-source-sheet'))
+                if (isForeground && !sheetOpen) {
                   const drawer = latest.action === 'staged-jobs' && Number(latest.count || 0) > 0
                     ? 'pending-imports'
                     : latest.action === 'work-win' ? 'library' : ''
