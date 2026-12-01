@@ -301,27 +301,48 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('dsh:floating-chat-expand'))
   }
 
-  const seededChatDrafts = new Map()
+  const normDraft = s => String(s || '').replace(/\s+/gu, ' ').trim()
+  const stripDraftPunct = s => normDraft(s).replace(/[\p{P}\p{S}\s]+/gu, '')
+  const seededChatDrafts = []
+  const trackSeededDraft = (sid, text, sourceIds = []) => {
+    const cleanIds = (Array.isArray(sourceIds) ? sourceIds : []).filter(Boolean)
+    const rawText = String(text || '').trim()
+    if (!rawText || !cleanIds.length) return
+    const compactParts = rawText.split(/[\n。；;：:]+/u).map(stripDraftPunct).filter(p => p.length >= 6)
+    const fullCompact = stripDraftPunct(rawText)
+    if (fullCompact.length >= 6 && !compactParts.includes(fullCompact)) compactParts.push(fullCompact)
+    if (!compactParts.length) compactParts.push(rawText)
+    seededChatDrafts.push({ sessionId: String(sid || ''), rawText, compactParts, sourceIds: cleanIds })
+    if (seededChatDrafts.length > 32) seededChatDrafts.shift()
+  }
   if (typeof window !== 'undefined') {
     const onForgotten = event => {
       const forgottenId = typeof event?.detail?.sourceId === 'string' ? event.detail.sourceId.trim() : ''
       const sessions = getService(ctx, 'sessions')
       const uiConv = getService(ctx, 'conversation')
-      const norm = s => String(s || '').replace(/\s+/gu, ' ').trim()
-      for (const [sid, entry] of seededChatDrafts.entries()) {
+      const sr = getService(ctx, 'sidebarRight')
+      const mountedSid = String(sr?.mounted?.getSnapshot?.() || '')
+      for (let i = seededChatDrafts.length - 1; i >= 0; i -= 1) {
+        const entry = seededChatDrafts[i]
         if (!sourceMatchesForgotten(entry.sourceIds, forgottenId)) continue
-        seededChatDrafts.delete(sid)
-        try {
-          const binding = sessions?.binding?.(sid)
-          const input = binding?.ctx ? uiConv?.input?.for?.(binding.ctx) : null
-          const rawDraft = String(input?.state?.getSnapshot?.()?.draft || '')
-          const curDraft = norm(rawDraft)
-          const seedNorm = norm(entry.text)
-          if (curDraft && seedNorm && (curDraft === seedNorm || curDraft.includes(seedNorm))) {
-            const nextDraft = rawDraft.includes(entry.text) ? rawDraft.replace(entry.text, '').trim() : ''
-            input?.setDraft?.(nextDraft)
-          }
-        } catch {}
+        const targetSids = entry.sessionId
+          ? [entry.sessionId]
+          : [mountedSid, ...(typeof sessions?.list === 'function' ? (sessions.list() || []).map(s => s?.id || s) : [])].filter(Boolean)
+        let clearedAny = false
+        for (const sid of new Set(targetSids)) {
+          try {
+            const binding = sessions?.binding?.(sid)
+            const input = binding?.ctx ? uiConv?.input?.for?.(binding.ctx) : null
+            const rawDraft = String(input?.state?.getSnapshot?.()?.draft || '')
+            const compactDraft = stripDraftPunct(rawDraft)
+            if (rawDraft && entry.compactParts.some(part => (compactDraft ? compactDraft.includes(part) : rawDraft.includes(part)))) {
+              const nextDraft = rawDraft.includes(entry.rawText) ? rawDraft.replace(entry.rawText, '').trim() : ''
+              input?.setDraft?.(nextDraft)
+              clearedAny = true
+            }
+          } catch {}
+        }
+        if (clearedAny || !entry.compactParts.length) seededChatDrafts.splice(i, 1)
       }
     }
     window.addEventListener('niuma:source-forgotten', onForgotten)
@@ -418,7 +439,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     }
 
     if (ok && bodyPrompt && Array.isArray(sourceIds) && sourceIds.length > 0) {
-      seededChatDrafts.set(sessionId, { text: bodyPrompt, sourceIds: sourceIds.filter(Boolean) })
+      trackSeededDraft(sessionId, bodyPrompt, sourceIds)
     }
     return ok ? finishSuccess() : false
   }
@@ -529,6 +550,9 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
             .join(' ')
           if (typeof ws?.startSession === 'function') {
             ws.startSession(undefined, { prompt: fallbackPrompt, whenDraftExists: 'keep' })
+            if (clean && sourceIds.length > 0) {
+              trackSeededDraft(getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || '', clean, sourceIds)
+            }
             notifyFloatingChatExpand()
             return true
           }
@@ -858,15 +882,15 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
                 const sr = getService(ctx, 'sidebarRight')
                 const mountedId = sr?.mounted?.getSnapshot?.()
                 const isForeground = Boolean(mountedId && mountedId === sessionId)
+                const sheetOpen = typeof document?.querySelector === 'function' && Boolean(document.querySelector('.ca-in-sidebar .ca-source-sheet'))
                 if (typeof window !== 'undefined') {
                   window.dispatchEvent(new CustomEvent('niuma:inspector-bump'))
                   if (Number(latest.count || 0) > 0 || latest.action === 'staged-jobs' || latest.action === 'work-win' || latest.action === 'ats-board') {
                     window.dispatchEvent(new CustomEvent('niuma:workspace-reload', {
-                      detail: { resumeId: isForeground ? (latest.resumeId || '') : '' },
+                      detail: { resumeId: isForeground && !sheetOpen ? (latest.resumeId || '') : '' },
                     }))
                   }
                 }
-                const sheetOpen = typeof document?.querySelector === 'function' && Boolean(document.querySelector('.ca-in-sidebar .ca-source-sheet'))
                 if (isForeground && !sheetOpen) {
                   const drawer = latest.action === 'staged-jobs' && Number(latest.count || 0) > 0
                     ? 'pending-imports'
