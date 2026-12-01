@@ -274,7 +274,10 @@
 @keyframes ca-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 
 @container ca-page (max-width: 860px) {
-  .ca-narrow-switcher { display: flex; }
+  .ca-narrow-switcher {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .ca-studio-split { grid-template-columns: 1fr; }
   .ca-studio-right { border-left: 0; }
   .ca-studio-split[data-mobile-pane='edit'] .ca-studio-right { display: none; }

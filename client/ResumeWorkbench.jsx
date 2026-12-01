@@ -1146,7 +1146,7 @@ function ResumeWorkbench({
     </div>}
 
     <div className="ca-narrow-switcher" role="tablist" aria-label={t('resume.switchPaneAria')}>
-      {(inSidebar ? ['preview', 'edit'] : ['edit', 'preview']).map(pane => (
+      {['edit', 'preview'].map(pane => (
         <button
           key={pane}
           type="button"
