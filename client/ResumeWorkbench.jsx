@@ -182,6 +182,11 @@ function ResumeWorkbench({
   const [lastAppliedUndo, setLastAppliedUndo] = React.useState(null)
   const [evidenceSourcePreviews, setEvidenceSourcePreviews] = React.useState({})
   const [mobilePane, setMobilePane] = React.useState(() => (inSidebar ? 'preview' : 'edit'))
+  const wasPlayingRef = React.useRef(false)
+  React.useEffect(() => {
+    if (playback.active && !wasPlayingRef.current) setMobilePane('edit')
+    wasPlayingRef.current = Boolean(playback.active)
+  }, [playback.active])
   const [templateChoice, setTemplateChoice] = React.useState(() => initialApp.template)
   const [styleOverrides, setStyleOverrides] = React.useState(() => initialApp.style)
   const [highlightLine, setHighlightLine] = React.useState(null)
