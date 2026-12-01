@@ -10,17 +10,12 @@ import { AUTO_INTEL_ATTEMPTED } from './JobJdWorkbench.jsx'
 import { JD_HYDRATE_ATTEMPTED } from './JobDetailSheet.jsx'
 import Resume from './ResumeWorkbench.jsx'
 import Jobs from './JobsView.jsx'
-import { displayResume, list, request } from './shared.js'
+import { displayResume, list, request, resolveSidebarEntryGuide, SIDEBAR_ENTRY_GUIDE_KEY } from './shared.js'
 import { getActiveLocale, getBrandTitle, I18nProvider, setActiveHostLocale, setActiveLocalePreference, setHostLocaleBound, subscribeLocale, useI18n } from './i18n.jsx'
 import {
-  activateProfileScope,
-  captureProfileContext,
-  getActiveProfileKey,
-  isProfileContextCurrent,
-  migrateLegacyStorageLocked,
-  readProfileSession,
-  subscribeProfileMismatch,
-  writeProfileSession,
+  activateProfileScope, captureProfileContext, getActiveProfileKey, isProfileContextCurrent,
+  migrateLegacyStorageLocked, readProfileLocal, readProfileSession, subscribeProfileMismatch,
+  writeProfileLocal, writeProfileSession,
 } from './profile-storage.js'
 import { sourceMatchesForgotten, useHasResumeChatStreaming, useHasRunningComposer } from './draft-hooks.jsx'
 import { LiveBeacon, SlidingTabs } from './Motion.jsx'
@@ -628,13 +623,28 @@ function readCtxService(ctx, key) {
 
 let redirectSeq = 0
 
-async function launchNiumaSidebarRedirect(ctx) {
+async function launchNiumaSidebarRedirect(ctx, workspaceCacheRef = null) {
   const seq = ++redirectSeq
   const isStale = () => seq !== redirectSeq
   const uiWs = readCtxService(ctx, 'uiWorkspace')
   const wsSvc = readCtxService(ctx, 'workspaces')
   const layout = readCtxService(ctx, 'layout')
   const sr = readCtxService(ctx, 'sidebarRight')
+
+  const cachedState = workspaceCacheRef?.current?.state || null
+  const statePromise = cachedState
+    ? Promise.resolve(cachedState)
+    : Promise.race([
+      request('state?deferMarket=1', null, undefined, { locale: getActiveLocale() }).then(res => {
+        const snap = res?.state ?? res
+        if (snap?.profileKey) {
+          activateProfileScope(snap.profileKey)
+          if (workspaceCacheRef) workspaceCacheRef.current = { profileKey: snap.profileKey, state: snap }
+        }
+        return snap || null
+      }).catch(() => null),
+      new Promise(resolve => window.setTimeout(() => resolve(null), 500)),
+    ])
 
   const pickDefaultWs = () => {
     const snap = wsSvc?.list?.getSnapshot?.()
@@ -683,8 +693,15 @@ async function launchNiumaSidebarRedirect(ctx) {
   if (isStale()) return
   try { layout?.selectPanel?.(null) } catch {}
 
+  const snap = await statePromise
+  if (isStale()) return
+  const pk = snap?.profileKey || getActiveProfileKey()
+  const seenBefore = Boolean(pk && readProfileLocal(SIDEBAR_ENTRY_GUIDE_KEY, { profileKey: pk }) === '1')
+  const guide = resolveSidebarEntryGuide({ state: snap, seenBefore })
   const savedTab = readProfileSession(ACTIVE_TAB_KEY)
-  const initialTab = savedTab === 'jobs' || savedTab === 'insights' || savedTab === 'resume' ? savedTab : 'jobs'
+  const initialTab = savedTab === 'jobs' || savedTab === 'insights' || savedTab === 'resume'
+    ? savedTab
+    : (guide.isReturning ? 'jobs' : 'resume')
 
   const tryOpenRightTab = () => {
     const targetSid = openedSid || sr?.mounted?.getSnapshot?.() || ''
@@ -697,7 +714,10 @@ async function launchNiumaSidebarRedirect(ctx) {
   const deadline = Date.now() + 3000
   while (!isStale()) {
     if (tryOpenRightTab()) {
-      triggerSidebarSpotlight()
+      if (guide.variant !== 'none') {
+        triggerSidebarSpotlight(guide.variant)
+        if (pk) writeProfileLocal(SIDEBAR_ENTRY_GUIDE_KEY, '1', { profileKey: pk })
+      }
       return
     }
     if (Date.now() >= deadline) break
@@ -705,20 +725,20 @@ async function launchNiumaSidebarRedirect(ctx) {
   }
 }
 
-function NiumaEntryRedirect({ ctx }) {
+function NiumaEntryRedirect({ ctx, workspaceCacheRef }) {
   const { t } = useI18n()
   const ranRef = React.useRef(false)
   React.useEffect(() => {
     if (ranRef.current) return undefined
     ranRef.current = true
-    void launchNiumaSidebarRedirect(ctx)
+    void launchNiumaSidebarRedirect(ctx, workspaceCacheRef)
     return undefined
-  }, [ctx])
+  }, [ctx, workspaceCacheRef])
 
   return (
     <div className="ca-page ca-entry-redirect">
       <div className="ca-loading-shell" role="status" aria-label={t('status.connectingBroker')}>
-        <div className="ca-loading-caption">{t('workbench.spotlightHint')}</div>
+        <div className="ca-loading-caption">{t('workbench.openingRightSidebar')}</div>
       </div>
     </div>
   )
@@ -744,16 +764,13 @@ export function apply(ctx) {
     <Panel onStartSession={startDshSession} workspaceCacheRef={workspaceCacheRef} {...extraProps} />
   )
   const disposeNativeBridge = installDshNativeBridge(ctx, { renderFullWorkbench: renderSidebarPanel })
-  const BoundMain = () => {
-    const useSidebarEntry = Boolean(readCtxService(ctx, 'sidebarRight') && readCtxService(ctx, 'uiWorkspace'))
-    return (
-      <I18nProvider>
-        {useSidebarEntry
-          ? <NiumaEntryRedirect ctx={ctx} />
-          : renderSidebarPanel({})}
-      </I18nProvider>
-    )
-  }
+  const BoundMain = () => (
+    <I18nProvider>
+      {readCtxService(ctx, 'sidebarRight') && readCtxService(ctx, 'uiWorkspace')
+        ? <NiumaEntryRedirect ctx={ctx} workspaceCacheRef={workspaceCacheRef} />
+        : renderSidebarPanel({})}
+    </I18nProvider>
+  )
   ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: ID }, BoundMain))
   ctx.slots.inject('sidebar.panellist', () => {
     const releaseSlot = handle => {

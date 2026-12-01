@@ -1,7 +1,8 @@
 import React from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useI18n } from './i18n.jsx'
-import { request } from './shared.js'
+import { request, SIDEBAR_ENTRY_GUIDE_KEY } from './shared.js'
+import { getActiveProfileKey, subscribeProfileChange, writeProfileLocal } from './profile-storage.js'
 
 function useInspectorSnapshot({ visible = true, explicitJobIds = null, explicitResumeId = '' }) {
   const { locale, t } = useI18n()
@@ -219,6 +220,15 @@ export function SidebarWorkbench({
   })
 
   React.useEffect(() => {
+    if (!visible) return undefined
+    const markSeen = (pk = getActiveProfileKey()) => {
+      if (pk) writeProfileLocal(SIDEBAR_ENTRY_GUIDE_KEY, '1', { profileKey: pk })
+    }
+    markSeen()
+    return subscribeProfileChange(pk => markSeen(pk))
+  }, [visible])
+
+  React.useEffect(() => {
     const items = snapshot?.pendingProposal?.items
     setSelectedEditIds(Array.isArray(items) ? items.filter(i => i.checked !== false).map(i => i.id) : [])
   }, [snapshot?.pendingProposal?.id])
@@ -235,20 +245,13 @@ export function SidebarWorkbench({
     }
   }
 
-  const handleApplyProposal = async () => {
-    if (!snapshot?.resume || busy || editorDirtyRef.current) return
-    const applyingResumeId = snapshot.resume.id
+  const runProposalMutation = async (payload, targetId) => {
     setBusy(true)
-    cancelEditorAutosave(false, false, applyingResumeId)
+    cancelEditorAutosave(false, false, targetId)
     try {
-      const result = await postAction({
-        type: 'apply-proposal',
-        selectedIds: selectedEditIds,
-        proposalId: snapshot?.pendingProposal?.id || '',
-        baseHash: snapshot.resume.baseHash || '',
-      })
-      cancelEditorAutosave(true, true, applyingResumeId)
-      const nextResumeId = String(result?.resumeId || applyingResumeId || '').trim()
+      const result = await postAction(payload)
+      cancelEditorAutosave(true, true, targetId)
+      const nextResumeId = String(result?.resumeId || targetId || '').trim()
       if (nextResumeId) setExplicitResumeId(nextResumeId)
       notifyWorkspaceReload(nextResumeId)
     } catch {
@@ -256,6 +259,16 @@ export function SidebarWorkbench({
     } finally {
       setBusy(false)
     }
+  }
+
+  const handleApplyProposal = () => {
+    if (!snapshot?.resume || busy || editorDirtyRef.current) return undefined
+    return runProposalMutation({
+      type: 'apply-proposal',
+      selectedIds: selectedEditIds,
+      proposalId: snapshot?.pendingProposal?.id || '',
+      baseHash: snapshot.resume.baseHash || '',
+    }, snapshot.resume.id)
   }
 
   const handleDismissProposal = async () => {
@@ -270,24 +283,12 @@ export function SidebarWorkbench({
     }
   }
 
-  const handleUndoApply = async () => {
-    if (!snapshot?.resume || busy || editorDirtyRef.current) return
+  const handleUndoApply = () => {
+    if (!snapshot?.resume || busy || editorDirtyRef.current) return undefined
     const undoResumeId = snapshot.lastUndo?.resumeId || ''
-    if (undoResumeId && undoResumeId !== snapshot.resume.id) return
+    if (undoResumeId && undoResumeId !== snapshot.resume.id) return undefined
     const targetId = undoResumeId || snapshot.resume.id
-    setBusy(true)
-    cancelEditorAutosave(false, false, targetId)
-    try {
-      const result = await postAction({ type: 'undo-resume', resumeId: targetId })
-      cancelEditorAutosave(true, true, targetId)
-      const nextResumeId = String(result?.resumeId || snapshot.resume.id || '').trim()
-      if (nextResumeId) setExplicitResumeId(nextResumeId)
-      notifyWorkspaceReload(nextResumeId)
-    } catch {
-      // Handled inside postAction
-    } finally {
-      setBusy(false)
-    }
+    return runProposalMutation({ type: 'undo-resume', resumeId: targetId }, targetId)
   }
 
   const bumpLocalNav = patch => {

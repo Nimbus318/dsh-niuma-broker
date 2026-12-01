@@ -135,19 +135,20 @@ export function clearSidebarSpotlight() {
 }
 
 /** Draw a persistent DOM blue spotlight frame around the Right Sidebar Niuma location. */
-export function triggerSidebarSpotlight() {
-  if (typeof document === 'undefined' || !document.body) return
+export function triggerSidebarSpotlight(variant = 'migrated') {
+  if (variant === 'none' || typeof document === 'undefined' || !document.body) return
   clearSidebarSpotlight()
+  const mode = variant === 'welcome' ? 'welcome' : 'migrated'
 
   const host = document.createElement('div')
-  host.setAttribute('data-niuma-spotlight', '1')
+  host.setAttribute('data-niuma-spotlight', mode)
   host.className = 'ca-spotlight-box'
   host.setAttribute('aria-live', 'polite')
 
   const badge = document.createElement('div')
   badge.className = 'ca-spotlight-badge'
   const label = document.createElement('span')
-  label.textContent = translate(getActiveLocale(), 'workbench.spotlightHint')
+  label.textContent = translate(getActiveLocale(), mode === 'welcome' ? 'workbench.spotlightWelcome' : 'workbench.spotlightHint')
   badge.appendChild(label)
   host.appendChild(badge)
   document.body.appendChild(host)

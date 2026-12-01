@@ -857,6 +857,35 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.match(bridgeSrc, /mountedSessionId !== String\(sessionId\)/)
   assert.match(indexSrc, /launchNiumaSidebarRedirect/)
   assert.match(indexSrc, /if \(!beforeOpenRan\) return/)
+  assert.match(indexSrc, /workbench\.openingRightSidebar/)
+  assert.match(bridgeSrc, /workbench\.spotlightWelcome/)
+
+  // New-user vs returning-user sidebar entry coachmark logic
+  const { resolveSidebarEntryGuide } = await import('../client/shared.js')
+  assert.deepEqual(resolveSidebarEntryGuide({ state: { resumes: [], opportunities: [], config: {} }, seenBefore: false }), {
+    variant: 'welcome',
+    isReturning: false,
+  })
+  assert.deepEqual(resolveSidebarEntryGuide({ state: null, seenBefore: false }), {
+    variant: 'welcome',
+    isReturning: false,
+  })
+  assert.deepEqual(resolveSidebarEntryGuide({ state: { resumes: [{ id: 'r1' }] }, seenBefore: false }), {
+    variant: 'migrated',
+    isReturning: true,
+  })
+  assert.deepEqual(resolveSidebarEntryGuide({ state: { config: { goal: 'Infra' } }, seenBefore: false }), {
+    variant: 'migrated',
+    isReturning: true,
+  })
+  assert.deepEqual(resolveSidebarEntryGuide({ state: { resumes: [{ id: 'r1' }] }, seenBefore: true }), {
+    variant: 'none',
+    isReturning: true,
+  })
+  assert.deepEqual(resolveSidebarEntryGuide({ state: null, seenBefore: true }), {
+    variant: 'none',
+    isReturning: false,
+  })
   assert.match(wbSrc, /both:\s*'1'/)
   assert.match(wbSrc, /clear-compare/)
   assert.match(wbSrc, /niuma:cancel-resume-autosave/)

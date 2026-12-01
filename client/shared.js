@@ -372,3 +372,23 @@ export function extractCustomReceiptEvidence(evidence, { label = '', company = '
   }
   return text
 }
+
+export const SIDEBAR_ENTRY_GUIDE_KEY = 'sidebarEntryGuideSeen'
+
+/** Decide first-click left-entry spotlight variant and default tab from user data state. */
+export function resolveSidebarEntryGuide({ state = null, seenBefore = false } = {}) {
+  const isReturning = Boolean(
+    state && (
+      (Array.isArray(state.resumes) && state.resumes.length > 0)
+      || (Array.isArray(state.opportunities) && state.opportunities.length > 0)
+      || (Array.isArray(state.config?.boards) && state.config.boards.length > 0)
+      || (Array.isArray(state.evidence) && state.evidence.length > 0)
+      || (Array.isArray(state.sources) && state.sources.length > 0)
+      || Boolean(String(state.config?.goal || '').trim())
+    ),
+  )
+  return {
+    variant: seenBefore ? 'none' : (isReturning ? 'migrated' : 'welcome'),
+    isReturning,
+  }
+}

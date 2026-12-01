@@ -59,6 +59,48 @@ export function EditorialReviewCard({
   )
 }
 
+/** Shared single diff row inside collapsible editorial review cards. */
+export function EditorialReviewRow({
+  rank,
+  kept = true,
+  kindLabel,
+  kindClass = 'is-edit',
+  badges = null,
+  reason = '',
+  toggle = null,
+  onClick,
+  dataAttr = null,
+  children,
+}) {
+  return (
+    <div className="ca-ed-row" data-excluded={!kept || undefined} onClick={onClick} {...dataAttr}>
+      <span className="ca-ed-rank" aria-hidden="true">{String(rank).padStart(2, '0')}</span>
+      <div className="ca-ed-body">
+        <div className="ca-ed-row-head">
+          <span className={`ca-ed-kind${kindClass ? ` ${kindClass}` : ''}`}>{kindLabel}</span>
+          {badges}
+          {reason && <span className="ca-ed-reason" title={reason}>{reason}</span>}
+          {toggle && (
+            <button
+              type="button"
+              className={`ca-ed-toggle${toggle.extraClass ? ` ${toggle.extraClass}` : ''}${kept ? ' is-kept' : ''}`}
+              aria-pressed={kept}
+              disabled={toggle.disabled}
+              onClick={event => {
+                event.stopPropagation()
+                toggle.onToggle?.()
+              }}
+            >
+              {toggle.label}
+            </button>
+          )}
+        </div>
+        {children}
+      </div>
+    </div>
+  )
+}
+
 function computeSpanDelta(before, after) {
   if (before === after) return { changed: false }
   let start = 0
@@ -72,12 +114,27 @@ function computeSpanDelta(before, after) {
   return { changed: true, start, end, removed, added, localized }
 }
 
-/** Render a calm inline-highlight before/after comparison for one resume bullet edit. */
-export function EditorialDiff({ source, text, kept, rank, promoted }) {
+/** Render a calm inline-highlight before/after comparison or single add/remove note for one resume bullet edit. */
+export function EditorialDiff({ kind = 'edit', source, text, kept, rank, promoted }) {
   const { t } = useI18n()
   const before = stripMarkdownInline(stripBulletPrefix(source))
   const after = stripMarkdownInline(stripBulletPrefix(text))
-  const delta = React.useMemo(() => computeSpanDelta(before, after), [before, after])
+  const delta = React.useMemo(() => (kind === 'edit' ? computeSpanDelta(before, after) : null), [kind, before, after])
+
+  if (kind === 'insert' || kind === 'delete') {
+    const line = kind === 'insert' ? after : before
+    const noteKey = kind === 'insert'
+      ? (kept ? 'resume.addedLineNote' : 'resume.skippedInsertNote')
+      : (kept ? 'resume.removedLineNote' : 'resume.keptOriginalNote')
+    return (
+      <div className={`ca-ed-card${!kept ? ' is-rejected' : ''}`}>
+        <p className="ca-ed-main">
+          {!kept ? line : kind === 'insert' ? <mark className="ca-ed-mark">{line}</mark> : <del className="ca-ed-del">{line}</del>}
+        </p>
+        <span className="ca-ed-note">{t(noteKey)}</span>
+      </div>
+    )
+  }
 
   if (!kept) {
     return (
@@ -287,26 +344,21 @@ export function NativeProposalReview({
           {proposal.items.map((row, index) => {
             const kept = selectedSet.has(row.id)
             return (
-              <div className="ca-ed-row" key={row.id || index} data-excluded={!kept || undefined} onClick={() => onJumpToRow?.(row)}>
-                <span className="ca-ed-rank" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
-                <div className="ca-ed-body">
-                  <div className="ca-ed-row-head">
-                    <span className="ca-ed-kind is-edit">{t('agent.changeEdit')}</span>
-                    {row.reason && <span className="ca-ed-reason" title={row.reason}>{row.reason}</span>}
-                    <button type="button"
-                      className={`ca-ed-toggle${kept ? ' is-kept' : ''}`}
-                      aria-pressed={kept}
-                      disabled={proposalBusy || hasStaged}
-                      onClick={event => {
-                        event.stopPropagation()
-                        bridge?.onToggleEdit?.(row.id)
-                      }}>
-                      {kept ? <>✓ {t('resume.includeEditPill')}</> : t('resume.skippedEditPill')}
-                    </button>
-                  </div>
-                  <EditorialDiff source={row.originalLine} text={row.proposedLine} kept={kept} rank={index + 1} promoted={false} />
-                </div>
-              </div>
+              <EditorialReviewRow
+                key={row.id || index}
+                rank={index + 1}
+                kept={kept}
+                kindLabel={t('agent.changeEdit')}
+                reason={row.reason}
+                onClick={() => onJumpToRow?.(row)}
+                toggle={{
+                  disabled: proposalBusy || hasStaged,
+                  label: kept ? <>✓ {t('resume.includeEditPill')}</> : t('resume.skippedEditPill'),
+                  onToggle: () => bridge?.onToggleEdit?.(row.id),
+                }}
+              >
+                <EditorialDiff source={row.originalLine} text={row.proposedLine} kept={kept} rank={index + 1} promoted={false} />
+              </EditorialReviewRow>
             )
           })}
         </div>

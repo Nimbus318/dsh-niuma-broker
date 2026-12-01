@@ -24,7 +24,7 @@ import { buildResumePlayback, ResumePlaybackControls, ResumePlaybackCursor, useR
 import ResumeGraphModal from './ResumeGraphModal.jsx'
 import VersionMenu from './ResumeVersionMenu.jsx'
 import { Evidence, Icon, LibrarySheet, ResumeForm } from './ResumeLibrary.jsx'
-import { EditorialDiff, EditorialReviewCard, GapsPanel, NativeProposalReview, ReviewChevron } from './EditorialReview.jsx'
+import { EditorialDiff, EditorialReviewCard, EditorialReviewRow, GapsPanel, NativeProposalReview } from './EditorialReview.jsx'
 import { API_BASE as BASE, displayResume, list, readableDate, request, sourceLabel, stripBulletPrefix, stripMarkdownInline } from './shared.js'
 import { applyResumeConversation, applyTailoredSelection } from '../src/resume-apply.mjs'
 import {
@@ -1245,169 +1245,130 @@ function ResumeWorkbench({
                   {stagedProposal.items.map((row, index) => {
                     const kept = !stagedProposal.rejectedIds.includes(row.id)
                     const multiSource = new Set(stagedProposal.items.map(it => it.sourceLabel).filter(Boolean)).size > 1
-                    const kindLabel = row.kind === 'insert'
-                      ? t('agent.changeAdd')
-                      : row.kind === 'delete'
-                        ? t('agent.changeDelete')
-                        : t('agent.changeEdit')
-                    return <div className="ca-ed-row" key={row.id}
-                      data-staged-change={index} data-excluded={!kept || undefined}
-                      onClick={() => jumpToStagedItem(row)}>
-                      <span className="ca-ed-rank" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
-                      <div className="ca-ed-body">
-                        <div className="ca-ed-row-head">
-                          <span className={`ca-ed-kind${row.kind === 'insert' ? ' is-add' : row.kind === 'delete' ? ' is-del' : ' is-edit'}`}>{kindLabel}</span>
-                          {row.section && <span className="ca-ed-kind is-section" title={row.section}>{row.section}</span>}
-                          {multiSource && row.sourceLabel && <span className="ca-ed-kind is-section" title={row.sourceLabel}>{row.sourceLabel}</span>}
-                          {row.reason && <span className="ca-ed-reason">{row.reason}</span>}
-                          {showBatchControls && (
-                            <button type="button"
-                              className={`ca-ed-toggle${stagedProposal.applied ? ' is-applied-revert' : ''}${kept ? ' is-kept' : ''}`}
-                              aria-pressed={kept}
-                              disabled={locked}
-                              onClick={event => {
-                                event.stopPropagation()
-                                toggleStagedItem(row.id)
-                              }}>
-                              {stagedProposal.applied
-                                ? (kept ? t('resume.revertLineBtn') : t('resume.reapplyLineBtn'))
-                                : (kept ? <>✓ {t('resume.includeEditPill')}</> : t('resume.skippedEditPill'))}
-                            </button>
-                          )}
-                        </div>
-                        {row.kind === 'edit' ? (
-                          <EditorialDiff source={row.source} text={row.text} kept={kept} rank={index + 1} promoted={false} />
-                        ) : row.kind === 'insert' ? (
-                          <div className={`ca-ed-card${!kept ? ' is-rejected' : ''}`}>
-                            <p className="ca-ed-main">
-                              {kept
-                                ? <mark className="ca-ed-mark">{stripMarkdownInline(stripBulletPrefix(row.text))}</mark>
-                                : stripMarkdownInline(stripBulletPrefix(row.text))}
-                            </p>
-                            <span className="ca-ed-note">{kept ? t('resume.addedLineNote') : t('resume.skippedInsertNote')}</span>
-                          </div>
-                        ) : (
-                          <div className={`ca-ed-card${!kept ? ' is-rejected' : ''}`}>
-                            <p className="ca-ed-main">
-                              {kept
-                                ? <del className="ca-ed-del">{stripMarkdownInline(stripBulletPrefix(row.source))}</del>
-                                : stripMarkdownInline(stripBulletPrefix(row.source))}
-                            </p>
-                            <span className="ca-ed-note">{kept ? t('resume.removedLineNote') : t('resume.keptOriginalNote')}</span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
+                    const kindLabel = row.kind === 'insert' ? t('agent.changeAdd') : row.kind === 'delete' ? t('agent.changeDelete') : t('agent.changeEdit')
+                    return (
+                      <EditorialReviewRow
+                        key={row.id}
+                        rank={index + 1}
+                        kept={kept}
+                        kindLabel={kindLabel}
+                        kindClass={row.kind === 'insert' ? 'is-add' : row.kind === 'delete' ? 'is-del' : 'is-edit'}
+                        badges={
+                          <>
+                            {row.section && <span className="ca-ed-kind is-section" title={row.section}>{row.section}</span>}
+                            {multiSource && row.sourceLabel && <span className="ca-ed-kind is-section" title={row.sourceLabel}>{row.sourceLabel}</span>}
+                          </>
+                        }
+                        reason={row.reason}
+                        dataAttr={{ 'data-staged-change': index }}
+                        onClick={() => jumpToStagedItem(row)}
+                        toggle={showBatchControls ? {
+                          extraClass: stagedProposal.applied ? 'is-applied-revert' : '',
+                          disabled: locked,
+                          label: stagedProposal.applied
+                            ? (kept ? t('resume.revertLineBtn') : t('resume.reapplyLineBtn'))
+                            : (kept ? <>✓ {t('resume.includeEditPill')}</> : t('resume.skippedEditPill')),
+                          onToggle: () => toggleStagedItem(row.id),
+                        } : null}
+                      >
+                        <EditorialDiff kind={row.kind} source={row.source} text={row.text} kept={kept} rank={index + 1} promoted={false} />
+                      </EditorialReviewRow>
+                    )
                   })}
                 </div>
               </EditorialReviewCard>
             )
           })()}
-          {hasMergeSummary && !playback.active && <section className={`ca-review-card${reviewOpen ? ' is-open' : ''}`}>
-            <div className="ca-review-bar">
-              <button type="button" className="ca-review-bar-toggle" aria-expanded={reviewOpen}
-                onClick={() => setReviewOpen(v => !v)}>
-                <ReviewChevron />
-                <span className="ca-review-bar-title">
-                  {item.origin === 'rebase' ? t('resume.rebaseSummary') : t('resume.mergeSummary')}
-                </span>
+          {hasMergeSummary && !playback.active && (
+            <EditorialReviewCard
+              open={reviewOpen}
+              onToggleOpen={() => setReviewOpen(v => !v)}
+              title={item.origin === 'rebase' ? t('resume.rebaseSummary') : t('resume.mergeSummary')}
+              headerTags={
                 <Tag tone={item.status === 'pending' ? 'info' : 'neutral'}>
                   {mergePlacements.length ? t('resume.placementsCount', { count: mergePlacements.length }) : t('resume.merged')}
                 </Tag>
-                {item.summary && !reviewOpen && <span className="ca-review-bar-sub">{item.summary}</span>}
-              </button>
-            </div>
-
-            <div className="ca-review-collapse" aria-hidden={!reviewOpen}>
-              <div className="ca-review-collapse-inner">
-                {item.summary && <p className="ca-change-summary">{item.summary}</p>}
-                {mergePlacements.length > 0 && <div className="ca-review-list">
-                  {mergePlacements.map((pl, index) => (
-                    <div className="ca-ed-row" key={`${pl.evidenceId || index}-${index}`} onClick={() => jumpToPlacement(pl)}>
-                      <span className="ca-ed-rank" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
-                      <div className="ca-ed-body">
-                        <div className="ca-ed-row-head is-wrap">
-                          {pl.section && <span className="ca-ed-kind is-edit is-section" title={pl.section}>{pl.section}</span>}
-                          {pl.reason && <span className="ca-ed-reason">{pl.reason}</span>}
-                        </div>
-                        {pl.bullet && <p className="ca-ed-merge-bullet">{String(pl.bullet).replace(/\*\*([^*]+)\*\*/g, '$1').replace(/^\*+(?!\s)/, '')}</p>}
+              }
+              barSub={item.summary ? <span className="ca-review-bar-sub">{item.summary}</span> : null}
+            >
+              {item.summary && <p className="ca-change-summary">{item.summary}</p>}
+              {mergePlacements.length > 0 && <div className="ca-review-list">
+                {mergePlacements.map((pl, index) => (
+                  <div className="ca-ed-row" key={`${pl.evidenceId || index}-${index}`} onClick={() => jumpToPlacement(pl)}>
+                    <span className="ca-ed-rank" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+                    <div className="ca-ed-body">
+                      <div className="ca-ed-row-head is-wrap">
+                        {pl.section && <span className="ca-ed-kind is-edit is-section" title={pl.section}>{pl.section}</span>}
+                        {pl.reason && <span className="ca-ed-reason">{pl.reason}</span>}
                       </div>
+                      {pl.bullet && <p className="ca-ed-merge-bullet">{String(pl.bullet).replace(/\*\*([^*]+)\*\*/g, '$1').replace(/^\*+(?!\s)/, '')}</p>}
                     </div>
-                  ))}
-                </div>}
-              </div>
-            </div>
-          </section>}
-          {isReviewable && !playback.active && <section className={`ca-review-card${reviewOpen ? ' is-open' : ''}`}>
-            <div className="ca-review-bar">
-              <button type="button" className="ca-review-bar-toggle" aria-expanded={reviewOpen}
-                onClick={() => setReviewOpen(v => !v)}>
-                <ReviewChevron />
-                <span className="ca-review-bar-title">
-                  {item.variant === 'conversation' ? t('resume.reviewEdits') : t('resume.tailorSummary')}
-                </span>
+                  </div>
+                ))}
+              </div>}
+            </EditorialReviewCard>
+          )}
+          {isReviewable && !playback.active && (
+            <EditorialReviewCard
+              open={reviewOpen}
+              onToggleOpen={() => setReviewOpen(v => !v)}
+              title={item.variant === 'conversation' ? t('resume.reviewEdits') : t('resume.tailorSummary')}
+              headerTags={
                 <Tag tone={canSelectChanges ? 'info' : 'neutral'}>
                   {canSelectChanges ? t('resume.selectedEdits', { selected: selectedIndices.length, total: items.length }) : t('resume.optimizationsCount', { count: items.length })}
                 </Tag>
-                {item.gaps && !reviewOpen && <span className="ca-review-bar-sub">{t('resume.hasGapsHint')}</span>}
-              </button>
-              <div className="ca-inline">
-                {canSelectChanges && (
-                  <button type="button" className="ca-text-button" onClick={() => setExcluded(excluded.length > 0 ? [] : items.map((_, i) => i))}>
-                    {excluded.length > 0 ? t('resume.selectAllEdits') : t('resume.keepAllOriginal')}
-                  </button>
-                )}
-                {onReplay && <Button variant="ghost" size="sm" icon={<Icon name="play" size={11} />}
-                  onClick={onReplay}>{t('resume.replay')}</Button>}
-              </div>
-            </div>
-
-            <div className="ca-review-collapse" aria-hidden={!reviewOpen}>
-              <div className="ca-review-collapse-inner">
-                {item.summary && <p className="ca-change-summary">{item.summary}</p>}
-
-                <div className="ca-review-list">
-                  {items.map((row, index) => {
-                    const kept = !excluded.includes(index)
-                    const promoted = row.promote === true || item.variant !== 'conversation'
-                    const textChanged = stripBulletPrefix(row.source) !== stripBulletPrefix(row.text)
-                    const changeKind = promoted && textChanged ? t('resume.changePromotedEdited') : promoted ? t('resume.changePromoted') : t('resume.changeEdited')
-                    const rank = index + 1
-                    return <div className="ca-ed-row" key={index}
-                      data-agent-change={index} data-excluded={!kept || undefined}
-                      onClick={() => jumpToChange(row)}>
-                      <span className="ca-ed-rank" aria-hidden="true">{String(rank).padStart(2, '0')}</span>
-                      <div className="ca-ed-body">
-                        <div className="ca-ed-row-head">
-                          <span className={`ca-ed-kind${textChanged ? ' is-edit' : ''}`}>{changeKind}</span>
-                          {row.reason && <span className="ca-ed-reason">{row.reason}</span>}
-                          {canSelectChanges && <button type="button"
-                            className={`ca-ed-toggle${kept ? ' is-kept' : ''}`}
-                            aria-pressed={kept}
-                            disabled={locked}
-                            onClick={event => {
-                              event.stopPropagation()
-                              setExcluded(kept ? [...excluded, index] : excluded.filter(v => v !== index))
-                            }}>
-                            {kept ? t('resume.kept') : t('resume.keepOriginal')}
-                          </button>}
-                        </div>
-                        <EditorialDiff source={row.source} text={row.text} kept={kept} rank={rank} promoted={promoted} />
-                      </div>
-                    </div>
-                  })}
+              }
+              barSub={item.gaps ? <span className="ca-review-bar-sub">{t('resume.hasGapsHint')}</span> : null}
+              headerRight={
+                <div className="ca-inline">
+                  {canSelectChanges && (
+                    <button type="button" className="ca-text-button" onClick={() => setExcluded(excluded.length > 0 ? [] : items.map((_, i) => i))}>
+                      {excluded.length > 0 ? t('resume.selectAllEdits') : t('resume.keepAllOriginal')}
+                    </button>
+                  )}
+                  {onReplay && <Button variant="ghost" size="sm" icon={<Icon name="play" size={11} />}
+                    onClick={onReplay}>{t('resume.replay')}</Button>}
                 </div>
-
-                <GapsPanel gaps={item.gaps} onPickGap={prompt => {
-                  if (inSidebar && typeof onStartSession === 'function') {
-                    onStartSession({ prompt, resume: item })
-                  } else {
-                    setLocalSeedPrompt(prompt)
-                  }
-                }} />
+              }
+            >
+              {item.summary && <p className="ca-change-summary">{item.summary}</p>}
+              <div className="ca-review-list">
+                {items.map((row, index) => {
+                  const kept = !excluded.includes(index)
+                  const promoted = row.promote === true || item.variant !== 'conversation'
+                  const textChanged = stripBulletPrefix(row.source) !== stripBulletPrefix(row.text)
+                  const changeKind = promoted && textChanged ? t('resume.changePromotedEdited') : promoted ? t('resume.changePromoted') : t('resume.changeEdited')
+                  const rank = index + 1
+                  return (
+                    <EditorialReviewRow
+                      key={index}
+                      rank={rank}
+                      kept={kept}
+                      kindLabel={changeKind}
+                      kindClass={textChanged ? 'is-edit' : ''}
+                      reason={row.reason}
+                      dataAttr={{ 'data-agent-change': index }}
+                      onClick={() => jumpToChange(row)}
+                      toggle={canSelectChanges ? {
+                        disabled: locked,
+                        label: kept ? t('resume.kept') : t('resume.keepOriginal'),
+                        onToggle: () => setExcluded(kept ? [...excluded, index] : excluded.filter(v => v !== index)),
+                      } : null}
+                    >
+                      <EditorialDiff source={row.source} text={row.text} kept={kept} rank={rank} promoted={promoted} />
+                    </EditorialReviewRow>
+                  )
+                })}
               </div>
-            </div>
-          </section>}
+              <GapsPanel gaps={item.gaps} onPickGap={prompt => {
+                if (inSidebar && typeof onStartSession === 'function') {
+                  onStartSession({ prompt, resume: item })
+                } else {
+                  setLocalSeedPrompt(prompt)
+                }
+              }} />
+            </EditorialReviewCard>
+          )}
 
           <div className="ca-editor-host">
             {playback.active && requiresMarkdownSource(editorText)
