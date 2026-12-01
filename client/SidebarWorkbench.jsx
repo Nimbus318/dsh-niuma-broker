@@ -97,7 +97,12 @@ function InspectorBridgeStrip({
   const { t } = useI18n()
   const { jobsState, compareItems, watchouts, hasBanner: hasCompareBanner } = compareState
   const [collapsed, setCollapsed] = React.useState(false)
-  const compareKey = `${jobsState.criteria || ''}:${jobsState.verdict || ''}:${compareItems.map(j => j.id).join(',')}`
+  const compareKey = JSON.stringify([
+    jobsState.criteria || '',
+    jobsState.verdict || '',
+    watchouts,
+    compareItems.map(j => [j.id, j.aiRow?.fit || '', j.aiRow?.highlight || '', j.aiRow?.gap || '']),
+  ])
   React.useEffect(() => {
     setCollapsed(false)
   }, [compareKey])

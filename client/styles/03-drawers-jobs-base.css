@@ -136,7 +136,7 @@
    JOBS, FORMS & NOTICES
    ========================================================================== */
 
-.ca-jobs-screen { display: grid; gap: 14px; }
+.ca-jobs-screen { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
 
 .ca-form { display: grid; gap: 12px; }
 .ca-formbox {

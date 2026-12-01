@@ -1212,6 +1212,24 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     [compareIds, opportunities],
   )
   const compareIdSet = React.useMemo(() => new Set(selectedCompareJobs.map(j => j.id)), [selectedCompareJobs])
+  const triggerCompareInMainChat = () => {
+    const isActive = j => !j.closedAt && j.feedback?.status !== 'dismissed'
+    const sourcePool = (viewMode === 'spotlight' ? displayedSpotlightItems : visibleJobs).filter(isActive)
+    const pinned = opportunities.filter(j => j.feedback?.status === 'pinned' && !j.closedAt)
+    const activePool = opportunities.filter(isActive)
+    const picks = selectedCompareJobs.length > 0
+      ? selectedCompareJobs.slice(0, 5)
+      : (sourcePool.length > 0 ? sourcePool : (pinned.length > 0 ? pinned : (activePool.length > 0 ? activePool : opportunities))).slice(0, 3)
+    if (picks.length === 0) {
+      onStartSession?.(t('workbench.discoverJobsPrompt'))
+      return
+    }
+    const comparePrompt = t('workbench.compareJobsPrompt', { count: picks.length })
+    if (!triggerWorkbenchJobsSend(picks, { prompt: comparePrompt }) && onStartSession) {
+      onStartSession(`${picks.map(formatJobMention).join(' ')}\n${comparePrompt}`)
+    }
+    if (selectedCompareJobs.length > 0) setCompareIds([])
+  }
 
   const handleNextSpotlightBatch = React.useCallback(() => {
     const unactedIds = displayedSpotlightItems
@@ -1520,19 +1538,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
             variant={selectedCompareJobs.length > 0 ? 'primary' : 'ghost'}
             size="sm"
             className="ca-nowrap-btn"
-            onClick={() => {
-              const sourcePool = (viewMode === 'spotlight' ? displayedSpotlightItems : visibleJobs).filter(j => !j.closedAt && j.feedback?.status !== 'dismissed')
-              const pinned = opportunities.filter(j => j.feedback?.status === 'pinned' && !j.closedAt)
-              const activePool = opportunities.filter(j => !j.closedAt && j.feedback?.status !== 'dismissed')
-              const picks = selectedCompareJobs.length > 0
-                ? selectedCompareJobs.slice(0, 5)
-                : (sourcePool.length > 0 ? sourcePool : (pinned.length > 0 ? pinned : (activePool.length > 0 ? activePool : opportunities))).slice(0, 3)
-              const comparePrompt = t('workbench.compareJobsPrompt', { count: picks.length })
-              if (!triggerWorkbenchJobsSend(picks, { prompt: comparePrompt }) && onStartSession) {
-                onStartSession(`${picks.map(formatJobMention).join(' ')}\n${comparePrompt}`)
-              }
-              if (selectedCompareJobs.length > 0) setCompareIds([])
-            }}
+            onClick={() => triggerCompareInMainChat()}
           >
             {selectedCompareJobs.length > 0 ? t('workbench.sendSelectedToMainChat', { count: selectedCompareJobs.length }) : t('workbench.sendToMainChat')}
           </Button>
@@ -1843,18 +1849,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => {
-                const activePool = opportunities.filter(j => !j.closedAt && j.feedback?.status !== 'dismissed')
-                const picks = (activePool.length > 0 ? activePool : opportunities).slice(0, 3)
-                if (picks.length === 0) {
-                  onStartSession?.(t('workbench.discoverJobsPrompt'))
-                  return
-                }
-                const comparePrompt = t('workbench.compareJobsPrompt', { count: picks.length })
-                if (!triggerWorkbenchJobsSend(picks, { prompt: comparePrompt }) && onStartSession) {
-                  onStartSession(`${picks.map(formatJobMention).join(' ')}\n${comparePrompt}`)
-                }
-              }}
+              onClick={() => triggerCompareInMainChat()}
             >
               {t('workbench.nativeCompareJobsBtn')}
             </Button>
