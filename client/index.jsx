@@ -556,7 +556,7 @@ function PanelBody({
         </div>
       </div>}
 
-      {inspectorBanner && <div className="ca-width ca-sb-bridge-wrap">{inspectorBanner}</div>}
+      {inspectorBanner && tab !== 'jobs' && <div className="ca-error-banner-wrap">{inspectorBanner}</div>}
 
       {!content && !error && (
         <div className="ca-width ca-content">
@@ -597,7 +597,7 @@ function PanelBody({
           </div>
           : <div className="ca-width ca-content ca-content-jobs">
             <Jobs state={content} busy={busy} act={act} focusedJob={focusedJob}
-              inSidebar={inSidebar} navDrawer={navDrawer}
+              inSidebar={inSidebar} navDrawer={navDrawer} compareBanner={inspectorBanner}
               onClearFocus={clearFocusedJob} onOpenJob={openJob} onResume={openResume}
               onTailorJob={openResumeForTailor}
               onResumeWithPrompt={openResumeWithPrompt} onSources={openSources}

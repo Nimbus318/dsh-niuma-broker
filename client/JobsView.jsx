@@ -846,7 +846,7 @@ function GoalEditorPanel({ config, patrolProfile, act, busy, isFirstTime, onDone
   )
 }
 
-export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, navDrawer = null, onClearFocus, onOpenJob, onResume, onTailorJob, onResumeWithPrompt, onSources, onStartSession, onOpenResumeTab, pendingJobFilter, onConsumeJobFilter }) {
+export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, navDrawer = null, compareBanner = null, onClearFocus, onOpenJob, onResume, onTailorJob, onResumeWithPrompt, onSources, onStartSession, onOpenResumeTab, pendingJobFilter, onConsumeJobFilter }) {
   const { t, locale } = useI18n()
   const { config } = state
   const [manual, setManual] = React.useState(false)
@@ -1545,6 +1545,8 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
       </div>
     </div>
 
+    {compareBanner}
+
     {pendingDrawerOpen && pendingOpportunities.length > 0 && (
       <PendingImportsDrawer
         items={pendingOpportunities}
@@ -1841,7 +1843,18 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => onStartSession?.(t('workbench.discoverJobsPrompt'))}
+              onClick={() => {
+                const activePool = opportunities.filter(j => !j.closedAt && j.feedback?.status !== 'dismissed')
+                const picks = (activePool.length > 0 ? activePool : opportunities).slice(0, 3)
+                if (picks.length === 0) {
+                  onStartSession?.(t('workbench.discoverJobsPrompt'))
+                  return
+                }
+                const comparePrompt = t('workbench.compareJobsPrompt', { count: picks.length })
+                if (!triggerWorkbenchJobsSend(picks, { prompt: comparePrompt }) && onStartSession) {
+                  onStartSession(`${picks.map(formatJobMention).join(' ')}\n${comparePrompt}`)
+                }
+              }}
             >
               {t('workbench.nativeCompareJobsBtn')}
             </Button>

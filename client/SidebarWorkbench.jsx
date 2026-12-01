@@ -96,63 +96,73 @@ function InspectorBridgeStrip({
 }) {
   const { t } = useI18n()
   const { jobsState, compareItems, watchouts, hasBanner: hasCompareBanner } = compareState
+  const [collapsed, setCollapsed] = React.useState(false)
+  const compareKey = `${jobsState.criteria || ''}:${jobsState.verdict || ''}:${compareItems.map(j => j.id).join(',')}`
+  React.useEffect(() => {
+    setCollapsed(false)
+  }, [compareKey])
 
   if (activeTab === 'jobs' && hasCompareBanner) {
     return (
-      <section className="ca-sb-bridge-card">
+      <section className={`ca-sb-bridge-card${collapsed ? ' is-collapsed' : ''}`}>
         <div className="ca-sb-bridge-head">
           <div className="ca-sb-bridge-title">
             <strong>{t('workbench.jobsHeading')}</strong>
             {jobsState.criteria && <span className="ca-sb-bridge-badge">{jobsState.criteria}</span>}
           </div>
           <div className="ca-sb-bridge-actions">
+            <Button variant="ghost" size="sm" aria-expanded={!collapsed} onClick={() => setCollapsed(v => !v)}>
+              {collapsed ? t('common.expand') : t('common.collapse')}
+            </Button>
             <Button variant="ghost" size="sm" onClick={onClearCompare}>
-              {t('workbench.dismissProposal')}
+              {t('common.close')}
             </Button>
           </div>
         </div>
-        {jobsState.verdict && <p className="ca-sb-bridge-summary">{jobsState.verdict}</p>}
-        {watchouts.length > 0 && (
-          <div className="ca-sb-bridge-warn">{watchouts.join(' · ')}</div>
-        )}
-        {compareItems.length > 0 && (
-          <div className="ca-sb-bridge-compare-list">
-            {compareItems.map(job => {
-              const title = [job.company, job.title].filter(Boolean).join(' · ') || job.id
-              const fit = job.aiRow?.fit || job.matchTierLabel || ''
-              const highlight = job.aiRow?.highlight || job.matchReason || ''
-              const gap = job.aiRow?.gap || job.matchCaution || ''
-              const citeList = (Array.isArray(job.quotes) ? job.quotes.filter(q => q?.text) : []).slice(0, 2)
-              return (
-                <div key={job.id} className="ca-sb-bridge-compare-item">
-                  <div className="ca-sb-bridge-chips">
-                    <button type="button" className="ca-sb-bridge-chip" onClick={() => onFocusJob(job.id)}>
-                      {title}{fit ? ` (${fit})` : ''}
-                    </button>
-                  </div>
-                  {highlight && <div className="ca-sb-bridge-compare-meta">+ {highlight}</div>}
-                  {gap && <div className="ca-sb-bridge-warn">- {gap}</div>}
-                  {citeList.length > 0 && (
-                    <div className="ca-sb-bridge-quotes">
-                      {citeList.map(q => (
-                        <button
-                          key={q.id}
-                          type="button"
-                          className="ca-sb-quote-btn"
-                          onClick={() => onQuoteJob?.(job, q.text)}
-                          title={t('workbench.askQuoteBtn')}
-                        >
-                          <span>“{q.text}”</span>
-                          <strong>· {t('workbench.askQuoteBtn')}</strong>
-                        </button>
-                      ))}
+        {!collapsed && <>
+          {jobsState.verdict && <p className="ca-sb-bridge-summary">{jobsState.verdict}</p>}
+          {watchouts.length > 0 && (
+            <div className="ca-sb-bridge-warn">{watchouts.join(' · ')}</div>
+          )}
+          {compareItems.length > 0 && (
+            <div className="ca-sb-bridge-compare-list">
+              {compareItems.map(job => {
+                const title = [job.company, job.title].filter(Boolean).join(' · ') || job.id
+                const fit = job.aiRow?.fit || job.matchTierLabel || ''
+                const highlight = job.aiRow?.highlight || job.matchReason || ''
+                const gap = job.aiRow?.gap || job.matchCaution || ''
+                const citeList = (Array.isArray(job.quotes) ? job.quotes.filter(q => q?.text) : []).slice(0, 2)
+                return (
+                  <div key={job.id} className="ca-sb-bridge-compare-item">
+                    <div className="ca-sb-bridge-chips">
+                      <button type="button" className="ca-sb-bridge-chip" onClick={() => onFocusJob(job.id)}>
+                        {title}{fit ? ` (${fit})` : ''}
+                      </button>
                     </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
+                    {highlight && <div className="ca-sb-bridge-compare-meta">+ {highlight}</div>}
+                    {gap && <div className="ca-sb-bridge-warn">- {gap}</div>}
+                    {citeList.length > 0 && (
+                      <div className="ca-sb-bridge-quotes">
+                        {citeList.map(q => (
+                          <button
+                            key={q.id}
+                            type="button"
+                            className="ca-sb-quote-btn"
+                            onClick={() => onQuoteJob?.(job, q.text)}
+                            title={t('workbench.askQuoteBtn')}
+                          >
+                            <span className="ca-sb-quote-text">“{q.text}”</span>
+                            <strong>· {t('workbench.askQuoteBtn')}</strong>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </>}
       </section>
     )
   }

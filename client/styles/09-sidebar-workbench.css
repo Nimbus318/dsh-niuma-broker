@@ -188,13 +188,18 @@
 .ca-sb-native-actions.ca-sb-native-rail {
   padding: 10px 12px;
   border-top: 0;
-  border: 1px solid var(--dsw-alias-border-l3, rgba(23, 25, 28, 0.1));
-  border-radius: 10px;
-  background: var(--dsw-alias-bg-layer-1, #f7f8fa);
+  border: 1px solid var(--ca-line);
+  border-radius: 14px;
+  background: var(--ca-bg);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
 }
 
-.ca-sb-bridge-wrap {
-  padding-top: 10px;
+.ca-sheet-body .ca-sb-native-actions {
+  border-top: 0;
+  border: 1px solid var(--ca-line-subtle);
+  border-radius: 11px;
+  background: var(--ca-layer);
+  padding: 8px 10px;
 }
 
 .ca-sb-bridge-card,
@@ -217,22 +222,21 @@
 
 .ca-sb-bridge-card,
 .ca-sb-bridge-strip {
-  border: 1px solid var(--sb-line);
-  border-left: 3px solid var(--sb-blue);
-  border-radius: 10px;
-  background: var(--sb-layer);
-  padding: 10px 12px;
+  border: 1px solid var(--ca-line);
+  border-radius: 14px;
+  background: var(--ca-bg);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   font-size: 12.5px;
   color: var(--sb-ink);
 }
 
-.ca-sb-bridge-card {
-  max-height: min(46vh, 380px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
+.ca-sb-bridge-card.is-collapsed {
+  padding: 9px 14px;
+  gap: 0;
 }
 
 .ca-sb-bridge-strip {
@@ -243,7 +247,7 @@
 }
 
 .ca-sb-bridge-strip.is-err {
-  border-left-color: var(--sb-err);
+  border-color: color-mix(in srgb, var(--sb-err) 35%, var(--ca-line));
   color: var(--sb-err);
 }
 
@@ -258,6 +262,7 @@
 .ca-sb-bridge-title {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   min-width: 0;
 }
@@ -265,7 +270,7 @@
 .ca-sb-bridge-badge {
   display: inline-flex;
   align-items: center;
-  padding: 1px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 500;
@@ -277,38 +282,43 @@
 .ca-sb-bridge-chips {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
 }
 
 .ca-sb-bridge-summary {
   margin: 0;
   color: var(--sb-muted);
-  font-size: 12px;
+  font-size: 12.2px;
+  line-height: 1.5;
 }
 
 .ca-sb-bridge-warn {
   color: var(--sb-warn);
-  font-size: 11.5px;
+  font-size: 11.8px;
+  line-height: 1.45;
 }
 
 .ca-sb-bridge-compare-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 10px;
 }
 
 .ca-sb-bridge-compare-item {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 7px 9px;
-  border-radius: 7px;
-  background: var(--sb-bg);
-  border: 1px solid var(--sb-line);
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--ca-layer);
+  border: 0.5px solid var(--ca-line-subtle);
+  min-width: 0;
 }
 
 .ca-sb-bridge-compare-meta {
   font-size: 12px;
+  line-height: 1.45;
   color: var(--sb-muted);
 }
 
@@ -316,31 +326,58 @@
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
+  margin-top: auto;
+  padding-top: 2px;
 }
 
 .ca-sb-quote-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 7px;
-  border-radius: 5px;
-  border: 1px solid var(--sb-line);
-  background: var(--sb-layer);
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 0.5px solid var(--ca-line);
+  background: var(--ca-bg);
   color: var(--sb-ink);
   font-size: 11.5px;
   cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.ca-sb-quote-btn:hover {
+  background: var(--ca-hover);
+  border-color: var(--ca-line-strong);
+}
+
+.ca-sb-quote-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ca-sb-quote-btn strong {
+  flex: none;
+  color: var(--sb-blue);
+  font-weight: 500;
 }
 
 .ca-sb-bridge-chip {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--dsw-alias-border-l3, rgba(23, 25, 28, 0.14));
-  background: var(--dsw-alias-bg-layer-1, #f7f8fa);
-  color: var(--dsw-alias-state-business-primary, #315bd6);
+  padding: 2px 9px;
+  border-radius: 7px;
+  border: 0.5px solid color-mix(in srgb, var(--ca-blue) 22%, var(--ca-line));
+  background: var(--ca-bg);
+  color: var(--sb-blue);
   font-size: 12px;
+  font-weight: 550;
   cursor: pointer;
+}
+
+.ca-sb-bridge-chip:hover {
+  background: color-mix(in srgb, var(--ca-blue) 6%, var(--ca-bg));
 }
 
 .ca-sb-inline-chip {
