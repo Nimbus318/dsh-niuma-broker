@@ -157,6 +157,23 @@ export async function detectCuaCapability({ ctx = null, optionalService = null, 
   }
 }
 
+export function buildResumeOnboardingSkillPrompt({ locale = 'zh' } = {}) {
+  if (String(locale || '').toLowerCase().startsWith('en')) {
+    return [
+      'Help the user create or import their first resume in Niuma Broker using verified facts only:',
+      '1. If the user attached/dropped a resume file (PDF/Word/image/Markdown) or pasted resume text: read it via your native file/document/vision tools, extract EVERY factual detail faithfully (ZERO fabricated metrics, employers, dates, or skills), organize into clean Markdown (`# Name`, contact line, `## Summary`, `## Experience`, `## Projects`, `## Education`, `## Skills`), and call `career_broker_save_resume_draft`.',
+      '2. If the user wants to draft from scratch: ask 2-3 short focused rounds (target role, core projects & verifiable outcomes, education/skills). Never invent metrics. Once gathered, format clean Markdown and call `career_broker_save_resume_draft`.',
+      '3. After calling `career_broker_save_resume_draft`, keep your chat reply under 120 words and ask the user to preview the formatted A4 draft in the Niuma Broker workbench and click approve.',
+    ].join('\n')
+  }
+  return [
+    '帮助用户在牛马经纪人工作台建立或导入第一份简历（严禁编造任何经历、数值、日期或头衔）：',
+    '1. 若用户在对话中拖入/上传了现有简历文件（PDF / Word / 图片 / Markdown）或粘贴了原文：用原生文件读取/文档/视觉能力完整读取内容，忠实整理为结构化 Markdown（`# 姓名`、联系方式行、`## 个人简介`、`## 工作经历`、`## 项目经历`、`## 教育背景`、`## 技能`），然后调用 `career_broker_save_resume_draft` 保存为待确认初稿。',
+    '2. 若用户希望从零起草：分 2～3 轮简短提问收集「目标岗位」「核心项目/工作成果（只写可核实事实）」「教育背景与核心技能」，收集齐后整理为结构化 Markdown 并调用 `career_broker_save_resume_draft`。',
+    '3. 调用完工具后，左侧回复控制在 150 字以内，提示用户在牛马经纪人工作台查看 A4 排版效果并点击确认采纳。',
+  ].join('\n')
+}
+
 export function registerBrokerDshTools({
   ctx,
   optionalService,
@@ -323,21 +340,69 @@ export function registerBrokerDshTools({
       },
     }
 
-    try {
-      const off1 = toolsSvc.register(importTool)
-      if (typeof off1 === 'function') disposers.push(off1)
-      else if (typeof off1?.dispose === 'function') disposers.push(() => off1.dispose())
-    } catch {}
-    try {
-      const off2 = toolsSvc.register(workWinTool)
-      if (typeof off2 === 'function') disposers.push(off2)
-      else if (typeof off2?.dispose === 'function') disposers.push(() => off2.dispose())
-    } catch {}
-    try {
-      const off3 = toolsSvc.register(registerBoardTool)
-      if (typeof off3 === 'function') disposers.push(off3)
-      else if (typeof off3?.dispose === 'function') disposers.push(() => off3.dispose())
-    } catch {}
+    const saveResumeDraftTool = {
+      name: 'career_broker_save_resume_draft',
+      description: 'Save an extracted resume (from a dropped PDF/Word/image/Markdown file or pasted text) or a conversationally drafted Markdown resume into Niuma Broker Right Sidebar as a pending draft for human review and approval. Never invents facts or overwrites existing approved resumes.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Short resume title (e.g. "基础简历" or target role; max 180 chars)' },
+          markdown: { type: 'string', description: 'Complete, cleanly structured Markdown resume text based strictly on verified user facts' },
+        },
+        required: ['markdown'],
+      },
+      presentCall: () => ({
+        card: 'generic',
+        kind: 'edit',
+        title: '推送简历初稿到工作台',
+      }),
+      output: makeStringOutput((args, value) => {
+        try {
+          const parsed = JSON.parse(String(value || '{}'))
+          return {
+            niumaWorkbench: true,
+            intent: 'resume',
+            action: 'resume-draft',
+            resumeId: parsed.resumeId || '',
+            title: parsed.title || String(args?.title || '').slice(0, 80),
+            count: parsed.resumeId ? 1 : 0,
+          }
+        } catch {
+          return {
+            niumaWorkbench: true,
+            intent: 'resume',
+            action: 'resume-draft',
+            title: String(args?.title || '').slice(0, 80),
+            count: 0,
+          }
+        }
+      }),
+      execute: async (rawArgs = {}) => exclusive(async () => {
+        const markdown = String(rawArgs?.markdown || '').trim().slice(0, 100_000)
+        if (markdown.length < 20) {
+          throw new Error('保存简历初稿需要至少 20 个字符的 Markdown 正文，请先补充或提取完整简历内容。')
+        }
+        const title = String(rawArgs?.title || '').trim().slice(0, 180) || '基础简历'
+        const entry = await store.importResume({ title, text: markdown })
+        publish?.('resume.proposed', { id: entry.id, title: entry.title })
+        if (typeof inspector?.selectResumeInView === 'function') inspector.selectResumeInView(entry.id)
+        else inspector?.bump?.('resume')
+        return JSON.stringify({
+          resumeId: entry.id,
+          title: entry.title,
+          status: entry.status,
+          message: `已将简历初稿「${entry.title}」推送到牛马经纪人工作台（待确认），请提示用户在工作台预览排版并点击确认采纳。`,
+        })
+      }),
+    }
+
+    for (const tool of [importTool, workWinTool, registerBoardTool, saveResumeDraftTool]) {
+      try {
+        const off = toolsSvc.register(tool)
+        if (typeof off === 'function') disposers.push(off)
+        else if (typeof off?.dispose === 'function') disposers.push(() => off.dispose())
+      } catch {}
+    }
   }
 
   const skillsSvc = optionalService?.('skills')
@@ -352,13 +417,29 @@ export function registerBrokerDshTools({
       rank: 600,
       locator: 'niuma-collect-jobs',
     }
+    const resumeSkillCandidate = {
+      name: 'niuma-build-resume',
+      description: 'Extract an uploaded/dropped resume file (PDF, Word, image, or Markdown) or conversationally draft a first resume from verified user facts and save it into Niuma Broker via career_broker_save_resume_draft.',
+      whenToUse: 'Use when the user drops/attaches a resume file, pastes a resume to import into Niuma Broker, or asks to chat a few rounds to draft their first resume.',
+      invocation: { modelInvocable: true, userInvocable: false },
+      source: 'bundled',
+      provider: 'niuma-broker',
+      rank: 600,
+      locator: 'niuma-build-resume',
+    }
     try {
       const offSkill = skillsSvc.registerProvider(() => ({
         name: 'niuma-broker',
-        list: async () => [candidate],
-        get: async (requested) => requested?.name === candidate.name
-          ? { ...candidate, content: buildCuaCollectPrompt({ locale: 'zh', mode: 'hunt' }) }
-          : undefined,
+        list: async () => [candidate, resumeSkillCandidate],
+        get: async (requested) => {
+          if (requested?.name === candidate.name) {
+            return { ...candidate, content: buildCuaCollectPrompt({ locale: 'zh', mode: 'hunt' }) }
+          }
+          if (requested?.name === resumeSkillCandidate.name) {
+            return { ...resumeSkillCandidate, content: buildResumeOnboardingSkillPrompt({ locale: 'zh' }) }
+          }
+          return undefined
+        },
       }))
       if (typeof offSkill === 'function') disposers.push(offSkill)
       else if (typeof offSkill?.dispose === 'function') disposers.push(() => offSkill.dispose())

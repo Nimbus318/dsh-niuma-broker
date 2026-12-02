@@ -1,11 +1,10 @@
 import React from 'react'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AiTraceCard, useTrackedOperation } from './AiActivity.jsx'
-import { resolveDefaultModelRow, useModels } from './Composer.jsx'
+import { DeepSeekMark } from './Emblems.jsx'
 import LocalTemplatePaper from './LocalTemplatePaper.jsx'
 import { LocalRichEditor, requiresMarkdownSource, resolveRichEditorLine } from './LocalRichEditor.jsx'
 import ResumeLines from './ResumeLines.jsx'
-import { ModelSelectMenu, ReasoningEffortMenu } from './Sources.jsx'
 import CompanyAvatar from './CompanyAvatar.jsx'
 import { getActiveLocale, useI18n } from './i18n.jsx'
 import {
@@ -1534,93 +1533,6 @@ function ResumeWorkbench({
   </div>
 }
 
-function OnboardingModelCard({ config, busy, act }) {
-  const { t } = useI18n()
-  const models = useModels()
-  const mainModel = config?.model || ''
-  const reasoningEffort = config?.reasoningEffort || ''
-  const defaultSystemRow = resolveDefaultModelRow(models.rows)
-  const effectiveMainRow = (mainModel ? models.rows.find(r => r.route === mainModel) : null) ?? defaultSystemRow
-  const mainDefaultOpt = React.useMemo(() => ({
-    route: '',
-    name: t('sources.modelFollowDsh'),
-    provider: defaultSystemRow ? t('sources.modelCurrent', { name: defaultSystemRow.name }) : t('sources.modelAuto'),
-  }), [defaultSystemRow, t])
-
-  const changeModel = nextRoute => {
-    if (busy || nextRoute === mainModel) return
-    const runner = typeof act?.background === 'function' ? act.background : act
-    const chosen = nextRoute ? models.rows.find(r => r.route === nextRoute) : defaultSystemRow
-    const nextEfforts = chosen?.reasoning?.efforts ?? []
-    const keepEffort = !reasoningEffort || nextEfforts.some(e => e.id === reasoningEffort)
-    const tabEffort = config?.tabReasoningEffort || ''
-    const keepTabEffort = Boolean(config?.tabModel) || !tabEffort || nextEfforts.some(e => e.id === tabEffort)
-    void runner(
-      'configure',
-      {
-        config: {
-          model: nextRoute,
-          ...(keepEffort ? {} : { reasoningEffort: '' }),
-          ...(keepTabEffort ? {} : { tabReasoningEffort: '' }),
-        },
-      },
-      nextRoute
-        ? t('sources.toastMainModelSet', { name: chosen?.name || nextRoute })
-        : t('sources.toastMainModelFollow'),
-    )
-  }
-
-  const changeReasoning = nextEffort => {
-    if (busy || nextEffort === reasoningEffort) return
-    const runner = typeof act?.background === 'function' ? act.background : act
-    const chosen = effectiveMainRow?.reasoning?.efforts?.find(e => e.id === nextEffort)
-    void runner(
-      'configure',
-      { config: { reasoningEffort: nextEffort } },
-      nextEffort
-        ? t('sources.toastReasoningSet', { name: chosen?.name || nextEffort })
-        : t('sources.toastReasoningReset'),
-    )
-  }
-
-  return <section className="ca-onboarding-model-card" data-surface="onboarding-model" aria-label={t('resume.onboardingModelTitle')}>
-    <div className="ca-onboarding-model-label">
-      <strong>{t('resume.onboardingModelTitle')}</strong>
-      <span className="ca-info-tip" tabIndex={0} role="note" aria-label={t('resume.onboardingModelNote')}>
-        <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.25" />
-          <path d="M8 7.3v3.5" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-          <circle cx="8" cy="5.1" r="0.8" fill="currentColor" />
-        </svg>
-        <span className="ca-info-tip-pop is-down" role="tooltip">
-          {t('resume.onboardingModelNote')}
-        </span>
-      </span>
-    </div>
-    <div className="ca-onboarding-model-picker">
-      <div className="ca-model-select-pair">
-        <ModelSelectMenu
-          value={mainModel}
-          rows={models.rows}
-          pending={models.pending}
-          disabled={!!busy}
-          defaultOption={mainDefaultOpt}
-          ariaLabel={t('sources.mainModelAria')}
-          placement="down"
-          onChange={changeModel}
-        />
-        <ReasoningEffortMenu
-          value={reasoningEffort}
-          reasoning={effectiveMainRow?.reasoning}
-          disabled={!!busy}
-          placement="down"
-          onChange={changeReasoning}
-        />
-      </div>
-    </div>
-  </section>
-}
-
 export default function Resume({ state, busy, act, silentAct, initialId, onSources, retainedPreviewRef, seedPrompt, onConsumeSeedPrompt, pendingTailor, onConsumeTailor, returnJob, onReturnToJob, onDismissReturnJob, inSidebar = false, onStartSession = null, resumeProposalBridge = null, navDrawer = null }) {
   const { t, locale } = useI18n()
   const [sheet, setSheet] = React.useState('')
@@ -1646,7 +1558,6 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
   }, [returnJob?.id, state.resumes, onDismissReturnJob, resumeProfileKey])
   const [replaySeed, setReplaySeed] = React.useState(0)
   const [stagedPlayback, setStagedPlayback] = React.useState(null)
-  const [agentDraftSeed, setAgentDraftSeed] = React.useState('')
   const canvas = React.useRef(null)
   const richEditor = React.useRef(null)
   const fallbackPreviewRef = React.useRef(null)
@@ -1742,20 +1653,21 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
     },
   })
 
-  const createBlankResume = async ({ withAgent = false } = {}) => {
+  const createBlankResume = async () => {
     if (busy) return
     const md = buildBlankResumeMarkdown(locale)
     const reply = await act('resume-import', { title: t('resume.blankResumeTitle'), text: md }, t('resume.toastBlankCreated'))
     if (reply?.result?.id) {
       await act('resume-review', { id: reply.result.id, decision: 'approve' })
-      if (withAgent) {
-        if (inSidebar && typeof onStartSession === 'function') {
-          onStartSession({ prompt: t('resume.agentDraftStarterPrompt'), resume: reply.result })
-        } else {
-          setAgentDraftSeed(t('resume.agentDraftStarterPrompt'))
-        }
-      }
       setSelected(reply.result.id)
+    }
+  }
+
+  const seedLeftChat = promptText => {
+    if (typeof onStartSession === 'function') {
+      onStartSession({ prompt: promptText })
+    } else {
+      setSheet('import')
     }
   }
 
@@ -1793,26 +1705,56 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
       <div className="ca-width ca-content">
         <AgentTailorBanner activity={agent.activity} onDismiss={agent.dismiss} />
         <section className="ca-resume-onboarding" data-surface="resume-onboarding">
-          <OnboardingModelCard config={state.config} busy={busy} act={act} />
-          <div className="ca-resume-onboarding-head is-split">
+          <div className="ca-resume-onboarding-head">
             <h2>{t('resume.emptyTitle')}</h2>
-            <div className="ca-inline">
-              {shareableEvidence.length > 0 && (
-                <Button variant="primary" size="sm" disabled={!!busy} onClick={async () => {
-                  const reply = await act('resume-generate', {}, t('resume.toastGenerated'))
-                  if (reply?.result?.id) setSelected(reply.result.id)
-                }}>{t('resume.generateFromEvidence', { count: shareableEvidence.length })}</Button>
-              )}
-              <Button variant="outline" size="sm" disabled={!!busy} onClick={() => void createBlankResume({ withAgent: true })}>
-                {t('resume.onboardingChatTitle')}
+            <p>{t('resume.emptySubtitle')}</p>
+          </div>
+
+          <div className="ca-resume-onboarding-paths">
+            <div className="ca-resume-onboarding-card" data-onboarding-path="left-import">
+              <div className="ca-resume-onboarding-card-body">
+                <div className="ca-resume-onboarding-title-row">
+                  <span className="ca-resume-onboarding-arrow" aria-hidden="true">←</span>
+                  <strong>{t('resume.onboardingDropLeftTitle')}</strong>
+                </div>
+                <p>{t('resume.onboardingDropLeftDesc')}</p>
+              </div>
+              <Button variant="outline" size="sm" disabled={!!busy} onClick={() => seedLeftChat(t('resume.leftImportStarterPrompt'))}>
+                {t('resume.onboardingDropLeftCta')}
               </Button>
-              <button type="button" className="ca-text-button ca-nowrap-btn" disabled={!!busy} onClick={() => void createBlankResume()}>
-                {t('resume.skipToBlankEditor')}
-              </button>
+            </div>
+
+            <div className="ca-resume-onboarding-card is-primary" data-onboarding-path="left-draft">
+              <div className="ca-resume-onboarding-card-body">
+                <strong>{t('resume.onboardingChatTitle')}</strong>
+                <p>{t('resume.onboardingChatDesc')}</p>
+              </div>
+              <Button
+                variant="primary"
+                size="sm"
+                className="ca-onboarding-chat-btn"
+                disabled={!!busy}
+                onClick={() => seedLeftChat(t('resume.agentDraftStarterPrompt'))}
+              >
+                <DeepSeekMark size={13} />
+                <span>{t('resume.onboardingChatCta')}</span>
+              </Button>
             </div>
           </div>
-          <div className="ca-formbox">
-            <ResumeForm busy={busy} act={act} onDone={id => setSelected(id)} />
+
+          <div className="ca-resume-onboarding-foot">
+            {shareableEvidence.length > 0 && (
+              <Button variant="outline" size="sm" disabled={!!busy} onClick={async () => {
+                const reply = await act('resume-generate', {}, t('resume.toastGenerated'))
+                if (reply?.result?.id) setSelected(reply.result.id)
+              }}>{t('resume.generateFromEvidence', { count: shareableEvidence.length })}</Button>
+            )}
+            <button type="button" className="ca-text-button ca-nowrap-btn" disabled={!!busy} onClick={() => setSheet('import')}>
+              {t('resume.onboardingManualPaste')}
+            </button>
+            <button type="button" className="ca-text-button ca-nowrap-btn" disabled={!!busy} onClick={() => void createBlankResume()}>
+              {t('resume.skipToBlankEditor')}
+            </button>
           </div>
         </section>
       </div>
@@ -1869,8 +1811,8 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
       onStartSession={onStartSession}
       resumeProposalBridge={resumeProposalBridge}
       returnJob={returnJob}
-      seedPrompt={agentDraftSeed || seedPrompt}
-      onConsumeSeedPrompt={() => { setAgentDraftSeed(''); onConsumeSeedPrompt?.() }}
+      seedPrompt={seedPrompt}
+      onConsumeSeedPrompt={onConsumeSeedPrompt}
     />
     {sheetOverlays}
   </div>

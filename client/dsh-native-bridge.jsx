@@ -20,6 +20,7 @@ const WORKBENCH_TOOL_INTENTS = new Map([
   ['career_broker_import_opportunity', 'jobs'],
   ['career_broker_register_ats_board', 'jobs'],
   ['career_broker_record_work_win', 'resume'],
+  ['career_broker_save_resume_draft', 'resume'],
 ])
 
 let activeBridgeHandle = null
@@ -837,7 +838,8 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
             meta.action || (
               tname === 'career_broker_import_opportunity' ? 'staged-jobs'
                 : tname === 'career_broker_record_work_win' ? 'work-win'
-                  : tname === 'career_broker_register_ats_board' ? 'ats-board' : ''
+                  : tname === 'career_broker_save_resume_draft' ? 'resume-draft'
+                    : tname === 'career_broker_register_ats_board' ? 'ats-board' : ''
             ),
           )
           return {
@@ -889,7 +891,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
                 const sheetOpen = typeof document?.querySelector === 'function' && Boolean(document.querySelector('.ca-in-sidebar .ca-source-sheet'))
                 if (typeof window !== 'undefined') {
                   window.dispatchEvent(new CustomEvent('niuma:inspector-bump'))
-                  if (Number(latest.count || 0) > 0 || latest.action === 'staged-jobs' || latest.action === 'work-win' || latest.action === 'ats-board') {
+                  if (Number(latest.count || 0) > 0 || latest.action === 'staged-jobs' || latest.action === 'work-win' || latest.action === 'resume-draft' || latest.action === 'ats-board') {
                     window.dispatchEvent(new CustomEvent('niuma:workspace-reload', {
                       detail: { resumeId: isForeground && !sheetOpen ? (latest.resumeId || '') : '' },
                     }))
@@ -931,21 +933,31 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
                   ? translate(getActiveLocale(), 'workbench.turnCardStagedJobs', { count: card.count || 0 })
                   : card.action === 'work-win'
                     ? translate(getActiveLocale(), 'workbench.turnCardWorkWin')
-                    : targetTab === 'resume'
-                      ? translate(getActiveLocale(), 'workbench.turnCardResume', { count: card.count || 0 })
-                      : translate(getActiveLocale(), 'workbench.turnCardJobs', { count: card.count || 0 })
+                    : card.action === 'resume-draft'
+                      ? translate(getActiveLocale(), 'workbench.turnCardResumeDraft', { title: card.title || translate(getActiveLocale(), 'common.baseResume') })
+                      : targetTab === 'resume'
+                        ? translate(getActiveLocale(), 'workbench.turnCardResume', { count: card.count || 0 })
+                        : translate(getActiveLocale(), 'workbench.turnCardJobs', { count: card.count || 0 })
               const ctaKey = !card.syncOnly && card.action === 'staged-jobs'
                 ? 'workbench.reviewStagedJobsCta'
                 : !card.syncOnly && card.action === 'work-win'
                   ? 'workbench.reviewWorkWinCta'
-                  : 'workbench.openRight'
+                  : !card.syncOnly && card.action === 'resume-draft'
+                    ? 'workbench.reviewResumeDraftCta'
+                    : 'workbench.openRight'
               const Glyph = targetTab === 'resume' ? ResumeGlyph : JobsGlyph
               return (
                 <button
                   type="button"
                   key={card.callId}
                   className={`ca-sb-turn-card${card.syncOnly ? ' is-quiet' : ''}`}
-                  onClick={() => openWorkbench({ sessionId, tab: targetTab, drawer: targetDrawer, resetSelection: true })}
+                  onClick={() => openWorkbench({
+                    sessionId,
+                    tab: targetTab,
+                    drawer: targetDrawer,
+                    resumeId: card.resumeId || '',
+                    resetSelection: !card.resumeId,
+                  })}
                 >
                   <span className="ca-sb-turn-card-icon" aria-hidden="true"><Glyph size={13} /></span>
                   <span className="ca-sb-turn-card-label">{labelText}</span>

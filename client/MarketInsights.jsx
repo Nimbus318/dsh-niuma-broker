@@ -1183,6 +1183,15 @@ export default function MarketInsights({
                 {t('insights.basisResume', { title: radar.basisResume.title })}
               </span>
             )}
+            {onSources && (
+              <button
+                type="button"
+                className="ca-text-button ca-nowrap-btn"
+                onClick={() => onSources('model')}
+              >
+                {t('sources.changeBackgroundModelInline')}
+              </button>
+            )}
           </div>
 
           <h3 className="ca-ins-hero-headline">

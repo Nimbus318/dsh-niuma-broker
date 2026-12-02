@@ -30,7 +30,7 @@ function buildEscalatedStudyPrompt({ job, term, isBonus, matched, probe, locale,
 
 export const AUTO_INTEL_ATTEMPTED = new Set()
 
-export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, inSidebar = false, onStartSession }) {
+export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, inSidebar = false, onStartSession, onSources = null }) {
   const { t, locale } = useI18n()
   const catalog = useModels()
   // Editorial highlight filter: 'all' | 'match' | 'learn' | 'risk' | 'off'
@@ -564,6 +564,12 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, i
   })()
 
   const inspectorOpen = activeLens !== ''
+  const configuredModel = state.config?.model || ''
+  const backgroundModelLabel = React.useMemo(() => {
+    if (!configuredModel) return t('sources.modelFollowDsh')
+    const matched = catalog.rows.find(r => r.route === configuredModel)
+    return matched?.name || configuredModel.split(':')[1] || configuredModel
+  }, [configuredModel, catalog.rows, t])
 
   return <div className="ca-jd-workspace">
     {/* Layer 1: Full-Width Editorial Briefing Bar + Compact Header Tools */}
@@ -639,6 +645,25 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, i
                     }}
                   />
                 </div>
+                {onSources && (
+                  <div className="ca-jd-pref-row is-model">
+                    <span className="ca-jd-pref-model-meta">
+                      <strong>{t('sources.backgroundModelShort')}</strong>
+                      <small>{backgroundModelLabel}</small>
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setIntelPrefOpen(false)
+                        dismiss?.()
+                        onSources('model')
+                      }}
+                    >
+                      {t('sources.changeModelBtn')}
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
           </div>

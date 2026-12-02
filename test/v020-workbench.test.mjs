@@ -1083,10 +1083,20 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.match(css, /width:\s*fit-content/)
   assert.match(css, /\.ca-source-sheet\.is-inline/)
   const zhMsg = JSON.parse(readFileSync(new URL('../locale/messages/zh.json', import.meta.url), 'utf8'))
-  for (const k of ['openRight', 'turnCardJobs', 'turnCardResume', 'turnCardJobsSync', 'turnCardResumeSync']) {
+  for (const k of ['openRight', 'turnCardJobs', 'turnCardResume', 'turnCardResumeDraft', 'turnCardJobsSync', 'turnCardResumeSync']) {
     assert.doesNotMatch(zhMsg.workbench[k], /右侧/, `turn card key ${k} must avoid directional wording`)
   }
   assert.match(css, /\.ca-job-compare-btn/)
+  const sourcesSrc = readFileSync(new URL('../client/Sources.jsx', import.meta.url), 'utf8')
+  const jdWbSrc = readFileSync(new URL('../client/JobJdWorkbench.jsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(resumeWbSrc, /OnboardingModelCard/)
+  assert.match(resumeWbSrc, /data-onboarding-path="left-import"/)
+  assert.match(resumeWbSrc, /data-onboarding-path="left-draft"/)
+  assert.match(resumeWbSrc, /<DeepSeekMark size=\{13\} \/>/)
+  assert.doesNotMatch(resumeWbSrc, /createBlankResume\(\{\s*withAgent:\s*true\s*\}\)/)
+  assert.match(sourcesSrc, /focusSection === 'model'/)
+  assert.match(sourcesSrc, /focusModel=\{focusSection === 'model'\}/)
+  assert.match(jdWbSrc, /onSources\('model'\)/)
 
   assert.match(bridgeSrc, /seededChatDrafts/)
   assert.match(bridgeSrc, /niuma:source-forgotten/)
@@ -1108,7 +1118,10 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
     exclusive: fn => fn(),
     stageOpportunities: async items => ({ count: items.length, staged: items }),
     registerAtsBoard: async () => ({ stagedCount: 2, nextAction: 'stop', message: '已成功切换为 feishu 原生高速直连，已将 2 个岗位写入「待确认」抽屉。' }),
-    store: { ingestEvents: async evs => ({ accepted: true, evidence: evs }) },
+    store: {
+      ingestEvents: async evs => ({ accepted: true, evidence: evs }),
+      importResume: async ({ title, text }) => ({ id: 'res-draft-1', title, text, status: 'pending' }),
+    },
     ensureManualAuthorized: async () => {},
     publish: () => {},
     inspector: { bump: intent => bumpCalls.push(intent) },
@@ -1135,7 +1148,14 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
       niumaWorkbench: true, intent: 'resume', action: 'work-win', title: 'KV 缓存优化', count: 1,
     })
 
-    assert.deepEqual(bumpCalls, ['jobs', 'jobs', 'resume'])
+    const draftTool = registered.get('career_broker_save_resume_draft')
+    const draftReply = await draftTool.execute({ title: '基础简历', markdown: '# 林予安\n\n## 工作经历\n- 构建推理平台与千卡调度系统' })
+    const draftMeta = draftTool.output.presentationMeta({ title: '基础简历' }, draftReply)
+    assert.deepEqual(draftMeta, {
+      niumaWorkbench: true, intent: 'resume', action: 'resume-draft', resumeId: 'res-draft-1', title: '基础简历', count: 1,
+    })
+
+    assert.deepEqual(bumpCalls, ['jobs', 'jobs', 'resume', 'resume'])
   } finally {
     disposeBroker()
   }

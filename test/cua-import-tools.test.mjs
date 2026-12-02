@@ -401,6 +401,7 @@ test('Scheme B staging drawer, duplicate in-place updates, DSH native tools, and
     'career_broker_read_jd_span',
     'career_broker_record_work_win',
     'career_broker_register_ats_board',
+    'career_broker_save_resume_draft',
   ])
   assert.equal(registeredSkillProvider, null)
 })
@@ -1025,4 +1026,87 @@ test('Round 1 audit regressions: DNS/IP SSRF blocking, batch job-add preserves 3
   } finally {
     globalThis.fetch = origFetch2
   }
+})
+
+test('Left-chat resume onboarding skill and career_broker_save_resume_draft bypass sendToModel privacy lock while staging pending draft', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-resume-draft-tool-'))
+  const harness = createFetchHarness()
+  const registeredTools = new Map()
+  let registeredSkillProvider = null
+  let dispose
+  const ctx = {
+    profileContext: { dir },
+    connection: harness.connection,
+    sessionQuery: { listSessions: async () => [], readSession: async () => ({ session: { id: 'x' }, events: [] }) },
+    llm: { listProviders: () => [] },
+    get(key) {
+      if (key === 'tools') {
+        return {
+          register(def) {
+            registeredTools.set(def.name, def)
+            return () => registeredTools.delete(def.name)
+          },
+        }
+      }
+      if (key === 'skills') {
+        return {
+          registerProvider(factory) {
+            registeredSkillProvider = factory({ signal: new AbortController().signal, invalidate() {} })
+            return () => { registeredSkillProvider = null }
+          },
+        }
+      }
+      return undefined
+    },
+    on() {},
+    emit() {},
+    provide() {},
+    effect(fn) { dispose = fn() },
+  }
+
+  await apply(ctx)
+  t.after(async () => {
+    await dispose?.()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  const state = async () => (await harness.call('GET', '/api/career-agent/state')).data
+  assert.equal((await state()).config.sendToModel, false)
+
+  const listed = await registeredSkillProvider.list({})
+  assert.equal(listed[0].name, 'niuma-collect-jobs')
+  assert.equal(listed[1].name, 'niuma-build-resume')
+  const resumeSkill = await registeredSkillProvider.get(listed[1], {})
+  assert.match(resumeSkill.content, /career_broker_save_resume_draft/)
+
+  const draftTool = registeredTools.get('career_broker_save_resume_draft')
+  assert.ok(draftTool)
+  await assert.rejects(
+    () => draftTool.execute({ title: 'Too Short', markdown: 'hi' }),
+    /至少 20 个字符/,
+  )
+
+  const md = '# 林予安\n邮箱：yuan@example.com\n\n## 工作经历\n- 负责千卡 GPU 算力调度平台研发与推理网关优化'
+  const rawReply = await draftTool.execute({ title: 'AI Infra 初稿', markdown: md })
+  const parsed = JSON.parse(rawReply)
+  assert.ok(parsed.resumeId)
+  assert.equal(parsed.title, 'AI Infra 初稿')
+  assert.equal(parsed.status, 'pending')
+
+  const after = await state()
+  assert.equal(after.resumes.length, 1)
+  assert.equal(after.resumes[0].id, parsed.resumeId)
+  assert.equal(after.resumes[0].status, 'pending')
+
+  const snap = (await harness.call('GET', '/api/career-agent/inspector?view=snapshot&both=1')).data
+  assert.equal(snap.resume.id, parsed.resumeId)
+  assert.equal(snap.activeIntent, 'resume')
+  assert.deepEqual(draftTool.output.presentationMeta({ title: 'AI Infra 初稿' }, rawReply), {
+    niumaWorkbench: true,
+    intent: 'resume',
+    action: 'resume-draft',
+    resumeId: parsed.resumeId,
+    title: 'AI Infra 初稿',
+    count: 1,
+  })
 })

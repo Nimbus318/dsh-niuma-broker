@@ -1642,7 +1642,7 @@ export default function JobDetailSheet({
           {!jdHydrating && <Button variant="outline" size="sm" onClick={() => void hydrateJobJd(true)}>{t('jobDetail.retryFetchJd')}</Button>}
         </div>}
         {job.jdPreview && job.jd ? <p style={{ whiteSpace: 'pre-line' }}>{job.jd}</p> : job.jd
-          ? <AnnotatedJd job={job} state={state} tailoredResumes={tailoredResumes} busy={busy} act={act} dismiss={dismiss} inSidebar={inSidebar} onStartSession={onStartSession} />
+          ? <AnnotatedJd job={job} state={state} tailoredResumes={tailoredResumes} busy={busy} act={act} dismiss={dismiss} inSidebar={inSidebar} onStartSession={onStartSession} onSources={onSources} />
           : jdHydrating
             ? <div className="ca-jd-hydrating-box" role="status" aria-live="polite">
                 <StateDot state="ongoing" size={10} />
