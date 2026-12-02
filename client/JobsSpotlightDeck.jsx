@@ -2,6 +2,7 @@ import React from 'react'
 import { Button, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import CompanyAvatar from './CompanyAvatar.jsx'
 import { EmptySearchEmblem } from './Emblems.jsx'
+import { Icon } from './ResumeLibrary.jsx'
 import { MatchScoreBadge, cleanTriageDisplayText } from './TriageRubricPanel.jsx'
 import { useActiveJobOps } from './AiActivity.jsx'
 import {
@@ -298,15 +299,17 @@ function SpotlightCard({
             </Button>
           )}
           {onAddToChat && (
-            <button
-              type="button"
-              className="ca-job-compare-btn"
+            <Button
+              variant="ghost"
+              size="sm"
+              className="ca-add-to-chat-btn"
+              icon={<Icon name="chatPlus" size={13} />}
               disabled={!!busy}
               title={t('workbench.addJobToChatTitle')}
               onClick={onAddToChat}
             >
-              + {t('workbench.addToChatBtn')}
-            </button>
+              {t('workbench.addToChatBtn')}
+            </Button>
           )}
         </div>
         {isDismissed ? (

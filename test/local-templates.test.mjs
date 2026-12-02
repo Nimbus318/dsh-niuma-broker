@@ -97,8 +97,10 @@ test('splits diverse contact delimiters, preserves visible clickable links acros
   ].join('\n');
   const page = await renderLocalResume({ text: md, template: 'onyx' });
   assert.ok(page.html.includes('上海 · 可接受远程'));
-  assert.match(page.html, /<a[^>]*href="mailto:yuan\.lin@example\.com"[^>]*>[\s\S]*?yuan\.lin@example\.com[\s\S]*?<\/a>/u);
-  assert.match(page.html, /<a[^>]*href="https:\/\/github\.com\/linyuan-infra"[^>]*>[\s\S]*?github\.com\/linyuan-infra[\s\S]*?<\/a>/u);
+  assert.match(page.html, /rr-contact-pair"><span class="[^"]*rr-contact-affix">邮箱：<\/span><a[^>]*class="[^"]*rr-contact-link[^"]*"[^>]*href="mailto:yuan\.lin@example\.com"[^>]*>[\s\S]*?yuan\.lin@example\.com[\s\S]*?<\/a>/u);
+  assert.match(page.html, /rr-contact-pair"><span class="[^"]*rr-contact-affix">GitHub：<\/span><a[^>]*class="[^"]*rr-contact-link[^"]*"[^>]*href="https:\/\/github\.com\/linyuan-infra"[^>]*>[\s\S]*?github\.com\/linyuan-infra[\s\S]*?<\/a>/u);
+  assert.doesNotMatch(page.html, /<a[^>]*>(?:(?!<\/a>)[\s\S])*?GitHub：/u);
+  assert.doesNotMatch(page.html, /<a[^>]*>(?:(?!<\/a>)[\s\S])*?邮箱：/u);
   assert.match(page.html, /<a[^>]*href="https:\/\/github\.com\/linyuan-infra\/vllm-lite"[^>]*>/u);
   assert.match(page.html, /<a[^>]*href="https:\/\/example\.org\/docs"[^>]*>/u);
   assert.doesNotMatch(page.html, /<a[^>]*href="mailto:yuan\.lin@example\.com"[^>]*>(?:(?!<\/a>)[\s\S])*?138-0013-8024/u);
@@ -107,6 +109,14 @@ test('splits diverse contact delimiters, preserves visible clickable links acros
 
   const printable = buildPrintableResumeHtml({ ...page, title: '林予安' });
   assert.doesNotMatch(printable, /pointer-events:\s*none/u);
+
+  const rawContactPage = await renderLocalResume({
+    text: '# 林予安\n邮箱：yuan.lin@example.com | GitHub：github.com/linyuan-infra\n## 经历\n- 构建推理平台',
+    template: 'onyx',
+  });
+  assert.match(rawContactPage.html, /rr-contact-pair"><span class="[^"]*rr-contact-affix">邮箱：<\/span><a[^>]*class="[^"]*rr-contact-link[^"]*"[^>]*href="mailto:yuan\.lin@example\.com"[^>]*>[\s\S]*?yuan\.lin@example\.com[\s\S]*?<\/a>/u);
+  assert.match(rawContactPage.html, /rr-contact-pair"><span class="[^"]*rr-contact-affix">GitHub：<\/span><a[^>]*class="[^"]*rr-contact-link[^"]*"[^>]*href="https:\/\/github\.com\/linyuan-infra"[^>]*>[\s\S]*?github\.com\/linyuan-infra[\s\S]*?<\/a>/u);
+  assert.doesNotMatch(rawContactPage.html, /<a[^>]*>(?:(?!<\/a>)[\s\S])*?GitHub：/u);
 
   // Also handles middle-dot, double-space, and space-separated labeled contacts without relying on `|`
   const dotPage = await renderLocalResume({

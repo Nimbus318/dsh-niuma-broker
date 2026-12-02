@@ -47,6 +47,9 @@ const EDITORIAL_POLISH_CSS = `
 .rr a { color: inherit; text-decoration: none; }
 .rr a[href] { text-decoration: underline; text-decoration-thickness: 0.75px; text-underline-offset: 2px; text-decoration-color: color-mix(in srgb, currentColor 48%, transparent); }
 .rr [data-region="header"] a[href] { color: inherit; }
+.rr .rr-contact-pair { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: 0; text-decoration: none; min-width: 0; max-width: 100%; overflow-wrap: break-word; }
+.rr .rr-contact-affix { white-space: pre-wrap; text-decoration: none; }
+.rr .rr-contact-link { color: inherit; display: inline; min-width: 0; }
 .rr p { margin: 0 0 0.35em; }
 .rr p:last-child { margin-bottom: 0; }
 .rr ul, .rr ol { margin: 0.25em 0 0.55em; padding-inline-start: 1.3em; }
@@ -187,38 +190,76 @@ function splitContactLine(contact) {
 }
 
 function parseContactField(raw) {
+  const input = String(raw ?? '').trim();
+  if (!input) return { text: '', link: '', prefix: '', linkText: '', suffix: '' };
   let link = '';
   let linkCount = 0;
-  const text = String(raw ?? '')
-    .replace(/(?<!!)\[([^\]\r\n]+)\]\(([^)\s\r\n]+)\)/gu, (_match, label, href) => {
-      const safe = safeLinkHref(href, { allowBare: true });
+  const parts = [];
+  const tokenRe = /(?<!!)\[([^\]\r\n]+)\]\(([^)\s\r\n]+)\)|<(mailto:[^\s<>]+|https?:\/\/[^\s<>]+|[^\s<>@]+@[^\s<>@]+\.[a-z]{2,})>/giu;
+  let lastIndex = 0;
+  for (const m of input.matchAll(tokenRe)) {
+    const before = input.slice(lastIndex, m.index);
+    if (m[1] !== undefined && m[2] !== undefined) {
+      const safe = safeLinkHref(m[2], { allowBare: true });
       if (safe) {
         linkCount += 1;
         if (linkCount === 1) link = safe;
+        parts.push({ before, display: m[1], isLink: true });
+      } else {
+        parts.push({ before, display: m[1], isLink: false });
       }
-      return label;
-    })
-    .replace(/<(mailto:[^\s<>]+|https?:\/\/[^\s<>]+|[^\s<>@]+@[^\s<>@]+\.[a-z]{2,})>/giu, (_match, href) => {
-      const safe = safeLinkHref(href, { allowBare: true });
+    } else if (m[3] !== undefined) {
+      const safe = safeLinkHref(m[3], { allowBare: true });
+      const label = m[3].replace(/^mailto:/iu, '');
       if (safe) {
         linkCount += 1;
         if (linkCount === 1) link = safe;
+        parts.push({ before, display: label, isLink: true });
+      } else {
+        parts.push({ before, display: label, isLink: false });
       }
-      return href.replace(/^mailto:/iu, '');
-    })
-    .trim();
+    }
+    lastIndex = m.index + m[0].length;
+  }
+  const tail = input.slice(lastIndex);
+  const text = (parts.map(p => p.before + p.display).join('') + tail).trim();
+  if (linkCount === 1) {
+    let prefix = '';
+    let linkText = '';
+    let suffix = '';
+    let seen = false;
+    for (const p of parts) {
+      if (p.isLink && !seen) {
+        prefix += p.before;
+        linkText = p.display;
+        seen = true;
+      } else if (!seen) {
+        prefix += p.before + p.display;
+      } else {
+        suffix += p.before + p.display;
+      }
+    }
+    suffix += tail;
+    return { text, link, prefix: prefix.trimStart(), linkText, suffix: suffix.trimEnd() };
+  }
   if (linkCount === 0 && text) {
     const bareMatch = text.match(/(https?:\/\/[^\s<>()[\]"'，。；、）】》]+|(?<![\w.%+-])[\w.%+-]+@[\w.-]+\.[a-z]{2,}(?![\w.-])|\b(?:github\.com|linkedin\.com|www\.)[^\s<>()[\]"'，。；、）】》]+)/iu);
     if (bareMatch) {
       const cleanToken = bareMatch[1].replace(/[.,;:!?，。；、！？)>\]]+$/u, '');
       const safe = safeLinkHref(cleanToken, { allowBare: true });
       if (safe) {
-        link = safe;
-        linkCount = 1;
+        const idx = bareMatch.index;
+        return {
+          text,
+          link: safe,
+          prefix: text.slice(0, idx).trimStart(),
+          linkText: cleanToken,
+          suffix: text.slice(idx + cleanToken.length).trimEnd(),
+        };
       }
     }
   }
-  return { text, link: linkCount === 1 ? link : '' };
+  return { text, link: '', prefix: '', linkText: '', suffix: '' };
 }
 
 // Render common résumé formatting without reading Markdown HTML, images, or remote resources.
@@ -355,14 +396,18 @@ function resumeData({ text, title, template, style, locale = 'zh' }, { defaultRe
   } else if (plainName && intro.length && isPlainTextHeadline(intro[0], intro.slice(1))) {
     data.basics.headline = intro.shift().trim();
   }
+  const contactMeta = [];
   while (intro.length && (!intro[0].trim() || isContactLine(intro[0]))) {
     const contact = intro.shift().trim();
     if (contact) {
       for (const segment of splitContactLine(contact)) {
         const parsed = parseContactField(segment);
-        if (parsed.text) data.basics.customFields.push({
-          id: 'contact-' + data.basics.customFields.length, icon: '', text: parsed.text, link: parsed.link,
-        });
+        if (parsed.text) {
+          data.basics.customFields.push({
+            id: 'contact-' + data.basics.customFields.length, icon: '', text: parsed.text, link: parsed.link,
+          });
+          contactMeta.push(parsed);
+        }
       }
     }
   }
@@ -381,7 +426,34 @@ function resumeData({ text, title, template, style, locale = 'zh' }, { defaultRe
   if (!layout.fullWidth && layout.sidebar.length === 0) {
     layout.fullWidth = true;
   }
-  return { data, resolvedStyle };
+  return { data, resolvedStyle, contactMeta };
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
+function splitContactLinkTitles(html, contactMeta) {
+  if (!Array.isArray(contactMeta) || contactMeta.length === 0) return html;
+  let out = html;
+  for (const entry of contactMeta) {
+    if (!entry?.link || (!entry.prefix && !entry.suffix) || !entry.linkText) continue;
+    const escapedFull = escapeHtml(entry.text);
+    const re = new RegExp(
+      `<a\\s+class="t\\s+(c\\d+)"([^>]*)><span\\s+class="(c\\d+)">${escapeRegExp(escapedFull)}<\\/span><\\/a>`,
+      'u',
+    );
+    out = out.replace(re, (_match, outerCls, attrs, textCls) => {
+      const prefixHtml = entry.prefix
+        ? `<span class="${textCls} rr-contact-affix">${escapeHtml(entry.prefix)}</span>`
+        : '';
+      const suffixHtml = entry.suffix
+        ? `<span class="${textCls} rr-contact-affix">${escapeHtml(entry.suffix)}</span>`
+        : '';
+      return `<div class="v ${outerCls} rr-contact-pair">${prefixHtml}<a class="rr-contact-link"${attrs}><span class="${textCls}">${escapeHtml(entry.linkText)}</span></a>${suffixHtml}</div>`;
+    });
+  }
+  return out;
 }
 
 function buildContactSpacingCss(html, css, customFields) {
@@ -448,7 +520,7 @@ function buildContactSpacingCss(html, css, customFields) {
 /** Returns a local Reactive Resume sheet for a container with class "rr". */
 export async function renderLocalResume({ text, title, template = defaultLocalResumeTemplate, style, locale = 'zh' } = {}) {
   const { defaultResumeData, renderResumeWebPage, sectionDefaults } = await loadResumeRenderer();
-  const { data, resolvedStyle } = resumeData({ text, title, template, style, locale }, { defaultResumeData, sectionDefaults });
+  const { data, resolvedStyle, contactMeta } = resumeData({ text, title, template, style, locale }, { defaultResumeData, sectionDefaults });
   const preview = await renderResumeWebPage({ data, imageUrl: () => undefined });
   const isZh = preview.lang === 'zh-CN';
   const fontStack = resolvedStyle.font === 'serif'
@@ -462,6 +534,7 @@ export async function renderLocalResume({ text, title, template = defaultLocalRe
   const baseCss = preview.css.replace(/^@font-face\{[^\r\n]*\}\r?\n?/gmu, '')
     .replace(/font-family:[^;{}]+(?=[;}])/gu, 'font-family:' + fontStack);
   const contactSpacingCss = buildContactSpacingCss(preview.html, baseCss, data.basics.customFields);
+  const html = splitContactLinkTitles(preview.html, contactMeta);
   const css = baseCss + EDITORIAL_POLISH_CSS + contactSpacingCss;
-  return { ...preview, css, style: resolvedStyle };
+  return { ...preview, html, css, style: resolvedStyle };
 }

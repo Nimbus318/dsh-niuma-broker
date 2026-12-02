@@ -17,13 +17,11 @@ import {
 
 const A4_WIDTH = 794
 const A4_HEIGHT = 1123
-const CURATED_TEMPLATE_IDS = new Set(['onyx', 'porygon', 'bronzor', 'rhyhorn', 'azurill', 'leafish'])
 const policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"
 const paperCss = `
   html,body{margin:0;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .rr{margin:0 auto;width:${A4_WIDTH}px}
   .rr-page{width:${A4_WIDTH}px;max-width:${A4_WIDTH}px}
-  .rr a{pointer-events:none}
   @page{size:A4;margin:0}
   @media print{
     html,body{background:#fff}
@@ -203,7 +201,6 @@ export default function LocalTemplatePaper({
   ], [t])
   const template = templates.some(item => item.id === controlledTemplate) ? controlledTemplate : templates[0]?.id
   const [layoutFilter, setLayoutFilter] = React.useState('all')
-  const [showAllTemplates, setShowAllTemplates] = React.useState(false)
   const [stripOpen, setStripOpen] = React.useState(() => readProfileLocal('templateStripOpen') === '1')
   React.useEffect(() => subscribeProfileChange(() => {
     setStripOpen(readProfileLocal('templateStripOpen') === '1')
@@ -260,17 +257,11 @@ export default function LocalTemplatePaper({
   const key = JSON.stringify([title, template, effectiveStyle, text])
   const activeBuffer = buffers[activeSlot]
   const current = activeBuffer?.key === key
-  const allLayoutHiddenCount = React.useMemo(
-    () => templates.filter(item => !CURATED_TEMPLATE_IDS.has(item.id) && item.id !== template).length,
-    [templates, template],
-  )
   const visibleTemplates = React.useMemo(() => {
     if (layoutFilter === 'single') return templates.filter(item => item.columns === 1)
     if (layoutFilter === 'double') return templates.filter(item => item.columns === 2)
-    if (showAllTemplates) return templates
-    const curated = templates.filter(item => CURATED_TEMPLATE_IDS.has(item.id) || item.id === template)
-    return curated.sort((a, b) => Number(CURATED_TEMPLATE_IDS.has(b.id)) - Number(CURATED_TEMPLATE_IDS.has(a.id)))
-  }, [templates, layoutFilter, showAllTemplates, template])
+    return templates
+  }, [templates, layoutFilter])
 
   React.useEffect(() => {
     onExportState?.({ ready: current && !error, exporting })
@@ -585,18 +576,6 @@ export default function LocalTemplatePaper({
             <SegmentedControl id={filterId} label={t('template.filterColumnsAria')} className="ca-compact-seg"
               value={layoutFilter} options={layoutOptions} onChange={setLayoutFilter} />
             <div className="ca-inline">
-              {layoutFilter === 'all' && (allLayoutHiddenCount > 0 || showAllTemplates) && (
-                <button
-                  type="button"
-                  className="ca-text-button"
-                  tabIndex={stripOpen ? 0 : -1}
-                  onClick={() => setShowAllTemplates(v => !v)}
-                >
-                  {showAllTemplates
-                    ? t('template.lessTemplates')
-                    : t('template.moreTemplates', { count: templates.length })}
-                </button>
-              )}
               <button type="button" className="ca-text-button" tabIndex={stripOpen ? 0 : -1} onClick={toggleStrip}>
                 {t('common.collapse')}
               </button>

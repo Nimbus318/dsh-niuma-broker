@@ -66,6 +66,10 @@
 }
 .ca-add-to-chat-btn {
   white-space: nowrap;
+  color: var(--ca-ink-2);
+}
+.ca-add-to-chat-btn:hover:not(:disabled) {
+  color: var(--ca-ink);
 }
 .ca-paper-quote-pill {
   position: absolute;

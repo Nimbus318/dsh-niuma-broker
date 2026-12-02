@@ -203,15 +203,17 @@ function JobCard({ item, config, personalSync, activeOperations = null, basisRes
           if (reply?.result?.id) onResume(reply.result.id)
         }}>{t('jobs.tailorResume')}</Button>}
         {onAddToChat && (
-          <button
-            type="button"
-            className="ca-job-compare-btn"
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ca-add-to-chat-btn"
+            icon={<Icon name="chatPlus" size={13} />}
             disabled={!!busy}
             title={t('workbench.addJobToChatTitle')}
             onClick={onAddToChat}
           >
-            + {t('workbench.addToChatBtn')}
-          </button>
+            {t('workbench.addToChatBtn')}
+          </Button>
         )}
         {isFresh && !isDismissed && (
           <Button variant="ghost" size="sm" disabled={!!busy}

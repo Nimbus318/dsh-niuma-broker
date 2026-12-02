@@ -1071,10 +1071,10 @@ function ResumeWorkbench({
 
         {inSidebar && typeof onStartSession === 'function' && (
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
             className="ca-add-to-chat-btn"
-            icon={<Icon name="plus" size={12} />}
+            icon={<Icon name="chatPlus" size={13} />}
             disabled={locked}
             title={t('workbench.addResumeToChatTitle')}
             onClick={() => onStartSession({ resume: item })}
@@ -1511,24 +1511,6 @@ function ResumeWorkbench({
           seedPrompt={localSeedPrompt || seedPrompt}
           onConsumeSeedPrompt={() => { setLocalSeedPrompt(''); onConsumeSeedPrompt?.() }}
         />}
-        {editable && inSidebar && (() => {
-          const linkedJob = item.opportunityId ? opportunities.find(o => o.id === item.opportunityId) || null : null
-          return (
-            <div className="ca-sb-native-actions" role="toolbar" aria-label={t('workbench.sidebarTitle')}>
-              <Button variant="outline" size="sm" onClick={() => onStartSession?.({ prompt: t('workbench.nativeRefineResumePrompt'), resume: item })}>
-                {t('workbench.nativeRefineResumeBtn')}
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => onStartSession?.({ prompt: t('workbench.nativeDiagnoseResumePrompt'), resume: item })}>
-                {t('workbench.nativeDiagnoseResumeBtn')}
-              </Button>
-              {linkedJob && (
-                <Button variant="ghost" size="sm" onClick={() => onStartSession?.({ prompt: t('workbench.nativeTailorJobPrompt'), resume: item, job: linkedJob })}>
-                  {t('workbench.nativeTailorJobBtn', { job: [linkedJob.company, linkedJob.title].filter(Boolean).join(' · ') || linkedJob.id })}
-                </Button>
-              )}
-            </div>
-          )
-        })()}
       </div>
 
       <div className="ca-studio-right">
@@ -1554,6 +1536,26 @@ function ResumeWorkbench({
         />
       </div>
     </div>
+
+    {editable && inSidebar && (() => {
+      const linkedJob = item.opportunityId ? opportunities.find(o => o.id === item.opportunityId) || null : null
+      return (
+        <div className="ca-sb-native-actions ca-studio-quick-bar" role="toolbar" aria-label={t('workbench.sidebarTitle')}>
+          <span className="ca-studio-quick-mark" aria-hidden="true"><DeepSeekMark size={12} /></span>
+          <Button variant="ghost" size="sm" onClick={() => onStartSession?.({ prompt: t('workbench.nativeRefineResumePrompt'), resume: item })}>
+            {t('workbench.nativeRefineResumeBtn')}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => onStartSession?.({ prompt: t('workbench.nativeDiagnoseResumePrompt'), resume: item })}>
+            {t('workbench.nativeDiagnoseResumeBtn')}
+          </Button>
+          {linkedJob && (
+            <Button variant="ghost" size="sm" onClick={() => onStartSession?.({ prompt: t('workbench.nativeTailorJobPrompt'), resume: item, job: linkedJob })}>
+              {t('workbench.nativeTailorJobBtn', { job: [linkedJob.company, linkedJob.title].filter(Boolean).join(' · ') || linkedJob.id })}
+            </Button>
+          )}
+        </div>
+      )
+    })()}
 
     {graphFilter && (
       <ResumeGraphModal
@@ -1749,8 +1751,8 @@ export default function Resume({ state, busy, act, silentAct, initialId, onConsu
 
   const sheetOverlays = <>
     {sheet === 'import' && <SideSheet title={t('resume.importSheetTitle')} onClose={() => setSheet('')}>
-      {({ dismiss }) => <div className="ca-sheet-body">
-        <ResumeForm busy={busy} act={act} onDone={id => { setSelected(id); dismiss() }} />
+      {() => <div className="ca-sheet-body">
+        <ResumeForm busy={busy} act={act} onDone={id => { setSelected(id); setSheet('') }} />
       </div>}
     </SideSheet>}
     {sheet === 'library' && <LibrarySheet evidence={evidence} reflections={reflections}

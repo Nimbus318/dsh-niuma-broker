@@ -18,6 +18,7 @@ const paths = {
   chevron: 'M9 6l6 6-6 6',
   layers: 'm12 3 9 5-9 5-9-5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
   play: 'M7 5l11 7-11 7V5z',
+  chatPlus: 'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5zM12 8.5v6M9 11.5h6',
 }
 
 export function Icon({ name, size = 15 }) {
@@ -444,8 +445,8 @@ export function LibrarySheet({ evidence, reflections, state, config, busy, act, 
         </div>
       )}
 
-      {/* Embedded natural-language quick capture when standalone; route to native DSH chat when inside sidebar */}
-      {!inSidebar ? (
+      {/* Embedded natural-language quick capture when standalone; when in sidebar, quiet trigger sits inline below */}
+      {!inSidebar && (
         <Composer
           compact
           surface="library"
@@ -460,22 +461,9 @@ export function LibrarySheet({ evidence, reflections, state, config, busy, act, 
             else if (kind === 'evidence') setLibTab('evidence')
           }}
         />
-      ) : (
-        <div className="ca-sb-native-actions">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              onStartSession?.({ prompt: t('workbench.nativeCaptureWinPrompt') })
-              onClose?.()
-            }}
-          >
-            {t('workbench.nativeCaptureWinBtn')}
-          </Button>
-        </div>
       )}
 
-      {/* Segmented tabs + manual add trigger */}
+      {/* Segmented tabs + inline chat/manual add triggers */}
       <div className="ca-library-tabs-row">
         <SegmentedControl
           id={`${uid}-lib`}
@@ -487,10 +475,26 @@ export function LibrarySheet({ evidence, reflections, state, config, busy, act, 
             { value: 'reflections', label: t('evidence.tabReflections', { count: activeReflections.length }) },
           ]}
         />
-        <Button variant="outline" size="sm" icon={<Icon name="plus" size={13} />}
-          onClick={() => setForm(cur => cur === libTab ? '' : libTab)}>
-          {form === libTab ? t('common.collapse') : t('evidence.manualAdd')}
-        </Button>
+        <div className="ca-inline">
+          {inSidebar && typeof onStartSession === 'function' && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="ca-add-to-chat-btn"
+              icon={<Icon name="chatPlus" size={13} />}
+              onClick={() => {
+                onStartSession({ prompt: t('workbench.nativeCaptureWinPrompt') })
+                onClose?.()
+              }}
+            >
+              {t('workbench.nativeCaptureWinBtn')}
+            </Button>
+          )}
+          <Button variant="outline" size="sm" icon={<Icon name="plus" size={13} />}
+            onClick={() => setForm(cur => cur === libTab ? '' : libTab)}>
+            {form === libTab ? t('common.collapse') : t('evidence.manualAdd')}
+          </Button>
+        </div>
       </div>
 
       {libTab === 'evidence' && <>
