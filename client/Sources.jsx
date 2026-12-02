@@ -708,22 +708,25 @@ function DrawerContent({ state, busy, act, error, focusSection = '' }) {
         onInteract={() => { if (spotlight === 'schedule') setSpotlight('') }}
       />
 
-      <LanguageSection busy={busy} act={act} />
-
-      <AdvancedSettings
-        knownSources={clearableSources}
+      <AutoAnalysisModelCard
         mainModel={mainModelValue}
         reasoningEffort={reasoningEffortValue}
         defaultSystemRow={defaultSystemRow}
         models={models}
         busy={busy}
-        act={act}
         onChangeMain={updateMainModel}
         onChangeReasoning={updateReasoningEffort}
-        modelSectionRef={modelSectionRef}
-        focusModel={focusSection === 'model'}
-        spotlightModel={spotlight === 'model'}
-        onInteractModel={() => { if (spotlight === 'model') setSpotlight('') }}
+        sectionRef={modelSectionRef}
+        spotlight={spotlight === 'model'}
+        onInteract={() => { if (spotlight === 'model') setSpotlight('') }}
+      />
+
+      <LanguageSection busy={busy} act={act} />
+
+      <AdvancedSettings
+        knownSources={clearableSources}
+        busy={busy}
+        act={act}
       />
     </div>
 
@@ -890,29 +893,19 @@ export function ReasoningEffortMenu({ value, reasoning, disabled, onChange, plac
   </div>
 }
 
-function AdvancedSettings({
-  knownSources,
+function AutoAnalysisModelCard({
   mainModel = '',
   reasoningEffort = '',
   defaultSystemRow = null,
   models = { rows: [], pending: false },
   busy,
-  act,
   onChangeMain,
   onChangeReasoning,
-  modelSectionRef = null,
-  focusModel = false,
-  spotlightModel = false,
-  onInteractModel = null,
+  sectionRef = null,
+  spotlight = false,
+  onInteract = null,
 }) {
   const { t } = useI18n()
-  const [open, setOpen] = React.useState(() => Boolean(focusModel))
-  const [pendingClearId, setPendingClearId] = React.useState('')
-
-  React.useEffect(() => {
-    if (focusModel) setOpen(true)
-  }, [focusModel])
-
   const effectiveMainRow = (mainModel ? models.rows.find(r => r.route === mainModel) : null)
     ?? (mainModel ? { name: mainModel.split(':')[1] || mainModel } : defaultSystemRow)
   const mainDefaultOpt = React.useMemo(() => ({
@@ -920,60 +913,60 @@ function AdvancedSettings({
     name: t('sources.modelFollowDsh'),
     provider: defaultSystemRow ? t('sources.modelCurrent', { name: defaultSystemRow.name }) : t('sources.modelAuto'),
   }), [defaultSystemRow, t])
-  const modelStatusLabel = mainModel
-    ? (effectiveMainRow?.name || mainModel)
-    : t('sources.modelFollowDsh')
+
+  return <section
+    ref={sectionRef}
+    className={`ca-model-flat-card ca-spotlight-target${spotlight ? ' is-spotlight' : ''}`}
+    data-surface="analysis-model-setting"
+    aria-label={t('sources.backgroundModelTitle')}
+    onPointerDown={() => onInteract?.()}
+  >
+    <div className="ca-lang-label-group">
+      <strong className="ca-lang-label">{t('sources.backgroundModelTitle')}</strong>
+      <InfoTip text={t('sources.backgroundModelNote')} question={false} />
+    </div>
+    <div className="ca-model-select-pair">
+      <ModelSelectMenu
+        value={mainModel}
+        rows={models.rows}
+        pending={models.pending}
+        disabled={!!busy}
+        defaultOption={mainDefaultOpt}
+        ariaLabel={t('sources.mainModelAria')}
+        onChange={onChangeMain}
+      />
+      <ReasoningEffortMenu
+        value={reasoningEffort}
+        reasoning={effectiveMainRow?.reasoning}
+        disabled={!!busy}
+        onChange={onChangeReasoning}
+      />
+    </div>
+  </section>
+}
+
+function AdvancedSettings({ knownSources, busy, act }) {
+  const { t } = useI18n()
+  const [open, setOpen] = React.useState(false)
+  const [pendingClearId, setPendingClearId] = React.useState('')
 
   return <section className={`ca-adv-card${open ? ' is-open' : ''}`}>
     <button type="button" className="ca-adv-toggle" aria-expanded={open} onClick={() => setOpen(v => !v)}>
       <div className="ca-adv-toggle-text">
-        <strong>{t('sources.advancedTitle')}</strong>
+        <strong>{t('sources.privacyTitle')}</strong>
+        <InfoTip
+          text={t('sources.privacyExternalBoundary')}
+          question={false}
+          onClick={e => e.stopPropagation()}
+        />
       </div>
-      <span className="ca-adv-toggle-right">
-        <small className="ca-adv-toggle-meta">{modelStatusLabel}</small>
-        <svg className="ca-adv-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path d="M4.5 6.2 8 9.8l3.5-3.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      </span>
+      <svg className="ca-adv-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M4.5 6.2 8 9.8l3.5-3.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
     </button>
 
     {open && <div className="ca-adv-body">
-      <div
-        ref={modelSectionRef}
-        className={`ca-adv-block ca-spotlight-target${spotlightModel ? ' is-spotlight' : ''}`}
-        onPointerDown={() => onInteractModel?.()}
-      >
-        <div className="ca-adv-subhead">
-          <strong>{t('sources.backgroundModelTitle')}</strong>
-          <InfoTip text={t('sources.backgroundModelNote')} question={false} />
-        </div>
-        <div className="ca-model-select-pair">
-          <ModelSelectMenu
-            value={mainModel}
-            rows={models.rows}
-            pending={models.pending}
-            disabled={!!busy}
-            defaultOption={mainDefaultOpt}
-            ariaLabel={t('sources.mainModelAria')}
-            onChange={onChangeMain}
-          />
-          <ReasoningEffortMenu
-            value={reasoningEffort}
-            reasoning={effectiveMainRow?.reasoning}
-            disabled={!!busy}
-            onChange={onChangeReasoning}
-          />
-        </div>
-      </div>
-
       <div className="ca-adv-block">
-        <div className="ca-adv-subhead">
-          <strong>{t('sources.privacyTitle')}</strong>
-          <InfoTip
-            text={t('sources.privacyExternalBoundary')}
-            question={false}
-          />
-        </div>
         {knownSources.length > 0 ? <div className="ca-adv-danger-list">
           {knownSources.map(source => {
             const label = source.label || sourceLabel(source.id, t)

@@ -3,7 +3,6 @@ import { getActiveLocale, I18nProvider } from './i18n.jsx'
 import { translate } from '../src/i18n/index.mjs'
 import { request } from './shared.js'
 import { sourceMatchesForgotten } from './draft-store.js'
-import { SidebarJobPicker } from './SidebarJobPicker.jsx'
 import { SidebarWorkbench } from './SidebarWorkbench.jsx'
 
 const WORKBENCH_TAB_ID = 'dsh-niuma-broker/workbench'
@@ -257,12 +256,6 @@ export function openWorkbenchFromBridge(opts = {}) {
 export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob, onOpenMainResume } = {}) {
   const disposers = []
   disposers.push(mountWorkbenchStyles())
-  const listeners = new Set()
-  let pickerState = { open: false, sessionId: '', initialKind: 'jobs' }
-  const setPicker = next => {
-    pickerState = typeof next === 'function' ? next(pickerState) : next
-    for (const fn of listeners) fn(pickerState)
-  }
 
   let navSeq = 0
   const navBySession = new Map()
@@ -305,6 +298,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
 
   const normDraft = s => String(s || '').replace(/\s+/gu, ' ').trim()
   const stripDraftPunct = s => normDraft(s).replace(/[\p{P}\p{S}\s]+/gu, '')
+  const lastSeededPromptBySession = new Map()
   const seededChatDrafts = []
   const trackSeededDraft = (sid, text, sourceIds = []) => {
     const cleanIds = (Array.isArray(sourceIds) ? sourceIds : []).filter(Boolean)
@@ -351,7 +345,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     disposers.push(() => window.removeEventListener('niuma:source-forgotten', onForgotten))
   }
 
-  const insertIntoSession = (sessionId, { references = [], quote = null, prompt = '', sourceIds = [] } = {}) => {
+  const insertIntoSession = (sessionId, { references = [], quote = null, prompt = '', sourceIds = [], replaceSeeded = false, openFilePicker = false } = {}) => {
     const sessions = getService(ctx, 'sessions')
     const uiConv = getService(ctx, 'conversation')
     if (!sessionId || typeof sessions?.binding !== 'function' || !uiConv?.input?.for) return false
@@ -363,6 +357,15 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     const finishSuccess = () => {
       if (typeof input.focus === 'function') input.focus()
       notifyFloatingChatExpand()
+      if (openFilePicker) {
+        try {
+          if (typeof input.pickFiles === 'function' && (typeof input.canPickFiles !== 'function' || input.canPickFiles())) {
+            input.pickFiles()
+          } else if (typeof uiConv.input.pickFiles === 'function' && (typeof uiConv.input.canPickFiles !== 'function' || uiConv.input.canPickFiles(sessionId))) {
+            uiConv.input.pickFiles(sessionId)
+          }
+        } catch {}
+      }
       return true
     }
 
@@ -413,21 +416,31 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
       const effectivePrompt = (!refsAdded && freshRefs.length > 0)
         ? [freshRefs.map(r => r.ref).join(' '), bodyPrompt].filter(Boolean).join('\n')
         : bodyPrompt
-      if (typeof uiConv.input.requestDraftInitialization === 'function') {
+      const existingDraft = String(input.state?.getSnapshot?.()?.draft || '').trim()
+      const normExisting = normDraft(existingDraft)
+      const normIncoming = normDraft(effectivePrompt)
+      const isDuplicate = Boolean(normIncoming && normExisting === normIncoming)
+      const isReplacingOwned = Boolean(replaceSeeded && normExisting && lastSeededPromptBySession.get(sessionId) === normExisting)
+      if (isDuplicate) {
+        ok = true
+      } else if (typeof uiConv.input.requestDraftInitialization === 'function') {
         try {
           const res = uiConv.input.requestDraftInitialization(binding, {
             prompt: effectivePrompt,
-            whenDraftExists: 'append',
+            whenDraftExists: (isReplacingOwned || !normExisting) ? 'replace' : 'append',
           })
-          if (res !== 'blocked') ok = true
-          else if (!refsAdded) return false
+          if (res !== 'blocked') {
+            ok = true
+            lastSeededPromptBySession.set(sessionId, normIncoming)
+          } else if (!refsAdded) return false
         } catch {
           if (!refsAdded) return false
         }
-      } else if (!refsAdded && typeof input.setDraft === 'function' && !input.state?.getSnapshot?.()?.draft) {
+      } else if (!refsAdded && typeof input.setDraft === 'function' && (isReplacingOwned || !normExisting)) {
         try {
           input.setDraft(effectivePrompt)
           ok = true
+          lastSeededPromptBySession.set(sessionId, normIncoming)
         } catch {}
       } else if (refsAdded) {
         // Live addReferences succeeded; keep structured chips rather than overwriting if prompt init is absent
@@ -541,9 +554,11 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
             })
           }
           const sourceIds = isObj && Array.isArray(payload.sourceIds) ? payload.sourceIds : []
+          const replaceSeeded = Boolean(isObj && payload.replaceSeeded)
+          const openFilePicker = Boolean(isObj && payload.openFilePicker)
           if (!clean && refs.length === 0 && !quote) return false
           const targetSid = sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
-          if (targetSid && insertIntoSession(targetSid, { references: refs, quote, prompt: clean, sourceIds })) {
+          if (targetSid && insertIntoSession(targetSid, { references: refs, quote, prompt: clean, sourceIds, replaceSeeded, openFilePicker })) {
             return true
           }
           const ws = getService(ctx, 'uiWorkspace')
@@ -601,106 +616,15 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
         name: 'sidebar.right.pane.tab', key: WORKBENCH_TAB_ID,
       }, WorkbenchTabBody))
 
-      // Picker portal mounted via global conversation.hero.frame or body overlay
-      const PickerMount = ({ children }) => {
-        const [localPicker, setLocalPicker] = React.useState(pickerState)
-        React.useEffect(() => {
-          listeners.add(setLocalPicker)
-          return () => listeners.delete(setLocalPicker)
-        }, [])
-        return (
-          <>
-            {children}
-            {localPicker.open && (
-              <I18nProvider>
-                <SidebarJobPicker
-                  open={localPicker.open}
-                  initialKind={localPicker.initialKind}
-                  onClose={() => setPicker({ open: false, sessionId: '', initialKind: 'jobs' })}
-                  onInsertJobs={jobs => {
-                    const refs = jobs.map(j => ({
-                      ref: formatJobMention(j),
-                      label: [j.company, j.title].filter(Boolean).join(' · ') || j.id,
-                    }))
-                    insertIntoSession(localPicker.sessionId, { references: refs })
-                    void request('inspector-action', { type: 'select-jobs', jobIds: jobs.map(j => j.id) }, undefined, { locale: getActiveLocale() }).catch(() => {})
-                  }}
-                  onInsertResume={res => {
-                    if (!res?.id) return
-                    insertIntoSession(localPicker.sessionId, {
-                      references: [{ ref: formatResumeMention(res), label: res.title }],
-                    })
-                    void request('inspector-action', { type: 'select-resume', resumeId: res.id }, undefined, { locale: getActiveLocale() }).catch(() => {})
-                  }}
-                  onOpenSidebar={(kind, picked) => {
-                    if (kind === 'jobs' && Array.isArray(picked)) {
-                      const ids = picked.map(j => j.id)
-                      void request('inspector-action', { type: 'select-jobs', jobIds: ids }, undefined, { locale: getActiveLocale() })
-                        .then(() => {
-                          if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:inspector-bump'))
-                        })
-                        .catch(() => {})
-                      openWorkbench({ sessionId: localPicker.sessionId, tab: 'jobs', jobIds: ids })
-                    } else if (kind === 'resume' && picked?.id) {
-                      void request('inspector-action', { type: 'select-resume', resumeId: picked.id }, undefined, { locale: getActiveLocale() })
-                        .then(() => {
-                          if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:inspector-bump'))
-                        })
-                        .catch(() => {})
-                      openWorkbench({ sessionId: localPicker.sessionId, tab: 'resume', resumeId: picked.id })
-                    }
-                  }}
-                />
-              </I18nProvider>
-            )}
-          </>
-        )
-      }
-      const sp = scope.slots.inject('conversation.hero.frame', () => scope.slots.register({
-        name: 'conversation.hero.frame', id: 'dsh-niuma-broker/picker',
-      }, PickerMount))
-
       return () => {
-        for (const fn of [sp, s1, d1]) {
+        for (const fn of [s1, d1]) {
           try { if (typeof fn === 'function') fn(); else fn?.dispose?.() } catch {}
         }
       }
     })
     if (typeof stopSidebar === 'function') disposers.push(stopSidebar)
 
-    // 2. Register '+' menu commands (`ctx.commandUi`)
-    const stopCommands = ctx.inject(['commandUi'], scope => {
-      const t = key => translate(getActiveLocale(), key)
-      const c1 = scope.commandUi.register({
-        name: 'niuma-jobs',
-        label: () => t('workbench.cmdJobsLabel'),
-        description: () => t('workbench.cmdJobsDesc'),
-        icon: JobsGlyph,
-        available: () => true,
-        ui: {
-          kind: 'action',
-          run: session => setPicker({ open: true, sessionId: session?.sessionId || '', initialKind: 'jobs' }),
-        },
-      })
-      const c2 = scope.commandUi.register({
-        name: 'niuma-resume',
-        label: () => t('workbench.cmdResumeLabel'),
-        description: () => t('workbench.cmdResumeDesc'),
-        icon: ResumeGlyph,
-        available: () => true,
-        ui: {
-          kind: 'action',
-          run: session => setPicker({ open: true, sessionId: session?.sessionId || '', initialKind: 'resume' }),
-        },
-      })
-      return () => {
-        try { c1?.() } catch {}
-        try { c2?.() } catch {}
-      }
-    })
-    if (typeof stopCommands === 'function') disposers.push(stopCommands)
-
-    // 3. Register '@' source + sent inline chip renderer (`ctx.inputTriggers` + `ctx.uiConversation`)
+    // 2. Register '@' source + sent inline chip renderer (`ctx.inputTriggers` + `ctx.uiConversation`)
     const stopRefs = ctx.inject(['inputTriggers', 'uiConversation', 'slots'], scope => {
       const source = {
         trigger: '@',

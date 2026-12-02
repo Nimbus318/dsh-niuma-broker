@@ -147,6 +147,7 @@ function SpotlightCard({
   onResume,
   onTailorJob,
   onRecheckMatch,
+  onAddToChat = null,
 }) {
   const { t, locale } = useI18n()
   const [dismissOpen, setDismissOpen] = React.useState(false)
@@ -296,6 +297,17 @@ function SpotlightCard({
               {t('jobs.tailorResume')}
             </Button>
           )}
+          {onAddToChat && (
+            <button
+              type="button"
+              className="ca-job-compare-btn"
+              disabled={!!busy}
+              title={t('workbench.addJobToChatTitle')}
+              onClick={onAddToChat}
+            >
+              + {t('workbench.addToChatBtn')}
+            </button>
+          )}
         </div>
         {isDismissed ? (
           <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => void submitFeedback('clear')}>
@@ -346,6 +358,7 @@ export default function JobsSpotlightDeck({
   onOpenBoards,
   onOpenCollect,
   onAddManual,
+  onAddToChat = null,
 }) {
   const { t } = useI18n()
   const legacyCount = Number(triage?.legacyCount || 0)
@@ -424,6 +437,7 @@ export default function JobsSpotlightDeck({
             onResume={onResume}
             onTailorJob={onTailorJob}
             onRecheckMatch={onRecheckMatch}
+            onAddToChat={onAddToChat ? () => onAddToChat(item) : null}
           />
         ))}
       </div>

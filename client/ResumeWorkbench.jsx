@@ -1,7 +1,7 @@
 import React from 'react'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AiTraceCard, useTrackedOperation } from './AiActivity.jsx'
-import { DeepSeekMark } from './Emblems.jsx'
+import { BrokerBrandEmblem, DeepSeekMark } from './Emblems.jsx'
 import LocalTemplatePaper from './LocalTemplatePaper.jsx'
 import { LocalRichEditor, requiresMarkdownSource, resolveRichEditorLine } from './LocalRichEditor.jsx'
 import ResumeLines from './ResumeLines.jsx'
@@ -1035,6 +1035,20 @@ function ResumeWorkbench({
         <Button variant="ghost" size="sm" disabled={locked} onClick={onOpenLibrary}>
           {evidenceCountTotal > 0 ? t('resume.libraryBtnCount', { count: evidenceCountTotal }) : t('resume.libraryBtn')}
         </Button>
+
+        {inSidebar && typeof onStartSession === 'function' && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="ca-add-to-chat-btn"
+            icon={<Icon name="plus" size={12} />}
+            disabled={locked}
+            title={t('workbench.addResumeToChatTitle')}
+            onClick={() => onStartSession({ resume: item })}
+          >
+            {t('workbench.addToChatBtn')}
+          </Button>
+        )}
       </div>
 
       <div className="ca-studio-bar-right">
@@ -1502,6 +1516,12 @@ function ResumeWorkbench({
           externalExportRef={paperExportRef}
           onExportState={setExportState}
           beforeExport={beforeExport}
+          onQuoteSelection={inSidebar && typeof onStartSession === 'function'
+            ? quoteText => onStartSession({
+                resume: item,
+                quote: { label: t('workbench.tabResume'), title: item.title, text: quoteText },
+              })
+            : null}
         />
       </div>
     </div>
@@ -1663,9 +1683,9 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
     }
   }
 
-  const seedLeftChat = promptText => {
+  const seedLeftChat = (promptText, opts = {}) => {
     if (typeof onStartSession === 'function') {
-      onStartSession({ prompt: promptText })
+      onStartSession({ prompt: promptText, replaceSeeded: true, ...opts })
     } else {
       setSheet('import')
     }
@@ -1705,41 +1725,38 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
       <div className="ca-width ca-content">
         <AgentTailorBanner activity={agent.activity} onDismiss={agent.dismiss} />
         <section className="ca-resume-onboarding" data-surface="resume-onboarding">
-          <div className="ca-resume-onboarding-head">
+          <div className="ca-resume-onboarding-hero">
+            <span className="ca-resume-onboarding-mark" aria-hidden="true">
+              <BrokerBrandEmblem size={38} />
+            </span>
             <h2>{t('resume.emptyTitle')}</h2>
-            <p>{t('resume.emptySubtitle')}</p>
-          </div>
-
-          <div className="ca-resume-onboarding-paths">
-            <div className="ca-resume-onboarding-card" data-onboarding-path="left-import">
-              <div className="ca-resume-onboarding-card-body">
-                <div className="ca-resume-onboarding-title-row">
-                  <span className="ca-resume-onboarding-arrow" aria-hidden="true">←</span>
-                  <strong>{t('resume.onboardingDropLeftTitle')}</strong>
-                </div>
-                <p>{t('resume.onboardingDropLeftDesc')}</p>
-              </div>
-              <Button variant="outline" size="sm" disabled={!!busy} onClick={() => seedLeftChat(t('resume.leftImportStarterPrompt'))}>
-                {t('resume.onboardingDropLeftCta')}
-              </Button>
-            </div>
-
-            <div className="ca-resume-onboarding-card is-primary" data-onboarding-path="left-draft">
-              <div className="ca-resume-onboarding-card-body">
-                <strong>{t('resume.onboardingChatTitle')}</strong>
-                <p>{t('resume.onboardingChatDesc')}</p>
-              </div>
+            <div className="ca-resume-onboarding-actions">
               <Button
                 variant="primary"
                 size="sm"
                 className="ca-onboarding-chat-btn"
                 disabled={!!busy}
+                data-onboarding-path="left-draft"
                 onClick={() => seedLeftChat(t('resume.agentDraftStarterPrompt'))}
               >
                 <DeepSeekMark size={13} />
                 <span>{t('resume.onboardingChatCta')}</span>
               </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="ca-onboarding-import-btn"
+                disabled={!!busy}
+                data-onboarding-path="left-import"
+                onClick={() => seedLeftChat(t('resume.leftImportStarterPrompt'), { openFilePicker: true })}
+              >
+                <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M11.6 7.4 6.9 12.1a2.7 2.7 0 0 1-3.8-3.8l5.5-5.5a1.8 1.8 0 0 1 2.55 2.55L5.7 10.8a.9.9 0 0 1-1.27-1.27l4.4-4.4" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <span>{t('resume.onboardingDropLeftCta')}</span>
+              </Button>
             </div>
+            <p className="ca-resume-onboarding-hint">{t('resume.emptyHint')}</p>
           </div>
 
           <div className="ca-resume-onboarding-foot">
@@ -1752,6 +1769,7 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
             <button type="button" className="ca-text-button ca-nowrap-btn" disabled={!!busy} onClick={() => setSheet('import')}>
               {t('resume.onboardingManualPaste')}
             </button>
+            <span className="ca-resume-onboarding-sep" aria-hidden="true">·</span>
             <button type="button" className="ca-text-button ca-nowrap-btn" disabled={!!busy} onClick={() => void createBlankResume()}>
               {t('resume.skipToBlankEditor')}
             </button>

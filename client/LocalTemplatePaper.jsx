@@ -193,6 +193,7 @@ export default function LocalTemplatePaper({
   template: controlledTemplate, onSelectTemplate,
   styleOverrides, onStyleChange, onStyleReset,
   externalExportRef, onExportState,
+  onQuoteSelection = null,
 }) {
   const { t, locale, bcp47 } = useI18n()
   const layoutOptions = React.useMemo(() => [
@@ -221,12 +222,18 @@ export default function LocalTemplatePaper({
   const [stageWidth, setStageWidth] = React.useState(520)
   const [stageHeight, setStageHeight] = React.useState(740)
   const [exporting, setExporting] = React.useState('')
+  const [selectionQuote, setSelectionQuote] = React.useState(null)
   const frameRefs = React.useRef([null, null])
   const scrollRef = React.useRef(null)
   const stageRef = React.useRef(null)
   const stripRef = React.useRef(null)
   const appearanceAnchorRef = React.useRef(null)
   const closeStyle = React.useCallback(() => setStyleOpen(false), [])
+  const onQuoteRef = React.useRef(onQuoteSelection)
+  onQuoteRef.current = onQuoteSelection
+  const selectionCleanupRef = React.useRef([null, null])
+  const scaleRef = React.useRef(1)
+  const scaledWidthRef = React.useRef(A4_WIDTH)
 
   const toggleStrip = React.useCallback(() => {
     setStripOpen(prev => {
@@ -350,6 +357,68 @@ export default function LocalTemplatePaper({
     return () => { window.clearTimeout(timer); controller.abort() }
   }, [key, text, title, template, effectiveStyle, playing, onRenderHtml])
 
+  React.useEffect(() => {
+    setSelectionQuote(null)
+  }, [key, activeSlot])
+
+  React.useEffect(() => () => {
+    for (let i = 0; i < 2; i += 1) {
+      try { selectionCleanupRef.current[i]?.() } catch {}
+      selectionCleanupRef.current[i] = null
+    }
+  }, [])
+
+  function bindFrameSelection(slot, iframe) {
+    try { selectionCleanupRef.current[slot]?.() } catch {}
+    selectionCleanupRef.current[slot] = null
+    const doc = iframe?.contentDocument
+    const win = iframe?.contentWindow
+    if (!doc || !win) return
+    const syncSelection = () => {
+      if (typeof onQuoteRef.current !== 'function') {
+        setSelectionQuote(null)
+        return
+      }
+      const sel = win.getSelection?.()
+      if (!sel || sel.isCollapsed) {
+        setSelectionQuote(null)
+        return
+      }
+      const raw = String(sel.toString() || '').replace(/\s+/gu, ' ').trim()
+      if (raw.length < 2) {
+        setSelectionQuote(null)
+        return
+      }
+      const range = sel.rangeCount > 0 ? sel.getRangeAt(0) : null
+      if (!range) {
+        setSelectionQuote(null)
+        return
+      }
+      const r = range.getBoundingClientRect()
+      if (!r || (!r.width && !r.height)) {
+        setSelectionQuote(null)
+        return
+      }
+      const s = scaleRef.current
+      const sw = scaledWidthRef.current
+      const left = Math.max(8, Math.min(Math.max(8, sw - 120), (r.left + r.width / 2) * s - 56))
+      const top = Math.max(8, r.top * s - 38)
+      setSelectionQuote({ text: raw.slice(0, 600), left, top })
+    }
+    const dismissSelection = () => setSelectionQuote(null)
+    const scroller = scrollRef.current
+    doc.addEventListener('mouseup', syncSelection)
+    doc.addEventListener('keyup', syncSelection)
+    doc.addEventListener('mousedown', dismissSelection)
+    scroller?.addEventListener('scroll', dismissSelection, { passive: true })
+    selectionCleanupRef.current[slot] = () => {
+      doc.removeEventListener('mouseup', syncSelection)
+      doc.removeEventListener('keyup', syncSelection)
+      doc.removeEventListener('mousedown', dismissSelection)
+      scroller?.removeEventListener('scroll', dismissSelection)
+    }
+  }
+
   function handleFrameLoad(slot) {
     const iframe = frameRefs.current[slot]
     const entry = buffersRef.current[slot]
@@ -359,6 +428,7 @@ export default function LocalTemplatePaper({
       const measured = Math.ceil(sheet.getBoundingClientRect().height || A4_HEIGHT)
       setRawHeight(Math.max(A4_HEIGHT, Math.min(A4_HEIGHT * 6, measured)))
     }
+    bindFrameSelection(slot, iframe)
     if (slot !== activeSlotRef.current && entry.key === key) setActiveSlot(slot)
     if (entry.key === key) setRefreshing(false)
   }
@@ -439,6 +509,8 @@ export default function LocalTemplatePaper({
         : fitWidthScale)
   const scaledWidth = Math.round(A4_WIDTH * scale)
   const scaledHeight = Math.round(rawHeight * scale)
+  scaleRef.current = scale
+  scaledWidthRef.current = scaledWidth
 
   function onGalleryKeyDown(event) {
     const tiles = [...(gallery.current?.querySelectorAll('button[data-template]') ?? [])]
@@ -599,6 +671,25 @@ export default function LocalTemplatePaper({
               <span>{t('common.pageN', { page: pageNumber + 1 })}</span>
             </div>
           ))}
+          {selectionQuote && onQuoteSelection && (
+            <button
+              type="button"
+              className="ca-paper-quote-pill"
+              style={{ left: selectionQuote.left, top: selectionQuote.top }}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => {
+                const quoteText = selectionQuote.text
+                setSelectionQuote(null)
+                try { frameRefs.current[activeSlot]?.contentWindow?.getSelection?.()?.removeAllRanges?.() } catch {}
+                onQuoteSelection(quoteText)
+              }}
+            >
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M3.5 6.5h3.2v3.2H4.2c-.4 0-.7-.3-.7-.7V6.5Zm0 0c0-1.9 1-3.1 2.8-3.6M9.3 6.5h3.2v3.2H10c-.4 0-.7-.3-.7-.7V6.5Zm0 0c0-1.9 1-3.1 2.8-3.6" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <span>{t('workbench.quoteSelectionBtn')}</span>
+            </button>
+          )}
         </div>}
       </div>
     </div>

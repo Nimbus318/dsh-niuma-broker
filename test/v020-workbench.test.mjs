@@ -506,7 +506,7 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
     platform: 'browser',
     outfile: outFile,
     loader: { '.svg': 'dataurl' },
-    define: { __CAREER_AGENT_CSS__: JSON.stringify('.ca-sb-picker{display:flex}') },
+    define: { __CAREER_AGENT_CSS__: JSON.stringify('.ca-sb-turn-cards{display:flex}') },
     plugins: [{
       name: 'mock-host-libs',
       setup(b) {
@@ -682,22 +682,19 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
 
   const dispose = installDshNativeBridge(fullCtx)
   assert.equal(injectedStyles.length, 1, 'installDshNativeBridge MUST inject workbench stylesheet into document.head')
-  assert.match(injectedStyles[0].textContent, /\.ca-sb-picker/)
+  assert.match(injectedStyles[0].textContent, /\.ca-sb-turn-cards/)
   assert.equal(registeredTabs.length, 1, 'DSH right sidebar MUST register one unified Niuma Broker workbench tab')
   assert.equal(registeredTabs[0].id, 'dsh-niuma-broker/workbench')
   assert.equal(registeredTabs[0].kind, 'niuma-workbench')
   assert.equal(registeredTabs[0].priority, 'extension')
   assert.ok(Array.isArray(registeredTabs[0].guide) && registeredTabs[0].guide.length === 1)
   assert.ok(registeredSlots.has('sidebar.right.pane.tab:dsh-niuma-broker/workbench'))
-  assert.equal(registeredCmds.length, 2)
+  assert.equal(registeredCmds.length, 0)
   assert.equal(registeredSources.length, 1)
   assert.equal(registeredRules.length, 1)
   assert.equal(registeredEvents.length, 1)
 
-  // conversation.hero.frame slot MUST NOT register `key` (host renders without entryKey)
-  const heroReg = registeredSlots.get('conversation.hero.frame:dsh-niuma-broker/picker')
-  assert.ok(heroReg)
-  assert.equal(heroReg.meta.key, undefined)
+  assert.equal(registeredSlots.has('conversation.hero.frame:dsh-niuma-broker/picker'), false)
 
   // Native DSH 0.2.3 tool/call + tool/result (id at data.message.source.callId, error skipped)
   const evDef = registeredEvents[0]
@@ -837,7 +834,7 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   // Studio CSS specificity rules beat generic .ca-page form rules
   const css = readFileSync(new URL('../client/styles/09-sidebar-workbench.css', import.meta.url), 'utf8')
   assert.match(css, /\.ca-page\.ca-in-sidebar\s+\.ca-header\b/)
-  assert.match(css, /\.ca-page\.ca-sb-host\s+\.ca-sb-picker-search\s+input\b/)
+  assert.doesNotMatch(css, /\.ca-sb-picker\b/)
   assert.match(css, /\.ca-spotlight-box\b/)
 
   // Unified sidebar hosts full Panel + InspectorBridgeStrip cleanly
@@ -1096,8 +1093,13 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.match(resumeWbSrc, /<DeepSeekMark size=\{13\} \/>/)
   assert.doesNotMatch(resumeWbSrc, /createBlankResume\(\{\s*withAgent:\s*true\s*\}\)/)
   assert.match(sourcesSrc, /focusSection === 'model'/)
-  assert.match(sourcesSrc, /focusModel=\{focusSection === 'model'\}/)
+  assert.match(sourcesSrc, /data-surface="analysis-model-setting"/)
   assert.match(jdWbSrc, /onSources\('model'\)/)
+  assert.match(bridgeSrc, /lastSeededPromptBySession/)
+  assert.match(bridgeSrc, /replaceSeeded/)
+  assert.match(bridgeSrc, /pickFiles/)
+  assert.match(zhMsg.insights.emptyGoJobs, /^←/)
+  assert.doesNotMatch(JSON.stringify(zhMsg), /深度任务/)
 
   assert.match(bridgeSrc, /seededChatDrafts/)
   assert.match(bridgeSrc, /niuma:source-forgotten/)
@@ -1107,7 +1109,14 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.match(resumeWbSrc, /const sheetOverlays = <>/)
   assert.match(resumeWbSrc, /onStartSession\(\{\s*prompt:\s*seedText,\s*sourceIds,\s*resume:\s*item/)
   assert.match(jobsSrc, /navDrawer\?\.drawer === 'pending-imports'/)
-  assert.match(jobsSrc, /triggerWorkbenchJobsSend\(picks,\s*\{\s*prompt:\s*comparePrompt\s*\}\)/)
+  assert.match(jobsSrc, /triggerWorkbenchJobsSend\(\[job\],\s*\{\s*prompt:\s*''\s*\}\)/)
+  assert.match(jobsSrc, /onAddToChat/)
+  assert.match(resumeWbSrc, /ca-add-to-chat-btn/)
+  assert.match(resumeWbSrc, /onQuoteSelection/)
+  const paperSrc = readFileSync(new URL('../client/LocalTemplatePaper.jsx', import.meta.url), 'utf8')
+  assert.match(paperSrc, /ca-paper-quote-pill/)
+  assert.doesNotMatch(bridgeSrc, /commandUi/)
+  assert.doesNotMatch(bridgeSrc, /SidebarJobPicker/)
 
   // registerBrokerDshTools emits presentationMeta and bumps inspector while preserving text contracts
   const { registerBrokerDshTools } = await import('../src/dsh-tools.mjs')
