@@ -1128,6 +1128,15 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.match(bridgeSrc, /existingDraftStr\.includes\(r\.ref\)/)
   assert.match(bridgeSrc, /existingDraftStr\.includes\(cleanQuote\)/)
 
+  // Manual edit rollback fixes & LocalRichEditor selection quote pill
+  const richSrc = readFileSync(new URL('../client/LocalRichEditor.jsx', import.meta.url), 'utf8')
+  assert.match(indexSrc, /onConsumeFocusedResume=\{consumeFocusedResume\}/)
+  assert.match(resumeWbSrc, /appliedInitialIdRef/)
+  assert.match(resumeWbSrc, /inFlightAutoSaveRef/)
+  assert.match(resumeWbSrc, /handleQuoteSelection/)
+  assert.match(richSrc, /onQuoteSelection\s*=\s*null/)
+  assert.match(richSrc, /ca-paper-quote-pill/)
+
   // registerBrokerDshTools emits presentationMeta and bumps inspector while preserving text contracts
   const { registerBrokerDshTools } = await import('../src/dsh-tools.mjs')
   const registered = new Map()

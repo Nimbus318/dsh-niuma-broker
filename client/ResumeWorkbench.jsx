@@ -173,7 +173,7 @@ function ResumeWorkbench({
   const editorOpts = React.useMemo(() => ({ profileKey: ownerProfileRef.current.profileKey }), [])
   const baseText = displayResume(item, resumes)
   const initialApp = React.useMemo(() => readVersionAppearance(item), [item.id])
-  const [draftText, setDraftText] = React.useState(() => readLocalDraft(item.id, baseText) ?? baseText)
+  const [draftText, setDraftText] = React.useState(() => readLocalDraft(item.id, baseText, editorOpts) ?? baseText)
   const [saveState, setSaveState] = React.useState(() => item.autoSaved ? 'saved' : 'idle')
   const [excluded, setExcluded] = React.useState([])
   const [stagedProposal, setStagedProposal] = React.useState(null)
@@ -204,6 +204,7 @@ function ResumeWorkbench({
   const autoSaveTimerRef = React.useRef(null)
   const autoSaveSeqRef = React.useRef(0)
   const autoSavedIdsRef = React.useRef(new Set())
+  const inFlightAutoSaveRef = React.useRef(null)
   const latestRef = React.useRef({
     id: item.id, draftText, baseText, editable: ['pending', 'approved'].includes(item.status),
     isAutoSavedPending: item.status === 'pending' && item.autoSaved === true, dirty: false,
@@ -268,15 +269,17 @@ function ResumeWorkbench({
   React.useEffect(() => {
     if (prevIdRef.current !== item.id || prevBaseTextRef.current !== baseText) {
       const switchedVersion = prevIdRef.current !== item.id
+      const inFlight = inFlightAutoSaveRef.current
       const fromOwnAutoSave = autoSavedIdsRef.current.has(item.id)
-      if (fromOwnAutoSave) autoSavedIdsRef.current.delete(item.id)
+        || Boolean(inFlight && (inFlight.sourceId === item.id || baseText === inFlight.text))
+      if (autoSavedIdsRef.current.has(item.id)) autoSavedIdsRef.current.delete(item.id)
       prevIdRef.current = item.id
       prevBaseTextRef.current = baseText
       if (fromOwnAutoSave) {
         // Keep user's in-flight typing if they typed ahead while auto-save was completing.
         setDraftText(cur => cur === baseText ? baseText : cur)
       } else {
-        const recovered = readLocalDraft(item.id, baseText)
+        const recovered = readLocalDraft(item.id, baseText, editorOpts)
         setDraftText(recovered ?? baseText)
         setSaveState(recovered ? 'saving' : (item.autoSaved ? 'saved' : 'idle'))
       }
@@ -395,38 +398,45 @@ function ResumeWorkbench({
     const forkingJob = Boolean(opportunityId && opportunityId !== item.opportunityId)
     if (!snap.editable || !bodyText?.trim() || (!forkingJob && bodyText === snap.baseText)) return null
     const seq = ++autoSaveSeqRef.current
+    const inPlaceSave = !forkingJob && snap.isAutoSavedPending && !title
+    inFlightAutoSaveRef.current = { seq, sourceId: snap.id, text: bodyText, inPlace: inPlaceSave }
+    if (inPlaceSave) autoSavedIdsRef.current.add(snap.id)
     setSaveState('saving')
-    const reply = await silentAct?.('resume-revise', {
-      id: snap.id,
-      text: bodyText,
-      autoSaved: true,
-      inPlace: !forkingJob && snap.isAutoSavedPending && !title,
-      ...(Array.isArray(evidenceIds) && evidenceIds.length ? { evidenceIds } : {}),
-      ...(opportunityId ? { opportunityId } : {}),
-      ...(title ? { title } : {}),
-      ...(variant ? { variant } : {}),
-      ...(ctxSnap.profileKey ? { profileKey: ctxSnap.profileKey } : {}),
-    })
-    if (!isProfileContextCurrent(ctxSnap)) return null
-    if (seq !== autoSaveSeqRef.current) return reply?.result?.id ?? null
-    if (reply?.result?.id) {
-      const savedId = reply.result.id
-      clearLocalDraft(snap.id, editorOpts)
-      if (latestRef.current.draftText === bodyText) {
-        clearLocalDraft(savedId, editorOpts)
-        setSaveState('saved')
-      } else {
-        writeLocalDraft(savedId, latestRef.current.draftText, bodyText, editorOpts)
+    try {
+      const reply = await silentAct?.('resume-revise', {
+        id: snap.id,
+        text: bodyText,
+        autoSaved: true,
+        inPlace: inPlaceSave,
+        ...(Array.isArray(evidenceIds) && evidenceIds.length ? { evidenceIds } : {}),
+        ...(opportunityId ? { opportunityId } : {}),
+        ...(title ? { title } : {}),
+        ...(variant ? { variant } : {}),
+        ...(ctxSnap.profileKey ? { profileKey: ctxSnap.profileKey } : {}),
+      })
+      if (!isProfileContextCurrent(ctxSnap)) return null
+      if (seq !== autoSaveSeqRef.current) return reply?.result?.id ?? null
+      if (reply?.result?.id) {
+        const savedId = reply.result.id
+        clearLocalDraft(snap.id, editorOpts)
+        if (latestRef.current.draftText === bodyText) {
+          clearLocalDraft(savedId, editorOpts)
+          setSaveState('saved')
+        } else {
+          writeLocalDraft(savedId, latestRef.current.draftText, bodyText, editorOpts)
+        }
+        if (savedId !== snap.id) {
+          autoSavedIdsRef.current.add(savedId)
+          migrateResumeChatScope(snap.id, savedId)
+          onVersion(savedId)
+        }
+        return savedId
       }
-      if (savedId !== snap.id) {
-        autoSavedIdsRef.current.add(savedId)
-        migrateResumeChatScope(snap.id, savedId)
-        onVersion(savedId)
-      }
-      return savedId
+      setSaveState('error')
+      return null
+    } finally {
+      if (inFlightAutoSaveRef.current?.seq === seq) inFlightAutoSaveRef.current = null
     }
-    setSaveState('error')
-    return null
   }, [silentAct, onVersion, item.opportunityId])
 
   const scheduleAutoSave = React.useCallback(nextText => {
@@ -982,6 +992,16 @@ function ResumeWorkbench({
     [act, item.id],
   )
 
+  const handleQuoteSelection = React.useMemo(
+    () => (inSidebar && typeof onStartSession === 'function'
+      ? quoteText => onStartSession({
+          resume: item,
+          quote: { label: t('workbench.tabResume'), title: item.title, text: quoteText },
+        })
+      : null),
+    [inSidebar, onStartSession, item, t],
+  )
+
   return <div className="ca-studio">
     <div className="ca-studio-bar" data-agent-toolbar>
       <div className="ca-studio-bar-left">
@@ -1441,6 +1461,7 @@ function ResumeWorkbench({
                 showToolbar={!playback.active}
                 toolbarMeta={toolbarMeta}
                 highlightLine={highlightLine}
+                onQuoteSelection={handleQuoteSelection}
                 onChange={next => {
                   if (!playback.active) {
                     if (next === editorText) return
@@ -1529,12 +1550,7 @@ function ResumeWorkbench({
           externalExportRef={paperExportRef}
           onExportState={setExportState}
           beforeExport={beforeExport}
-          onQuoteSelection={inSidebar && typeof onStartSession === 'function'
-            ? quoteText => onStartSession({
-                resume: item,
-                quote: { label: t('workbench.tabResume'), title: item.title, text: quoteText },
-              })
-            : null}
+          onQuoteSelection={handleQuoteSelection}
         />
       </div>
     </div>
@@ -1566,10 +1582,12 @@ function ResumeWorkbench({
   </div>
 }
 
-export default function Resume({ state, busy, act, silentAct, initialId, onSources, retainedPreviewRef, seedPrompt, onConsumeSeedPrompt, pendingTailor, onConsumeTailor, returnJob, onReturnToJob, onDismissReturnJob, inSidebar = false, onStartSession = null, resumeProposalBridge = null, navDrawer = null }) {
+export default function Resume({ state, busy, act, silentAct, initialId, onConsumeFocusedResume = null, onSources, retainedPreviewRef, seedPrompt, onConsumeSeedPrompt, pendingTailor, onConsumeTailor, returnJob, onReturnToJob, onDismissReturnJob, inSidebar = false, onStartSession = null, resumeProposalBridge = null, navDrawer = null }) {
   const { t, locale } = useI18n()
   const [sheet, setSheet] = React.useState('')
   const resumeProfileKey = state.profileKey || getActiveProfileKey()
+  const resumesRef = React.useRef(state.resumes)
+  resumesRef.current = state.resumes
   const [selected, setSelectedState] = React.useState(() => {
     if (initialId) return initialId
     return readProfileLocal(SELECTED_RESUME_KEY, { profileKey: resumeProfileKey }) || ''
@@ -1583,12 +1601,12 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
     if (next) writeProfileLocal(SELECTED_RESUME_KEY, next, { profileKey: resumeProfileKey })
     else removeProfileLocal(SELECTED_RESUME_KEY, { profileKey: resumeProfileKey })
     if (next && returnJob?.id) {
-      const targetRow = list(state.resumes).find(r => r.id === next)
+      const targetRow = list(resumesRef.current).find(r => r.id === next)
       if (targetRow?.opportunityId && targetRow.opportunityId !== returnJob.id) {
         onDismissReturnJob?.()
       }
     }
-  }, [returnJob?.id, state.resumes, onDismissReturnJob, resumeProfileKey])
+  }, [returnJob?.id, onDismissReturnJob, resumeProfileKey])
   const [replaySeed, setReplaySeed] = React.useState(0)
   const [stagedPlayback, setStagedPlayback] = React.useState(null)
   const canvas = React.useRef(null)
@@ -1598,10 +1616,18 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
   const onEditorReady = React.useCallback(editor => { richEditor.current = editor }, [])
   const agent = useResumeAgent(act, id => setSelected(id), state.activeOperations)
   const tailorTriggeredRef = React.useRef(0)
+  const appliedInitialIdRef = React.useRef('')
 
   React.useEffect(() => {
-    if (initialId) setSelected(initialId)
-  }, [initialId, setSelected])
+    if (!initialId) {
+      appliedInitialIdRef.current = ''
+      return
+    }
+    if (appliedInitialIdRef.current === initialId) return
+    appliedInitialIdRef.current = initialId
+    setSelected(initialId)
+    onConsumeFocusedResume?.()
+  }, [initialId, setSelected, onConsumeFocusedResume])
 
   React.useEffect(() => {
     if (!pendingTailor?.id || pendingTailor.nonce === tailorTriggeredRef.current) return

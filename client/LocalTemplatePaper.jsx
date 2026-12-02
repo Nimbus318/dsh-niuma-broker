@@ -406,15 +406,20 @@ export default function LocalTemplatePaper({
       setSelectionQuote({ text: raw.slice(0, 600), left, top })
     }
     const dismissSelection = () => setSelectionQuote(null)
+    const preventLinkNav = event => {
+      if (event?.target?.closest?.('a[href]')) event.preventDefault()
+    }
     const scroller = scrollRef.current
     doc.addEventListener('mouseup', syncSelection)
     doc.addEventListener('keyup', syncSelection)
     doc.addEventListener('mousedown', dismissSelection)
+    doc.addEventListener('click', preventLinkNav)
     scroller?.addEventListener('scroll', dismissSelection, { passive: true })
     selectionCleanupRef.current[slot] = () => {
       doc.removeEventListener('mouseup', syncSelection)
       doc.removeEventListener('keyup', syncSelection)
       doc.removeEventListener('mousedown', dismissSelection)
+      doc.removeEventListener('click', preventLinkNav)
       scroller?.removeEventListener('scroll', dismissSelection)
     }
   }

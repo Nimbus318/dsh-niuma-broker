@@ -308,6 +308,7 @@ function PanelBody({
   const [pendingJobFilter, setPendingJobFilter] = React.useState(null)
   const [returnJob, setReturnJob] = React.useState(null)
   const [focusedResume, setFocusedResume] = React.useState(null)
+  const consumeFocusedResume = React.useCallback(() => setFocusedResume(null), [])
   const [resumeSeedPrompt, setResumeSeedPrompt] = React.useState('')
   const [pendingTailor, setPendingTailor] = React.useState(null)
   const retainedPreviewRef = React.useRef(null)
@@ -577,6 +578,7 @@ function PanelBody({
 
       {content && (
         tab === 'resume' ? <Resume state={content} busy={busy} act={act} silentAct={silentAct} initialId={focusedResume}
+          onConsumeFocusedResume={consumeFocusedResume}
           inSidebar={inSidebar} onStartSession={onStartSession}
           resumeProposalBridge={resumeProposalBridge} navDrawer={navDrawer}
           onSources={openSources} retainedPreviewRef={retainedPreviewRef}
