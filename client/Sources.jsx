@@ -943,9 +943,9 @@ function AdvancedSettings({
         className={`ca-adv-block ca-spotlight-target${spotlightModel ? ' is-spotlight' : ''}`}
         onPointerDown={() => onInteractModel?.()}
       >
-        <div className="ca-model-row-head">
+        <div className="ca-adv-subhead">
           <strong>{t('sources.backgroundModelTitle')}</strong>
-          <small>{t('sources.backgroundModelNote')}</small>
+          <InfoTip text={t('sources.backgroundModelNote')} question={false} />
         </div>
         <div className="ca-model-select-pair">
           <ModelSelectMenu
