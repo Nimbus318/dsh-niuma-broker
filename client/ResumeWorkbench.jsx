@@ -1711,9 +1711,9 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
   const unmergedCount = unmergedEvidence.length
   const hasSources = (state.config?.sources?.length > 0) || state.recordings?.sources?.some(row => row.enabled)
 
-  const tailoredPlaybackToken = agent.activity?.phase === 'ready' && current?.id === agent.activity.version
-    ? `${agent.activity.id}:${replaySeed}`
-    : replaySeed > 0 && current?.kind === 'tailored' ? `replay:${current.id}:${replaySeed}` : null
+  const tailoredPlaybackToken = replaySeed > 0 && current?.kind === 'tailored'
+    ? `replay:${current.id}:${replaySeed}`
+    : null
   const parent = tailoredPlaybackToken && current?.baseId ? resumes.find(row => row.id === current.baseId) : null
   const tailoredBefore = parent ? displayResume(parent, resumes) : ''
   const tailoredSteps = React.useMemo(() => tailoredPlaybackToken && tailoredBefore && current ? buildResumePlayback({

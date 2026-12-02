@@ -145,6 +145,14 @@ test('shouldAutoRefreshMarketInsight respects consent, weekly cadence, significa
   assert.equal(shouldAutoRefreshMarketInsight({ analysis, sendToModel: true, mode: 'observe', nowMs: now }).should, false)
   assert.equal(shouldAutoRefreshMarketInsight({ analysis, sendToModel: true, mode: 'search', boardsOn: false, nowMs: now }).should, false)
   assert.equal(shouldAutoRefreshMarketInsight({ analysis: { activeCount: 2, jdCount: 2 }, sendToModel: true, mode: 'search', nowMs: now }).should, false)
+  assert.deepEqual(
+    shouldAutoRefreshMarketInsight({ analysis: { activeCount: 7, jdCount: 7, companyCount: 5 }, sendToModel: true, mode: 'search', nowMs: now }),
+    { should: false, reason: 'insufficient_jds' },
+  )
+  assert.deepEqual(
+    shouldAutoRefreshMarketInsight({ analysis: { activeCount: 12, jdCount: 12, companyCount: 2 }, sendToModel: true, mode: 'search', nowMs: now }),
+    { should: false, reason: 'insufficient_companies' },
+  )
   assert.equal(shouldAutoRefreshMarketInsight({ analysis, sendToModel: true, mode: 'search', nowMs: now }).reason, 'initial')
 
   // Fresh report (2 hours ago, same fingerprint, small delta) -> skip
@@ -401,15 +409,18 @@ test('privacy: market-insight (board patrol & manual) and suggest-directions exc
 
   const origFetch = globalThis.fetch
   globalThis.fetch = async url => {
-    if (!String(url).includes('boards-api.greenhouse.io/v1/boards/acme-synth/jobs')) {
+    const m = String(url).match(/boards-api\.greenhouse\.io\/v1\/boards\/(acme-synth-[a-c])\/jobs/)
+    if (!m) {
       throw new Error(`Unexpected fetch: ${url}`)
     }
+    const slug = m[1]
+    const baseId = 5000 + (slug.charCodeAt(slug.length - 1) - 97) * 100
     return Response.json({
-      jobs: Array.from({ length: 4 }, (_, i) => ({
-        id: 5000 + i,
-        title: `Staff Go Infra Engineer ${i}`,
+      jobs: Array.from({ length: 3 }, (_, i) => ({
+        id: baseId + i,
+        title: `Staff Go Infra Engineer ${slug} ${i}`,
         location: { name: 'Remote' },
-        absolute_url: `https://job-boards.greenhouse.io/acme-synth/jobs/${5000 + i}`,
+        absolute_url: `https://job-boards.greenhouse.io/${slug}/jobs/${baseId + i}`,
         updated_at: new Date().toISOString(),
         content: '<p>Build resilient distributed control planes in Go, Rust, Kubernetes, Firecracker, and vLLM.</p>',
       })),
@@ -516,7 +527,11 @@ test('privacy: market-insight (board patrol & manual) and suggest-directions exc
       sendToModel: true,
       watchSessions: false,
       autoJobIntel: false,
-      boards: [{ provider: 'greenhouse', slug: 'acme-synth', company: 'Acme QA' }],
+      boards: [
+        { provider: 'greenhouse', slug: 'acme-synth-a', company: 'Acme QA A' },
+        { provider: 'greenhouse', slug: 'acme-synth-b', company: 'Acme QA B' },
+        { provider: 'greenhouse', slug: 'acme-synth-c', company: 'Acme QA C' },
+      ],
     },
   })
   const runRes = await act({ action: 'run', scope: 'boards' })
@@ -555,15 +570,18 @@ test('privacy: auto market insight never sends unapproved autosaved draft (still
   const draftMarker = 'SYNTH-UNAPPROVED-AUTOSAVE-3041'
   const origFetch = globalThis.fetch
   globalThis.fetch = async url => {
-    if (!String(url).includes('boards-api.greenhouse.io/v1/boards/acme-draft-check/jobs')) {
+    const m = String(url).match(/boards-api\.greenhouse\.io\/v1\/boards\/(acme-draft-[a-c])\/jobs/)
+    if (!m) {
       throw new Error(`Unexpected fetch: ${url}`)
     }
+    const slug = m[1]
+    const baseId = 9100 + (slug.charCodeAt(slug.length - 1) - 97) * 100
     return Response.json({
-      jobs: Array.from({ length: 4 }, (_, i) => ({
-        id: 9100 + i,
-        title: `Platform Infra Engineer ${i}`,
+      jobs: Array.from({ length: 3 }, (_, i) => ({
+        id: baseId + i,
+        title: `Platform Infra Engineer ${slug} ${i}`,
         location: { name: 'Remote' },
-        absolute_url: `https://job-boards.greenhouse.io/acme-draft-check/jobs/${9100 + i}`,
+        absolute_url: `https://job-boards.greenhouse.io/${slug}/jobs/${baseId + i}`,
         updated_at: new Date().toISOString(),
         content: '<p>Platform infrastructure, Kubernetes scheduling, observability, distributed systems, and cloud reliability.</p>',
       })),
@@ -628,7 +646,16 @@ test('privacy: auto market insight never sends unapproved autosaved draft (still
     assert.equal(rev.data.result.status, 'pending')
     assert.equal(rev.data.result.autoSaved, true)
 
-    await act({ action: 'configure', config: { boards: [{ provider: 'greenhouse', slug: 'acme-draft-check', company: 'Acme Draft' }] } })
+    await act({
+      action: 'configure',
+      config: {
+        boards: [
+          { provider: 'greenhouse', slug: 'acme-draft-a', company: 'Acme Draft A' },
+          { provider: 'greenhouse', slug: 'acme-draft-b', company: 'Acme Draft B' },
+          { provider: 'greenhouse', slug: 'acme-draft-c', company: 'Acme Draft C' },
+        ],
+      },
+    })
     const st0 = await getState()
     const togglePatch = enableBoard ? buildBoardsTogglePatch(st0, true) : buildAutoIntelTogglePatch(st0, true)
     await act({ action: 'configure', config: togglePatch })
@@ -652,7 +679,7 @@ test('privacy: auto market insight never sends unapproved autosaved draft (still
   assert.ok(autoMarket, 'auto market insight should still analyze JDs when board patrol is enabled without an approved resume')
   assert.equal(autoMarket.hasDraftMarker, false, 'autosaved pending draft must never leak into market insight')
   assert.equal(autoMarket.candidateResume, '', 'candidateResume must be empty when no approved master resume exists')
-  assert.equal(autoMarket.jdCount, 4)
+  assert.equal(autoMarket.jdCount, 9)
 
   // Case 2: Board patrol OFF, only autoJobIntel ON -> clicking "立即拉取" must NOT start auto market insight; manual generation still works!
   const case2 = await runScenario({ enableBoard: false })

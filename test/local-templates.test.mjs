@@ -86,3 +86,33 @@ test('bundled renderer omits inert unencrypted third-party doc URLs while retain
   const httpHosts = [...new Set(bundle.match(/http:\/\/[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g) || [])].sort();
   assert.deepEqual(httpHosts, ['http://json-schema.org', 'http://www.w3.org']);
 });
+
+test('splits pipe-separated contact items cleanly without full-line link underlines', async () => {
+  const md = [
+    '# 林予安',
+    '邮箱：[yuan.lin@example.com](mailto:yuan.lin@example.com) | 手机：138-0013-8024 | 地址：上海 · 可接受远程 | GitHub：[github.com/linyuan-infra](https://github.com/linyuan-infra)',
+    '## 个人简介',
+    '专注云原生与 AI 基础设施研发。',
+  ].join('\n');
+  const page = await renderLocalResume({ text: md, template: 'onyx' });
+  assert.ok(page.html.includes('上海 · 可接受远程'));
+  assert.match(page.html, /<a[^>]*href="mailto:yuan\.lin@example\.com"[^>]*>[\s\S]*?yuan\.lin@example\.com[\s\S]*?<\/a>/u);
+  assert.match(page.html, /<a[^>]*href="https:\/\/github\.com\/linyuan-infra"[^>]*>[\s\S]*?github\.com\/linyuan-infra[\s\S]*?<\/a>/u);
+  assert.doesNotMatch(page.html, /<a[^>]*href="mailto:yuan\.lin@example\.com"[^>]*>(?:(?!<\/a>)[\s\S])*?138-0013-8024/u);
+  assert.doesNotMatch(page.css, /text-decoration\s*:\s*underline/iu);
+});
+
+test('falls back to fullWidth on two-column templates when no sidebar sections exist and preserves date lines', async () => {
+  const md = [
+    '# 林予安',
+    '2019.07 - 2023.06',
+    '## 技术栈',
+    '- Kubernetes、Go、Rust',
+  ].join('\n');
+  for (const tpl of localResumeTemplates.filter(t => t.columns === 2)) {
+    const page = await renderLocalResume({ text: md, template: tpl.id });
+    assert.doesNotMatch(page.html, /data-region="sidebar"/u, `${tpl.id} should collapse empty sidebar`);
+    assert.ok(page.html.includes('2019.07 - 2023.06'), `${tpl.id} must preserve pure date range line`);
+    assert.ok(page.html.includes('Kubernetes、Go、Rust'), `${tpl.id} must preserve section body`);
+  }
+});

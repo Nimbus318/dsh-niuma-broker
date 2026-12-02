@@ -82,10 +82,20 @@ const sidebarHeading = /^(?:核心技能|技能清单|专业技能|技能|语言
 const otherHeading = /^(?:个人简介|个人概述|自我评价|核心优势|工作经历|工作经验|职业经历|项目经历|项目经验|教育经历|教育背景|联系方式|联系信息|开源项目|学术成果|发表论文|(?:Executive |Professional )?Summary|Objective|Profile|About(?: Me)?|(?:Work |Professional |Relevant |Industry )?Experience|Employment(?: History)?|Work History|Career(?: History| Summary)?|(?:Selected |Key |Personal |Open Source )?Projects|Education(?: & Training)?|Academic Background|Contact(?: Information| Details)?|Key Achievements|Achievements|Highlights|Publications|Open Source|Leadership|Volunteer(?:ing| Experience)?)[：:]?$/iu;
 const contactField = /^(?:电子邮箱|邮箱|邮件|电子邮件|电话|手机|联系方式|地址|位置|微信|个人网站|网站|主页|Email|Phone|Mobile|Location|Address|Website|GitHub|LinkedIn)\s*[：:]/iu;
 const bareContactLine = /(?:[\w.%+-]+@[\w.-]+\.[a-z]{2,}|(?:^|[\s|·•,])\+?\d[\d\s().-]{6,}\d(?:$|[\s|·•,])|\b(?:github\.com|linkedin\.com)\/\S+)/iu;
+const dateRangeLine = /^(?:19|20)\d{2}[./-]\d{1,2}\s*[-–—~至]\s*(?:(?:19|20)\d{2}[./-]\d{1,2}|至今|present)$/iu;
 const bullet = /^\s*(?:[-*+]\s+|[•▪●○]\s*)(\S.*)$/u;
 const numberedBullet = /^\s*([1-9]\d{0,2})(?:[.)]\s+|、\s*)(\S.*)$/u;
 const namedEntities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escapeHtml = value => value.replace(/[&<>"']/gu, character => namedEntities[character]);
+
+function isDateRangeLine(line) {
+  return dateRangeLine.test(String(line ?? '').trim());
+}
+
+function isContactLine(line) {
+  const clean = String(line ?? '').trim();
+  return Boolean(clean) && !isDateRangeLine(clean) && (contactField.test(clean) || bareContactLine.test(clean));
+}
 
 export function extractPlainTextHeaderName(lines) {
   if (!Array.isArray(lines) || lines.length < 2) return '';
@@ -93,7 +103,7 @@ export function extractPlainTextHeaderName(lines) {
   if (!first || first.length < 2 || first.length > 64) return '';
   if (/^(?:#|[-*+•▪●○><`~[!]|\d+[.)、])/u.test(first)) return '';
   if (sectionHeading.test(first) || sidebarHeading.test(first) || otherHeading.test(first)) return '';
-  if (contactField.test(first) || bareContactLine.test(first)) return '';
+  if (isContactLine(first)) return '';
   if (/(?:https?:\/\/|www\.|[<>={}]|@\S)/iu.test(first)) return '';
   // Reject prose sentences (ending in punctuation) while allowing middle initials like "Alex M. Synthetic"
   if (/[.。!！?？;；:：]$/u.test(first)) return '';
@@ -107,15 +117,14 @@ function isPlainTextHeadline(line, followingLines) {
   if (!clean || clean.length < 2 || clean.length > 90) return false;
   if (/^(?:#|[-*+•▪●○><`~[!]|\d+[.)、])/u.test(clean)) return false;
   if (sectionHeading.test(clean) || sidebarHeading.test(clean) || otherHeading.test(clean)) return false;
-  if (contactField.test(clean) || bareContactLine.test(clean)) return false;
+  if (isContactLine(clean)) return false;
   if (/[.。!！?？;；]$/u.test(clean)) return false;
   // Treat as plain-text headline only if followed by a contact line, blank line, or section heading (i.e. not body prose)
   const next = followingLines.find(row => row.trim().length > 0);
   if (!next) return true;
   const nextTrim = next.trim();
   return !followingLines[0]?.trim()
-    || contactField.test(nextTrim)
-    || bareContactLine.test(nextTrim)
+    || isContactLine(nextTrim)
     || sectionHeading.test(nextTrim)
     || sidebarHeading.test(nextTrim)
     || otherHeading.test(nextTrim);
@@ -249,6 +258,7 @@ function resumeData({ text, title, template, style, locale = 'zh' }, { defaultRe
       ? 'en-US'
       : (isEn ? 'en-US' : 'zh-CN');
   data.metadata.page.hideIcons = true;
+  data.metadata.page.hideLinkUnderline = true;
   const layout = data.metadata.layout.pages[0];
   layout.fullWidth = templateLayouts[resolvedTemplate].columns === 1;
   layout.main = [];
@@ -280,13 +290,15 @@ function resumeData({ text, title, template, style, locale = 'zh' }, { defaultRe
   } else if (plainName && intro.length && isPlainTextHeadline(intro[0], intro.slice(1))) {
     data.basics.headline = intro.shift().trim();
   }
-  while (intro.length && (!intro[0].trim() || contactField.test(intro[0].trim()) || bareContactLine.test(intro[0].trim()))) {
+  while (intro.length && (!intro[0].trim() || isContactLine(intro[0]))) {
     const contact = intro.shift().trim();
     if (contact) {
-      const parsed = parseContactField(contact);
-      if (parsed.text) data.basics.customFields.push({
-        id: 'contact-' + data.basics.customFields.length, icon: '', text: parsed.text, link: parsed.link,
-      });
+      for (const segment of contact.split(/\s*[|｜]\s*/u).map(part => part.trim()).filter(Boolean)) {
+        const parsed = parseContactField(segment);
+        if (parsed.text) data.basics.customFields.push({
+          id: 'contact-' + data.basics.customFields.length, icon: '', text: parsed.text, link: parsed.link,
+        });
+      }
     }
   }
 
@@ -300,6 +312,9 @@ function resumeData({ text, title, template, style, locale = 'zh' }, { defaultRe
     });
     const column = !layout.fullWidth && sidebarHeading.test(heading) ? 'sidebar' : 'main';
     layout[column].push(id);
+  }
+  if (!layout.fullWidth && layout.sidebar.length === 0) {
+    layout.fullWidth = true;
   }
   return { data, resolvedStyle };
 }

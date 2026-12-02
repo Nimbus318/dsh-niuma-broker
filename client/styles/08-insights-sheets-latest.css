@@ -545,6 +545,26 @@
   background: linear-gradient(135deg, var(--ca-layer) 0%, var(--ca-layer-3) 56%);
   align-items: start;
 }
+.ca-ins-hero.is-low-sample {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ca-ins-low-sample {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 0.5px solid var(--ca-line-subtle);
+  background: var(--ca-layer);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ca-ink-2);
+}
+.ca-ins-low-sample strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ca-ink);
+}
 .ca-ins-hero-visual {
   display: flex;
   flex-direction: column;

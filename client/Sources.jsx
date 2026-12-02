@@ -400,10 +400,7 @@ function DrawerContent({ state, busy, act, error, focusSection = '' }) {
   }, [])
   const defaultSystemRow = resolveDefaultModelRow(models.rows)
   const mainModelValue = config.model || ''
-  const tabModelValue = config.tabModel || ''
   const reasoningEffortValue = config.reasoningEffort || ''
-  const tabReasoningEffortValue = config.tabReasoningEffort || ''
-  const tabAutocompleteOn = config.tabAutocomplete !== false
   const resolvedModel = mainModelValue || defaultSystemRow?.route || ''
   const projects = scope === 'all' ? ['*'] : scope === 'workspace' ? ids.map(id => prefix + id) : scope === 'legacy' ? legacy : []
   const running = config.mode !== 'off'
@@ -490,7 +487,6 @@ function DrawerContent({ state, busy, act, error, focusSection = '' }) {
     const nextRow = nextRoute ? models.rows.find(r => r.route === nextRoute) : defaultSystemRow
     const nextEfforts = nextRow?.reasoning?.efforts ?? []
     const keepEffort = !reasoningEffortValue || nextEfforts.some(e => e.id === reasoningEffortValue)
-    const keepTabEffort = Boolean(tabModelValue) || !tabReasoningEffortValue || nextEfforts.some(e => e.id === tabReasoningEffortValue)
     // Picking a model only selects the model route; it must never silently turn on background model processing.
     await act(
       'configure',
@@ -498,7 +494,6 @@ function DrawerContent({ state, busy, act, error, focusSection = '' }) {
         config: {
           model: nextRoute,
           ...(keepEffort ? {} : { reasoningEffort: '' }),
-          ...(keepTabEffort ? {} : { tabReasoningEffort: '' }),
         },
       },
       nextRoute ? t('sources.toastMainModelOn') : t('sources.toastMainModelReset'),
@@ -516,44 +511,6 @@ function DrawerContent({ state, busy, act, error, focusSection = '' }) {
       nextEffort
         ? t('sources.toastReasoningSet', { name: chosen?.name || nextEffort })
         : t('sources.toastReasoningReset'),
-    )
-  }
-
-  const updateTabModel = async nextRoute => {
-    if (busy || nextRoute === tabModelValue) return
-    const effectiveMainRow = (mainModelValue ? models.rows.find(r => r.route === mainModelValue) : null) ?? defaultSystemRow
-    const nextRow = nextRoute ? models.rows.find(r => r.route === nextRoute) : effectiveMainRow
-    const nextEfforts = nextRow?.reasoning?.efforts ?? []
-    const keepTabEffort = !tabReasoningEffortValue || nextEfforts.some(e => e.id === tabReasoningEffortValue)
-    await act(
-      'configure',
-      { config: { tabModel: nextRoute, ...(keepTabEffort ? {} : { tabReasoningEffort: '' }) } },
-      nextRoute ? t('sources.toastTabModelOn') : t('sources.toastTabModelReset'),
-    )
-  }
-
-  const updateTabReasoningEffort = async nextEffort => {
-    if (busy || nextEffort === tabReasoningEffortValue) return
-    const runner = typeof act?.background === 'function' ? act.background : act
-    const effectiveMainRow = (mainModelValue ? models.rows.find(r => r.route === mainModelValue) : null) ?? defaultSystemRow
-    const activeTabRow = (tabModelValue ? models.rows.find(r => r.route === tabModelValue) : null) ?? effectiveMainRow
-    const chosen = activeTabRow?.reasoning?.efforts?.find(e => e.id === nextEffort)
-    await runner(
-      'configure',
-      { config: { tabReasoningEffort: nextEffort } },
-      nextEffort
-        ? t('sources.toastTabReasoningSet', { name: chosen?.name || nextEffort })
-        : t('sources.toastTabReasoningReset'),
-    )
-  }
-
-  const toggleTabAutocomplete = async nextOn => {
-    if (busy) return
-    const runner = typeof act?.background === 'function' ? act.background : act
-    await runner(
-      'configure',
-      { config: { tabAutocomplete: nextOn } },
-      nextOn ? t('sources.toastTabAutoOn') : t('sources.toastTabAutoOff'),
     )
   }
 
@@ -746,18 +703,12 @@ function DrawerContent({ state, busy, act, error, focusSection = '' }) {
 
       <ModelRoutingSection
         mainModel={mainModelValue}
-        tabModel={tabModelValue}
-        tabAutocomplete={tabAutocompleteOn}
         reasoningEffort={reasoningEffortValue}
-        tabReasoningEffort={tabReasoningEffortValue}
         defaultSystemRow={defaultSystemRow}
         models={models}
         busy={busy}
         onChangeMain={updateMainModel}
         onChangeReasoning={updateReasoningEffort}
-        onChangeTab={updateTabModel}
-        onChangeTabReasoning={updateTabReasoningEffort}
-        onToggleTabAutocomplete={toggleTabAutocomplete}
       />
 
       <LanguageSection busy={busy} act={act} />
@@ -932,22 +883,15 @@ export function ReasoningEffortMenu({ value, reasoning, disabled, onChange, plac
   </div>
 }
 
-function ModelRoutingSection({ mainModel, tabModel, tabAutocomplete = true, reasoningEffort, tabReasoningEffort, defaultSystemRow, models, busy, onChangeMain, onChangeReasoning, onChangeTab, onChangeTabReasoning, onToggleTabAutocomplete }) {
+function ModelRoutingSection({ mainModel, reasoningEffort, defaultSystemRow, models, busy, onChangeMain, onChangeReasoning }) {
   const { t } = useI18n()
   const effectiveMainRow = (mainModel ? models.rows.find(r => r.route === mainModel) : null)
     ?? (mainModel ? { name: mainModel.split(':')[1] || mainModel } : defaultSystemRow)
-  const effectiveTabRow = (tabModel ? models.rows.find(r => r.route === tabModel) : null)
-    ?? (tabModel ? { name: tabModel.split(':')[1] || tabModel } : effectiveMainRow)
   const mainDefaultOpt = React.useMemo(() => ({
     route: '',
     name: t('sources.modelFollowDsh'),
     provider: defaultSystemRow ? t('sources.modelCurrent', { name: defaultSystemRow.name }) : t('sources.modelAuto'),
   }), [defaultSystemRow, t])
-  const tabDefaultOpt = React.useMemo(() => ({
-    route: '',
-    name: mainModel ? t('sources.modelFollowMain') : t('sources.modelFollowDsh'),
-    provider: effectiveMainRow ? t('sources.modelCurrent', { name: effectiveMainRow.name }) : t('sources.modelAuto'),
-  }), [mainModel, effectiveMainRow, t])
 
   return <section className="ca-sheet-group">
     <div className="ca-sheet-group-head">
@@ -974,58 +918,6 @@ function ModelRoutingSection({ mainModel, tabModel, tabAutocomplete = true, reas
             disabled={!!busy}
             onChange={onChangeReasoning}
           />
-        </div>
-      </div>
-
-      <div className="ca-model-row is-toggle-row">
-        <div className="ca-model-row-head is-toggleable">
-          <span className="ca-model-row-title-group">
-            <strong>{t('sources.tabModelTitle')}</strong>
-            <span className="ca-info-tip" tabIndex={0} role="note" aria-label={t('sources.tabAutocompleteNote')}>
-              <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.25" />
-                <path d="M8 7.3v3.5" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-                <circle cx="8" cy="5.1" r="0.8" fill="currentColor" />
-              </svg>
-              <span className="ca-info-tip-pop" role="tooltip">
-                {t('sources.tabAutocompleteNote')}
-              </span>
-            </span>
-          </span>
-          <Switch
-            label={t('sources.tabModelTitle')}
-            checked={tabAutocomplete}
-            disabled={!!busy}
-            onChange={onToggleTabAutocomplete}
-          />
-        </div>
-        <div
-          className="ca-model-disclosure"
-          data-open={tabAutocomplete ? 'true' : 'false'}
-          aria-hidden={!tabAutocomplete}
-          inert={!tabAutocomplete ? true : undefined}
-        >
-          <div className="ca-model-disclosure-inner">
-            <div className="ca-model-select-pair">
-              <ModelSelectMenu
-                value={tabModel}
-                rows={models.rows}
-                pending={models.pending}
-                disabled={!!busy || !tabAutocomplete}
-                defaultOption={tabDefaultOpt}
-                ariaLabel={t('sources.tabModelAria')}
-                onChange={onChangeTab}
-              />
-              <ReasoningEffortMenu
-                value={tabReasoningEffort}
-                reasoning={effectiveTabRow?.reasoning}
-                disabled={!!busy || !tabAutocomplete}
-                preferLowestDefault
-                ariaLabel={t('sources.tabReasoningAria')}
-                onChange={onChangeTabReasoning}
-              />
-            </div>
-          </div>
         </div>
       </div>
     </div>

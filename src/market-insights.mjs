@@ -4,6 +4,8 @@ import { uiLanguageDirective } from './i18n/prompt.mjs'
 const DAY_MS = 86_400_000
 const MAX_HISTORY_DAYS = 30
 const FEATURE_CACHE_LIMIT = 4000
+export const MIN_MARKET_INSIGHT_JDS = 8
+export const MIN_MARKET_INSIGHT_COMPANIES = 3
 
 function boundaryAscii(raw) {
   const escaped = raw.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
@@ -1527,11 +1529,16 @@ export function shouldAutoRefreshMarketInsight({
   mode = 'off',
   boardsOn = undefined,
   nowMs = Date.now(),
-  minJdCount = 3,
+  minJdCount = MIN_MARKET_INSIGHT_JDS,
+  minCompanyCount = MIN_MARKET_INSIGHT_COMPANIES,
 } = {}) {
   const patrolEnabled = boardsOn !== undefined ? boardsOn === true : mode === 'search'
   if (!sendToModel || mode !== 'search' || !patrolEnabled) return { should: false, reason: 'disabled' }
   if (!analysis || analysis.jdCount < minJdCount) return { should: false, reason: 'insufficient_jds' }
+  const companyCount = analysis.stats?.companyCount ?? analysis.companyCount
+  if (Number.isFinite(companyCount) && companyCount < minCompanyCount) {
+    return { should: false, reason: 'insufficient_companies' }
+  }
   if (!existingReport || !existingReport.generatedAt) return { should: true, reason: 'initial' }
 
   const lastMs = parseIsoMs(existingReport.generatedAt)

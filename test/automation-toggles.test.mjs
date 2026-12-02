@@ -140,15 +140,18 @@ test('host run(scope:boards) reports accurate newJobsCount and insightStatus acr
   const dir = await mkdtemp(join(tmpdir(), 'career-patrol-status-'))
   const origFetch = globalThis.fetch
   globalThis.fetch = async url => {
-    if (!String(url).includes('boards-api.greenhouse.io/v1/boards/acme-status/jobs')) {
+    const m = String(url).match(/boards-api\.greenhouse\.io\/v1\/boards\/(acme-status-[a-c])\/jobs/)
+    if (!m) {
       throw new Error(`Unexpected fetch: ${url}`)
     }
+    const slug = m[1]
+    const baseId = 8000 + (slug.charCodeAt(slug.length - 1) - 97) * 100
     return Response.json({
-      jobs: Array.from({ length: 4 }, (_, i) => ({
-        id: 8000 + i,
-        title: `Staff Go Infra Engineer ${i}`,
+      jobs: Array.from({ length: 3 }, (_, i) => ({
+        id: baseId + i,
+        title: `Staff Go Infra Engineer ${slug} ${i}`,
         location: { name: 'Remote' },
-        absolute_url: `https://job-boards.greenhouse.io/acme-status/jobs/${8000 + i}`,
+        absolute_url: `https://job-boards.greenhouse.io/${slug}/jobs/${baseId + i}`,
         updated_at: new Date().toISOString(),
         content: '<p>Build resilient distributed control planes in Go, Kubernetes, and GPU inference.</p>',
       })),
@@ -208,14 +211,18 @@ test('host run(scope:boards) reports accurate newJobsCount and insightStatus acr
       watchSessions: false,
       autoJobIntel: false,
       model: 'mock:fast',
-      boards: [{ provider: 'greenhouse', slug: 'acme-status', company: 'Acme Status' }],
+      boards: [
+        { provider: 'greenhouse', slug: 'acme-status-a', company: 'Acme Status A' },
+        { provider: 'greenhouse', slug: 'acme-status-b', company: 'Acme Status B' },
+        { provider: 'greenhouse', slug: 'acme-status-c', company: 'Acme Status C' },
+      ],
     },
   })
 
-  // 1. Pull while mode=off & sendToModel=false -> pure fetch, 4 new roles, insightStatus='disabled', 0 model calls
+  // 1. Pull while mode=off & sendToModel=false -> pure fetch, 9 new roles, insightStatus='disabled', 0 model calls
   const pull1 = await act({ action: 'run', scope: 'boards' })
   assert.equal(pull1.status, 200)
-  assert.equal(pull1.data.result.newJobsCount, 4)
+  assert.equal(pull1.data.result.newJobsCount, 9)
   assert.equal(pull1.data.result.insightStatus, 'disabled')
   await new Promise(r => setTimeout(r, 80))
   assert.equal(marketCalls, 0)

@@ -1300,8 +1300,7 @@ test('client Tab suggest inputs gate on tabAutocomplete, strip markdown/history,
   assert.equal(/\bhistory\b/.test(composerSuggestBlock), false)
   assert.match(ghostSrc, /surface === 'jd-study' && Array\.isArray\(suggestContext\.history\)/)
   assert.match(jobDetailSrc, /allowStudySuggest = state\.config\?\.tabAutocomplete !== false/)
-  assert.match(sourcesSrc, /tabAutocompleteOn = config\.tabAutocomplete !== false/)
-  assert.match(sourcesSrc, /onToggleTabAutocomplete/)
+  assert.equal(sourcesSrc.includes("t('sources.tabModelTitle')"), false)
 
   const dir = await mkdtemp(join(tmpdir(), 'niuma-tab-manual-send-'))
   let disposeHost = null
@@ -1590,19 +1589,11 @@ test('F05 regression: legacy upgraded profiles preserve sendToModel=false as tab
   }
 })
 
-test('F05 regression: real GhostInput blocks /suggest on prefill/restored edits (including head+tail tweaks & IME cancel) until cleared, and Sources renders subtle info tip', async () => {
+test('F05 regression: real GhostInput blocks /suggest on prefill/restored edits (including head+tail tweaks & IME cancel) until cleared', async () => {
   const { readFile } = await import('node:fs/promises')
   const { fileURLToPath } = await import('node:url')
   const esbuild = await import('esbuild')
   const { setTimeout: wait } = await import('node:timers/promises')
-
-  const sourcesSrc = await readFile(new URL('../client/Sources.jsx', import.meta.url), 'utf8')
-  const tabRowSlice = sourcesSrc.slice(
-    sourcesSrc.indexOf("t('sources.tabModelTitle')"),
-    sourcesSrc.indexOf('<Switch', sourcesSrc.indexOf("t('sources.tabModelTitle')")),
-  )
-  assert.match(tabRowSlice, /className="ca-info-tip"/)
-  assert.match(tabRowSlice, /t\('sources\.tabAutocompleteNote'\)/)
 
   // Minimal React hook runtime to mount the real GhostInput.jsx component without external React installed.
   const hookRuntime = `

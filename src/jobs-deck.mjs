@@ -85,6 +85,7 @@ export function selectSpotlightBatch(
     if (bucket === 0) unseenCount += 1
     else if (bucket === 1) warmCount += 1
     else demotedCount += 1
+    if (bucket >= 2) continue
     eligible.push({
       item,
       idx,
@@ -128,17 +129,6 @@ export function selectSpotlightBatch(
   // Pass 2: if same company fills the remaining unviewed pool, relax company cap before repeating previous batch
   if (picked.length < batchSize) {
     tryFill({ respectExclude: true, respectCompanyCap: false, respectRoleDedup: true })
-  }
-  // Pass 3: if still short, allow repeating roles from previous batch while keeping diversity
-  if (picked.length < batchSize) {
-    tryFill({ respectExclude: false, respectCompanyCap: true, respectRoleDedup: true })
-  }
-  // Pass 4: relax company cap & allow repeats while keeping (company, title) dedup
-  if (picked.length < batchSize) {
-    tryFill({ respectExclude: false, respectCompanyCap: false, respectRoleDedup: true })
-  }
-  if (picked.length < batchSize) {
-    tryFill({ respectExclude: false, respectCompanyCap: false, respectRoleDedup: false })
   }
 
   return {

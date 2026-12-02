@@ -268,6 +268,16 @@ test('v0.2.0 resume proposal enforces fact-guard, baseline conflict 409, selecti
   assert.equal(staleMd.status, 409)
   assert.equal(staleMd.data.code, 'REVISION_CHANGED')
 
+  // Explicit empty selectedIds must fail rather than silently applying all checked items
+  const emptySelectApply = await callPost('inspector-action', {
+    type: 'apply-proposal',
+    proposalId,
+    selectedIds: [],
+    baseHash: inspected.baseHash,
+  })
+  assert.notEqual(emptySelectApply.status, 200)
+  assert.match(String(emptySelectApply.data?.error || ''), /至少勾选/)
+
   // Apply proposal cleanly
   const applied = await callPost('inspector-action', {
     type: 'apply-proposal',

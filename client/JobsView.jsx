@@ -1,6 +1,6 @@
 import React from 'react'
 import { DEFAULT_TRIAGE_BATCH_LIMIT, matchesJobFilter, migrateBoardsToHiringScope, planJobSources, reconcileJobSources, resolveDefaultHiringScope, TRIAGE_PROGRESS_CELLS } from '../src/job-view-scope.mjs'
-import { SAVED_STAGE_SET, isSpotlightEligibleJob, localDayKey, recordBatchSkipExposure, selectSpotlightBatch } from '../src/jobs-deck.mjs'
+import { SAVED_STAGE_SET, exposureBucketOf, isSpotlightEligibleJob, localDayKey, recordBatchSkipExposure, selectSpotlightBatch } from '../src/jobs-deck.mjs'
 import { buildBoardsTogglePatch, formatBoardScanToast } from '../src/automation-toggles.mjs'
 import { Button, SegmentedControl, StateDot, Switch, Tag, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
 import { buildCuaCollectPrompt } from '../src/cua-prompt.mjs'
@@ -910,6 +910,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     return Array.isArray(raw) ? raw.filter(v => typeof v === 'string' && v) : []
   })
   const [exposureMap, setExposureMap] = React.useState(() => readJsonLocal(SPOTLIGHT_EXPOSURE_KEY, {}))
+  const [spotlightExhausted, setSpotlightExhausted] = React.useState(false)
   const [seedPrompt, setSeedPrompt] = React.useState({ text: '', nonce: 0 })
   const clearSeedPrompt = React.useCallback(() => {
     setSeedPrompt(cur => (cur.text ? { text: '', nonce: cur.nonce } : cur))
@@ -937,6 +938,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     const savedBatch = readJsonLocal(SPOTLIGHT_BATCH_KEY, [])
     setSpotlightBatchIds(Array.isArray(savedBatch) ? savedBatch.filter(v => typeof v === 'string' && v) : [])
     setExposureMap(readJsonLocal(SPOTLIGHT_EXPOSURE_KEY, {}))
+    setSpotlightExhausted(false)
   }, [state.profileKey])
   const listRef = React.useRef(null)
   const topRef = React.useRef(null)
@@ -988,26 +990,36 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
       .filter(item => item && !item.closedAt && item.match?.zone === 'rubric_v2' && item.match?.tier !== 'skip'),
     [spotlightBatchIds, oppById],
   )
-  const displayedSpotlightItems = resolvedSpotlightBatch.length > 0
-    ? resolvedSpotlightBatch
-    : spotlightPoolInfo.items
+  const displayedSpotlightItems = spotlightExhausted
+    ? []
+    : (resolvedSpotlightBatch.length > 0 ? resolvedSpotlightBatch : spotlightPoolInfo.items)
   const displayedIdSet = React.useMemo(
     () => new Set(displayedSpotlightItems.map(item => item.id)),
     [displayedSpotlightItems],
   )
   const hasAlternativeSpotlight = React.useMemo(
-    () => opportunities.some(item => isSpotlightEligibleJob(item) && !displayedIdSet.has(item.id)),
-    [opportunities, displayedIdSet],
+    () => opportunities.some(item => (
+      isSpotlightEligibleJob(item)
+      && exposureBucketOf(item.id, exposureMap) < 2
+      && !displayedIdSet.has(item.id)
+    )),
+    [opportunities, exposureMap, displayedIdSet],
   )
 
   React.useEffect(() => {
-    if (opportunities.length === 0) return
+    if (spotlightExhausted && spotlightPoolInfo.unseenCount > 0) {
+      setSpotlightExhausted(false)
+    }
+  }, [spotlightExhausted, spotlightPoolInfo.unseenCount])
+
+  React.useEffect(() => {
+    if (opportunities.length === 0 || spotlightExhausted) return
     if (resolvedSpotlightBatch.length === 0 && spotlightPoolInfo.items.length > 0) {
       const nextIds = spotlightPoolInfo.items.map(i => i.id)
       setSpotlightBatchIds(nextIds)
       writeProfileLocal(SPOTLIGHT_BATCH_KEY, JSON.stringify(nextIds))
     }
-  }, [opportunities.length, resolvedSpotlightBatch.length, spotlightPoolInfo.items])
+  }, [opportunities.length, resolvedSpotlightBatch.length, spotlightPoolInfo.items, spotlightExhausted])
 
   const openGoalEditor = React.useCallback(() => {
     setGoalEditing(true)
@@ -1246,13 +1258,21 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
       excludeIds: new Set(displayedSpotlightItems.map(item => item.id)),
     })
     const nextIds = nextBatch.items.map(item => item.id)
-    setSpotlightBatchIds(nextIds)
-    writeProfileLocal(SPOTLIGHT_BATCH_KEY, JSON.stringify(nextIds))
+    if (nextIds.length === 0) {
+      setSpotlightExhausted(true)
+      setSpotlightBatchIds([])
+      writeProfileLocal(SPOTLIGHT_BATCH_KEY, '[]')
+    } else {
+      setSpotlightExhausted(false)
+      setSpotlightBatchIds(nextIds)
+      writeProfileLocal(SPOTLIGHT_BATCH_KEY, JSON.stringify(nextIds))
+    }
   }, [displayedSpotlightItems, exposureMap, opportunities, config.timezone])
 
   const handleResetSpotlightExposures = React.useCallback(() => {
     setExposureMap({})
     writeProfileLocal(SPOTLIGHT_EXPOSURE_KEY, '{}')
+    setSpotlightExhausted(false)
     const fresh = selectSpotlightBatch(opportunities, {})
     const nextIds = fresh.items.map(item => item.id)
     setSpotlightBatchIds(nextIds)

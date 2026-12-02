@@ -11,6 +11,8 @@ import { readProfileSession, subscribeProfileChange, writeProfileSession } from 
 const list = value => (Array.isArray(value) ? value : [])
 
 const GEO_PALETTE = ['#17191c', '#315bd6', '#4b6584', '#7c8aa5', '#a3aebf', '#c5cdd9']
+const MIN_MARKET_INSIGHT_JDS = 8
+const MIN_MARKET_INSIGHT_COMPANIES = 3
 
 function HelpTip({ title, text, align = 'left' }) {
   return (
@@ -913,6 +915,10 @@ export default function MarketInsights({
   const running = insightOp.running || Boolean(radar?.running)
   const activeCount = stats?.activeCount ?? 0
   const jdCount = stats?.jdCount ?? 0
+  const companyCount = stats?.companyCount ?? 0
+  const sampleJobCount = jdCount || activeCount
+  const sampleSufficient = sampleJobCount >= MIN_MARKET_INSIGHT_JDS && companyCount >= MIN_MARKET_INSIGHT_COMPANIES
+  const effectiveSkillView = sampleSufficient ? skillView : 'table'
   const totalActiveCount = allStats?.activeCount ?? activeCount
   const hasAnyJobs = totalActiveCount > 0
 
@@ -1142,18 +1148,31 @@ export default function MarketInsights({
       {/* ================================================================
           SECTION 1: FOCAL HERO — Dynamic Capability Radar + Verdict & Telemetry
          ================================================================ */}
-      <section className="ca-ins-hero" aria-label={t('insights.heroAria')}>
-        <div className="ca-ins-hero-visual">
-          <div className="ca-ins-hero-visual-head">
-            <div className="ca-ins-title-with-tip">
-              <span className="ca-ins-kicker">{t('insights.radarTitle')}</span>
-              <HelpTip title={t('insights.radarTitle')} text={t('insights.radarHelpTip')} />
+      <section className={`ca-ins-hero${sampleSufficient ? '' : ' is-low-sample'}`} aria-label={t('insights.heroAria')}>
+        {sampleSufficient && (
+          <div className="ca-ins-hero-visual">
+            <div className="ca-ins-hero-visual-head">
+              <div className="ca-ins-title-with-tip">
+                <span className="ca-ins-kicker">{t('insights.radarTitle')}</span>
+                <HelpTip title={t('insights.radarTitle')} text={t('insights.radarHelpTip')} />
+              </div>
             </div>
+            <CapabilityRadarChart axes={radarAxes} hasResume={coverage.hasResume} t={t} />
           </div>
-          <CapabilityRadarChart axes={radarAxes} hasResume={coverage.hasResume} t={t} />
-        </div>
+        )}
 
         <div className="ca-ins-hero-main">
+          {!sampleSufficient && (
+            <div className="ca-ins-low-sample" role="status">
+              <strong>{t('insights.lowSampleTitle')}</strong>
+              <span>{t('insights.lowSampleDesc', {
+                companies: companyCount,
+                jds: sampleJobCount,
+                minCompanies: MIN_MARKET_INSIGHT_COMPANIES,
+                minJds: MIN_MARKET_INSIGHT_JDS,
+              })}</span>
+            </div>
+          )}
           <div className="ca-ins-hero-meta-row">
             <span className="ca-inline-mark ca-ins-kicker">
               <DeepSeekMark size={13} />
@@ -1574,30 +1593,32 @@ export default function MarketInsights({
                 ))}
               </div>
             )}
-            <div className="ca-insights-filter-pills" role="tablist" aria-label={t('insights.viewModeAria')}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={skillView === 'quadrant'}
-                className={`ca-insights-filter-pill${skillView === 'quadrant' ? ' is-active' : ''}`}
-                onClick={() => { skillViewTouchedRef.current = true; setSkillView('quadrant') }}
-              >
-                {t('insights.viewQuadrant')}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={skillView === 'table'}
-                className={`ca-insights-filter-pill${skillView === 'table' ? ' is-active' : ''}`}
-                onClick={() => { skillViewTouchedRef.current = true; setSkillView('table') }}
-              >
-                {t('insights.viewTable')}
-              </button>
-            </div>
+            {sampleSufficient && (
+              <div className="ca-insights-filter-pills" role="tablist" aria-label={t('insights.viewModeAria')}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveSkillView === 'quadrant'}
+                  className={`ca-insights-filter-pill${effectiveSkillView === 'quadrant' ? ' is-active' : ''}`}
+                  onClick={() => { skillViewTouchedRef.current = true; setSkillView('quadrant') }}
+                >
+                  {t('insights.viewQuadrant')}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveSkillView === 'table'}
+                  className={`ca-insights-filter-pill${effectiveSkillView === 'table' ? ' is-active' : ''}`}
+                  onClick={() => { skillViewTouchedRef.current = true; setSkillView('table') }}
+                >
+                  {t('insights.viewTable')}
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
-        {skillView === 'quadrant' ? (
+        {effectiveSkillView === 'quadrant' ? (
           <SkillQuadrantChart
             skills={filteredSkills}
             totalCompanies={stats?.companyCount ?? 1}

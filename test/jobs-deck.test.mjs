@@ -23,6 +23,7 @@ function makeRubricJob(id, overrides = {}) {
     id,
     company: overrides.company ?? `Co-${id}`,
     title: overrides.title ?? `AI Infra ${id}`,
+    location: overrides.location ?? '',
     stage: overrides.stage ?? 'discovered',
     feedback: overrides.feedback ?? null,
     closedAt: overrides.closedAt ?? '',
@@ -502,4 +503,22 @@ test('selectSpotlightBatch relaxes company cap before repeating cards from previ
   assert.equal(b2.items.length, 6)
   const overlap = b2.items.filter(j => b1Ids.has(j.id))
   assert.equal(overlap.length, 0, 'all 6 second-batch cards must be distinct from batch 1 when pool has 12 single-company roles')
+})
+
+test('selectSpotlightBatch excludes demoted roles and stops backfilling excluded previous-batch roles', () => {
+  const pool = [
+    makeRubricJob('fresh-1', { company: 'Alpha', title: 'Infra 1' }),
+    makeRubricJob('prev-1', { company: 'Beta', title: 'Infra 2' }),
+    makeRubricJob('demoted-1', { company: 'Gamma', title: 'Infra 3' }),
+  ]
+  const exposures = {
+    'demoted-1': { count: 3, lastDay: '2026-12-01' },
+  }
+  const batch = selectSpotlightBatch(pool, exposures, { excludeIds: new Set(['prev-1']) })
+  assert.deepEqual(batch.items.map(j => j.id), ['fresh-1'])
+  assert.equal(batch.demotedCount, 1)
+  assert.equal(batch.totalEligibleCount, 2)
+
+  const exhausted = selectSpotlightBatch(pool, exposures, { excludeIds: new Set(['fresh-1', 'prev-1']) })
+  assert.deepEqual(exhausted.items, [])
 })

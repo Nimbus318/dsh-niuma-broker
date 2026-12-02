@@ -321,7 +321,6 @@
     transition: none !important;
   }
   .ca-loading-shell { opacity: 1; }
-  .ca-model-disclosure[data-open='true'] > .ca-model-disclosure-inner { overflow: visible; }
 }
 
 /* ==========================================================================

@@ -719,7 +719,7 @@ export function createHostInspector({
         throw conflictError('简历内容在应用前已被其他编辑修改，已取消覆盖，请重新生成提案。')
       }
 
-      const selectedSet = Array.isArray(selectedIds) && selectedIds.length > 0
+      const selectedSet = Array.isArray(selectedIds)
         ? new Set(selectedIds.map(String))
         : null
       const chosen = proposal.items
