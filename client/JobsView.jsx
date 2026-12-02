@@ -391,7 +391,7 @@ function WatchTransparencyBar({ state, busy, act, compact = false, activeCompany
   const previewBoards = boards.slice(0, 5)
   const extraBoards = Math.max(0, boards.length - previewBoards.length)
   const userScope = resolveDefaultHiringScope(config)
-  const showDetails = !compact || filtersOpen || Boolean(activeCompanyKey || activeKeyword) || errorCount > 0 || boards.length === 0
+  const showDetails = !compact || filtersOpen || Boolean(activeCompanyKey || activeKeyword) || errorCount > 0
 
   return <section className={`ca-watch-card${compact && !showDetails ? ' is-compact' : ''}`} data-surface="watch-status" data-status={scanning ? 'scanning' : autoWatching ? 'active' : 'paused'} aria-label={t('jobs.watchAria')}>
     <div className="ca-watch-head">
@@ -419,7 +419,7 @@ function WatchTransparencyBar({ state, busy, act, compact = false, activeCompany
                   </span>
                 </span>
               )}
-              {compact && !showDetails && (
+              {compact && !showDetails && boards.length > 0 && (
                 <button
                   type="button"
                   className="ca-watch-summary-btn"
@@ -1425,6 +1425,26 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
 
   useRiseList(listRef, `${viewMode}:${inDismissedMode ? 'dismissed' : 'active'}:${stageFilter}:${companyFilter?.key || ''}:${keywordFilter}:${aiFilter?.label || ''}:${visibleJobs.length}:${query}`)
 
+  const watchBar = (
+    <WatchTransparencyBar
+      state={state}
+      busy={busy}
+      act={act}
+      compact={inSidebar}
+      activeCompanyKey={companyFilter?.key || ''}
+      activeKeyword={keywordFilter}
+      onToggleCompany={toggleCompanyFilter}
+      onToggleKeyword={toggleKeywordFilter}
+      onManageBoards={openBoards}
+      onEditGoal={openGoalEditor}
+      onSources={onSources}
+      onSeedPrompt={prompt => (inSidebar && typeof onStartSession === 'function'
+        ? onStartSession(prompt)
+        : setSeedPrompt(cur => ({ text: prompt, nonce: cur.nonce + 1 })))}
+    />
+  )
+  const showRail = !inSidebar || list(state.recordings?.interviews).length > 0 || notices.length > 0
+
   return <div className="ca-jobs-screen" data-surface="jobs" ref={topRef}>
     <div className="ca-dsh-page-head">
       <div className="ca-jobs-head-title">
@@ -1520,6 +1540,8 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
         onDismissGuide={dismissGoalGuide}
       />
     )}
+
+    {inSidebar && watchBar}
 
     {/* Unified Single-Layer Switcher + Pinned Collection Toolbar (0px jump across tabs) */}
     <div className="ca-jobs-mode-bar">
@@ -1848,7 +1870,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
         })()}
       </div>
 
-      <aside className="ca-jobs-rail" aria-label={t('jobs.railAria')}>
+      {showRail && <aside className="ca-jobs-rail" aria-label={t('jobs.railAria')}>
         {/* Things-style upcoming schedule with live macOS Calendar/Things/Reminders readback badges */}
         {!inSidebar && (
           <FollowUps
@@ -1863,23 +1885,8 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
           />
         )}
 
-        {/* Transparent Background Watchdog Status Bar (compact single-row collapsible in DSH) */}
-        <WatchTransparencyBar
-          state={state}
-          busy={busy}
-          act={act}
-          compact={inSidebar}
-          activeCompanyKey={companyFilter?.key || ''}
-          activeKeyword={keywordFilter}
-          onToggleCompany={toggleCompanyFilter}
-          onToggleKeyword={toggleKeywordFilter}
-          onManageBoards={openBoards}
-          onEditGoal={openGoalEditor}
-          onSources={onSources}
-          onSeedPrompt={prompt => (inSidebar && typeof onStartSession === 'function'
-            ? onStartSession(prompt)
-            : setSeedPrompt(cur => ({ text: prompt, nonce: cur.nonce + 1 })))}
-        />
+        {/* Transparent Background Watchdog Status Bar (shown on right rail in standalone view) */}
+        {!inSidebar && watchBar}
 
         {/* Standalone career command bar (omitted inside DSH sidebar where native chat owns commands) */}
         {!inSidebar && (
@@ -1919,7 +1926,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
             </article>)}
           </div>
         </Section>}
-      </aside>
+      </aside>}
     </div>
 
     {boardsTab && <BoardSubscribeSheet state={state} busy={busy} act={act} initialTab={boardsTab} onClose={() => setBoardsTab('')} onStartSession={onStartSession} />}

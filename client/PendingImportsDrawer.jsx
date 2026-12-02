@@ -68,6 +68,7 @@ export function CuaLauncherPanel({ config, onLaunch }) {
   ]
   const searchTerms = [...new Set(derivedTerms.map(s => String(s || '').trim()).filter(Boolean))]
   const [platformId, setPlatformId] = React.useState('zhipin')
+  const [targetCount, setTargetCount] = React.useState('8')
   const [extraNotes, setExtraNotes] = React.useState('')
 
   const activePlatform = CUA_PLATFORMS.find(p => p.id === platformId) || CUA_PLATFORMS[0]
@@ -84,7 +85,7 @@ export function CuaLauncherPanel({ config, onLaunch }) {
       searchTerms,
       hiringScope,
       careerLevel,
-      targetCount: mode === 'hunt' ? 8 : 6,
+      targetCount: Number(targetCount) || 8,
       extraNotes: extraNotes.trim(),
     })
   }
@@ -110,13 +111,20 @@ export function CuaLauncherPanel({ config, onLaunch }) {
         })}
       </div>
 
-      <input
-        value={extraNotes}
-        onChange={e => setExtraNotes(e.target.value)}
-        placeholder={t('jobs.cuaExtraNotesPh')}
-        aria-label={t('jobs.cuaExtraNotesLabel')}
-        maxLength={240}
-      />
+      <div className="ca-cua-note-row">
+        <input
+          value={extraNotes}
+          onChange={e => setExtraNotes(e.target.value)}
+          placeholder={t('jobs.cuaExtraNotesPh')}
+          aria-label={t('jobs.cuaExtraNotesLabel')}
+          maxLength={240}
+        />
+        <select value={targetCount} onChange={e => setTargetCount(e.target.value)} aria-label={t('jobs.cuaCountLabel')}>
+          <option value="5">{t('jobs.cuaCountOption', { count: 5 })}</option>
+          <option value="8">{t('jobs.cuaCountOption', { count: 8 })}</option>
+          <option value="12">{t('jobs.cuaCountOption', { count: 12 })}</option>
+        </select>
+      </div>
 
       <div className="ca-inline ca-collect-actions">
         <Button type="submit" variant="primary" size="sm">

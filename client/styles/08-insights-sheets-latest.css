@@ -2186,6 +2186,19 @@
   gap: 10px;
   flex-wrap: wrap;
 }
+.ca-cua-note-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ca-cua-note-row input {
+  flex: 1;
+  min-width: 0;
+}
+.ca-cua-note-row select {
+  flex: none;
+  width: auto;
+}
 .ca-collect-env-details {
   font-size: 12px;
   color: var(--ca-subtle);

@@ -2522,6 +2522,66 @@
     pointer-events: auto;
   }
 }
+@container ca-page (min-width: 780px) {
+  .ca-jobs-cockpit.is-single-col .ca-job-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    overflow: visible;
+  }
+  .ca-jobs-cockpit.is-single-col .ca-job-list .ca-job-card {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    align-content: space-between;
+    height: 100%;
+    padding: 14px 15px 12px;
+    border-radius: 14px;
+    border: 1px solid var(--ca-line);
+    background: var(--ca-bg);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
+    transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+  }
+  .ca-jobs-cockpit.is-single-col .ca-job-list .ca-job-card + .ca-job-card::before,
+  .ca-jobs-cockpit.is-single-col .ca-job-list .ca-job-card::after {
+    display: none;
+  }
+  .ca-jobs-cockpit.is-single-col .ca-job-list .ca-job-card:hover {
+    border-color: var(--ca-line-strong);
+    background: var(--ca-bg);
+    box-shadow: var(--ca-shadow-soft);
+    transform: translateY(-1px);
+  }
+  .ca-jobs-cockpit.is-single-col .ca-job-list .ca-job-card-main {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .ca-jobs-cockpit.is-single-col .ca-job-list .ca-job-card-side {
+    width: 100%;
+    min-height: 0;
+    gap: 8px;
+    justify-content: flex-end;
+    padding-top: 8px;
+    margin-top: auto;
+    border-top: 0.5px solid var(--ca-line-subtle);
+  }
+  .ca-jobs-cockpit.is-single-col .ca-job-list .ca-job-card-actions {
+    position: static;
+    transform: none;
+    margin-right: auto;
+    padding: 0;
+    background: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .ca-jobs-cockpit.is-single-col .ca-job-list .ca-job-card > .ca-feedback-bar {
+    margin-left: 0;
+    width: 100%;
+  }
+}
 
 /* ==========================================================================
    v0.16.2 SCULPTED HORIZONTAL JOURNEY RAIL inside JobDetailSheet

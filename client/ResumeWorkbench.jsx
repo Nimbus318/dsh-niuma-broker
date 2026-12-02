@@ -1133,22 +1133,6 @@ function ResumeWorkbench({
                   <Icon name="layers" size={13} />
                   <span>{evidenceCountTotal > 0 ? t('resume.libraryBtnCount', { count: evidenceCountTotal }) : t('resume.libraryBtn')}</span>
                 </button>
-                {(activeResumeCount >= 2 || archivedResumeCount > 0) && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="ca-studio-menu-item"
-                    onClick={() => { setMoreOpen(false); setGraphFilter('all') }}
-                  >
-                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                      <circle cx="4.5" cy="3.5" r="1.8" stroke="currentColor" strokeWidth="1.4" />
-                      <circle cx="4.5" cy="12.5" r="1.8" stroke="currentColor" strokeWidth="1.4" />
-                      <circle cx="11.5" cy="6.2" r="1.8" stroke="currentColor" strokeWidth="1.4" />
-                      <path d="M4.5 5.3v5.4M11.5 8v1.1c0 1.8-1.4 3.2-3.2 3.2H6.3" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-                    </svg>
-                    <span>{t('graph.triggerAria')}</span>
-                  </button>
-                )}
               </div>
             )
           })()}

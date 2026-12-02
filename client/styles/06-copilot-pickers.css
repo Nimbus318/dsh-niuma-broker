@@ -457,9 +457,9 @@
   left: -10px;
 }
 .ca-tip-pop.is-right {
-  right: 0;
-  left: auto;
-  width: 282px;
+  left: 0;
+  right: auto;
+  width: min(276px, calc(100cqi - 32px));
 }
 .ca-tip-pop.is-row-full {
   left: 0;
