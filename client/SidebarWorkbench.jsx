@@ -54,11 +54,16 @@ function useInspectorSnapshot({ visible = true, explicitJobIds = null, explicitR
     }
 
     const onBump = () => { void loadRef.current(controller.signal) }
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && !document.hidden) void checkVersion()
+    }
     if (typeof window !== 'undefined') window.addEventListener('niuma:inspector-bump', onBump)
-    const timer = window.setInterval(checkVersion, 1000)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
+    const timer = window.setInterval(checkVersion, 5000)
     return () => {
       window.clearInterval(timer)
       if (typeof window !== 'undefined') window.removeEventListener('niuma:inspector-bump', onBump)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
       controller.abort()
     }
   }, [visible, loadSnapshot, locale])

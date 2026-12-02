@@ -943,6 +943,10 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const listRef = React.useRef(null)
   const topRef = React.useRef(null)
   const opportunities = list(state.opportunities)
+  const pendingIntakes = React.useMemo(
+    () => list(state.intakes).filter(item => item && item.status === 'pending'),
+    [state.intakes],
+  )
   const notices = list(state.notifications)
   const boards = list(config.boards)
   const userScope = resolveDefaultHiringScope(config)
@@ -1572,6 +1576,30 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     </div>
 
     {compareBanner}
+
+    {inSidebar && pendingIntakes.map(item => {
+      const targetJob = item.opportunityId ? oppById.get(item.opportunityId) : null
+      const roleLabel = targetJob ? [targetJob.company, targetJob.title].filter(Boolean).join(' · ') : ''
+      const acceptLabel = item.kind === 'receipt' ? t('composer.acceptReceipt') : t('common.confirm')
+      const badgeLabel = item.kind === 'receipt' ? t('composer.titleReceipt') : t('composer.titleSuggestion')
+      return (
+        <section key={item.id} className="ca-sb-bridge-card">
+          <div className="ca-sb-bridge-head">
+            <div className="ca-sb-bridge-title">
+              <strong>{badgeLabel}</strong>
+              {roleLabel && <span className="ca-sb-bridge-badge">{roleLabel}</span>}
+            </div>
+            <div className="ca-sb-bridge-actions">
+              <Button variant="ghost" size="sm" disabled={!!busy}
+                onClick={() => act('dismiss-intake', { id: item.id }, t('composer.toastDismissed'))}>{t('common.dismiss')}</Button>
+              <Button variant="primary" size="sm" disabled={!!busy}
+                onClick={() => act('accept-intake', { id: item.id }, t('composer.toastSaved'))}>{acceptLabel}</Button>
+            </div>
+          </div>
+          <p className="ca-sb-bridge-summary">{item.question || item.summary}</p>
+        </section>
+      )
+    })}
 
     {pendingDrawerOpen && pendingOpportunities.length > 0 && (
       <PendingImportsDrawer

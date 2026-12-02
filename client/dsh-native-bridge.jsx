@@ -16,6 +16,7 @@ const WORKBENCH_TOOL_INTENTS = new Map([
   ['career_broker_read_jd_span', 'jobs'],
   ['career_broker_inspect_resume', 'resume'],
   ['career_broker_propose_resume_edits', 'resume'],
+  ['career_broker_propose_progress', 'jobs'],
   ['career_broker_import_opportunity', 'jobs'],
   ['career_broker_register_ats_board', 'jobs'],
   ['career_broker_record_work_win', 'resume'],

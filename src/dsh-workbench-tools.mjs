@@ -20,7 +20,7 @@ function formatLineNumberedMarkdown(text, maxLines = 180) {
 }
 
 /**
- * Registers the 5 scoped, privacy-gated native DSH workbench tools on `ctx.tools`.
+ * Registers the scoped, privacy-gated native DSH workbench tools on `ctx.tools`.
  */
 export function registerWorkbenchDshTools({
   ctx,
@@ -30,6 +30,7 @@ export function registerWorkbenchDshTools({
   getGateEpoch,
   store,
   inspector,
+  proposeProgress,
   getLocale = () => 'zh',
 }) {
   const toolsSvc = optionalService?.('tools')
@@ -371,8 +372,77 @@ export function registerWorkbenchDshTools({
     },
   }
 
+  const proposeProgressTool = {
+    name: 'career_broker_propose_progress',
+    description: 'Stage a verified application/interview/offer progress update for ONE existing Niuma Broker job posting into the Right Sidebar for explicit human confirmation (NEVER advances job stage silently before the user clicks confirm).',
+    parameters: {
+      type: 'object',
+      properties: {
+        opportunityId: { type: 'string', description: 'Exact existing job opportunity ID' },
+        type: {
+          type: 'string',
+          enum: [
+            'opened', 'application_prepared', 'contact_sent', 'resume_sent',
+            'application_submitted', 'application_acknowledged',
+            'interview_invited', 'interview_confirmed', 'interview_completed',
+            'offer_received', 'offer_accepted', 'offer_declined', 'rejected', 'withdrawn', 'started',
+          ],
+          description: 'Progress milestone type',
+        },
+        evidence: { type: 'string', description: 'Verbatim quote or confirmed user fact supporting this update' },
+        occurredAt: { type: 'string', description: 'Optional ISO 8601 timestamp with timezone' },
+        round: { type: 'string', description: 'Interview round name (required for interview_* types)' },
+        startsAt: { type: 'string', description: 'ISO 8601 interview start time (required for interview_confirmed)' },
+        endsAt: { type: 'string', description: 'ISO 8601 interview end time (required for interview_confirmed)' },
+        location: { type: 'string', description: 'Optional interview location or meeting link' },
+        material: { type: 'string', description: 'Resume version title/label (required for application_submitted or resume_sent)' },
+        form: { type: 'string', enum: ['written', 'verbal'], description: 'Offer form (required for offer_received)' },
+        replyBy: { type: 'string', description: 'Optional ISO 8601 offer reply deadline' },
+        notes: { type: 'string', description: 'Optional extra notes' },
+        summary: { type: 'string', description: 'Optional short human-readable summary shown in sidebar card' },
+      },
+      required: ['opportunityId', 'type', 'evidence'],
+    },
+    output: makeOutput((args, value) => {
+      try {
+        const parsed = JSON.parse(String(value || '{}'))
+        return {
+          niumaWorkbench: true,
+          intent: 'jobs',
+          version: parsed.version,
+          intakeId: parsed.intakeId,
+          opportunityId: parsed.opportunityId,
+          type: parsed.type,
+        }
+      } catch {
+        return { niumaWorkbench: true, intent: 'jobs', opportunityId: args?.opportunityId || '' }
+      }
+    }),
+    presentCall: () => ({
+      card: 'generic',
+      kind: 'edit',
+      title: currentLocale().startsWith('en') ? 'Stage job progress update' : '暂存投递进度建议',
+    }),
+    execute: async (args = {}) => {
+      const gateEpoch = captureGate()
+      if (typeof proposeProgress !== 'function') {
+        throw new Error('Progress staging is unavailable in this host session.')
+      }
+      const res = await proposeProgress(args, currentLocale())
+      assertGateUnchanged(gateEpoch)
+      return JSON.stringify({
+        version: res.version,
+        intakeId: res.id,
+        opportunityId: res.opportunityId,
+        type: res.type,
+        summary: res.summary,
+        instruction: '已将进展建议暂存到右侧「求职」工作台上方，请提示用户在右侧点确认落账。',
+      })
+    },
+  }
+
   const disposers = []
-  for (const tool of [listFocusJobsTool, compareJobsTool, readJdSpanTool, inspectResumeTool, proposeResumeEditsTool]) {
+  for (const tool of [listFocusJobsTool, compareJobsTool, readJdSpanTool, inspectResumeTool, proposeResumeEditsTool, proposeProgressTool]) {
     try {
       const off = toolsSvc.register(tool)
       if (typeof off === 'function') disposers.push(off)

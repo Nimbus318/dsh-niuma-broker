@@ -396,6 +396,7 @@ test('Scheme B staging drawer, duplicate in-place updates, DSH native tools, and
     'career_broker_import_opportunity',
     'career_broker_inspect_resume',
     'career_broker_list_focus_jobs',
+    'career_broker_propose_progress',
     'career_broker_propose_resume_edits',
     'career_broker_read_jd_span',
     'career_broker_record_work_win',

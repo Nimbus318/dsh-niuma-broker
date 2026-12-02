@@ -110,6 +110,7 @@ test('v0.2.0 workbench tools enforce sendToModel=false strictly while local insp
     'career_broker_read_jd_span',
     'career_broker_inspect_resume',
     'career_broker_propose_resume_edits',
+    'career_broker_propose_progress',
   ]) {
     const tool = registeredTools.get(name)
     assert.ok(tool, `Expected tool ${name} to be registered`)
@@ -208,6 +209,64 @@ test('v0.2.0 picker ranking, exact-selection compare_jobs, and receipt-note / pr
   assert.deepEqual(snap.data.jobs.items.map(i => i.id), [jA, jB])
   assert.equal(snap.data.jobs.verdict, 'Role B 已约面且贴合 GPU 方向')
   void dir
+})
+
+test('career_broker_propose_progress enforces sendToModel, validates milestone fields, stages pending intake, and advances stage only on confirm', async t => {
+  const gateOff = await mountHostFixture(t, { sendToModel: false })
+  await gateOff.callPost('action', {
+    action: 'job-add',
+    job: { company: 'GateCo', title: 'Infra', url: 'https://jobs.example.invalid/gate' },
+  })
+  const gateState = await gateOff.callGet('state')
+  const gateJobId = gateState.data.opportunities[0].id
+  await assert.rejects(
+    () => gateOff.registeredTools.get('career_broker_propose_progress').execute({
+      opportunityId: gateJobId,
+      type: 'application_submitted',
+      evidence: '已投递官网',
+      material: '主简历',
+    }),
+    /sendToModel=false/,
+  )
+
+  const { registeredTools, callGet, callPost } = await mountHostFixture(t, { sendToModel: true })
+  await callPost('action', {
+    action: 'job-add',
+    job: { company: 'Nimbus', title: 'GPU Infra', url: 'https://jobs.example.invalid/nimbus' },
+  })
+  const st0 = await callGet('state')
+  const jobId = st0.data.opportunities[0].id
+  assert.equal(st0.data.opportunities[0].stage, 'discovered')
+
+  // Missing required round on interview_completed must fail validation before staging
+  await assert.rejects(
+    () => registeredTools.get('career_broker_propose_progress').execute({
+      opportunityId: jobId,
+      type: 'interview_completed',
+      evidence: '二面完了',
+    }),
+    /interview round/i,
+  )
+
+  const staged = JSON.parse(await registeredTools.get('career_broker_propose_progress').execute({
+    opportunityId: jobId,
+    type: 'interview_completed',
+    round: '二面',
+    evidence: '二面刚结束，整体顺畅',
+  }))
+  assert.ok(staged.intakeId)
+  assert.equal(staged.type, 'interview_completed')
+
+  // Opportunity stage must NOT mutate until explicit confirmation
+  const stAfterStage = await callGet('state')
+  assert.equal(stAfterStage.data.opportunities[0].stage, 'discovered')
+  assert.equal(stAfterStage.data.intakes.length, 1)
+
+  const confirmed = await callPost('action', { action: 'accept-intake', id: staged.intakeId })
+  assert.equal(confirmed.status, 200)
+  const stAfterAccept = await callGet('state')
+  assert.equal(stAfterAccept.data.intakes.length, 0)
+  assert.equal(stAfterAccept.data.opportunities[0].stage, 'interview_completed')
 })
 
 test('v0.2.0 resume proposal enforces fact-guard, baseline conflict 409, selective apply, and 1-click undo', async t => {
@@ -863,6 +922,7 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
     'career_broker_read_jd_span',
     'career_broker_inspect_resume',
     'career_broker_propose_resume_edits',
+    'career_broker_propose_progress',
     'career_broker_import_opportunity',
     'career_broker_register_ats_board',
     'career_broker_record_work_win',

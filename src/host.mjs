@@ -20,7 +20,7 @@ import { organizeResumeVersions } from './resume-versions.mjs'
 import {
   boardSourceId, canFetchOpportunityDetail, createInterviewIcs, fetchOpportunityDetail,
   interviewGroupKey, MAX_SOURCES, prepareApplicationHandoff, projectOpportunityStage,
-  resolveOpportunityDetailTarget, validateBoardSource,
+  resolveOpportunityDetailTarget, validateBoardSource, validateReceipt,
 } from './opportunities.mjs'
 import {
   CAREER_LEVELS, MAX_EXCLUSION_RULES, modelJson, modelRoute,
@@ -524,7 +524,7 @@ export async function apply(ctx) {
     return result
   }
 
-  async function commit(change) {
+  async function commit(change, { touchInspector = true } = {}) {
     const out = await withFileLock(file, async () => {
       const latest = await readState(file)
       delete latest[LEGACY_CALIBRATION]
@@ -536,7 +536,7 @@ export async function apply(ctx) {
       cachedView = null
       cachedMarket = null
     })
-    inspector?.touch?.()
+    if (touchInspector) inspector?.touch?.()
     return out
   }
 
@@ -1259,7 +1259,7 @@ export async function apply(ctx) {
             let nextHistory = recordMarketHistorySnapshot(next.marketHistory ?? [], analysis, nowIso)
             nextHistory = recordMarketHistorySnapshot(nextHistory, otherAnalysis, nowIso)
             next.marketHistory = nextHistory
-          })
+          }, { touchInspector: false })
           publish('market.insight.updated', { scope: normalizedScope, id: record.id })
           return record
         })
@@ -1961,7 +1961,7 @@ ${uiLanguageDirective(loc)}`, {
       const saved = await exclusive(async () => {
         if (closed || atRevision !== revision) throw new Error(isEn ? 'Career settings changed; please regenerate.' : '求职设置已变化，请重新生成材料。')
         await store.exportResume(resume)
-        await commit(next => { next.drafts = [...next.drafts.filter(row => row.opportunityId !== id), draft] })
+        await commit(next => { next.drafts = [...next.drafts.filter(row => row.opportunityId !== id), draft] }, { touchInspector: false })
         publish('opportunity.draft', { opportunityId: id, draftId: draft.id })
         return draft
       })
@@ -2096,7 +2096,7 @@ ${uiLanguageDirective(loc)}`, {
         if (closed || atRevision !== revision) throw new Error(isEn ? 'Career settings changed; please re-analyze.' : '求职设置已变化，请重新拆解。')
         await commit(next => {
           next.intels = [...(next.intels ?? []).filter(row => row.opportunityId !== id), intel]
-        })
+        }, { touchInspector: false })
         publish('opportunity.intel', { opportunityId: id })
         return intel
       })
@@ -2213,7 +2213,7 @@ ${uiLanguageDirective(loc)}`, {
           const keys = Object.keys(nextMap)
           if (keys.length > 60) delete nextMap[keys[0]]
           next.jdProbes = nextMap
-        })
+        }, { touchInspector: false })
         return committedRecord
       })
       tracker.update('ready', { detail: isEn ? 'Quick brief ready' : '技术速查已就绪' })
@@ -2522,7 +2522,7 @@ ${uiLanguageDirective(loc)}`, {
     }
     return exclusive(async () => {
       if (closed || atRevision !== revision) throw new Error('转写授权已变化，请重新复盘。')
-      await commit(next => { next.interviewNotes = [...(next.interviewNotes ?? []), note] })
+      await commit(next => { next.interviewNotes = [...(next.interviewNotes ?? []), note] }, { touchInspector: false })
       publish('interview.debriefed', { opportunityId: job.id, noteId: note.id })
       return note
     })
@@ -2787,6 +2787,61 @@ ${uiLanguageDirective(loc)}`, {
     })
   }
 
+  async function proposeProgressIntake(args = {}, loc = activeLocale()) {
+    const isEn = normalizeLocale(loc, 'zh') === 'en'
+    const opportunityId = String(args?.opportunityId || '').trim()
+    const job = (control.opportunities ?? []).find(item => item.id === opportunityId)
+    if (!job) {
+      throw new Error(isEn ? `Job posting not found: ${opportunityId || '(empty)'}` : `找不到指定岗位：${opportunityId || '（空）'}`)
+    }
+    const rawData = {
+      opportunityId,
+      type: String(args?.type || '').trim(),
+      occurredAt: String(args?.occurredAt || '').trim() || new Date().toISOString(),
+      evidence: String(args?.evidence || '').trim(),
+      ...(args?.round ? { round: String(args.round).trim() } : {}),
+      ...(args?.startsAt ? { startsAt: String(args.startsAt).trim() } : {}),
+      ...(args?.endsAt ? { endsAt: String(args.endsAt).trim() } : {}),
+      ...(args?.location ? { location: String(args.location).trim() } : {}),
+      ...(args?.material ? { material: String(args.material).trim() } : {}),
+      ...(args?.materialId ? { materialId: String(args.materialId).trim() } : {}),
+      ...(args?.form ? { form: String(args.form).trim() } : {}),
+      ...(args?.replyBy ? { replyBy: String(args.replyBy).trim() } : {}),
+      ...(args?.notes ? { notes: String(args.notes).trim() } : {}),
+    }
+    const validated = validateReceipt({ ...rawData, id: 'preview', confirmed: true, source: 'manual' })
+    const { id: _id, confirmed: _confirmed, source: _source, ...normalizedData } = validated
+    const roleLabel = [job.company, job.title].filter(Boolean).join(' · ') || opportunityId
+    const summary = String(args?.summary || '').trim().slice(0, 200) || `${roleLabel} — ${normalizedData.type}`
+    const atRevision = revision
+    return exclusive(async () => {
+      if (closed || atRevision !== revision) throw new Error(isEn ? 'Broker settings changed; please retry.' : '经纪人设置刚刚变化，请重新提交。')
+      const item = {
+        id: randomUUID(),
+        kind: 'receipt',
+        summary,
+        data: normalizedData,
+        opportunityId,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      }
+      await commit(next => {
+        next.intakes = [
+          ...(next.intakes ?? []).filter(entry => !(entry.kind === 'receipt' && entry.opportunityId === opportunityId && entry.data?.type === normalizedData.type)),
+          item,
+        ].slice(-30)
+      })
+      publish('intake.proposed', { intakeId: item.id, kind: 'receipt' })
+      return {
+        id: item.id,
+        version: inspector?.getVersion?.() ?? 0,
+        opportunityId,
+        type: normalizedData.type,
+        summary,
+      }
+    })
+  }
+
   async function acceptIntake(id) {
     const item = (control.intakes ?? []).find(entry => entry.id === id && entry.status === 'pending')
     if (!item) throw new Error('这条建议已处理。')
@@ -2909,7 +2964,7 @@ ${uiLanguageDirective(loc)}`, {
         case 'recording-dismiss': {
           pendingInterview(body.id)
           recordingReviews.get(body.id)?.abort()
-          await commit(next => { next.recordings.find(item => item.id === body.id).status = 'dismissed' })
+          await commit(next => { next.recordings.find(item => item.id === body.id).status = 'dismissed' }, { touchInspector: false })
           publish('recording.dismissed', { recordingId: body.id })
           return { dismissed: true }
         }
@@ -3587,6 +3642,7 @@ ${uiLanguageDirective(loc)}`, {
       getGateEpoch: () => revision,
       store,
       inspector,
+      proposeProgress: (args, loc) => proposeProgressIntake(args, loc),
       getLocale: () => activeLocale(),
     })
     const runBackgroundLoop = () => {
