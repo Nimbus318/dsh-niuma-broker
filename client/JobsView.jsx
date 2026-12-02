@@ -19,7 +19,7 @@ import { DeepSeekMark, EmptySearchEmblem, PatrolEmblem } from './Emblems.jsx'
 import { Icon, Section } from './ResumeLibrary.jsx'
 import { boardForSourceId, contextualBoardChannelLabel, hiringScopeLabel, isCnBoard, list, opportunityOriginLabel, readableDate, stageLabel } from './shared.js'
 import { getActiveLocale, useI18n } from './i18n.jsx'
-import { formatJobMention, triggerWorkbenchJobsSend } from './dsh-native-bridge.jsx'
+import { triggerWorkbenchJobsSend } from './dsh-native-bridge.jsx'
 import {
   captureProfileContext,
   checkProfileMismatch,
@@ -323,9 +323,10 @@ function shortClock(iso, zone, locale = 'zh') {
   }
 }
 
-function WatchTransparencyBar({ state, busy, act, activeCompanyKey = '', activeKeyword = '', onToggleCompany, onToggleKeyword, onManageBoards, onEditGoal, onSources, onSeedPrompt }) {
+function WatchTransparencyBar({ state, busy, act, compact = false, activeCompanyKey = '', activeKeyword = '', onToggleCompany, onToggleKeyword, onManageBoards, onEditGoal, onSources, onSeedPrompt }) {
   const { t, locale } = useI18n()
   const [expanded, setExpanded] = React.useState(false)
+  const [filtersOpen, setFiltersOpen] = React.useState(false)
   const [pulling, setPulling] = React.useState(false)
   const { config, watch, mode, personalSync } = state
   const rawBoards = list(config.boards)
@@ -390,31 +391,43 @@ function WatchTransparencyBar({ state, busy, act, activeCompanyKey = '', activeK
   const previewBoards = boards.slice(0, 5)
   const extraBoards = Math.max(0, boards.length - previewBoards.length)
   const userScope = resolveDefaultHiringScope(config)
+  const showDetails = !compact || filtersOpen || Boolean(activeCompanyKey || activeKeyword) || errorCount > 0 || boards.length === 0
 
-  return <section className="ca-watch-card" data-surface="watch-status" data-status={scanning ? 'scanning' : autoWatching ? 'active' : 'paused'} aria-label={t('jobs.watchAria')}>
+  return <section className={`ca-watch-card${compact && !showDetails ? ' is-compact' : ''}`} data-surface="watch-status" data-status={scanning ? 'scanning' : autoWatching ? 'active' : 'paused'} aria-label={t('jobs.watchAria')}>
     <div className="ca-watch-head">
       <div className="ca-watch-head-left">
-        <PatrolEmblem size={28} active={autoWatching} scanning={scanning} />
+        <PatrolEmblem size={compact ? 22 : 28} active={autoWatching} scanning={scanning} />
         <div className="ca-watch-toggle is-static">
           <span className="ca-watch-title-row">
             <span className="ca-watch-status">{statusTitle}</span>
             {errorCount > 0 && <span className="ca-watch-err-pill">{t('jobs.watchErrCount', { count: errorCount })}</span>}
           </span>
-          {scheduleMeta && (
+          {(scheduleMeta || (compact && !showDetails)) && (
             <span className="ca-watch-time-row">
-              <span className="ca-watch-time">{scheduleMeta}</span>
-              <span className="ca-tip-anchor">
+              {scheduleMeta && <span className="ca-watch-time">{scheduleMeta}</span>}
+              {scheduleMeta && (
+                <span className="ca-tip-anchor">
+                  <button
+                    type="button"
+                    className="ca-inline-help"
+                    aria-label={t('jobs.watchFreqHelpAria')}
+                    onClick={() => onSeedPrompt?.(t('jobs.watchFreqSeed'))}
+                  >?</button>
+                  <span className="ca-tip-pop is-left" role="tooltip">
+                    <strong>{t('jobs.watchFreqTitle')}</strong>
+                    <span>{t('jobs.watchFreqDesc')}</span>
+                  </span>
+                </span>
+              )}
+              {compact && !showDetails && (
                 <button
                   type="button"
-                  className="ca-inline-help"
-                  aria-label={t('jobs.watchFreqHelpAria')}
-                  onClick={() => onSeedPrompt?.(t('jobs.watchFreqSeed'))}
-                >?</button>
-                <span className="ca-tip-pop is-left" role="tooltip">
-                  <strong>{t('jobs.watchFreqTitle')}</strong>
-                  <span>{t('jobs.watchFreqDesc')}</span>
-                </span>
-              </span>
+                  className="ca-watch-summary-btn"
+                  onClick={() => setFiltersOpen(true)}
+                >
+                  {t('jobs.watchingCount', { count: boards.length })}{terms.length > 0 ? ` · ${t('jobs.profileKeywords')} ${terms.length}` : ''}
+                </button>
+              )}
             </span>
           )}
         </div>
@@ -436,11 +449,25 @@ function WatchTransparencyBar({ state, busy, act, activeCompanyKey = '', activeK
             {scanning ? <><StateDot state="ongoing" size={10} /> {t('jobs.scanningNow')}</> : <><Icon name="refresh" size={13} /> {t('jobs.scanNow')}</>}
           </Button>
           <Switch label={t('jobs.autoWatchLabel')} checked={autoWatching} disabled={!!busy} onChange={toggleAutoWatch} />
+          {compact && (
+            <button
+              type="button"
+              className="ca-watch-fold-btn"
+              aria-expanded={showDetails}
+              aria-label={showDetails ? t('jobs.watchCollapseFilters') : t('jobs.watchExpandFilters')}
+              title={showDetails ? t('jobs.watchCollapseFilters') : t('jobs.watchExpandFilters')}
+              onClick={() => setFiltersOpen(v => !v)}
+            >
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M4.5 6.2 8 9.8l3.5-3.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          )}
         </>}
       </div>
     </div>
 
-    <div className="ca-watch-strip">
+    {showDetails && <div className="ca-watch-strip">
       <div className="ca-watch-prop-row">
         <button type="button" className="ca-watch-kicker is-link" onClick={() => onManageBoards('curated')}>{t('jobs.watchingCount', { count: boards.length })}</button>
         {boards.length > 0 ? <div className="ca-watch-wrap-list">
@@ -519,7 +546,7 @@ function WatchTransparencyBar({ state, busy, act, activeCompanyKey = '', activeK
           {watch.lastError}
         </p>
       )}
-    </div>
+    </div>}
   </section>
 }
 
@@ -1234,21 +1261,6 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const visibleLimit = DEFAULT_JOB_LIMIT + extraVisible
   const visibleJobs = filtered.slice(0, visibleLimit)
   const hiddenJobCount = Math.max(0, filtered.length - visibleJobs.length)
-  const triggerCompareInMainChat = () => {
-    const isActive = j => !j.closedAt && j.feedback?.status !== 'dismissed'
-    const sourcePool = (viewMode === 'spotlight' ? displayedSpotlightItems : visibleJobs).filter(isActive)
-    const pinned = opportunities.filter(j => j.feedback?.status === 'pinned' && !j.closedAt)
-    const activePool = opportunities.filter(isActive)
-    const picks = (sourcePool.length > 0 ? sourcePool : (pinned.length > 0 ? pinned : (activePool.length > 0 ? activePool : opportunities))).slice(0, 3)
-    if (picks.length === 0) {
-      onStartSession?.(t('workbench.discoverJobsPrompt'))
-      return
-    }
-    const comparePrompt = t('workbench.compareJobsPrompt', { count: picks.length })
-    if (!triggerWorkbenchJobsSend(picks, { prompt: comparePrompt }) && onStartSession) {
-      onStartSession(`${picks.map(formatJobMention).join(' ')}\n${comparePrompt}`)
-    }
-  }
 
   const handleNextSpotlightBatch = React.useCallback(() => {
     const unactedIds = displayedSpotlightItems
@@ -1560,16 +1572,6 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
         >
           {manual ? t('common.collapse') : t('jobs.addJob')}
         </Button>
-        {opportunities.length > 0 && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="ca-nowrap-btn"
-            onClick={() => triggerCompareInMainChat()}
-          >
-            {t('workbench.sendToMainChat')}
-          </Button>
-        )}
       </div>
     </div>
 
@@ -1637,8 +1639,21 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
       />
     )}
 
-    {/* 2-Column Desktop Cockpit */}
-    <div className="ca-jobs-cockpit">
+    {inSidebar && (
+      <FollowUps
+        opportunities={state.opportunities}
+        timezone={config.timezone}
+        personalSync={state.personalSync}
+        personalSchedule={config.personalSchedule}
+        busy={busy}
+        act={act}
+        onOpenJob={onOpenJob}
+        onSources={onSources}
+      />
+    )}
+
+    {/* 2-Column Desktop Cockpit (single-col inside DSH where native chat lives on the left) */}
+    <div className={`ca-jobs-cockpit${inSidebar ? ' is-single-col' : ''}`}>
       <div className="ca-jobs-main">
         {viewMode === 'spotlight' ? (
           <JobsSpotlightDeck
@@ -1835,22 +1850,25 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
 
       <aside className="ca-jobs-rail" aria-label={t('jobs.railAria')}>
         {/* Things-style upcoming schedule with live macOS Calendar/Things/Reminders readback badges */}
-        <FollowUps
-          opportunities={state.opportunities}
-          timezone={config.timezone}
-          personalSync={state.personalSync}
-          personalSchedule={config.personalSchedule}
-          busy={busy}
-          act={act}
-          onOpenJob={onOpenJob}
-          onSources={onSources}
-        />
+        {!inSidebar && (
+          <FollowUps
+            opportunities={state.opportunities}
+            timezone={config.timezone}
+            personalSync={state.personalSync}
+            personalSchedule={config.personalSchedule}
+            busy={busy}
+            act={act}
+            onOpenJob={onOpenJob}
+            onSources={onSources}
+          />
+        )}
 
-        {/* Transparent Background Watchdog Status Bar (Active vs Passive clarity) */}
+        {/* Transparent Background Watchdog Status Bar (compact single-row collapsible in DSH) */}
         <WatchTransparencyBar
           state={state}
           busy={busy}
           act={act}
+          compact={inSidebar}
           activeCompanyKey={companyFilter?.key || ''}
           activeKeyword={keywordFilter}
           onToggleCompany={toggleCompanyFilter}
@@ -1863,8 +1881,8 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
             : setSeedPrompt(cur => ({ text: prompt, nonce: cur.nonce + 1 })))}
         />
 
-        {/* Standalone career command bar OR native DSH chat triggers inside sidebar */}
-        {!inSidebar ? (
+        {/* Standalone career command bar (omitted inside DSH sidebar where native chat owns commands) */}
+        {!inSidebar && (
           <Composer config={config} act={act} busy={busy} intakes={state.intakes} opportunities={state.opportunities}
             viewSourceIds={companyFilter?.sourceIds}
             initialText={seedPrompt.text}
@@ -1882,23 +1900,6 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                 if (sourceIds.length) setCompanyFilter(channelFilter(sourceIds))
               }
             }} />
-        ) : (
-          <div className="ca-sb-native-actions ca-sb-native-rail">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => onStartSession?.(t('workbench.nativeHuntJobsPrompt'))}
-            >
-              {t('workbench.nativeHuntJobsBtn')}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => triggerCompareInMainChat()}
-            >
-              {t('workbench.nativeCompareJobsBtn')}
-            </Button>
-          </div>
         )}
 
         <RecordingQueue recordings={state.recordings} opportunities={state.opportunities} config={config}

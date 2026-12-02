@@ -87,7 +87,7 @@ function readJobsCompareState(snapshot) {
   const jobsState = snapshot?.jobs || {}
   const compareItems = Array.isArray(jobsState.items) && jobsState.activeFilter === 'compare' ? jobsState.items : []
   const watchouts = Array.isArray(jobsState.watchouts) ? jobsState.watchouts : []
-  const hasBanner = Boolean(jobsState.verdict || jobsState.criteria || watchouts.length > 0 || compareItems.length > 0)
+  const hasBanner = Boolean(jobsState.verdict || watchouts.length > 0)
   return { jobsState, compareItems, watchouts, hasBanner }
 }
 
@@ -156,7 +156,7 @@ function InspectorBridgeStrip({
                             onClick={() => onQuoteJob?.(job, q.text)}
                             title={t('workbench.askQuoteBtn')}
                           >
-                            <span className="ca-sb-quote-text">“{q.text}”</span>
+                            <span className="ca-sb-quote-text">“{String(q.text || '').replace(/^[、,，.。;；:：\s]+/u, '')}”</span>
                             <strong>· {t('workbench.askQuoteBtn')}</strong>
                           </button>
                         ))}

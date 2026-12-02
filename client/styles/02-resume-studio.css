@@ -71,6 +71,62 @@
 .ca-add-to-chat-btn:hover:not(:disabled) {
   color: var(--ca-ink);
 }
+.ca-studio-icon-btn {
+  appearance: none;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ca-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.ca-studio-icon-btn:hover:not(:disabled),
+.ca-studio-icon-btn.is-open {
+  background: var(--ca-hover);
+  color: var(--ca-ink);
+}
+.ca-studio-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ca-studio-more-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.ca-studio-more-menu {
+  min-width: 180px;
+  padding: 5px;
+}
+.ca-studio-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ca-ink);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.ca-studio-menu-item:hover {
+  background: var(--ca-hover);
+}
+.ca-studio-menu-sep {
+  height: 1px;
+  background: var(--ca-line-subtle);
+  margin: 4px 6px;
+}
 .ca-paper-quote-pill {
   position: absolute;
   z-index: 12;

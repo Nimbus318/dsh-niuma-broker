@@ -483,7 +483,10 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
   const sendJobsToChat = (jobs = [], { sessionId = '', prompt = '' } = {}) => {
     const picked = (Array.isArray(jobs) ? jobs : []).slice(0, 5).filter(j => j?.id)
     if (picked.length === 0) return false
-    void request('inspector-action', { type: 'select-jobs', jobIds: picked.map(j => j.id) }, undefined, { locale: getActiveLocale() }).catch(() => {})
+    const hasPrompt = Boolean(String(prompt || '').trim())
+    if (hasPrompt) {
+      void request('inspector-action', { type: 'select-jobs', jobIds: picked.map(j => j.id) }, undefined, { locale: getActiveLocale() }).catch(() => {})
+    }
     const refs = picked.map(job => ({
       ref: formatJobMention(job),
       label: [job.company, job.title].filter(Boolean).join(' · ') || job.id,
@@ -492,16 +495,20 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     const layout = getService(ctx, 'layout')
     const targetSessionId = sessionId || sr?.mounted?.getSnapshot?.() || ''
     if (targetSessionId && insertIntoSession(targetSessionId, { references: refs, prompt })) {
-      try { layout?.selectPanel?.(null) } catch {}
-      openWorkbench({ tab: 'jobs', jobIds: picked.map(j => j.id) })
+      if (hasPrompt) {
+        try { layout?.selectPanel?.(null) } catch {}
+        openWorkbench({ tab: 'jobs', jobIds: picked.map(j => j.id) })
+      }
       return true
     }
     const ws = getService(ctx, 'uiWorkspace')
     const promptText = [refs.map(r => r.ref).join(' '), String(prompt || '').trim()].filter(Boolean).join('\n') || `${refs.map(r => r.ref).join(' ')} `
     if (typeof ws?.startSession === 'function') {
       ws.startSession(undefined, { prompt: promptText, whenDraftExists: 'keep' })
-      try { layout?.selectPanel?.(null) } catch {}
-      window.setTimeout(() => openWorkbench({ tab: 'jobs', jobIds: picked.map(j => j.id) }), 120)
+      if (hasPrompt) {
+        try { layout?.selectPanel?.(null) } catch {}
+        window.setTimeout(() => openWorkbench({ tab: 'jobs', jobIds: picked.map(j => j.id) }), 120)
+      }
       return true
     }
     return false

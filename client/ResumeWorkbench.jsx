@@ -534,6 +534,24 @@ function ResumeWorkbench({
     }
   }, [retainedPreviewRef])
 
+  const [moreOpen, setMoreOpen] = React.useState(false)
+  const moreRef = React.useRef(null)
+  React.useEffect(() => {
+    if (!moreOpen) return
+    const onDown = e => {
+      if (moreRef.current && !moreRef.current.contains(e.target)) setMoreOpen(false)
+    }
+    const onKey = e => {
+      if (e.key === 'Escape') setMoreOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [moreOpen])
+
   const stageReviewProposal = React.useCallback((proposedMarkdown, meta = {}) => {
     if (meta.targetResumeId && meta.targetResumeId !== latestRef.current.id) return 'noop'
     const cleanNext = String(proposedMarkdown || '')
@@ -1026,48 +1044,121 @@ function ResumeWorkbench({
           </span>
         )}
 
-        {(activeResumeCount >= 2 || archivedResumeCount > 0) && (
+        {inSidebar && typeof onStartSession === 'function' && (
           <button
             type="button"
-            className={`ca-graph-trigger-btn${graphFilter ? ' is-open' : ''}`}
-            aria-label={t('graph.triggerAria')}
-            title={t('graph.triggerTitle')}
-            disabled={busy === 'resume-optimize' || playback.active}
-            onClick={() => setGraphFilter('all')}
+            className="ca-studio-icon-btn ca-add-to-chat-btn"
+            disabled={locked}
+            aria-label={t('workbench.addToChatBtn')}
+            title={t('workbench.addResumeToChatTitle')}
+            onClick={() => onStartSession({ resume: item })}
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <circle cx="4.5" cy="3.5" r="1.8" stroke="currentColor" strokeWidth="1.4" />
-              <circle cx="4.5" cy="12.5" r="1.8" stroke="currentColor" strokeWidth="1.4" />
-              <circle cx="11.5" cy="6.2" r="1.8" stroke="currentColor" strokeWidth="1.4" />
-              <path d="M4.5 5.3v5.4M11.5 8v1.1c0 1.8-1.4 3.2-3.2 3.2H6.3" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-            </svg>
+            <Icon name="chatPlus" size={15} />
           </button>
         )}
 
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={(
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M11.6 7.4 6.9 12.1a2.7 2.7 0 0 1-3.8-3.8l5.5-5.5a1.8 1.8 0 0 1 2.55 2.55L5.7 10.8a.9.9 0 0 1-1.27-1.27l4.4-4.4" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+        <div className="ca-studio-more-wrap" ref={moreRef}>
+          <button
+            type="button"
+            className={`ca-studio-icon-btn${moreOpen ? ' is-open' : ''}`}
+            disabled={locked}
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            aria-label={t('resume.moreActionsAria')}
+            title={t('resume.moreActionsAria')}
+            onClick={() => setMoreOpen(v => !v)}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="4" cy="8" r="1.25" fill="currentColor" />
+              <circle cx="8" cy="8" r="1.25" fill="currentColor" />
+              <circle cx="12" cy="8" r="1.25" fill="currentColor" />
             </svg>
-          )}
-          disabled={locked}
-          title={t('resume.importFromChatTitle')}
-          onClick={onOpenImport}
-        >
-          {t('resume.importBtn')}
-        </Button>
+          </button>
+          {moreOpen && (() => {
+            const linkedJob = item.opportunityId ? opportunities.find(o => o.id === item.opportunityId) || null : null
+            const showAiActions = Boolean(inSidebar && editable && typeof onStartSession === 'function')
+            return (
+              <div className="ca-menu-panel ca-popover-surface ca-studio-more-menu" role="menu">
+                {showAiActions && (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="ca-studio-menu-item"
+                      onClick={() => { setMoreOpen(false); onStartSession({ prompt: t('workbench.nativeRefineResumePrompt'), resume: item }) }}
+                    >
+                      <DeepSeekMark size={13} />
+                      <span>{t('workbench.nativeRefineResumeBtn')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="ca-studio-menu-item"
+                      onClick={() => { setMoreOpen(false); onStartSession({ prompt: t('workbench.nativeDiagnoseResumePrompt'), resume: item }) }}
+                    >
+                      <DeepSeekMark size={13} />
+                      <span>{t('workbench.nativeDiagnoseResumeBtn')}</span>
+                    </button>
+                    {linkedJob && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="ca-studio-menu-item"
+                        onClick={() => { setMoreOpen(false); onStartSession({ prompt: t('workbench.nativeTailorJobPrompt'), resume: item, job: linkedJob }) }}
+                      >
+                        <DeepSeekMark size={13} />
+                        <span>{t('workbench.nativeTailorJobBtn', { job: [linkedJob.company, linkedJob.title].filter(Boolean).join(' · ') || linkedJob.id })}</span>
+                      </button>
+                    )}
+                    <div className="ca-studio-menu-sep" role="separator" />
+                  </>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ca-studio-menu-item"
+                  onClick={() => { setMoreOpen(false); onOpenImport?.() }}
+                >
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M11.6 7.4 6.9 12.1a2.7 2.7 0 0 1-3.8-3.8l5.5-5.5a1.8 1.8 0 0 1 2.55 2.55L5.7 10.8a.9.9 0 0 1-1.27-1.27l4.4-4.4" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <span>{t('resume.importBtn')}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ca-studio-menu-item"
+                  onClick={() => { setMoreOpen(false); onOpenLibrary?.() }}
+                >
+                  <Icon name="layers" size={13} />
+                  <span>{evidenceCountTotal > 0 ? t('resume.libraryBtnCount', { count: evidenceCountTotal }) : t('resume.libraryBtn')}</span>
+                </button>
+                {(activeResumeCount >= 2 || archivedResumeCount > 0) && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ca-studio-menu-item"
+                    onClick={() => { setMoreOpen(false); setGraphFilter('all') }}
+                  >
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <circle cx="4.5" cy="3.5" r="1.8" stroke="currentColor" strokeWidth="1.4" />
+                      <circle cx="4.5" cy="12.5" r="1.8" stroke="currentColor" strokeWidth="1.4" />
+                      <circle cx="11.5" cy="6.2" r="1.8" stroke="currentColor" strokeWidth="1.4" />
+                      <path d="M4.5 5.3v5.4M11.5 8v1.1c0 1.8-1.4 3.2-3.2 3.2H6.3" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+                    </svg>
+                    <span>{t('graph.triggerAria')}</span>
+                  </button>
+                )}
+              </div>
+            )
+          })()}
+        </div>
 
         {hasPendingWork && <button type="button" className="ca-studio-work-pill"
           aria-expanded={pendingOpen} onClick={() => setPendingOpen(v => !v)}>
           <i aria-hidden="true" />
           {pendingEvidence.length > 0 ? t('resume.newEvidencePill', { count: pendingEvidence.length }) : t('resume.unmergedPill', { count: unmergedCount })}
         </button>}
-
-        <Button variant="ghost" size="sm" disabled={locked} onClick={onOpenLibrary}>
-          {evidenceCountTotal > 0 ? t('resume.libraryBtnCount', { count: evidenceCountTotal }) : t('resume.libraryBtn')}
-        </Button>
       </div>
 
       <div className="ca-studio-bar-right">
@@ -1522,42 +1613,6 @@ function ResumeWorkbench({
         />
       </div>
     </div>
-
-    {inSidebar && typeof onStartSession === 'function' && (() => {
-      const linkedJob = item.opportunityId ? opportunities.find(o => o.id === item.opportunityId) || null : null
-      return (
-        <div className="ca-sb-native-actions ca-studio-quick-bar" role="toolbar" aria-label={t('workbench.sidebarTitle')}>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="ca-add-to-chat-btn"
-            icon={<Icon name="chatPlus" size={13} />}
-            disabled={locked}
-            title={t('workbench.addResumeToChatTitle')}
-            onClick={() => onStartSession({ resume: item })}
-          >
-            {t('workbench.addToChatBtn')}
-          </Button>
-          {editable && (
-            <>
-              <span className="ca-studio-quick-sep" aria-hidden="true" />
-              <span className="ca-studio-quick-mark" aria-hidden="true"><DeepSeekMark size={12} /></span>
-              <Button variant="ghost" size="sm" onClick={() => onStartSession?.({ prompt: t('workbench.nativeRefineResumePrompt'), resume: item })}>
-                {t('workbench.nativeRefineResumeBtn')}
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => onStartSession?.({ prompt: t('workbench.nativeDiagnoseResumePrompt'), resume: item })}>
-                {t('workbench.nativeDiagnoseResumeBtn')}
-              </Button>
-              {linkedJob && (
-                <Button variant="ghost" size="sm" onClick={() => onStartSession?.({ prompt: t('workbench.nativeTailorJobPrompt'), resume: item, job: linkedJob })}>
-                  {t('workbench.nativeTailorJobBtn', { job: [linkedJob.company, linkedJob.title].filter(Boolean).join(' · ') || linkedJob.id })}
-                </Button>
-              )}
-            </>
-          )}
-        </div>
-      )
-    })()}
 
     {graphFilter && (
       <ResumeGraphModal

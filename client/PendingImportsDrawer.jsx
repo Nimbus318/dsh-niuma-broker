@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { CUA_PLATFORMS, MIN_CUA_DSH_LABEL } from '../src/cua-prompt.mjs'
 import { useI18n } from './i18n.jsx'
 
@@ -61,132 +61,69 @@ export function CuaReadinessCard({ cua, onUsePaste, onTryAnyway, onUseBoards = n
 
 export function CuaLauncherPanel({ config, onLaunch }) {
   const { t, locale } = useI18n()
-  const modeId = React.useId()
   const isEn = locale === 'en'
-  const initialTerms = [
+  const derivedTerms = [
     ...(typeof config?.goal === 'string' && config.goal.trim() ? [config.goal.trim()] : []),
     ...(Array.isArray(config?.searchTerms) ? config.searchTerms : []),
   ]
-  const dedupedInitialTerms = [...new Set(initialTerms.map(s => String(s || '').trim()).filter(Boolean))]
-  const [mode, setMode] = React.useState('hunt')
+  const searchTerms = [...new Set(derivedTerms.map(s => String(s || '').trim()).filter(Boolean))]
   const [platformId, setPlatformId] = React.useState('zhipin')
-  const [keywordsText, setKeywordsText] = React.useState(() => dedupedInitialTerms.join(isEn ? ', ' : '、'))
-  const [hiringScope, setHiringScope] = React.useState(() => (config?.hiringScope === 'campus' || config?.hiringScope === 'experienced' ? config.hiringScope : 'any'))
-  const [targetCount, setTargetCount] = React.useState('8')
   const [extraNotes, setExtraNotes] = React.useState('')
 
   const activePlatform = CUA_PLATFORMS.find(p => p.id === platformId) || CUA_PLATFORMS[0]
   const activePlatformLabel = isEn ? activePlatform.labelEn : activePlatform.labelZh
+  const hiringScope = config?.hiringScope === 'campus' || config?.hiringScope === 'experienced'
+    ? config.hiringScope
+    : 'both'
+  const careerLevel = typeof config?.careerLevel === 'string' ? config.careerLevel : ''
 
-  const submit = event => {
-    event.preventDefault()
-    const parsedTerms = keywordsText.split(/[，,、/\n]+/u).map(s => s.trim()).filter(Boolean)
+  const launch = mode => {
     onLaunch({
       mode,
       platform: mode === 'hunt' ? activePlatform.id : '',
-      searchTerms: parsedTerms,
-      hiringScope: hiringScope === 'any' ? 'both' : hiringScope,
-      careerLevel: typeof config?.careerLevel === 'string' ? config.careerLevel : '',
-      targetCount: Number(targetCount) || (mode === 'hunt' ? 8 : 6),
+      searchTerms,
+      hiringScope,
+      careerLevel,
+      targetCount: mode === 'hunt' ? 8 : 6,
       extraNotes: extraNotes.trim(),
     })
   }
 
   return (
-    <form className="ca-collect-subpane" data-surface="cua-launcher" onSubmit={submit}>
+    <form className="ca-collect-subpane" data-surface="cua-launcher" onSubmit={e => { e.preventDefault(); launch('hunt') }}>
+      <div className="ca-cua-platforms" role="radiogroup" aria-label={t('jobs.cuaPlatformLabel')}>
+        {CUA_PLATFORMS.map(item => {
+          const label = isEn ? item.labelEn : item.labelZh
+          const selected = item.id === platformId
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              className={`ca-cua-platform-chip${selected ? ' is-active' : ''}`}
+              onClick={() => setPlatformId(item.id)}
+            >
+              {label}
+            </button>
+          )
+        })}
+      </div>
 
-      <SegmentedControl
-        id={modeId}
-        className="ca-full-seg ca-seg-on-layer ca-level-seg"
-        label={t('jobs.cuaModeAria')}
-        value={mode}
-        onChange={next => {
-          setMode(next)
-          setTargetCount(next === 'current-page' ? '5' : '8')
-        }}
-        options={[
-          { value: 'hunt', label: t('jobs.cuaModeHunt') },
-          { value: 'current-page', label: t('jobs.cuaModeCurrentPage') },
-        ]}
+      <input
+        value={extraNotes}
+        onChange={e => setExtraNotes(e.target.value)}
+        placeholder={t('jobs.cuaExtraNotesPh')}
+        aria-label={t('jobs.cuaExtraNotesLabel')}
+        maxLength={240}
       />
 
-      {mode === 'hunt' ? (
-        <>
-          <div className="ca-form">
-            <label>{t('jobs.cuaPlatformLabel')}</label>
-            <div className="ca-cua-platforms" role="radiogroup" aria-label={t('jobs.cuaPlatformLabel')}>
-              {CUA_PLATFORMS.map(item => {
-                const label = isEn ? item.labelEn : item.labelZh
-                const selected = item.id === platformId
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    className={`ca-cua-platform-chip${selected ? ' is-active' : ''}`}
-                    onClick={() => setPlatformId(item.id)}
-                  >
-                    {label}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          <label className="ca-form">
-            {t('jobs.cuaKeywordsLabel')}
-            <input
-              value={keywordsText}
-              onChange={e => setKeywordsText(e.target.value)}
-              placeholder={t('jobs.cuaKeywordsPh')}
-            />
-          </label>
-
-          <div className="ca-fields">
-            <label>
-              {t('jobs.cuaScopeLabel')}
-              <select value={hiringScope} onChange={e => setHiringScope(e.target.value)}>
-                <option value="any">{t('jobs.cuaScopeAny')}</option>
-                <option value="experienced">{t('jobs.cuaScopeExperienced')}</option>
-                <option value="campus">{t('jobs.cuaScopeCampus')}</option>
-              </select>
-            </label>
-            <label>
-              {t('jobs.cuaCountLabel')}
-              <select value={targetCount} onChange={e => setTargetCount(e.target.value)}>
-                <option value="5">{t('jobs.cuaCountOption', { count: 5 })}</option>
-                <option value="8">{t('jobs.cuaCountOption', { count: 8 })}</option>
-                <option value="12">{t('jobs.cuaCountOption', { count: 12 })}</option>
-              </select>
-            </label>
-          </div>
-        </>
-      ) : (
-        <label className="ca-form">
-          {t('jobs.cuaCountLabel')}
-          <select value={targetCount} onChange={e => setTargetCount(e.target.value)}>
-            <option value="5">{t('jobs.cuaCountOption', { count: 5 })}</option>
-            <option value="10">{t('jobs.cuaCountOption', { count: 10 })}</option>
-          </select>
-        </label>
-      )}
-
-      <label className="ca-form">
-        {t('jobs.cuaExtraNotesLabel')}
-        <input
-          value={extraNotes}
-          onChange={e => setExtraNotes(e.target.value)}
-          placeholder={t('jobs.cuaExtraNotesPh')}
-          maxLength={240}
-        />
-      </label>
-
-      <div className="ca-form-actions">
+      <div className="ca-inline ca-collect-actions">
         <Button type="submit" variant="primary" size="sm">
-          {mode === 'hunt'
-            ? t('jobs.cuaLaunchHuntBtn', { platform: activePlatformLabel })
-            : t('jobs.cuaLaunchCurrentBtn')}
+          {t('jobs.cuaLaunchHuntBtn', { platform: activePlatformLabel })}
+        </Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => launch('current-page')}>
+          {t('jobs.cuaLaunchCurrentBtn')}
         </Button>
       </div>
     </form>
@@ -196,15 +133,12 @@ export function CuaLauncherPanel({ config, onLaunch }) {
 export function CollectJobsPanel({
   cua,
   config,
-  boardsCount = 0,
   onOpenBoards,
   onLaunchCua,
   onUsePaste,
   onClose,
 }) {
   const { t } = useI18n()
-  const channelId = React.useId()
-  const [channel, setChannel] = React.useState(() => (cua?.status === 'ready' ? 'browser' : 'boards'))
   const [tryAnyway, setTryAnyway] = React.useState(false)
 
   return (
@@ -214,45 +148,12 @@ export function CollectJobsPanel({
         <Button variant="ghost" size="sm" icon={<CloseGlyph />} aria-label={t('common.close')} onClick={onClose} />
       </div>
 
-      <SegmentedControl
-        id={channelId}
-        className="ca-full-seg ca-seg-on-layer ca-level-seg"
-        label={t('jobs.collectPanelAria')}
-        value={channel}
-        onChange={setChannel}
-        options={[
-          { value: 'boards', label: t('jobs.collectTabBoards') },
-          { value: 'browser', label: t('jobs.collectTabBrowser') },
-        ]}
-      />
-
-      {channel === 'boards' ? (
-        <div className="ca-collect-subpane">
-          <div className="ca-inline">
-            <Tag tone={boardsCount > 0 ? 'success' : 'neutral'}>
-              {boardsCount > 0
-                ? t('jobs.collectBoardsSubscribed', { count: boardsCount })
-                : t('jobs.collectBoardsEmpty')}
-            </Tag>
-          </div>
-          <div className="ca-inline ca-collect-actions">
-            <Button variant="primary" size="sm" onClick={() => onOpenBoards?.('curated')}>
-              {t('jobs.collectBoardsPickBtn')}
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => onOpenBoards?.('discover')}>
-              {t('jobs.collectBoardsSearchBtn')}
-            </Button>
-            <button type="button" className="ca-text-button" onClick={onUsePaste}>
-              {t('jobs.collectOrPasteLink')}
-            </button>
-          </div>
-        </div>
-      ) : (cua?.status === 'ready' || tryAnyway) && onLaunchCua ? (
+      {(cua?.status === 'ready' || tryAnyway) && onLaunchCua ? (
         <CuaLauncherPanel config={config} onLaunch={onLaunchCua} />
       ) : (
         <CuaReadinessCard
           cua={cua}
-          onUseBoards={() => setChannel('boards')}
+          onUseBoards={() => onOpenBoards?.('curated')}
           onUsePaste={onUsePaste}
           onTryAnyway={cua?.status === 'unknown' && onLaunchCua ? () => setTryAnyway(true) : null}
         />

@@ -256,15 +256,15 @@
   align-content: start;
 }
 @container (min-width: 960px) {
-  .ca-jobs-cockpit {
+  .ca-jobs-cockpit:not(.is-single-col) {
     grid-template-columns: minmax(0, 1.48fr) minmax(336px, 1fr);
     gap: 16px;
   }
-  .ca-jobs-rail {
+  .ca-jobs-cockpit:not(.is-single-col) .ca-jobs-rail {
     position: sticky;
     top: 14px;
   }
-  .ca-jobs-rail .ca-watch-head {
+  .ca-jobs-cockpit:not(.is-single-col) .ca-jobs-rail .ca-watch-head {
     flex-wrap: wrap;
     row-gap: 6px;
   }

@@ -2446,7 +2446,7 @@
   display: inline-flex;
   align-items: center;
   flex-wrap: nowrap;
-  gap: 4px;
+  gap: 2px;
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
@@ -2458,6 +2458,21 @@
 }
 
 @media (hover: hover) {
+  .ca-job-card-actions {
+    position: absolute;
+    right: calc(100% + 6px);
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 3;
+    padding: 3px 4px 3px 22px;
+    border-radius: 8px;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      color-mix(in srgb, var(--ca-layer) 68%, var(--ca-bg)) 18px,
+      color-mix(in srgb, var(--ca-layer) 68%, var(--ca-bg)) 100%
+    );
+  }
   .ca-job-card:hover,
   .ca-job-card:focus-within {
     background: color-mix(in srgb, var(--ca-layer) 68%, var(--ca-bg));
@@ -2477,21 +2492,6 @@
 }
 
 @media (hover: none) {
-  .ca-job-card {
-    align-items: flex-start;
-  }
-  .ca-job-card-side {
-    min-height: 0;
-    gap: 8px;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-  }
-  .ca-job-card-actions {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-@container ca-page (max-width: 640px) {
   .ca-job-card {
     align-items: flex-start;
   }

@@ -394,37 +394,6 @@
   }
 }
 
-/* Toolbar Quiet Git-Graph Icon Entry (next to VersionMenu) */
-.ca-graph-trigger-btn {
-  appearance: none;
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border-radius: 8px;
-  border: 0.5px solid var(--ca-line);
-  background: var(--ca-bg);
-  color: var(--ca-muted);
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
-}
-.ca-graph-trigger-btn:hover:not(:disabled),
-.ca-graph-trigger-btn.is-open {
-  background: color-mix(in srgb, #1c6e51 8%, var(--ca-bg));
-  border-color: color-mix(in srgb, #1c6e51 36%, var(--ca-line));
-  color: #1c6e51;
-}
-[data-ds-dark-theme] .ca-graph-trigger-btn:hover:not(:disabled),
-[data-ds-dark-theme] .ca-graph-trigger-btn.is-open {
-  color: #7bd2b2;
-}
-.ca-graph-trigger-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 /* VersionMenu Header Graph CTA & Archived Footer Strip */
 .ca-ver-graph-btn {
   appearance: none;

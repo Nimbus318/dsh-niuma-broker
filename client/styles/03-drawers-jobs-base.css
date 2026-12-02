@@ -1611,12 +1611,16 @@
   gap: 10px;
   padding: 11px 13px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 11.5px;
   background: transparent;
   color: var(--ca-ink);
   text-align: left;
   cursor: pointer;
   transition: background-color 130ms ease;
+}
+.ca-adv-card.is-open .ca-adv-toggle {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
 }
 @media (hover: hover) {
   .ca-adv-toggle:hover { background: var(--ca-hover); }
