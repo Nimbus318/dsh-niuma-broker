@@ -188,7 +188,7 @@ export function InfoTip({ text, down = false, wide = false, question = true, onC
       }
     }
     updatePosition()
-    const container = el.closest?.('.ca-sheet-shell, .ca-page')
+    const container = triggerRef.current?.closest?.('.ca-sheet-shell, .ca-page')
     const ro = (typeof ResizeObserver === 'function' && container) ? new ResizeObserver(updatePosition) : null
     if (ro && container) ro.observe(container)
     window.addEventListener('resize', updatePosition)

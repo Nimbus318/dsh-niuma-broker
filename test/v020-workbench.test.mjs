@@ -1068,6 +1068,7 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   // Smooth left<->right linkage checks: non-modal inline SideSheet, broker tool meta & inspector bumps, debrief & multi-select compare
   const motionSrc = readFileSync(new URL('../client/Motion.jsx', import.meta.url), 'utf8')
   assert.match(motionSrc, /export const SidebarSurfaceContext = React\.createContext\(false\)/)
+  assert.match(motionSrc, /triggerRef\.current\?\.closest\?\.\('\.ca-sheet-shell, \.ca-page'\)/)
   assert.match(motionSrc, /document\.addEventListener\('keydown',\s*onKeyDown,\s*true\)/)
   assert.match(motionSrc, /ca-inline-sheet-layer/)
   assert.match(motionSrc, /ca-source-sheet is-inline/)
