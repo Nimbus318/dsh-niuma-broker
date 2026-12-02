@@ -464,6 +464,7 @@
 
 /* DSH Page Head (matches 自动化任务 / 插件 pages) */
 .ca-dsh-page-head {
+  position: relative;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;

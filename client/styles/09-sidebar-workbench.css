@@ -689,6 +689,31 @@
   background: var(--ca-bg);
 }
 
+@container ca-page (min-width: 780px) {
+  .ca-jobs-cockpit.is-single-col .ca-jobs-list-shell {
+    gap: 10px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .ca-jobs-cockpit.is-single-col .ca-jobs-list-shell .ca-jobs-list-bar {
+    border: 1px solid var(--ca-line);
+    border-radius: 12px;
+    background: var(--ca-bg);
+  }
+  .ca-jobs-cockpit.is-single-col .ca-jobs-list-shell .ca-job-list > .ca-job-card,
+  .ca-jobs-cockpit.is-single-col .ca-jobs-list-shell .ca-job-list > .ca-job-card:first-child,
+  .ca-jobs-cockpit.is-single-col .ca-jobs-list-shell .ca-job-list > .ca-job-card:last-child,
+  .ca-jobs-cockpit.is-single-col .ca-jobs-list-shell .ca-job-list > .ca-job-card:only-child {
+    border-radius: 14px;
+  }
+  .ca-jobs-cockpit.is-single-col .ca-jobs-list-shell .ca-job-list-more {
+    border-top: 0;
+    padding: 4px 0;
+  }
+}
+
 .ca-page .ca-tip-pop {
   max-width: min(282px, calc(100cqi - 32px));
 }

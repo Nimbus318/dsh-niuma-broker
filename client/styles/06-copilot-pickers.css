@@ -456,10 +456,13 @@
 .ca-tip-pop.is-left {
   left: -10px;
 }
+.ca-dsh-page-head .ca-tip-anchor {
+  position: static;
+}
 .ca-tip-pop.is-right {
-  left: 0;
-  right: auto;
-  width: min(276px, calc(100cqi - 32px));
+  right: 0;
+  left: auto;
+  width: min(282px, 100%);
 }
 .ca-tip-pop.is-row-full {
   left: 0;
