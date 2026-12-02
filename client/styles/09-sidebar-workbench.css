@@ -204,6 +204,13 @@
   margin-right: 2px;
   flex: none;
 }
+.ca-studio-quick-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--ca-line-subtle);
+  margin: 0 4px;
+  flex: none;
+}
 
 .ca-sb-native-actions.ca-sb-native-rail {
   padding: 10px 12px;

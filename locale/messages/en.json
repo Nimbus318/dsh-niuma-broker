@@ -350,7 +350,7 @@
     "customColorAria": "Custom accent color",
     "fontStyle": "Typography",
     "density": "Density",
-    "appearanceTip": "Or ask AI in the bottom-left bar, e.g. \"switch to navy 2-column, compact to 1 page\"",
+    "appearanceTip": "Or ask in the left chat, e.g. \"switch to navy 2-column, compact to 1 page\"",
     "paperAria": "Template & live resume preview",
     "collapseStripAria": "Hide template strip",
     "expandStripAria": "Show template strip",

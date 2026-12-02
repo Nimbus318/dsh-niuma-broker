@@ -1068,20 +1068,6 @@ function ResumeWorkbench({
         <Button variant="ghost" size="sm" disabled={locked} onClick={onOpenLibrary}>
           {evidenceCountTotal > 0 ? t('resume.libraryBtnCount', { count: evidenceCountTotal }) : t('resume.libraryBtn')}
         </Button>
-
-        {inSidebar && typeof onStartSession === 'function' && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="ca-add-to-chat-btn"
-            icon={<Icon name="chatPlus" size={13} />}
-            disabled={locked}
-            title={t('workbench.addResumeToChatTitle')}
-            onClick={() => onStartSession({ resume: item })}
-          >
-            {t('workbench.addToChatBtn')}
-          </Button>
-        )}
       </div>
 
       <div className="ca-studio-bar-right">
@@ -1537,21 +1523,37 @@ function ResumeWorkbench({
       </div>
     </div>
 
-    {editable && inSidebar && (() => {
+    {inSidebar && typeof onStartSession === 'function' && (() => {
       const linkedJob = item.opportunityId ? opportunities.find(o => o.id === item.opportunityId) || null : null
       return (
         <div className="ca-sb-native-actions ca-studio-quick-bar" role="toolbar" aria-label={t('workbench.sidebarTitle')}>
-          <span className="ca-studio-quick-mark" aria-hidden="true"><DeepSeekMark size={12} /></span>
-          <Button variant="ghost" size="sm" onClick={() => onStartSession?.({ prompt: t('workbench.nativeRefineResumePrompt'), resume: item })}>
-            {t('workbench.nativeRefineResumeBtn')}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ca-add-to-chat-btn"
+            icon={<Icon name="chatPlus" size={13} />}
+            disabled={locked}
+            title={t('workbench.addResumeToChatTitle')}
+            onClick={() => onStartSession({ resume: item })}
+          >
+            {t('workbench.addToChatBtn')}
           </Button>
-          <Button variant="ghost" size="sm" onClick={() => onStartSession?.({ prompt: t('workbench.nativeDiagnoseResumePrompt'), resume: item })}>
-            {t('workbench.nativeDiagnoseResumeBtn')}
-          </Button>
-          {linkedJob && (
-            <Button variant="ghost" size="sm" onClick={() => onStartSession?.({ prompt: t('workbench.nativeTailorJobPrompt'), resume: item, job: linkedJob })}>
-              {t('workbench.nativeTailorJobBtn', { job: [linkedJob.company, linkedJob.title].filter(Boolean).join(' · ') || linkedJob.id })}
-            </Button>
+          {editable && (
+            <>
+              <span className="ca-studio-quick-sep" aria-hidden="true" />
+              <span className="ca-studio-quick-mark" aria-hidden="true"><DeepSeekMark size={12} /></span>
+              <Button variant="ghost" size="sm" onClick={() => onStartSession?.({ prompt: t('workbench.nativeRefineResumePrompt'), resume: item })}>
+                {t('workbench.nativeRefineResumeBtn')}
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => onStartSession?.({ prompt: t('workbench.nativeDiagnoseResumePrompt'), resume: item })}>
+                {t('workbench.nativeDiagnoseResumeBtn')}
+              </Button>
+              {linkedJob && (
+                <Button variant="ghost" size="sm" onClick={() => onStartSession?.({ prompt: t('workbench.nativeTailorJobPrompt'), resume: item, job: linkedJob })}>
+                  {t('workbench.nativeTailorJobBtn', { job: [linkedJob.company, linkedJob.title].filter(Boolean).join(' · ') || linkedJob.id })}
+                </Button>
+              )}
+            </>
           )}
         </div>
       )

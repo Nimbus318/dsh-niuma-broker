@@ -124,6 +124,10 @@
   min-width: 0;
   flex-wrap: wrap;
 }
+.ca-studio-bar-right {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
 .ca-studio-bar-left button, .ca-studio-bar-right button {
   white-space: nowrap;
   flex-shrink: 0;
