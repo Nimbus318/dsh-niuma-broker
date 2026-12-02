@@ -2506,6 +2506,22 @@
     pointer-events: auto;
   }
 }
+@container ca-page (max-width: 640px) {
+  .ca-job-card-side {
+    min-height: 0;
+    gap: 8px;
+    justify-content: flex-end;
+  }
+  .ca-job-card-actions {
+    position: static;
+    transform: none;
+    margin-right: auto;
+    padding: 0;
+    background: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 
 /* ==========================================================================
    v0.16.2 SCULPTED HORIZONTAL JOURNEY RAIL inside JobDetailSheet
