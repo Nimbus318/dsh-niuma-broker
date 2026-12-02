@@ -369,14 +369,32 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
       return true
     }
 
+    const snap = input.state?.getSnapshot?.()
+    const existingDraftStr = String(snap?.draft || '')
+
     let refsAdded = false
     let freshRefs = []
     if (references.length > 0) {
       if (typeof input.canInsertReferences === 'function' && !input.canInsertReferences()) return false
-      const existingRefs = typeof input.getReferences === 'function'
-        ? new Set((input.getReferences() || []).map(r => r?.ref).filter(Boolean))
-        : null
-      freshRefs = existingRefs ? references.filter(r => !existingRefs.has(r.ref)) : references
+      const existingRefs = new Set()
+      if (typeof input.getReferences === 'function') {
+        for (const r of (input.getReferences() || [])) {
+          if (r?.ref) existingRefs.add(r.ref)
+        }
+      }
+      if (Array.isArray(snap?.occurrences)) {
+        for (const occ of snap.occurrences) {
+          if (occ?.ref) existingRefs.add(occ.ref)
+          if (occ?.clipboardText) existingRefs.add(occ.clipboardText)
+        }
+      }
+      const seenIncoming = new Set()
+      freshRefs = references.filter(r => {
+        if (!r?.ref || seenIncoming.has(r.ref)) return false
+        seenIncoming.add(r.ref)
+        if (existingRefs.has(r.ref) || existingDraftStr.includes(r.ref)) return false
+        return true
+      })
       if (freshRefs.length === 0) {
         refsAdded = true
       } else if (typeof input.addReferences === 'function') {
@@ -395,7 +413,10 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     let ok = refsAdded
     const bodyPrompt = String(prompt || '').trim()
     let quoteAdded = false
-    if (quote && typeof input.insertQuote === 'function') {
+    const cleanQuote = String(quote?.text || '').trim()
+    if (cleanQuote && existingDraftStr.includes(cleanQuote)) {
+      quoteAdded = true
+    } else if (quote && typeof input.insertQuote === 'function') {
       try {
         const summaryObj = typeof quote.summary === 'object' && quote.summary
           ? quote.summary
@@ -416,7 +437,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
       const effectivePrompt = (!refsAdded && freshRefs.length > 0)
         ? [freshRefs.map(r => r.ref).join(' '), bodyPrompt].filter(Boolean).join('\n')
         : bodyPrompt
-      const existingDraft = String(input.state?.getSnapshot?.()?.draft || '').trim()
+      const existingDraft = existingDraftStr.trim()
       const normExisting = normDraft(existingDraft)
       const normIncoming = normDraft(effectivePrompt)
       const isDuplicate = Boolean(normIncoming && normExisting === normIncoming)

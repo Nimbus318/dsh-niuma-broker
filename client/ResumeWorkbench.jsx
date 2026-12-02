@@ -1024,7 +1024,20 @@ function ResumeWorkbench({
           </button>
         )}
 
-        <Button variant="ghost" size="sm" icon={<Icon name="plus" size={13} />} disabled={locked} onClick={onOpenImport}>{t('resume.importBtn')}</Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={(
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M11.6 7.4 6.9 12.1a2.7 2.7 0 0 1-3.8-3.8l5.5-5.5a1.8 1.8 0 0 1 2.55 2.55L5.7 10.8a.9.9 0 0 1-1.27-1.27l4.4-4.4" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          )}
+          disabled={locked}
+          title={t('resume.importFromChatTitle')}
+          onClick={onOpenImport}
+        >
+          {t('resume.importBtn')}
+        </Button>
 
         {hasPendingWork && <button type="button" className="ca-studio-work-pill"
           aria-expanded={pendingOpen} onClick={() => setPendingOpen(v => !v)}>
@@ -1817,7 +1830,13 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
       onTriggerStagedPlayback={setStagedPlayback}
       onEditorReady={onEditorReady}
       retainedPreviewRef={previewCacheRef}
-      onOpenImport={() => setSheet('import')}
+      onOpenImport={() => {
+        if (inSidebar && typeof onStartSession === 'function') {
+          seedLeftChat(t('resume.leftImportStarterPrompt'), { openFilePicker: true })
+        } else {
+          setSheet('import')
+        }
+      }}
       onOpenLibrary={() => setSheet('library')}
       evidenceCountTotal={evidence.filter(e => ['pending', 'approved'].includes(e.status)).length + reflections.filter(r => ['pending', 'approved'].includes(r.status)).length}
       pendingEvidence={pendingEvidence}

@@ -86,7 +86,6 @@ export const FETCH_ROUTES = Object.freeze([
   { slug: 'jd-study-chat', methods: ['POST'], requestBody: 'streaming' },
   { slug: 'suggest', methods: ['POST'], requestBody: 'streaming' },
   { slug: 'suggest-directions', methods: ['POST'], requestBody: 'streaming' },
-  { slug: 'parse-resume-file', methods: ['POST'], requestBody: 'streaming' },
 ])
 const SOURCES = new Set([SESSION_SOURCE, 'manual', 'github', 'im', 'transcript', 'mail', 'memory', 'portal'])
 const MODES = new Set(['off', 'observe', 'search'])
@@ -671,7 +670,6 @@ export async function apply(ctx) {
   const handlePostRoute = createHostPostRouteHandler({
     ctx,
     store,
-    optionalService,
     profileKey,
     getControl: () => control,
     isClosed: () => closed,
@@ -3562,19 +3560,15 @@ ${uiLanguageDirective(loc)}`, {
       }
       const postRoutes = new Set([
         'local-preview', 'export-pdf', 'resume-chat', 'jd-study-chat',
-        'suggest', 'suggest-directions', 'parse-resume-file',
+        'suggest', 'suggest-directions',
       ])
       if (method === 'POST' && (postRoutes.has(slug) || slug === 'action' || slug === 'inspector-action')) {
         const contentType = requestHeader(request, 'content-type') || ''
-        const lowerContentType = contentType.toLowerCase()
-        const isJsonReq = lowerContentType.startsWith('application/json')
-        const isBinaryUpload = slug === 'parse-resume-file' && lowerContentType.startsWith('application/octet-stream')
-        if (requestHeader(request, 'x-career-agent') !== '1' || (!isJsonReq && !isBinaryUpload)) {
+        const isJsonReq = contentType.toLowerCase().startsWith('application/json')
+        if (requestHeader(request, 'x-career-agent') !== '1' || !isJsonReq) {
           return jsonResponse(403, { ok: false, error: isEn ? 'Only same-origin plugin requests are allowed.' : '此操作只接受同源插件请求。' })
         }
-        const body = isBinaryUpload
-          ? null
-          : await readJsonRequestBody(request, slug === 'parse-resume-file' ? 22 * 1024 * 1024 : 500_000)
+        const body = await readJsonRequestBody(request, 500_000)
         const bodyProfileKey = body && typeof body === 'object' && typeof body.profileKey === 'string'
           ? body.profileKey.trim()
           : ''
@@ -3588,7 +3582,7 @@ ${uiLanguageDirective(loc)}`, {
         if (slug === 'inspector-action') {
           return jsonResponse(200, { ok: true, result: await inspector.handleAction(body, { recordJobFeedback }) })
         }
-        const handled = await handlePostRoute({ slug, request, body, reqLocale, isEn, isBinaryUpload })
+        const handled = await handlePostRoute({ slug, request, body, reqLocale, isEn })
         if (handled) return handled
         const result = await action(body, reqLocale, request.signal)
         if (String(body?.action || '').startsWith('resume-')) inspector?.touch?.()

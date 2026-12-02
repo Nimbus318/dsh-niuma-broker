@@ -297,49 +297,7 @@ test('streaming POST enforces 500,000-byte JSON cap, 22 MiB resume-import cap, e
   assert.equal((await chunkedActionRes.json()).error, '提交的数据过大。')
   assert.ok(chunkedOverAction.pulled <= 9, `expected early stop around 8 chunks, got ${chunkedOverAction.pulled}`)
 
-  // 4. parse-resume-file ALLOWS payloads > 500,000 bytes (up to 22 MiB)
-  const resumeText = '# Alex Chen\n\n## Experience\n' + '- Built high-throughput distributed services.\n'.repeat(11_000)
-  const largeResumeJson = JSON.stringify({
-    filename: 'alex-resume.md',
-    mimeType: 'text/markdown',
-    dataBase64: Buffer.from(resumeText, 'utf8').toString('base64'),
-    useAi: false,
-  })
-  assert.ok(Buffer.byteLength(largeResumeJson) > 500_000, 'test payload must exceed 500 KB normal JSON cap')
-  assert.ok(Buffer.byteLength(largeResumeJson) < 22 * 1024 * 1024)
-  const parseOkRes = await harness.dispatch('/api/career-agent/parse-resume-file', {
-    method: 'POST',
-    headers: postHeaders,
-    body: largeResumeJson,
-  })
-  assert.equal(parseOkRes.status, 200)
-  const parseOkData = await parseOkRes.json()
-  assert.equal(parseOkData.ok, true)
-  assert.ok(parseOkData.result.text.includes('Alex Chen'))
-
-  // 5. parse-resume-file rejects declared Content-Length > 22 MiB with 0 chunks pulled
-  const declaredOverResume = createCountingStream(1024 * 1024, 30)
-  const declaredResumeRes = await harness.dispatch('/api/career-agent/parse-resume-file', {
-    method: 'POST',
-    headers: { ...postHeaders, 'content-length': String(22 * 1024 * 1024 + 1) },
-    body: declaredOverResume.stream,
-  })
-  assert.equal(declaredResumeRes.status, 400)
-  assert.equal((await declaredResumeRes.json()).error, '提交的数据过大。')
-  assert.equal(declaredOverResume.pulled, 0)
-
-  // 6. parse-resume-file chunked stream > 22 MiB stops early (23 * 1 MiB > 22 MiB out of 35 total MiB)
-  const chunkedOverResume = createCountingStream(1024 * 1024, 35)
-  const chunkedResumeRes = await harness.dispatch('/api/career-agent/parse-resume-file', {
-    method: 'POST',
-    headers: postHeaders,
-    body: chunkedOverResume.stream,
-  })
-  assert.equal(chunkedResumeRes.status, 400)
-  assert.equal((await chunkedResumeRes.json()).error, '提交的数据过大。')
-  assert.ok(chunkedOverResume.pulled <= 24, `expected early stop around 23 chunks, got ${chunkedOverResume.pulled}`)
-
-  // 7. Mid-upload AbortSignal cancels pending streaming POST body read promptly
+  // 4. Mid-upload AbortSignal cancels pending streaming POST body read promptly
   const uploadAbort = new AbortController()
   const pendingRead = Promise.withResolvers()
   let uploadCancelled = false

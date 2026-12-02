@@ -122,17 +122,7 @@ test('Release Gate 1: zero unauthorized LLM calls when sendToModel=false across 
   assert.ok(jobEn?.match?.reason, 'opportunity has match reason')
   assert.equal(/[\u4e00-\u9fff]/.test(jobEn.match.reason), false, `expected English match reason, got: ${jobEn.match.reason}`)
 
-  // 3. Parse resume file without sendToModel
-  const parseRes = await host.request('POST', '/api/career-agent/parse-resume-file', {
-    filename: 'plain.txt',
-    mimeType: 'text/plain',
-    dataBase64: Buffer.from('Alex Synthetic\nProfessional Experience\nAcme Corp - Staff Engineer\nBuilt GPU inference pipelines.').toString('base64'),
-  }, { 'x-career-locale': 'en' })
-  assert.equal(parseRes.status, 200)
-  assert.equal(parseRes.json.result.structuredByAi, false)
-  assert.equal(llmCalls, 0, 'parse-resume-file must not call LLM when sendToModel=false')
-
-  // 4. Autocomplete /suggest: empty input triggers zero LLM calls even with default tabAutocomplete=true,
+  // 3. Autocomplete /suggest: empty input triggers zero LLM calls even with default tabAutocomplete=true,
   // and typed input triggers zero LLM calls once tabAutocomplete=false.
   const blankSugRes = await host.request('POST', '/api/career-agent/suggest', {
     surface: 'resume',
@@ -156,7 +146,7 @@ test('Release Gate 1: zero unauthorized LLM calls when sendToModel=false across 
   assert.equal(sugRes.json.suggestion, '')
   assert.equal(llmCalls, 0, '/suggest must not call LLM when tabAutocomplete=false')
 
-  // 5. Discovery directions
+  // 4. Discovery directions
   const dirRes = await host.request('POST', '/api/career-agent/suggest-directions', { goal: 'AI Infra' })
   assert.equal(dirRes.status, 200)
   assert.equal(llmCalls, 0, '/suggest-directions must not call LLM when sendToModel=false')

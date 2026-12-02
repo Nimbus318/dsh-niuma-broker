@@ -120,6 +120,10 @@
   min-width: 0;
   flex-wrap: wrap;
 }
+.ca-studio-bar-left button, .ca-studio-bar-right button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .ca-studio-work-pill {
   display: inline-flex;
   align-items: center;

@@ -2,10 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { projectOpportunityStage } from './opportunities.mjs'
 import { renderLocalResume } from './local-templates.mjs'
 import { renderLocalResumePdf } from './local-pdf.mjs'
-import { cleanBaseTitle, extractResumeFileText } from './file-extract.mjs'
-import { estimateTextTokens, resolveTriageModelBudget } from './job-triage.mjs'
 import { predictNextPrompt, streamResumeAgentTurn } from './resume-agent.mjs'
-import { modelJson } from './watch.mjs'
 import { resumeEditingLanguageDirective, uiLanguageDirective } from './i18n/prompt.mjs'
 import { attributeChatResumeProvenance, isShareableEvidence } from './host-provenance.mjs'
 
@@ -27,11 +24,6 @@ export function jsonResponse(status, value) {
       'x-content-type-options': 'nosniff',
     },
   })
-}
-
-function decodeUriHeaderValue(raw) {
-  if (typeof raw !== 'string' || !raw) return ''
-  try { return decodeURIComponent(raw) } catch { return raw }
 }
 
 export async function readBinaryRequestBody(request, maxBytes = 500_000) {
@@ -83,26 +75,14 @@ export async function readJsonRequestBody(request, maxBytes = 500_000) {
   catch { throw new Error('请提交有效的 JSON。') }
 }
 
-function buildResumeMarkdownSystemPrompt({ uiLocale = 'zh', resumeText = '' } = {}) {
-  return `你是专业简历排版整理助手。将用户从 PDF / Word / 图片 OCR 提取出的原始简历文本，忠实整理为干净、结构清晰的 Markdown 简历。
-严格规则：
-1. 绝不编造、修改或夸大任何日期、公司名、学校、职位、项目名称或量化指标；原文有错别字或断行粘连（常见于 PDF/OCR）可做合理合并与断句。
-2. 输出标准 Markdown 结构：首行用 "# 姓名"（严格取简历正文里的候选人姓名，绝不要把文件名如 resume_2026_final 当作姓名；如原文确实未写姓名则用 "# 个人简历" / "# Resume"），联系方式紧跟一行，各模块用 "## ..."（保持简历原文语言，中文如 "## 个人简介 / ## 工作经历 / ## 项目经历 / ## 教育背景 / ## 专业技能"，英文如 "## Summary / ## Experience / ## Projects / ## Education / ## Skills"），每段经历用 "### Company · Role (Dates)" 加 "- 条目"。
-3. 同时给出简短的简历版本标题 title（如 "张三 · 基础简历" 或 "Alex Chen · Master Resume"）。
-只输出 JSON：{"title":"简历标题","markdown":"完整 Markdown 正文"}
-
-${resumeEditingLanguageDirective({ uiLocale, resumeText })}`
-}
-
 /**
- * Handles specialized POST endpoints (discovery suggestions, file parsing, inline autocomplete,
+ * Handles specialized POST endpoints (discovery suggestions, inline autocomplete,
  * streaming resume/JD study chats, PDF export, and local resume HTML preview).
  */
 export function createHostPostRouteHandler(deps) {
   const {
     ctx,
     store,
-    optionalService,
     profileKey,
     getControl,
     isClosed,
@@ -121,7 +101,7 @@ export function createHostPostRouteHandler(deps) {
     modelText,
   } = deps
 
-  return async function handlePostRoute({ slug, request, body, reqLocale, isEn, isBinaryUpload }) {
+  return async function handlePostRoute({ slug, request, body, reqLocale, isEn }) {
     if (slug === 'suggest-directions') {
       const controller = new AbortController()
       const onAbort = () => controller.abort()
@@ -135,167 +115,6 @@ export function createHostPostRouteHandler(deps) {
       } finally {
         request.signal?.removeEventListener('abort', onAbort)
       }
-    }
-
-    if (slug === 'parse-resume-file') {
-      let filename
-      let mimeType
-      let buffer
-      let requestedUseAi
-      let explicitAiUpload
-      let requestedModel
-      if (isBinaryUpload) {
-        const rawFilename = decodeUriHeaderValue(requestHeader(request, 'x-resume-filename')) || 'resume'
-        filename = string(rawFilename, 260, isEn ? 'File name' : '文件名', true, reqLocale) || 'resume'
-        mimeType = string(requestHeader(request, 'x-resume-mime') ?? '', 120, isEn ? 'File type' : '文件类型', true, reqLocale)
-        buffer = await readBinaryRequestBody(request, 16 * 1024 * 1024)
-        if (buffer.length === 0) throw new Error(isEn ? 'Please upload a valid resume file.' : '请上传有效的简历文件。')
-        const useAiHeader = requestHeader(request, 'x-resume-use-ai')
-        const explicitHeader = requestHeader(request, 'x-resume-explicit-ai')
-        requestedUseAi = useAiHeader === undefined ? undefined : (useAiHeader !== '0' && useAiHeader !== 'false')
-        explicitAiUpload = (explicitHeader === '1' || explicitHeader === 'true') && requestedUseAi === true
-        requestedModel = decodeUriHeaderValue(requestHeader(request, 'x-resume-model')).trim()
-      } else {
-        filename = string(body?.filename ?? 'resume', 260, isEn ? 'File name' : '文件名', true, reqLocale) || 'resume'
-        mimeType = string(body?.mimeType ?? '', 120, isEn ? 'File type' : '文件类型', true, reqLocale)
-        const b64 = typeof body?.dataBase64 === 'string' ? body.dataBase64.trim() : ''
-        if (!b64) throw new Error(isEn ? 'Please upload a valid resume file.' : '请上传有效的简历文件。')
-        buffer = Buffer.from(b64, 'base64')
-        requestedUseAi = body?.useAi
-        explicitAiUpload = body?.explicitUseAi === true && body?.useAi === true
-        requestedModel = typeof body?.model === 'string' ? body.model.trim() : ''
-      }
-      const officeKit = optionalService('officeKit')
-      const extracted = await extractResumeFileText({ filename, mimeType, buffer }, { officeKit, signal: request.signal })
-      const defaultTitle = cleanBaseTitle(filename)
-      const control = getControl()
-      const aiAuthorized = control.config.sendToModel === true ? requestedUseAi !== false : explicitAiUpload
-      let markdown = extracted.text
-      let title = defaultTitle
-      let structuredByAi = false
-      // These extractors can include text that is hidden when the document is rendered.
-      const unrenderedDocument = ['docx', 'textutil', 'odt', 'html'].includes(extracted.method)
-      const visibilityUncertain = extracted.visibilityUncertain === true || unrenderedDocument
-      const partial = extracted.partial === true
-      const totalPages = typeof extracted.pages === 'number' ? extracted.pages : 0
-      const extractedPages = typeof extracted.extractedPages === 'number' ? extracted.extractedPages : totalPages
-      const skippedPages = Number(extracted.skippedPages) || 0
-      const unreadablePages = Number(extracted.unreadablePages) || 0
-      const charTruncated = extracted.charTruncated === true
-      let partialWarning = ''
-      if (partial) {
-        const reasons = []
-        if (skippedPages > 0) {
-          reasons.push(isEn
-            ? `${skippedPages} page(s) exceeded the local page/OCR cap`
-            : `${skippedPages} 页超出本地页数/OCR 上限`)
-        }
-        if (unreadablePages > 0) {
-          reasons.push(isEn
-            ? `${unreadablePages} page(s) had no selectable text or could not be recognized locally`
-            : `${unreadablePages} 页无可选中文字或本地未识别出内容（可能为扫描件或空白页）`)
-        }
-        if (charTruncated) {
-          reasons.push(isEn
-            ? 'text exceeded 100,000 characters and was truncated'
-            : '文本超过 100,000 字符上限已截断')
-        }
-        const coverageText = totalPages > 0
-          ? (isEn ? `${extractedPages}/${totalPages} pages` : `仅提取到 ${extractedPages}/${totalPages} 页`)
-          : (isEn ? 'partial content' : '仅提取到部分内容')
-        const detail = reasons.length > 0 ? ` (${reasons.join(isEn ? '; ' : '；')})` : ''
-        partialWarning = isEn
-          ? `Partial PDF extraction: ${coverageText}${detail}. Kept verifiable raw text below for local review; not sent to AI.`
-          : `PDF 仅完成部分提取：${coverageText}${detail}。已保留可核对原文供本地核对，未发送给 AI。`
-      }
-      const visibilityWarning = visibilityUncertain
-        ? (isEn
-            ? 'Review this local preview before saving. It was not sent to AI. To use AI formatting, export the final version as a text-based PDF and import it.'
-            : '请核对本地预览后保存，当前内容未发送给 AI。如需 AI 整理，可将最终稿导出为文字版 PDF 再导入。')
-        : ''
-      let extraWarning = ''
-      let aiBudgetExceeded = false
-      const wantAi = !visibilityUncertain
-        && !partial
-        && aiAuthorized
-        && (extracted.method !== 'text' || !/^#\s+/m.test(extracted.text))
-      if (wantAi) {
-        const resolvedModel = requestedModel || await defaultModelRoute()
-        if (resolvedModel) {
-          const aiCallCfg = llmCallConfig(getControl().config, resolvedModel, { sendToModel: true })
-          const resolvedBudget = await resolveTriageModelBudget({
-            llm: ctx.llm,
-            config: aiCallCfg,
-            signal: request.signal,
-          })
-          const sysPrompt = buildResumeMarkdownSystemPrompt({ uiLocale: reqLocale, resumeText: extracted.text })
-          const aiInputPayload = { filename, format: extracted.format, rawText: extracted.text }
-          const estInputTokens = estimateTextTokens(sysPrompt) + estimateTextTokens(JSON.stringify(aiInputPayload)) + 160
-          const neededOutputTokens = Math.ceil(estimateTextTokens(extracted.text) * 1.15) + 320
-          const effectiveMaxOutput = Math.min(resolvedBudget.maxOutputTokens, 16_384)
-          const MAX_AI_RESUME_CHARS = 32_000
-          const fitsAiBudget = extracted.text.length <= MAX_AI_RESUME_CHARS
-            && neededOutputTokens <= effectiveMaxOutput
-            && (estInputTokens + neededOutputTokens) <= Math.floor(resolvedBudget.contextWindow * 0.88)
-          if (!fitsAiBudget) {
-            aiBudgetExceeded = true
-            extraWarning = isEn
-              ? `Extracted text (${extracted.text.length.toLocaleString('en-US')} chars) exceeds the current model's single-pass formatting budget; kept complete local text below without truncation or AI formatting.`
-              : `文本共 ${extracted.text.length.toLocaleString('en-US')} 字符，超出当前模型单次整理预算；已保留完整本地原文供核对，未截断且未发送给 AI。`
-          } else {
-            try {
-              const aiOut = await modelJson(
-                ctx.llm,
-                aiCallCfg,
-                sysPrompt,
-                aiInputPayload,
-                request.signal,
-                { maxTokens: Math.min(effectiveMaxOutput, Math.max(2048, neededOutputTokens)) },
-              )
-              const cleanMd = modelText(aiOut?.markdown, 100_000)
-              const cleanTitle = modelText(aiOut?.title, 120)
-              const minAiChars = extracted.text.length >= 2000
-                ? Math.floor(extracted.text.length * 0.55)
-                : Math.min(80, Math.floor(extracted.text.length * 0.35))
-              if (cleanMd && cleanMd.length >= minAiChars) {
-                markdown = cleanMd
-                if (cleanTitle) title = cleanTitle
-                structuredByAi = true
-              } else if (cleanMd) {
-                extraWarning = isEn
-                  ? 'AI-formatted output appeared incomplete for this document; kept complete local text below instead.'
-                  : 'AI 整理结果疑似不完整，已回退保留完整本地原文供核对。'
-              }
-            } catch (err) {
-              if (request.signal?.aborted) throw err
-              // Gracefully fall back to locally extracted text if model is unavailable
-            }
-          }
-        }
-      }
-      const combinedWarning = [partialWarning, visibilityWarning, extraWarning].filter(Boolean).join(' ')
-      return jsonResponse(200, {
-        ok: true,
-        result: {
-          title,
-          text: markdown,
-          rawLength: extracted.text.length,
-          format: extracted.format,
-          method: extracted.method,
-          pages: extracted.pages,
-          ...(extracted.extractedPages != null ? { extractedPages: extracted.extractedPages } : {}),
-          ...(extracted.textPages != null ? { textPages: extracted.textPages } : {}),
-          ...(extracted.ocrPages != null ? { ocrPages: extracted.ocrPages } : {}),
-          ...(skippedPages > 0 ? { skippedPages } : {}),
-          ...(unreadablePages > 0 ? { unreadablePages } : {}),
-          ...(aiBudgetExceeded ? { aiBudgetExceeded: true } : {}),
-          ...(partial ? { partial: true } : {}),
-          ...(charTruncated ? { charTruncated: true } : {}),
-          structuredByAi,
-          ...(visibilityUncertain ? { visibilityUncertain: true } : {}),
-          ...(combinedWarning ? { warning: combinedWarning } : {}),
-        },
-      })
     }
 
     if (slug === 'suggest') {

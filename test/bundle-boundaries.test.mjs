@@ -40,7 +40,6 @@ const FORBIDDEN_SERVER_MODULES = new Set([
   'src/job-triage.mjs',
   'src/intake.mjs',
   'src/opportunities.mjs',
-  'src/file-extract.mjs',
   'src/local-pdf.mjs',
   'src/market-insights.mjs',
 ])

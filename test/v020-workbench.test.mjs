@@ -1118,6 +1118,16 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.doesNotMatch(bridgeSrc, /commandUi/)
   assert.doesNotMatch(bridgeSrc, /SidebarJobPicker/)
 
+  // Multi-platform file parser removed; toolbar import guides via left-chat pickFiles; composer references deduplicate via occurrences + draft
+  const hostSrc = readFileSync(new URL('../src/host.mjs', import.meta.url), 'utf8')
+  const librarySrc = readFileSync(new URL('../client/ResumeLibrary.jsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(hostSrc, /parse-resume-file/)
+  assert.doesNotMatch(librarySrc, /parse-resume-file|ca-file-dropzone/)
+  assert.match(resumeWbSrc, /onOpenImport=\{\(\)\s*=>\s*\{[\s\S]*seedLeftChat\(t\('resume\.leftImportStarterPrompt'\),\s*\{\s*openFilePicker:\s*true\s*\}\)/)
+  assert.match(bridgeSrc, /snap\?\.occurrences/)
+  assert.match(bridgeSrc, /existingDraftStr\.includes\(r\.ref\)/)
+  assert.match(bridgeSrc, /existingDraftStr\.includes\(cleanQuote\)/)
+
   // registerBrokerDshTools emits presentationMeta and bumps inspector while preserving text contracts
   const { registerBrokerDshTools } = await import('../src/dsh-tools.mjs')
   const registered = new Map()
