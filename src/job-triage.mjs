@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { CITY_ALIAS_GROUPS } from './jobs-deck.mjs'
+export { CITY_ALIAS_GROUPS }
 import { modelJson } from './watch.mjs'
 import { uiLanguageDirective } from './i18n/prompt.mjs'
 import { CURATED_COMPANIES } from './company-boards.mjs'
@@ -1027,25 +1029,6 @@ export function resolveCachedJobMatch(cached, job, profile, locale = 'zh', { cur
     baseline,
   }
 }
-
-export const CITY_ALIAS_GROUPS = [
-  ['上海', 'shanghai'],
-  ['北京', 'beijing'],
-  ['深圳', 'shenzhen'],
-  ['杭州', 'hangzhou'],
-  ['广州', 'guangzhou'],
-  ['成都', 'chengdu'],
-  ['南京', 'nanjing'],
-  ['苏州', 'suzhou'],
-  ['武汉', 'wuhan'],
-  ['西安', 'xian', "xi'an"],
-  ['厦门', 'xiamen'],
-  ['重庆', 'chongqing'],
-  ['珠海', 'zhuhai'],
-  ['香港', 'hong kong'],
-  ['新加坡', 'singapore'],
-  ['远程', 'remote', '居家办公'],
-]
 
 export const CITY_TOKENS = [
   '上海', '北京', '深圳', '杭州', '广州', '成都', '南京', '苏州', '武汉', '西安', '厦门', '重庆', '珠海', '香港', '新加坡',

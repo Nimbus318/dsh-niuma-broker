@@ -5,6 +5,46 @@ export const SAVED_STAGE_SET = new Set(['discovered', 'opened', 'prepared'])
 const SPOTLIGHT_ELIGIBLE_TIERS = new Set(['top', 'good', 'stretch'])
 const EXPOSURE_RETENTION_DAYS = 60
 
+export const CITY_ALIAS_GROUPS = [
+  ['上海', 'shanghai'],
+  ['北京', 'beijing'],
+  ['深圳', 'shenzhen'],
+  ['杭州', 'hangzhou'],
+  ['广州', 'guangzhou'],
+  ['成都', 'chengdu'],
+  ['南京', 'nanjing'],
+  ['苏州', 'suzhou'],
+  ['武汉', 'wuhan'],
+  ['西安', 'xian', "xi'an"],
+  ['厦门', 'xiamen'],
+  ['重庆', 'chongqing'],
+  ['珠海', 'zhuhai'],
+  ['香港', 'hong kong'],
+  ['新加坡', 'singapore'],
+  ['远程', 'remote', '居家办公'],
+]
+
+function containsCityToken(textLower, alias) {
+  const escaped = alias.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+  if (/^[a-z]/iu.test(alias)) {
+    return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'iu').test(textLower)
+  }
+  return textLower.includes(alias)
+}
+
+export function appendCityToGoal(goal = '', cityToken = '') {
+  const cleanCity = String(cityToken || '').trim().replace(/市$/u, '')
+  const cleanGoal = String(goal || '').trim()
+  if (!cleanCity) return cleanGoal
+  if (!cleanGoal) return cleanCity
+  const lowCity = cleanCity.toLowerCase()
+  const aliases = CITY_ALIAS_GROUPS.find(g => g.includes(lowCity)) || [lowCity]
+  const lowGoal = cleanGoal.toLowerCase()
+  if (aliases.some(alias => containsCityToken(lowGoal, alias))) return cleanGoal
+  const sep = /[\u4e00-\u9fff]/u.test(cleanGoal) ? ' · ' : ', '
+  return `${cleanGoal}${sep}${cleanCity}`
+}
+
 export function localDayKey(date = new Date(), timeZone = '') {
   const d = date instanceof Date ? date : new Date(date)
   if (!Number.isFinite(d.getTime())) return ''

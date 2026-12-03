@@ -5,6 +5,7 @@ import CompanyAvatar from './CompanyAvatar.jsx'
 import { DeepSeekMark, EmptySearchEmblem } from './Emblems.jsx'
 import { readableDate } from './shared.js'
 import { useI18n } from './i18n.jsx'
+import { appendCityToGoal } from '../src/jobs-deck.mjs'
 import { readProfileSession, subscribeProfileChange, writeProfileSession } from './profile-storage.js'
 
 const list = value => (Array.isArray(value) ? value : [])
@@ -45,20 +46,6 @@ function buildResumeWeavePrompt({ title, detail, locale }) {
     return `Please weave my approved work experience related to "${title}" into my default master resume concisely without fabricating facts.${detail ? ` Context: ${detail}` : ''}`
   }
   return `请结合我已确认的工作成果中与「${title}」相关的真实经历，帮我自然补进默认简历里，严格基于已有事实不编造。${detail ? `参考信息：${detail}` : ''}`
-}
-
-function appendCityToGoalText(goal = '', cityToken = '') {
-  const cleanCity = String(cityToken || '').trim().replace(/市$/u, '')
-  const cleanGoal = String(goal || '').trim()
-  if (!cleanCity) return cleanGoal
-  if (!cleanGoal) return cleanCity
-  const escaped = cleanCity.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
-  const re = /^[a-z]+$/iu.test(cleanCity)
-    ? new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'iu')
-    : new RegExp(escaped, 'u')
-  if (re.test(cleanGoal)) return cleanGoal
-  const sep = /[\u4e00-\u9fff]/u.test(cleanGoal) ? ' · ' : ', '
-  return `${cleanGoal}${sep}${cleanCity}`
 }
 
 function buildRecordFactPrompt({ skill, goal, locale }) {
@@ -287,7 +274,7 @@ export default function MarketInsights({
 
   const handleAddTargetCity = async city => {
     if (!city?.addToken || addingCityId) return
-    const nextGoal = appendCityToGoalText(config.goal, city.addToken)
+    const nextGoal = appendCityToGoal(config.goal, city.addToken)
     if (nextGoal === String(config.goal || '').trim()) return
     setAddingCityId(city.id)
     try {

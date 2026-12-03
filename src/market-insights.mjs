@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { uiLanguageDirective } from './i18n/prompt.mjs'
 import { CN_PROVIDERS } from './host-provenance.mjs'
-import { CITY_ALIAS_GROUPS, extractTargetCities } from './job-triage.mjs'
-import { SAVED_STAGE_SET } from './jobs-deck.mjs'
+import { CITY_ALIAS_GROUPS, SAVED_STAGE_SET, appendCityToGoal } from './jobs-deck.mjs'
+import { extractTargetCities } from './job-triage.mjs'
+export { appendCityToGoal }
 import { isNonExperienceResumeLine } from './resume-apply.mjs'
 import { RESUME_SNAPSHOT_MAX_CHARS, segmentTextForRubric } from './triage-rubric.mjs'
 
@@ -603,7 +604,8 @@ function resolveCityRule(text = '') {
 }
 
 /**
- * Normalizes messy location strings ("北京市", "北京/朝阳", "Shanghai, China") into one clean city bucket.
+ * Normalizes messy location strings ("北京市", "Hybrid, Shanghai", "远程 北京") into one clean city bucket.
+ * Specific cities always take priority over generic "Remote / Hybrid" tags.
  */
 export function resolvePrimaryCity(rawLocation = '', locale = 'zh') {
   const isEn = locale === 'en'
@@ -613,24 +615,34 @@ export function resolvePrimaryCity(rawLocation = '', locale = 'zh') {
     .split(/[\/,，、;；|·\s]+/u)
     .map(p => p.replace(PROVINCE_PREFIX_RE, '').replace(/市$/u, '').trim())
     .filter(p => p && !SKIP_RAW_CITY_RE.test(p))
+  let remoteHit = null
   for (const part of parts) {
     const rule = resolveCityRule(part)
-    if (rule) {
+    if (!rule) continue
+    if (rule.id !== 'remote') {
       return {
         id: rule.id,
         label: isEn ? rule.en : rule.zh,
-        addToken: isEn && rule.id === 'remote' ? 'Remote' : rule.addToken,
+        addToken: rule.addToken,
+      }
+    }
+    if (!remoteHit) {
+      remoteHit = {
+        id: rule.id,
+        label: isEn ? rule.en : rule.zh,
+        addToken: isEn ? 'Remote' : rule.addToken,
       }
     }
   }
-  const fallbackRule = resolveCityRule(raw)
-  if (fallbackRule) {
+  const specificFallback = LOCATION_RULES.find(r => r.id !== 'remote' && matchesAny(raw, r.patterns))
+  if (specificFallback) {
     return {
-      id: fallbackRule.id,
-      label: isEn ? fallbackRule.en : fallbackRule.zh,
-      addToken: isEn && fallbackRule.id === 'remote' ? 'Remote' : fallbackRule.addToken,
+      id: specificFallback.id,
+      label: isEn ? specificFallback.en : specificFallback.zh,
+      addToken: specificFallback.addToken,
     }
   }
+  if (remoteHit) return remoteHit
   const first = parts[0] || ''
   if (!first || first.length > 12 || SKIP_RAW_CITY_RE.test(first)) return null
   return {
@@ -659,19 +671,6 @@ function resolveTargetCitySet(goal = '', searchTerms = []) {
     }
   }
   return ids
-}
-
-export function appendCityToGoal(goal = '', cityToken = '') {
-  const cleanCity = String(cityToken || '').trim().replace(/市$/u, '')
-  const cleanGoal = String(goal || '').trim()
-  if (!cleanCity) return cleanGoal
-  const targetRule = resolveCityRule(cleanCity)
-  const existingIds = resolveTargetCitySet(cleanGoal, [])
-  if (targetRule && existingIds.has(targetRule.id)) return cleanGoal
-  if (!targetRule && existingIds.has(`city:${cleanCity.toLowerCase()}`)) return cleanGoal
-  if (!cleanGoal) return cleanCity
-  const sep = /[\u4e00-\u9fff]/u.test(cleanGoal) ? ' · ' : ', '
-  return `${cleanGoal}${sep}${cleanCity}`
 }
 
 const SENIOR_TITLE_RE = /(?:资深|专家|首席|架构师|负责人|总监|主管|合伙人|VP|Head of|Lead|Tech Lead|Staff|Principal|Senior|Sr\.|Director|Architect|P7|P8|P9|3-1|3-2|T10|T11|T12)/iu
@@ -1187,6 +1186,7 @@ export function computeInsightsV3({
   const targetCityIds = resolveTargetCitySet(goal, searchTerms)
   const hasCityFilter = targetCityIds.size > 0
 
+  const FUNNEL_ID_LIMIT = 300
   const funnelEvaluatedIds = []
   const funnelTopIds = []
   const funnelGoodIds = []
@@ -1211,11 +1211,11 @@ export function computeInsightsV3({
 
     if (evaluated) {
       cohortHasEvaluated = true
-      if (funnelEvaluatedIds.length < 100) funnelEvaluatedIds.push(job.id)
-      if (isTop && funnelTopIds.length < 100) funnelTopIds.push(job.id)
-      else if (isGood && funnelGoodIds.length < 100) funnelGoodIds.push(job.id)
+      if (funnelEvaluatedIds.length < FUNNEL_ID_LIMIT) funnelEvaluatedIds.push(job.id)
+      if (isTop && funnelTopIds.length < FUNNEL_ID_LIMIT) funnelTopIds.push(job.id)
+      else if (isGood && funnelGoodIds.length < FUNNEL_ID_LIMIT) funnelGoodIds.push(job.id)
     }
-    if (inProgress && funnelInProgressIds.length < 100) funnelInProgressIds.push(job.id)
+    if (inProgress && funnelInProgressIds.length < FUNNEL_ID_LIMIT) funnelInProgressIds.push(job.id)
 
     const compName = String(job.company || '').trim() || (isEn ? 'Unknown' : '未知公司')
     const compKey = compName.toLowerCase()
@@ -1287,7 +1287,10 @@ export function computeInsightsV3({
     }
   }
 
-  const funnelFitIds = [...funnelTopIds, ...funnelGoodIds].slice(0, 100)
+  const targetTopQuota = Math.ceil(FUNNEL_ID_LIMIT * 0.65)
+  const takeTop = Math.min(funnelTopIds.length, Math.max(targetTopQuota, FUNNEL_ID_LIMIT - funnelGoodIds.length))
+  const takeGood = Math.min(funnelGoodIds.length, FUNNEL_ID_LIMIT - takeTop)
+  const funnelFitIds = [...funnelTopIds.slice(0, takeTop), ...funnelGoodIds.slice(0, takeGood)]
   const funnelTopCount = cohortList.filter(j => isEvaluatedJob(j) && j.match?.tier === 'top').length
   const funnelGoodCount = cohortList.filter(j => isEvaluatedJob(j) && j.match?.tier === 'good').length
   const funnelEvaluatedCount = cohortList.filter(isEvaluatedJob).length

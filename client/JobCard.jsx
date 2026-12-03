@@ -442,6 +442,16 @@ export function JobCard({
             )}
             <span className="ca-jc-reason-text">{displayReason}</span>
           </div>
+        ) : displayCaution ? (
+          <div className="ca-jc-reason">
+            <span className="ca-jc-reason-text">{displayCaution}</span>
+          </div>
+        ) : isEvaluated ? (
+          <div className="ca-jc-reason">
+            <span className="ca-jc-reason-text">
+              {match?.tier === 'top' ? t('jobs.tierTop') : match?.tier === 'good' ? t('jobs.tierGood') : match?.tier === 'stretch' ? t('jobs.tierStretch') : t('jobs.tierLow')}
+            </span>
+          </div>
         ) : (
           <div className="ca-jc-unassessed">
             <span>{t('jobs.cardNotEvaluated')}</span>

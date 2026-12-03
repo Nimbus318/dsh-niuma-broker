@@ -12,6 +12,7 @@ import {
   extractJobMarketFeatures,
   normalizeMarketInsightReport,
   recordMarketHistorySnapshot,
+  resolvePrimaryCity,
   selectRepresentativeJds,
   shouldAutoRefreshMarketInsight,
 } from '../src/market-insights.mjs'
@@ -1336,8 +1337,13 @@ test('v3 countable charts compute funnel, companyFit, normalized cityFit off-tar
     assert.equal(row.text.includes('## 核心技能'), false, `should strip embedded heading from "${row.text}"`)
   }
 
-  // 6. appendCityToGoal adds safely without duplicating
+  // 6. appendCityToGoal dedupes bilingual aliases safely and resolvePrimaryCity prefers city over hybrid/remote
   assert.equal(appendCityToGoal('上海 / 北京 AI Infra', '杭州'), '上海 / 北京 AI Infra · 杭州')
   assert.equal(appendCityToGoal('上海 / 北京 AI Infra · 杭州', '杭州市'), '上海 / 北京 AI Infra · 杭州')
+  assert.equal(appendCityToGoal('Shanghai / Beijing AI Infra', '上海'), 'Shanghai / Beijing AI Infra')
+  assert.equal(appendCityToGoal('AI Infra · 远程', 'Remote'), 'AI Infra · 远程')
   assert.equal(appendCityToGoal('', '杭州'), '杭州')
+  assert.equal(resolvePrimaryCity('Hybrid, Shanghai')?.id, 'shanghai')
+  assert.equal(resolvePrimaryCity('远程 北京')?.id, 'beijing')
+  assert.equal(resolvePrimaryCity('Remote')?.id, 'remote')
 })
