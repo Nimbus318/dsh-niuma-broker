@@ -97,7 +97,8 @@ test('analyzeMarketCorpus computes 3-way coverage (covered / in_work_only / gap)
     evidence: [
       {
         id: 'ev-1',
-        status: 'pending',
+        status: 'approved',
+        shareable: true,
         title: '落地基于 Firecracker MicroVM 的弹性代码沙箱',
         text: '独立设计并上线了 Firecracker 弹性沙箱与 MCP 工具调用隔离层，冷启动降至 120ms。',
         occurredAt: '2026-11-21T06:00:00.000Z',
@@ -857,4 +858,172 @@ test('host rejects manual market-insight synthesis when active pool only contain
   const res = await harness.call('POST', '/api/career-agent/action', { action: 'market-insight', scope: 'all', force: true })
   assert.equal(res.status, 400)
   assert.equal(llmCalled, 0, 'model must not be called with sampleJds=0')
+})
+
+test('H5 privacy: pending and shareable=false evidence never enters in_work_only or work_gem nextAction', () => {
+  const fullJd = '负责大规模 Kubernetes 调度、MicroVM 沙箱隔离与分布式系统稳定性建设。'
+  const jobs = [
+    { id: 'h5-1', company: 'CoA', title: 'Infra', jd: fullJd },
+    { id: 'h5-2', company: 'CoB', title: 'Infra', jd: fullJd },
+  ]
+  const res = analyzeMarketCorpus({
+    opportunities: jobs,
+    scope: 'all',
+    locale: 'zh',
+    resumeText: '8年桌面客户端与 C++/Metal 音频渲染引擎研发经验，聚焦低延迟多媒体处理。',
+    evidence: [
+      { id: 'ev-pend', status: 'pending', shareable: true, title: 'Firecracker MicroVM 沙箱', text: '落地 MicroVM 弹性沙箱' },
+      { id: 'ev-priv', status: 'approved', shareable: false, title: 'Kubernetes 多集群调度', text: '主导 Kubernetes 控制面重构' },
+    ],
+  })
+  const byId = new Map(res.topSkills.map(s => [s.id, s]))
+  assert.equal(byId.get('sandbox_microvm')?.coverage, 'gap', 'pending evidence must not surface as in_work_only')
+  assert.equal(byId.get('kubernetes')?.coverage, 'gap', 'private evidence must not surface as in_work_only')
+  assert.equal(res.coverageSummary.hiddenGemSkills.length, 0)
+  assert.equal(res.v3.meta.pendingEvidenceCount, 1)
+  assert.notEqual(res.v3.nextAction.kind, 'work_gem')
+})
+
+test('computeInsightsV3 computes non-tech blockerBreakdown, complete vs sampled companyPulse, and snapshot-matched resumeHighlights', async () => {
+  const { createHash } = await import('node:crypto')
+  const { RESUME_SNAPSHOT_MAX_CHARS, segmentTextForRubric } = await import('../src/triage-rubric.mjs')
+
+  const nowMs = Date.parse('2026-12-03T12:00:00.000Z')
+  const resumeText = [
+    '# 林小满 · 资深产品运营',
+    '主导电商会员体系与积分商城从 0 到 1 改版，上线 3 个月核心复购用户次月留存提升 12 个百分点。',
+    '搭建大型跨部门季度大促联合复盘机制，沉淀 4 套标准化用户分层经营看板并推广至 3 个业务线。',
+    '曾负责团队内部周报排版模板整理与日常例会纪要同步工作。',
+  ].join('\n')
+  const segs = segmentTextForRubric(resumeText.slice(0, RESUME_SNAPSHOT_MAX_CHARS), 'R')
+  const snapshotHash = createHash('sha256').update(segs.numberedText).digest('hex').slice(0, 12)
+  const segR2 = segs.byId.get('R2')?.text || ''
+  assert.ok(segR2.includes('会员体系'))
+
+  const opsJd = '负责社区内容与会员留存增长策略制定，具备 3 年以上用户增长或商业化产品经验。'
+  const opps = [
+    // Complete board company (Greenhouse): 3 open (1 ready, 2 missingProof) + 1 closed in 28d
+    {
+      id: 'v3-1', company: 'AcmeOps', sourceId: 'greenhouse:acme', title: '资深用户增长运营',
+      firstSeenAt: '2026-11-28T00:00:00Z', jd: opsJd,
+      match: {
+        zone: 'rubric_v2', tier: 'top', evaluatedAt: '2026-12-01T10:00:00Z',
+        rubric: {
+          D: 3, E: 3, L: 3, resumeId: 'res-main', snapshotHash,
+          jdEvidence: [{ id: 'J1', text: '负责社区内容与会员留存增长策略制定' }],
+          resumeEvidence: [{ id: 'R2', text: segR2 }],
+        },
+      },
+    },
+    {
+      id: 'v3-2', company: 'AcmeOps', sourceId: 'greenhouse:acme', title: '商业化策略运营',
+      firstSeenAt: '2026-11-27T00:00:00Z', jd: opsJd,
+      match: {
+        zone: 'rubric_v2', tier: 'stretch', evaluatedAt: '2026-12-01T10:00:00Z',
+        rubric: {
+          D: 2, E: 1, L: 2, resumeId: 'res-main', snapshotHash,
+          jdEvidence: [{ id: 'J1', text: '具备从 0 到 1 独立操盘千万级月活社区增长闭环经验' }],
+          resumeEvidence: [],
+        },
+      },
+    },
+    {
+      id: 'v3-closed', company: 'AcmeOps', sourceId: 'greenhouse:acme', title: '老岗位已下架',
+      firstSeenAt: '2026-11-10T00:00:00Z', closedAt: '2026-11-29T00:00:00Z', jd: opsJd,
+    },
+    // Domestic sampled company (feishu without complete: true): closed28d must be null
+    {
+      id: 'v3-3', company: 'ByteOps', sourceId: 'feishu:bytedance', title: '内容生态运营专家',
+      firstSeenAt: '2026-12-01T00:00:00Z', jd: opsJd,
+      match: {
+        zone: 'rubric_v2', tier: 'stretch', evaluatedAt: '2026-12-02T08:00:00Z',
+        rubric: {
+          D: 3, E: 0, L: 2, resumeId: 'res-main', snapshotHash,
+          jdEvidence: [{ id: 'J1', text: '从 0 到 1 独立操盘千万级月活社区增长闭环经验' }],
+          resumeEvidence: [],
+        },
+      },
+    },
+    // Level gap job (E=2, L=1) + Ready job citing R2 + Stale snapshot job (must NOT count in resumeHighlights)
+    ...Array.from({ length: 4 }, (_, idx) => ({
+      id: `v3-r-${idx}`, company: 'BetaOps', sourceId: 'greenhouse:beta', title: '高级运营经理',
+      firstSeenAt: '2026-11-29T00:00:00Z', jd: opsJd,
+      match: {
+        zone: 'rubric_v2', tier: 'good', evaluatedAt: '2026-12-02T09:00:00Z',
+        rubric: {
+          D: 3, E: 2, L: 2, resumeId: 'res-main', snapshotHash,
+          jdEvidence: [{ id: 'J1', text: opsJd }],
+          resumeEvidence: [{ id: 'R2', text: segR2 }],
+        },
+      },
+    })),
+    {
+      id: 'v3-gap-l', company: 'BetaOps', sourceId: 'greenhouse:beta', title: '运营总监',
+      firstSeenAt: '2026-11-20T00:00:00Z', jd: opsJd,
+      match: {
+        zone: 'rubric_v2', tier: 'stretch', evaluatedAt: '2026-12-02T09:00:00Z',
+        rubric: {
+          D: 2, E: 2, L: 1, resumeId: 'res-main', snapshotHash,
+          jdEvidence: [{ id: 'J1', text: '8年以上管理经验' }],
+          resumeEvidence: [{ id: 'R3', text: segs.byId.get('R3')?.text || '' }],
+        },
+      },
+    },
+    {
+      id: 'v3-stale', company: 'BetaOps', sourceId: 'greenhouse:beta', title: '陈旧评估岗',
+      firstSeenAt: '2026-11-18T00:00:00Z', jd: opsJd,
+      match: {
+        zone: 'rubric_v2', tier: 'good', evaluatedAt: '2026-11-19T00:00:00Z',
+        rubric: {
+          D: 2, E: 3, L: 2, resumeId: 'res-old', snapshotHash: 'oldhash000000',
+          jdEvidence: [{ id: 'J1', text: opsJd }],
+          resumeEvidence: [{ id: 'R4', text: segs.byId.get('R4')?.text || '' }],
+        },
+      },
+    },
+  ]
+
+  const res = analyzeMarketCorpus({
+    opportunities: opps.filter(o => !o.closedAt),
+    allRawOpportunities: opps,
+    watchResults: [
+      { sourceId: 'greenhouse:acme', status: 'ok' },
+      { sourceId: 'greenhouse:beta', status: 'ok' },
+      { sourceId: 'feishu:bytedance', status: 'ok' }, // sampled CN provider
+    ],
+    resumeText,
+    basisResume: { id: 'res-main', title: '产品运营简历' },
+    evidence: [],
+    scope: 'all',
+    locale: 'zh',
+    nowMs,
+  })
+
+  const v3 = res.v3
+  assert.equal(v3.blockerBreakdown.totalD2, 9)
+  assert.equal(v3.blockerBreakdown.sufficient, true)
+  assert.equal(v3.blockerBreakdown.readyCount, 6)
+  assert.equal(v3.blockerBreakdown.missingProofCount, 2)
+  assert.equal(v3.blockerBreakdown.levelGapCount, 1)
+  assert.equal(v3.blockerBreakdown.staleResumeEvalCount, 1)
+  assert.equal(v3.blockerBreakdown.recurringMissingProofs[0]?.jobCount, 2)
+  assert.equal(v3.blockerBreakdown.recurringMissingProofs[0]?.companyCount, 2)
+
+  // Company pulse: AcmeOps closed28d=1 (complete), ByteOps closed28d=null (sampled)
+  const acme = v3.companyPulse.items.find(c => c.company === 'AcmeOps')
+  const byte = v3.companyPulse.items.find(c => c.company === 'ByteOps')
+  assert.equal(acme?.closed28d, 1)
+  assert.equal(acme?.fitOpened28d, 1)
+  assert.equal(byte?.closed28d, null)
+
+  // Resume highlights ignore stale snapshot (R4 must NOT be credited) & count R4 as unused
+  assert.equal(v3.resumeHighlights.topLines[0]?.id, 'R2')
+  assert.equal(v3.resumeHighlights.topLines[0]?.jobCount, 5)
+  assert.equal(v3.resumeHighlights.topLines.some(l => l.id === 'R4'), false)
+  assert.equal(v3.resumeHighlights.unusedCount, 1)
+  assert.equal(v3.resumeHighlights.staleEvalCount, 1)
+
+  // Next action picks missing_proof across 2 jobs & 2 companies
+  assert.equal(v3.nextAction.kind, 'missing_proof')
+  assert.equal(v3.nextAction.jobCount, 2)
 })

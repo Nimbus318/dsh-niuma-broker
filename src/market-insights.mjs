@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 import { uiLanguageDirective } from './i18n/prompt.mjs'
+import { CN_PROVIDERS } from './host-provenance.mjs'
+import { RESUME_SNAPSHOT_MAX_CHARS, segmentTextForRubric } from './triage-rubric.mjs'
 
 const DAY_MS = 86_400_000
 const MAX_HISTORY_DAYS = 30
@@ -655,8 +657,11 @@ export function extractPersonalSkillCoverage({ resumeText = '', evidence = [] } 
   }
 
   const evidenceSkillMap = new Map()
-  const activeEvidence = (Array.isArray(evidence) ? evidence : []).filter(
-    item => item && item.status !== 'revoked' && item.status !== 'rejected',
+  const rawEvidence = Array.isArray(evidence) ? evidence : []
+  const pendingEvidenceCount = rawEvidence.filter(item => item && item.status === 'pending').length
+  // Strict privacy & approval gate: pending or non-shareable items must never appear as work gems or resume weave prompts.
+  const activeEvidence = rawEvidence.filter(
+    item => item && item.status === 'approved' && item.shareable === true,
   )
   for (const item of activeEvidence) {
     const text = [item.title, item.text, item.role, item.impact].filter(Boolean).join('\n')
@@ -666,8 +671,8 @@ export function extractPersonalSkillCoverage({ resumeText = '', evidence = [] } 
       const row = {
         id: item.id,
         title: String(item.title || '').trim(),
-        status: item.status || 'pending',
-        shareable: item.shareable === true,
+        status: item.status,
+        shareable: true,
         occurredAt: item.occurredAt || item.createdAt || '',
       }
       const list = evidenceSkillMap.get(skill.id)
@@ -683,6 +688,7 @@ export function extractPersonalSkillCoverage({ resumeText = '', evidence = [] } 
     resumeSkills,
     evidenceSkillMap,
     activeEvidenceCount: activeEvidence.length,
+    pendingEvidenceCount,
     hasResume: cleanResume.trim().length >= 40,
   }
 }
@@ -706,6 +712,371 @@ function parseIsoMs(value) {
 
 function dayKeyInUtc(ms) {
   return new Date(ms).toISOString().slice(0, 10)
+}
+
+function resolveCompleteSourceIds(watchResults = []) {
+  const complete = new Set()
+  for (const row of Array.isArray(watchResults) ? watchResults : []) {
+    if (!row?.sourceId || row.status !== 'ok' || row.rejected || row.complete === false) continue
+    const provider = String(row.sourceId).split(':')[0].toLowerCase()
+    if (!CN_PROVIDERS.has(provider) || row.complete === true) complete.add(row.sourceId)
+  }
+  return complete
+}
+
+function normalizeJdQuoteKey(rawText = '') {
+  const cleaned = String(rawText || '')
+    .normalize('NFKC')
+    .replace(/^[\s•·\-*\d.、()（）]+/u, '')
+    .replace(/^(?:负责|参与|熟悉|熟练掌握|熟练使用|具备|掌握|了解|能够|负责过|有|精通|深入理解|拥有|responsible for|experience (?:with|in)|proficient in|familiar with|strong|knowledge of)\s*/iu, '')
+    .replace(/[\s，。、；：！？,.;:!?'"“”‘’()（）\[\]【】·\-_/]/gu, '')
+    .toLowerCase()
+  return cleaned.slice(0, 28)
+}
+
+function normalizeMatchText(rawText = '') {
+  return String(rawText || '')
+    .normalize('NFKC')
+    .replace(/[\s，。、；：！？,.;:!?'"“”‘’()（）\[\]【】·\-_/]/gu, '')
+    .toLowerCase()
+}
+
+export function computeInsightsV3({
+  cohort = [],
+  allRawOpportunities = [],
+  activeBoardIds = null,
+  watchResults = [],
+  resumeText = '',
+  basisResume = null,
+  evidence = [],
+  coverageSummary = null,
+  jdCount = 0,
+  titleOnlyCount = 0,
+  jdCompanyCount = 0,
+  locale = 'zh',
+  nowMs = Date.now(),
+} = {}) {
+  const isEn = locale === 'en'
+  const cleanResume = String(resumeText || '').trim()
+  const hasResume = cleanResume.length >= 40
+  const resumeTooShort = Boolean(basisResume) && !hasResume
+  const pendingEvidenceCount = (Array.isArray(evidence) ? evidence : []).filter(
+    item => item && item.status === 'pending',
+  ).length
+
+  const activeBoardSet = activeBoardIds instanceof Set
+    ? activeBoardIds
+    : (Array.isArray(activeBoardIds) ? new Set(activeBoardIds) : null)
+  const completeSourceIds = resolveCompleteSourceIds(watchResults)
+
+  const cutoff7d = nowMs - 7 * DAY_MS
+  const cutoff14d = nowMs - 14 * DAY_MS
+  const cutoff28d = nowMs - 28 * DAY_MS
+
+  // Module 1: Target Company Hiring Pulse (last 28 days, honest completeness on closed counts)
+  const cohortById = new Map()
+  for (const job of Array.isArray(cohort) ? cohort : []) {
+    if (job?.id) cohortById.set(job.id, job)
+  }
+  const companyMap = new Map()
+  const newFit7dIds = []
+  const newFit7dCompanies = new Set()
+
+  for (const rawJob of Array.isArray(allRawOpportunities) ? allRawOpportunities : []) {
+    if (!rawJob || rawJob.feedback?.status === 'dismissed') continue
+    if (activeBoardSet && activeBoardSet.size > 0 && rawJob.sourceId && rawJob.oneOff !== true && !activeBoardSet.has(rawJob.sourceId)) {
+      continue
+    }
+    const job = cohortById.get(rawJob.id) ?? rawJob
+    const compName = String(job.company || '').trim() || (isEn ? 'Unknown' : '未知公司')
+    const compKey = compName.toLowerCase()
+    let entry = companyMap.get(compKey)
+    if (!entry) {
+      entry = {
+        company: compName,
+        sourceId: job.sourceId || '',
+        sources: new Set(),
+        openNow: 0,
+        opened28d: 0,
+        openedRecent14d: 0,
+        openedPrev14d: 0,
+        closed28d: 0,
+        fitOpened28d: 0,
+        fitOpened7d: 0,
+        fitJobIds: [],
+        openJobIds: [],
+      }
+      companyMap.set(compKey, entry)
+    }
+    if (job.sourceId) entry.sources.add(job.sourceId)
+
+    const openedMs = parseIsoMs(job.firstSeenAt || job.createdAt || job.verifiedAt)
+    const closedMs = parseIsoMs(job.closedAt)
+    const tier = job.match?.tier
+    const isFit = tier === 'top' || tier === 'good'
+    if (!job.closedAt) {
+      entry.openNow += 1
+      if (job.id && entry.openJobIds.length < 100) entry.openJobIds.push(job.id)
+    }
+    if (Number.isFinite(openedMs) && openedMs >= cutoff28d) {
+      entry.opened28d += 1
+      if (openedMs >= cutoff14d) entry.openedRecent14d += 1
+      else entry.openedPrev14d += 1
+      if (isFit) {
+        entry.fitOpened28d += 1
+        if (job.id && entry.fitJobIds.length < 100) entry.fitJobIds.push(job.id)
+        if (openedMs >= cutoff7d && !job.closedAt) {
+          entry.fitOpened7d += 1
+          newFit7dCompanies.add(compName)
+          if (job.id && newFit7dIds.length < 100) newFit7dIds.push(job.id)
+        }
+      }
+    }
+    if (Number.isFinite(closedMs) && closedMs >= cutoff28d) {
+      entry.closed28d += 1
+    }
+  }
+
+  const companyPulseItems = [...companyMap.values()]
+    .filter(c => c.openNow > 0 || c.opened28d > 0 || c.closed28d > 0)
+    .map(c => {
+      const canReportClosed = c.sources.size > 0 && [...c.sources].every(sid => completeSourceIds.has(sid))
+      const delta14 = c.openedRecent14d - c.openedPrev14d
+      const trend = canReportClosed
+        ? (delta14 >= 3 ? 'up' : (delta14 <= -3 ? 'down' : 'steady'))
+        : 'steady'
+      return {
+        company: c.company,
+        sourceId: c.sourceId,
+        openNow: c.openNow,
+        opened28d: c.opened28d,
+        closed28d: canReportClosed ? c.closed28d : null,
+        fitOpened28d: c.fitOpened28d,
+        fitOpened7d: c.fitOpened7d,
+        fitJobIds: c.fitJobIds,
+        openJobIds: c.openJobIds,
+        trend,
+      }
+    })
+    .sort((a, b) => (
+      (b.fitOpened28d - a.fitOpened28d)
+      || (b.opened28d - a.opened28d)
+      || (b.openNow - a.openNow)
+      || a.company.localeCompare(b.company)
+    ))
+    .slice(0, 8)
+
+  // Resume segmentation & hash matching buildTriageResumeSnapshot (job-triage.mjs:2032-2039)
+  const resumeSegmentsObj = hasResume
+    ? segmentTextForRubric(String(resumeText || '').slice(0, RESUME_SNAPSHOT_MAX_CHARS), 'R')
+    : { text: '', segments: [], byId: new Map(), numberedText: '' }
+  const currentSnapshotHash = hasResume && resumeSegmentsObj.numberedText
+    ? createHash('sha256').update(resumeSegmentsObj.numberedText).digest('hex').slice(0, 12)
+    : ''
+
+  // Module 2 & 3: Blocker Breakdown + Recurring JD Quotes + Resume Highlights
+  let evaluatedCount = 0
+  let evaluatedD2 = 0
+  let staleResumeEvalCount = 0
+  let matchedResumeEvalCount = 0
+  let lastEvaluatedMs = NaN
+  const readyIds = []
+  const missingProofIds = []
+  const levelGapIds = []
+  const quoteGroups = new Map()
+  const segHits = new Map()
+  const segByNorm = new Map()
+  for (const seg of resumeSegmentsObj.segments) {
+    const norm = normalizeMatchText(seg.text)
+    if (norm) segByNorm.set(norm, seg.id)
+  }
+
+  for (const job of Array.isArray(cohort) ? cohort : []) {
+    const rubric = job?.match?.rubric
+    if (!rubric || job.match?.zone !== 'rubric_v2' || rubric.incomplete === true) continue
+    evaluatedCount += 1
+    const evalMs = parseIsoMs(job.match?.evaluatedAt || job.match?.verifiedAt || job.verifiedAt)
+    if (Number.isFinite(evalMs) && (!Number.isFinite(lastEvaluatedMs) || evalMs > lastEvaluatedMs)) {
+      lastEvaluatedMs = evalMs
+    }
+    const D = Number(rubric.D ?? 0)
+    if (D < 2) continue
+    evaluatedD2 += 1
+
+    const E = rubric.E
+    const L = rubric.L
+    const isCurrentResumeMatch = Boolean(
+      hasResume
+      && currentSnapshotHash
+      && rubric.snapshotHash === currentSnapshotHash
+      && (!basisResume?.id || !rubric.resumeId || rubric.resumeId === basisResume.id),
+    )
+    if (hasResume && !isCurrentResumeMatch && rubric.snapshotHash) {
+      staleResumeEvalCount += 1
+    }
+
+    if (E === 0 || E === 1) {
+      missingProofIds.push(job.id)
+      const compName = String(job.company || '').trim() || (isEn ? 'Unknown' : '未知公司')
+      const seenKeys = new Set()
+      for (const ev of Array.isArray(rubric.jdEvidence) ? rubric.jdEvidence : []) {
+        const rawQuote = String(ev?.text || '').replace(/\s+/gu, ' ').trim()
+        if (rawQuote.length < 6) continue
+        const key = normalizeJdQuoteKey(rawQuote)
+        if (!key || key.length < 4 || seenKeys.has(key)) continue
+        seenKeys.add(key)
+        let grp = quoteGroups.get(key)
+        if (!grp) {
+          grp = {
+            key,
+            text: rawQuote.slice(0, 88),
+            jobIds: [],
+            companies: new Set(),
+          }
+          quoteGroups.set(key, grp)
+        } else if (rawQuote.length <= 72 && rawQuote.length > grp.text.length) {
+          grp.text = rawQuote
+        }
+        grp.jobIds.push(job.id)
+        grp.companies.add(compName)
+      }
+    } else if (E === 2 || E === 3) {
+      if (L === 0 || L === 1) {
+        levelGapIds.push(job.id)
+      } else {
+        readyIds.push(job.id)
+      }
+    }
+
+    if (isCurrentResumeMatch) {
+      matchedResumeEvalCount += 1
+      const seenSegsInJob = new Set()
+      for (const rev of Array.isArray(rubric.resumeEvidence) ? rubric.resumeEvidence : []) {
+        let segId = rev?.id && resumeSegmentsObj.byId.has(rev.id) ? rev.id : ''
+        if (!segId && rev?.text) {
+          const normRev = normalizeMatchText(rev.text)
+          segId = segByNorm.get(normRev) || ''
+        }
+        if (!segId || seenSegsInJob.has(segId)) continue
+        const segText = resumeSegmentsObj.byId.get(segId)?.text || ''
+        if (!segText || /^#+\s/u.test(segText.trim()) || segText.trim().length < 8) continue
+        seenSegsInJob.add(segId)
+        let hit = segHits.get(segId)
+        if (!hit) {
+          hit = { id: segId, text: segText.trim().slice(0, 120), jobIds: [] }
+          segHits.set(segId, hit)
+        }
+        hit.jobIds.push(job.id)
+      }
+    }
+  }
+
+  const recurringMissingProofs = [...quoteGroups.values()]
+    .map(g => ({
+      key: g.key,
+      text: g.text,
+      jobCount: g.jobIds.length,
+      companyCount: g.companies.size,
+      companies: [...g.companies].slice(0, 3),
+      jobIds: g.jobIds.slice(0, 100),
+    }))
+    .sort((a, b) => (b.jobCount - a.jobCount) || (b.companyCount - a.companyCount) || a.key.localeCompare(b.key))
+    .slice(0, 5)
+
+  const totalD2 = readyIds.length + missingProofIds.length + levelGapIds.length
+  const topLines = [...segHits.values()]
+    .map(h => ({ id: h.id, text: h.text, jobCount: h.jobIds.length, jobIds: h.jobIds.slice(0, 100) }))
+    .sort((a, b) => (b.jobCount - a.jobCount) || a.id.localeCompare(b.id))
+    .slice(0, 3)
+
+  const substantiveSegments = resumeSegmentsObj.segments.filter(
+    s => s?.text && s.text.trim().length >= 14 && !/^#+\s/u.test(s.text.trim()),
+  )
+  const unusedCount = matchedResumeEvalCount >= 5
+    ? substantiveSegments.filter(s => !segHits.has(s.id)).length
+    : 0
+
+  // Single Next Action Priority Cascade
+  const workGem = coverageSummary?.hiddenGemSkills?.[0] || null
+  const topMissingQuote = recurringMissingProofs.find(q => q.jobCount >= 2 && q.companyCount >= 2) || null
+  let nextAction = { kind: 'need_boards' }
+  if (workGem) {
+    nextAction = {
+      kind: 'work_gem',
+      skillId: workGem.id,
+      skillLabel: workGem.label,
+      pct: workGem.pct,
+      jobCount: workGem.count,
+      evidenceTitle: workGem.matchedEvidence?.[0]?.title || workGem.label,
+      evidenceId: workGem.matchedEvidence?.[0]?.id || '',
+      jobIds: (workGem.jobIds ?? []).slice(0, 100),
+    }
+  } else if (topMissingQuote) {
+    nextAction = {
+      kind: 'missing_proof',
+      quoteText: topMissingQuote.text,
+      jobCount: topMissingQuote.jobCount,
+      companyCount: topMissingQuote.companyCount,
+      jobIds: topMissingQuote.jobIds,
+    }
+  } else if (newFit7dIds.length > 0) {
+    nextAction = {
+      kind: 'new_fit_roles',
+      jobCount: newFit7dIds.length,
+      companyCount: newFit7dCompanies.size,
+      companies: [...newFit7dCompanies].slice(0, 3),
+      jobIds: newFit7dIds,
+    }
+  } else if (!hasResume) {
+    nextAction = { kind: 'need_resume', resumeTooShort }
+  } else if (evaluatedD2 < 8 && jdCount > 0) {
+    nextAction = { kind: 'need_eval', evaluatedCount, jdCount }
+  } else if (readyIds.length > 0) {
+    nextAction = { kind: 'ready_to_apply', readyCount: readyIds.length, jobIds: readyIds.slice(0, 100) }
+  }
+
+  return {
+    meta: {
+      evaluatedCount,
+      evaluatedD2,
+      totalOpenCount: Array.isArray(cohort) ? cohort.length : 0,
+      jdCount,
+      titleOnlyCount,
+      jdCompanyCount,
+      lastEvaluatedAt: Number.isFinite(lastEvaluatedMs) ? new Date(lastEvaluatedMs).toISOString() : null,
+      hasResume,
+      resumeTooShort,
+      pendingEvidenceCount,
+    },
+    companyPulse: {
+      items: companyPulseItems,
+      totalCompanies: companyMap.size,
+      newFit7dCount: newFit7dIds.length,
+      newFit7dCompanies: [...newFit7dCompanies].slice(0, 3),
+      newFit7dJobIds: newFit7dIds,
+    },
+    blockerBreakdown: {
+      totalD2,
+      sufficient: totalD2 >= 8,
+      readyCount: readyIds.length,
+      missingProofCount: missingProofIds.length,
+      levelGapCount: levelGapIds.length,
+      readyIds: readyIds.slice(0, 100),
+      missingProofIds: missingProofIds.slice(0, 100),
+      levelGapIds: levelGapIds.slice(0, 100),
+      staleResumeEvalCount,
+      recurringMissingProofs,
+    },
+    resumeHighlights: {
+      hasResume,
+      resumeTooShort,
+      matchedEvalCount: matchedResumeEvalCount,
+      staleEvalCount: staleResumeEvalCount,
+      topLines,
+      unusedCount,
+    },
+    nextAction,
+  }
 }
 
 function findBaselineSnapshot(history, scope, nowMs) {
@@ -736,6 +1107,7 @@ export function analyzeMarketCorpus({
   opportunities = [],
   allRawOpportunities = null,
   activeBoardIds = null,
+  watchResults = [],
   resumeText = '',
   evidence = [],
   goal = '',
@@ -1152,6 +1524,21 @@ export function analyzeMarketCorpus({
       topSkills: (h.topSkills ?? []).slice(0, 5),
     })),
     fingerprint,
+    v3: computeInsightsV3({
+      cohort,
+      allRawOpportunities: rawPool,
+      activeBoardIds,
+      watchResults,
+      resumeText,
+      basisResume,
+      evidence,
+      coverageSummary,
+      jdCount,
+      titleOnlyCount,
+      jdCompanyCount,
+      locale,
+      nowMs,
+    }),
     cohort,
   }
 }
@@ -1395,6 +1782,21 @@ export function buildMarketInsightInput({
         company: c.company, count: c.count, new7d: c.new7d, topCluster: c.topCluster,
       })),
       locations: (analysis.locations ?? []).slice(0, 6).map(l => ({ label: l.label, count: l.count, pct: l.pct })),
+      ...(analysis.v3 ? {
+        blockerSummary: {
+          totalD2: analysis.v3.blockerBreakdown.totalD2,
+          readyCount: analysis.v3.blockerBreakdown.readyCount,
+          missingProofCount: analysis.v3.blockerBreakdown.missingProofCount,
+          levelGapCount: analysis.v3.blockerBreakdown.levelGapCount,
+          recurringMissingProofs: analysis.v3.blockerBreakdown.recurringMissingProofs.slice(0, 3).map(q => ({
+            text: q.text, jobCount: q.jobCount, companyCount: q.companyCount,
+          })),
+        },
+        companyPulse: analysis.v3.companyPulse.items.slice(0, 6).map(c => ({
+          company: c.company, openNow: c.openNow, opened28d: c.opened28d, closed28d: c.closed28d, fitOpened28d: c.fitOpened28d,
+        })),
+        resumeHighlights: analysis.v3.resumeHighlights.topLines.map(l => ({ text: l.text, jobCount: l.jobCount })),
+      } : {}),
     },
     candidateResume: String(resumeText || '').slice(0, 4200),
     recentWorkEvidence: activeEvidence,
