@@ -202,6 +202,43 @@
     font-size: 12px;
   }
 }
+@container ca-page (max-width: 360px) {
+  .ca-watch-card.is-compact .ca-watch-head {
+    padding: 6px 8px;
+    gap: 4px;
+  }
+  .ca-watch-head-left {
+    gap: 4px;
+  }
+  .ca-watch-head-left > svg {
+    display: none;
+  }
+  .ca-watch-card.is-compact .ca-watch-toggle {
+    gap: 4px;
+  }
+  .ca-watch-status {
+    font-size: 12px;
+  }
+  .ca-watch-freq-trigger {
+    padding: 1px 4px;
+    font-size: 11px;
+  }
+  .ca-watch-actions {
+    gap: 3px;
+  }
+  .ca-watch-actions button svg {
+    display: none;
+  }
+  .ca-watch-actions button {
+    height: 25px;
+    padding-inline: 6px;
+    font-size: 11px;
+  }
+  .ca-watch-fold-btn {
+    width: 22px;
+    height: 22px;
+  }
+}
 .ca-watch-summary-btn {
   border: 0;
   padding: 1px 6px;

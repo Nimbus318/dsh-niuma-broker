@@ -1834,6 +1834,37 @@
     width: 7px;
   }
 }
+@container (max-width: 330px) {
+  .ca-sm-dock {
+    padding: 3px;
+  }
+  .ca-sm-node {
+    padding: 5px 1px 4px;
+  }
+  .ca-sm-emblem-wrap,
+  .ca-sm-emblem-wrap svg {
+    width: 18px;
+    height: 18px;
+  }
+  .ca-sm-label {
+    font-size: 9.5px;
+    letter-spacing: -0.02em;
+  }
+  .ca-sm-count {
+    font-size: 12.5px;
+    line-height: 15px;
+  }
+  .ca-sm-connector {
+    width: 8px;
+  }
+  .ca-sm-connector svg {
+    width: 8px;
+    height: 8px;
+  }
+  .ca-sm-fork {
+    width: 5px;
+  }
+}
 .ca-sm-node.is-tone-emerald.has-items:not(.is-active) .ca-sm-count {
   color: #047857;
 }

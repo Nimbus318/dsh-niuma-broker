@@ -1627,6 +1627,35 @@
     display: none;
   }
 }
+@container ca-page (max-width: 360px) {
+  .ca-jobs-head-top {
+    gap: 5px;
+  }
+  .ca-jobs-head-top h2 {
+    font-size: 17px;
+    line-height: 24px;
+  }
+  .ca-jobs-head-actions {
+    flex: 0 1 auto;
+    min-width: 0;
+    gap: 4px;
+  }
+  .ca-jobs-head-actions .ca-tip-anchor {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .ca-jobs-head-actions .ca-triage-btn,
+  .ca-jobs-head-actions > button {
+    height: 26px;
+    padding-inline: 6px;
+    font-size: 11px;
+    gap: 3px;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
 .ca-goal-anchor-pill.is-unset .ca-goal-anchor-text {
   color: inherit;
   font-weight: 480;
