@@ -14,6 +14,36 @@ function shortDate(iso, locale = 'zh') {
   }
 }
 
+function NoteIcon({ kind }) {
+  if (kind === 'book') {
+    return (
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M4.25 2.5h7.5a1 1 0 0 1 1 1v10.25l-4.75-2.6-4.75 2.6V3.5a1 1 0 0 1 1-1Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+      </svg>
+    )
+  }
+  if (kind === 'undo') {
+    return (
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M5.5 4.25 2.5 7l3 2.75" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M3 7h6.25a3.75 3.75 0 1 1 0 7.5H7.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      </svg>
+    )
+  }
+  if (kind === 'pen') {
+    return (
+      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="m10.75 2.75 2.5 2.5-7.4 7.4-3.1.6.6-3.1 7.4-7.4Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+      </svg>
+    )
+  }
+  return (
+    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <path d="M3 3 9 9M9 3 3 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 export default function JobNotesSection({ job, busy = false, focusNotes = false, onNoteMutated = null }) {
   const { t, locale } = useI18n()
   const note = job?.jobNote || null
@@ -109,15 +139,20 @@ export default function JobNotesSection({ job, busy = false, focusNotes = false,
       aria-label={t('jobNotes.sectionTitle')}
     >
       <div className="ca-jd-notes-head">
-        <strong>{t('jobNotes.sectionTitle')}</strong>
+        <div className="ca-jd-notes-head-title">
+          <span className="ca-jd-notes-head-icon"><NoteIcon kind="book" /></span>
+          <strong>{t('jobNotes.sectionTitle')}</strong>
+          {filledRows.length > 0 && <span className="ca-jd-notes-count">{filledRows.length}</span>}
+        </div>
         {Array.isArray(note?.log) && note.log.length > 0 && (
           <button
             type="button"
-            className="ca-text-button"
+            className="ca-jd-notes-undo-btn"
             disabled={saving || !!busy}
             onClick={() => void mutateNote({ type: 'undo-job-note' })}
           >
-            {t('jobNotes.undo')}
+            <NoteIcon kind="undo" />
+            <span>{t('jobNotes.undo')}</span>
           </button>
         )}
       </div>
@@ -157,7 +192,7 @@ export default function JobNotesSection({ job, busy = false, focusNotes = false,
                       <button type="button" className="ca-jd-notes-mini-btn is-primary" disabled={saving} onClick={() => void submitSlot(row.slot)}>
                         {t('common.save')}
                       </button>
-                      <button type="button" className="ca-jd-notes-mini-btn" disabled={saving} onClick={() => setEditingSlot('')}>
+                      <button type="button" className="ca-jd-notes-mini-btn is-ghost" disabled={saving} onClick={() => setEditingSlot('')}>
                         {t('common.cancel')}
                       </button>
                     </div>
@@ -168,9 +203,10 @@ export default function JobNotesSection({ job, busy = false, focusNotes = false,
                           type="button"
                           className={`ca-jd-notes-val-btn${isUnknown ? ' is-unknown' : ''}${row.rumor || isRumorText(row.text) ? ' is-rumor' : ''}`}
                           onClick={() => startEdit(row.slot, isUnknown ? '' : row.text)}
-                          title={row.said || row.text}
+                          title={row.said ? `${row.said} · ${t('jobNotes.clickToEdit')}` : t('jobNotes.clickToEdit')}
                         >
-                          {row.text}
+                          <span>{row.text}</span>
+                          <span className="ca-jd-notes-edit-pen"><NoteIcon kind="pen" /></span>
                         </button>
                       ) : null}
                       {cash && (
@@ -182,50 +218,62 @@ export default function JobNotesSection({ job, busy = false, focusNotes = false,
                           </span>
                         </span>
                       )}
-                      {sourceTag && <span className="ca-jd-notes-meta">{sourceTag}</span>}
-                      {row.text && (
-                        <button
-                          type="button"
-                          className="ca-jd-notes-clear"
-                          disabled={saving || !!busy}
-                          aria-label={t('jobNotes.clearSlot')}
-                          onClick={() => void mutateNote({ type: 'update-job-note', slot: row.slot, clear: true })}
-                        >
-                          ×
-                        </button>
+                      {(sourceTag || row.text) && (
+                        <span className="ca-jd-notes-row-end">
+                          {sourceTag && <span className="ca-jd-notes-meta">{sourceTag}</span>}
+                          {row.text && (
+                            <button
+                              type="button"
+                              className="ca-jd-notes-clear"
+                              disabled={saving || !!busy}
+                              aria-label={t('jobNotes.clearSlot')}
+                              title={t('jobNotes.clearSlot')}
+                              onClick={() => void mutateNote({ type: 'update-job-note', slot: row.slot, clear: true })}
+                            >
+                              <NoteIcon kind="close" />
+                            </button>
+                          )}
+                        </span>
                       )}
                     </div>
                   )}
 
                   {row.pendingSuggestion && (
                     <div className="ca-jd-notes-suggest">
-                      <span>{t('jobNotes.pendingSuggest', { text: row.pendingSuggestion.text })}</span>
-                      <button
-                        type="button"
-                        className="ca-jd-notes-mini-btn is-primary"
-                        disabled={saving || !!busy}
-                        onClick={() => void mutateNote({
-                          type: 'accept-job-note-suggestion',
-                          slot: row.slot,
-                          expectedAt: row.pendingSuggestion.at || '',
-                          expectedText: row.pendingSuggestion.text || '',
-                        })}
-                      >
-                        {t('jobNotes.replaceAction')}
-                      </button>
-                      <button
-                        type="button"
-                        className="ca-jd-notes-mini-btn"
-                        disabled={saving || !!busy}
-                        onClick={() => void mutateNote({
-                          type: 'dismiss-job-note-suggestion',
-                          slot: row.slot,
-                          expectedAt: row.pendingSuggestion.at || '',
-                          expectedText: row.pendingSuggestion.text || '',
-                        })}
-                      >
-                        ×
-                      </button>
+                      <span className="ca-jd-notes-suggest-dot" aria-hidden="true" />
+                      <span className="ca-jd-notes-suggest-copy">
+                        <span>{t('jobNotes.pendingPrefix')} </span>
+                        <strong>{row.pendingSuggestion.text}</strong>
+                      </span>
+                      <div className="ca-jd-notes-suggest-actions">
+                        <button
+                          type="button"
+                          className="ca-jd-notes-mini-btn is-primary"
+                          disabled={saving || !!busy}
+                          onClick={() => void mutateNote({
+                            type: 'accept-job-note-suggestion',
+                            slot: row.slot,
+                            expectedAt: row.pendingSuggestion.at || '',
+                            expectedText: row.pendingSuggestion.text || '',
+                          })}
+                        >
+                          {t('jobNotes.replaceAction')}
+                        </button>
+                        <button
+                          type="button"
+                          className="ca-jd-notes-mini-btn is-ghost"
+                          disabled={saving || !!busy}
+                          aria-label={t('common.dismiss')}
+                          onClick={() => void mutateNote({
+                            type: 'dismiss-job-note-suggestion',
+                            slot: row.slot,
+                            expectedAt: row.pendingSuggestion.at || '',
+                            expectedText: row.pendingSuggestion.text || '',
+                          })}
+                        >
+                          {t('jobNotes.dismissAction')}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -255,7 +303,7 @@ export default function JobNotesSection({ job, busy = false, focusNotes = false,
             <button type="button" className="ca-jd-notes-mini-btn is-primary" disabled={saving} onClick={() => void submitSlot(activeAddingSlot)}>
               {t('common.save')}
             </button>
-            <button type="button" className="ca-jd-notes-mini-btn" disabled={saving} onClick={() => setEditingSlot('')}>
+            <button type="button" className="ca-jd-notes-mini-btn is-ghost" disabled={saving} onClick={() => setEditingSlot('')}>
               {t('common.cancel')}
             </button>
           </div>

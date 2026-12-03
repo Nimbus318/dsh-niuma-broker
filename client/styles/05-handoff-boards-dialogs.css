@@ -1741,25 +1741,97 @@
   color: var(--ca-ink);
   transition: color 160ms ease;
 }
-@container (max-width: 720px) {
+@container (max-width: 760px) {
+  .ca-sm-dock {
+    padding: 4px;
+    gap: 0;
+    flex-wrap: nowrap;
+  }
+  .ca-sm-flow {
+    flex: 4 1 0;
+    min-width: 0;
+    display: flex;
+    align-items: stretch;
+  }
+  .ca-sm-archive {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+  }
   .ca-sm-node {
-    gap: 7px;
-    padding: 8px 9px;
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 3px;
+    padding: 7px 3px 6px;
+    border-radius: 9px;
   }
-  .ca-sm-emblem-wrap {
-    width: 24px;
-    height: 24px;
-  }
+  .ca-sm-emblem-wrap,
   .ca-sm-emblem-wrap svg {
     width: 24px;
     height: 24px;
   }
-  .ca-sm-connector {
-    display: none;
+  .ca-sm-stack {
+    flex: none;
+    width: 100%;
+    justify-items: center;
+    gap: 1px;
+  }
+  .ca-sm-label {
+    font-size: 11px;
+    line-height: 1.2;
+    max-width: 100%;
   }
   .ca-sm-count {
-    font-size: 17px;
-    line-height: 20px;
+    font-size: 15px;
+    line-height: 18px;
+  }
+  .ca-sm-connector {
+    display: flex;
+    width: 12px;
+  }
+  .ca-sm-connector svg {
+    width: 12px;
+    height: 12px;
+  }
+  .ca-sm-fork {
+    display: flex;
+    width: 9px;
+    padding: 8px 0;
+  }
+  .ca-sm-bar {
+    left: 8px;
+    right: 8px;
+  }
+}
+@container (max-width: 400px) {
+  .ca-sm-node {
+    padding: 6px 2px 5px;
+    gap: 2px;
+  }
+  .ca-sm-emblem-wrap,
+  .ca-sm-emblem-wrap svg {
+    width: 20px;
+    height: 20px;
+  }
+  .ca-sm-label {
+    font-size: 10px;
+  }
+  .ca-sm-count {
+    font-size: 13.5px;
+    line-height: 16px;
+  }
+  .ca-sm-connector {
+    width: 10px;
+  }
+  .ca-sm-connector svg {
+    width: 10px;
+    height: 10px;
+  }
+  .ca-sm-fork {
+    width: 7px;
   }
 }
 .ca-sm-node.is-tone-emerald.has-items:not(.is-active) .ca-sm-count {
@@ -1984,32 +2056,6 @@
 @keyframes ca-sm-spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
-}
-
-@container ca-page (max-width: 840px) {
-  .ca-sm-dock {
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .ca-sm-flow {
-    flex: 1 1 100%;
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
-  }
-  .ca-sm-connector,
-  .ca-sm-fork {
-    display: none;
-  }
-  .ca-sm-archive {
-    flex: 1 1 100%;
-  }
-}
-@container (max-width: 440px) {
-  .ca-sm-node {
-    padding: 7px 8px;
-    gap: 6px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

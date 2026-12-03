@@ -1512,8 +1512,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 11px 14px;
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding: 10px 14px;
+}
+.ca-watch-head-left {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .ca-watch-toggle {
   flex: 1;
@@ -1532,14 +1537,27 @@
 .ca-watch-title-row {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  max-width: 100%;
 }
 .ca-watch-status {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 600;
   color: var(--ca-ink);
   letter-spacing: -0.01em;
+}
+.ca-watch-time-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
 }
 .ca-watch-time {
   padding-left: 0;
@@ -1547,7 +1565,7 @@
   line-height: 1.4;
   color: var(--ca-subtle);
   font-variant-numeric: tabular-nums;
-  white-space: normal;
+  white-space: nowrap;
 }
 .ca-watch-err-pill {
   flex: none;
@@ -1686,8 +1704,11 @@
   white-space: nowrap;
 }
 
-@container ca-page (max-width: 720px) {
-  .ca-watch-head { flex-wrap: wrap; }
+@container ca-page (max-width: 780px) {
+  .ca-watch-time,
+  .ca-watch-summary-btn {
+    display: none;
+  }
 }
 
 /* Expanded Drawer */

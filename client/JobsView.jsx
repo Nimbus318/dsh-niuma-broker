@@ -1297,87 +1297,87 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const showRail = !inSidebar || list(state.recordings?.interviews).length > 0 || notices.length > 0
 
   return <div className="ca-jobs-screen" data-surface="jobs" ref={topRef}>
-    <div className="ca-dsh-page-head">
-      <div className="ca-jobs-head-title">
+    <div className="ca-dsh-page-head ca-jobs-page-head">
+      <div className="ca-jobs-head-top">
         <h2>{t('jobs.title')}</h2>
-        {!showGoalEditor && (
-          <button
-            type="button"
-            className={`ca-goal-anchor-pill${hasGoal ? ' is-set' : ' is-unset'}`}
-            aria-label={t('jobs.goalAnchorAria')}
-            onClick={openGoalEditor}
-          >
-            <svg className="ca-goal-anchor-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.45" />
-              <circle cx="8" cy="8" r="2.5" stroke="currentColor" strokeWidth="1.45" />
-              <circle cx="8" cy="8" r="0.9" fill="currentColor" />
-            </svg>
-            {hasGoal ? <>
-              {trackTag && <span className={`ca-goal-track-badge${userScope === 'campus' ? ' is-campus' : ''}`}>{trackTag}</span>}
-              <span className="ca-goal-anchor-text">
-                {config.goal ? config.goal : goalTerms.length > 0 ? goalTerms.slice(0, 3).join(' · ') : t('jobs.goalSetPrompt')}
-              </span>
-              {config.goal && goalTerms.length > 0 && (
-                <span className="ca-goal-anchor-meta">{t('jobs.goalKeywordsCount', { count: goalTerms.length })}</span>
-              )}
-              <span className="ca-goal-anchor-action">{t('jobs.goalEdit')}</span>
-            </> : (
-              <span className="ca-goal-anchor-text">+ {t('jobs.goalSetPrompt')}</span>
-            )}
-          </button>
-        )}
-      </div>
-      <div className="ca-inline">
-        {opportunities.length > 0 && (() => {
-          const isTriageRunning = triaging || Boolean(triage?.running)
-          const evaluatedCount = Number(triage?.evaluatedCount ?? triage?.llmTriagedCount ?? 0)
-          const triageProgressLabel = triage?.progress?.total > 1
-            ? t('jobs.triagingProgress', { completed: triage.progress.completed, total: triage.progress.total })
-            : t('jobs.triaging')
-          const triageTooltipText = evaluatedCount > 0
-            ? t('jobs.retriageTooltipScored', { evaluated: evaluatedCount, limit: DEFAULT_TRIAGE_BATCH_LIMIT })
-            : t('jobs.retriageTooltip', { limit: DEFAULT_TRIAGE_BATCH_LIMIT })
-          const buttonLabel = isNarrowed
-            ? t('jobs.retriageFiltered', { limit: DEFAULT_TRIAGE_BATCH_LIMIT })
-            : t('jobs.retriageCandidates', { limit: DEFAULT_TRIAGE_BATCH_LIMIT })
-          const progressTotal = Math.max(0, Number(triage?.progress?.total || 0))
-          const progressCompleted = Math.max(0, Number(triage?.progress?.completed || 0))
-          const filledCells = progressTotal > 0
-            ? Math.min(TRIAGE_PROGRESS_CELLS, Math.floor((progressCompleted / progressTotal) * TRIAGE_PROGRESS_CELLS))
-            : 0
-          return <span className="ca-tip-anchor">
-            <Button variant="ghost" size="sm" disabled={isTriageRunning}
-              className={isTriageRunning ? 'ca-triage-btn is-running' : 'ca-triage-btn'}
-              icon={<DeepSeekMark size={13} className={isTriageRunning ? 'is-pulsing' : ''} />}
-              onClick={requestBatchTriage}>
-              {isTriageRunning ? (
-                <span className="ca-triage-progress-inline">
-                  <TextShimmer active>{triageProgressLabel}</TextShimmer>
-                  <span className="ca-triage-cells" aria-hidden="true">
-                    {Array.from({ length: TRIAGE_PROGRESS_CELLS }, (_, idx) => {
-                      const cls = idx < filledCells
-                        ? 'ca-triage-cell is-filled'
-                        : (idx === filledCells ? 'ca-triage-cell is-active' : 'ca-triage-cell')
-                      return <span key={idx} className={cls} />
-                    })}
+        <div className="ca-inline ca-jobs-head-actions">
+          {opportunities.length > 0 && (() => {
+            const isTriageRunning = triaging || Boolean(triage?.running)
+            const evaluatedCount = Number(triage?.evaluatedCount ?? triage?.llmTriagedCount ?? 0)
+            const triageProgressLabel = triage?.progress?.total > 1
+              ? t('jobs.triagingProgress', { completed: triage.progress.completed, total: triage.progress.total })
+              : t('jobs.triaging')
+            const triageTooltipText = evaluatedCount > 0
+              ? t('jobs.retriageTooltipScored', { evaluated: evaluatedCount, limit: DEFAULT_TRIAGE_BATCH_LIMIT })
+              : t('jobs.retriageTooltip', { limit: DEFAULT_TRIAGE_BATCH_LIMIT })
+            const buttonLabel = isNarrowed
+              ? t('jobs.retriageFiltered', { limit: DEFAULT_TRIAGE_BATCH_LIMIT })
+              : t('jobs.retriageCandidates', { limit: DEFAULT_TRIAGE_BATCH_LIMIT })
+            const progressTotal = Math.max(0, Number(triage?.progress?.total || 0))
+            const progressCompleted = Math.max(0, Number(triage?.progress?.completed || 0))
+            const filledCells = progressTotal > 0
+              ? Math.min(TRIAGE_PROGRESS_CELLS, Math.floor((progressCompleted / progressTotal) * TRIAGE_PROGRESS_CELLS))
+              : 0
+            return <span className="ca-tip-anchor">
+              <Button variant="ghost" size="sm" disabled={isTriageRunning}
+                className={isTriageRunning ? 'ca-triage-btn is-running' : 'ca-triage-btn'}
+                icon={<DeepSeekMark size={13} className={isTriageRunning ? 'is-pulsing' : ''} />}
+                onClick={requestBatchTriage}>
+                {isTriageRunning ? (
+                  <span className="ca-triage-progress-inline">
+                    <TextShimmer active>{triageProgressLabel}</TextShimmer>
+                    <span className="ca-triage-cells" aria-hidden="true">
+                      {Array.from({ length: TRIAGE_PROGRESS_CELLS }, (_, idx) => {
+                        const cls = idx < filledCells
+                          ? 'ca-triage-cell is-filled'
+                          : (idx === filledCells ? 'ca-triage-cell is-active' : 'ca-triage-cell')
+                        return <span key={idx} className={cls} />
+                      })}
+                    </span>
                   </span>
-                </span>
-              ) : buttonLabel}
-            </Button>
-            <span className="ca-tip-pop is-right" role="tooltip">
-              <strong>
-                {triage?.basisResume
-                  ? t('jobs.basisResume', { title: `${triage.basisResume.title}${triage.basisResume.versionTag ? ` ${triage.basisResume.versionTag}` : ''}` })
-                  : t('jobs.basisGoal')}
-              </strong>
-              <span>{triageTooltipText}</span>
+                ) : buttonLabel}
+              </Button>
+              <span className="ca-tip-pop is-right" role="tooltip">
+                <strong>
+                  {triage?.basisResume
+                    ? t('jobs.basisResume', { title: `${triage.basisResume.title}${triage.basisResume.versionTag ? ` ${triage.basisResume.versionTag}` : ''}` })
+                    : t('jobs.basisGoal')}
+                </strong>
+                <span>{triageTooltipText}</span>
+              </span>
             </span>
-          </span>
-        })()}
-        <Button variant="primary" size="sm" onClick={() => openBoards('curated')}>
-          {boards.length > 0 ? t('jobs.boardsBtnCount', { count: boards.length }) : t('jobs.subscribeBoardsBtn')}
-        </Button>
+          })()}
+          <Button variant="primary" size="sm" onClick={() => openBoards('curated')}>
+            {boards.length > 0 ? t('jobs.boardsBtnCount', { count: boards.length }) : t('jobs.subscribeBoardsBtn')}
+          </Button>
+        </div>
       </div>
+      {!showGoalEditor && (
+        <button
+          type="button"
+          className={`ca-goal-anchor-pill${hasGoal ? ' is-set' : ' is-unset'}`}
+          aria-label={t('jobs.goalAnchorAria')}
+          onClick={openGoalEditor}
+        >
+          <svg className="ca-goal-anchor-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.45" />
+            <circle cx="8" cy="8" r="2.5" stroke="currentColor" strokeWidth="1.45" />
+            <circle cx="8" cy="8" r="0.9" fill="currentColor" />
+          </svg>
+          {hasGoal ? <>
+            {trackTag && <span className={`ca-goal-track-badge${userScope === 'campus' ? ' is-campus' : ''}`}>{trackTag}</span>}
+            <span className="ca-goal-anchor-text">
+              {config.goal ? config.goal : goalTerms.length > 0 ? goalTerms.slice(0, 3).join(' · ') : t('jobs.goalSetPrompt')}
+            </span>
+            {config.goal && goalTerms.length > 0 && (
+              <span className="ca-goal-anchor-meta">{t('jobs.goalKeywordsCount', { count: goalTerms.length })}</span>
+            )}
+            <span className="ca-goal-anchor-action">{t('jobs.goalEdit')}</span>
+          </> : (
+            <span className="ca-goal-anchor-text">+ {t('jobs.goalSetPrompt')}</span>
+          )}
+        </button>
+      )}
     </div>
 
     {showGoalEditor && (

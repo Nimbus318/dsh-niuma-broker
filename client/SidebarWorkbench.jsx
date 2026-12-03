@@ -5,6 +5,28 @@ import { useI18n } from './i18n.jsx'
 import { isSidebarGuideAutoSeenHeld, request, SIDEBAR_ENTRY_GUIDE_KEY } from './shared.js'
 import { getActiveProfileKey, subscribeProfileChange, writeProfileLocal } from './profile-storage.js'
 
+function CmpSalaryIcon({ kind }) {
+  if (kind === 'chat') {
+    return (
+      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M2.75 4a1.5 1.5 0 0 1 1.5-1.5h7.5a1.5 1.5 0 0 1 1.5 1.5v5.5a1.5 1.5 0 0 1-1.5 1.5H6.6L3.65 13.4A.45.45 0 0 1 2.9 13v-2h.85a1.5 1.5 0 0 1-1-1.5V4Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+      </svg>
+    )
+  }
+  if (kind === 'pen') {
+    return (
+      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="m10.75 2.75 2.5 2.5-7.4 7.4-3.1.6.6-3.1 7.4-7.4Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+      </svg>
+    )
+  }
+  return (
+    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <path d="M3 3 9 9M9 3 3 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 function useInspectorSnapshot({ visible = true, explicitJobIds = null, explicitResumeId = '' }) {
   const { locale, t } = useI18n()
   const [snapshot, setSnapshot] = React.useState(null)
@@ -260,77 +282,103 @@ function InspectorBridgeStrip({
                       </button>
 
                       <div className={`ca-sb-cmp-salary${flashedJobId === job.id ? ' is-note-flash' : ''}`}>
-                        <span className="ca-sb-cmp-row-label">{t('jobNotes.slot.comp')}</span>
                         {editingSalaryJobId === job.id ? (
-                          <div className="ca-sb-cmp-salary-edit">
-                            <input
-                              type="text"
-                              className="ca-sb-cmp-salary-input"
-                              maxLength={60}
-                              autoFocus
-                              value={salaryDraft}
-                              placeholder={t('jobNotes.placeholder.comp')}
-                              onChange={e => setSalaryDraft(e.target.value)}
-                              onKeyDown={e => {
-                                if (e.key === 'Enter') { e.preventDefault(); void saveSalaryEdit(job.id) }
-                                if (e.key === 'Escape') { e.preventDefault(); setEditingSalaryJobId('') }
-                              }}
-                            />
-                            <button type="button" className="ca-sb-cmp-mini-btn is-primary" disabled={savingSalaryJobId === job.id} onClick={() => void saveSalaryEdit(job.id)}>
-                              {t('common.save')}
-                            </button>
-                            <button type="button" className="ca-sb-cmp-mini-btn" aria-label={t('common.cancel')} onClick={() => setEditingSalaryJobId('')}>×</button>
+                          <div className="ca-sb-cmp-salary-edit-block">
+                            <span className="ca-sb-cmp-row-label">{t('jobNotes.slot.comp')}</span>
+                            <div className="ca-sb-cmp-salary-edit">
+                              <input
+                                type="text"
+                                className="ca-sb-cmp-salary-input"
+                                maxLength={60}
+                                autoFocus
+                                value={salaryDraft}
+                                placeholder={t('jobNotes.placeholder.comp')}
+                                onChange={e => setSalaryDraft(e.target.value)}
+                                onKeyDown={e => {
+                                  if (e.key === 'Enter') { e.preventDefault(); void saveSalaryEdit(job.id) }
+                                  if (e.key === 'Escape') { e.preventDefault(); setEditingSalaryJobId('') }
+                                }}
+                              />
+                              <button type="button" className="ca-sb-cmp-mini-btn is-primary" disabled={savingSalaryJobId === job.id} onClick={() => void saveSalaryEdit(job.id)}>
+                                {t('common.save')}
+                              </button>
+                              <button type="button" className="ca-sb-cmp-mini-btn is-icon" aria-label={t('common.cancel')} onClick={() => setEditingSalaryJobId('')}>
+                                <CmpSalaryIcon kind="close" />
+                              </button>
+                            </div>
+                          </div>
+                        ) : !comp.mine && !comp.jd && comp.status !== 'unknown' ? (
+                          <div className="ca-sb-cmp-salary-unknown-row">
+                            <span className="ca-sb-cmp-salary-unknown-left">
+                              <span className="ca-sb-cmp-row-label">{t('jobNotes.slot.comp')}</span>
+                              <span className="ca-sb-cmp-salary-unknown-text">{t('jobNotes.unknownShort')}</span>
+                            </span>
+                            <div className="ca-sb-cmp-salary-unknown-actions">
+                              <button
+                                type="button"
+                                className="ca-sb-cmp-salary-ask-btn"
+                                onClick={() => onSendPrompt?.({ job, prompt: t('jobNotes.chatSalaryDraft', { company }) })}
+                              >
+                                <CmpSalaryIcon kind="chat" />
+                                <span>{t('jobNotes.chatFillShort')}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="ca-sb-cmp-salary-pen-btn"
+                                aria-label={t('jobNotes.editSalaryAria')}
+                                title={t('jobNotes.clickToEdit')}
+                                onClick={() => openSalaryEdit(job.id, '')}
+                              >
+                                <CmpSalaryIcon kind="pen" />
+                                <span>{t('jobNotes.manualFillShort')}</span>
+                              </button>
+                            </div>
                           </div>
                         ) : (
                           <div className="ca-sb-cmp-salary-body">
-                            {comp.mine ? (
-                              <button
-                                type="button"
-                                className={`ca-sb-cmp-salary-btn${comp.rumor ? ' is-rumor' : ''}`}
-                                title={t('jobNotes.clickToEdit')}
-                                onClick={() => openSalaryEdit(job.id, comp.mine)}
-                              >
-                                <span>{comp.mine}</span>
-                                <span className="ca-sb-cmp-salary-src">
-                                  {comp.mineSource === 'manual' ? t('jobNotes.sourceManualTag') : t('jobNotes.sourceChatTag')}
-                                </span>
-                              </button>
-                            ) : comp.jd ? (
-                              <button
-                                type="button"
-                                className="ca-sb-cmp-salary-btn"
-                                title={t('jobNotes.clickToEdit')}
-                                onClick={() => openSalaryEdit(job.id, '')}
-                              >
-                                <span>{t('jobNotes.jdPrefix')}{comp.jd}</span>
-                              </button>
-                            ) : comp.status === 'unknown' ? (
-                              <button
-                                type="button"
-                                className="ca-sb-cmp-salary-btn is-muted"
-                                title={t('jobNotes.clickToEdit')}
-                                onClick={() => openSalaryEdit(job.id, '')}
-                              >
-                                <span>{t('jobNotes.unknownStatus')}</span>
-                              </button>
-                            ) : (
-                              <div className="ca-sb-cmp-salary-unknown-row">
+                            <div className="ca-sb-cmp-salary-top">
+                              <span className="ca-sb-cmp-row-label">{t('jobNotes.slot.comp')}</span>
+                              {comp.mine ? (
                                 <button
                                   type="button"
-                                  className="ca-sb-cmp-salary-ask-btn"
-                                  onClick={() => onSendPrompt?.({ job, prompt: t('jobNotes.chatSalaryDraft', { company }) })}
+                                  className={`ca-sb-cmp-salary-btn${comp.rumor ? ' is-rumor' : ''}`}
+                                  title={t('jobNotes.clickToEdit')}
+                                  onClick={() => openSalaryEdit(job.id, comp.mine)}
                                 >
-                                  {t('jobNotes.unknownChatCta')}
+                                  <span>{comp.mine}</span>
+                                  <span className="ca-sb-cmp-salary-src">
+                                    {comp.mineSource === 'manual' ? t('jobNotes.sourceManualTag') : t('jobNotes.sourceChatTag')}
+                                  </span>
                                 </button>
+                              ) : comp.jd ? (
                                 <button
                                   type="button"
-                                  className="ca-sb-cmp-salary-pen-btn"
-                                  aria-label={t('jobNotes.editSalaryAria')}
+                                  className="ca-sb-cmp-salary-btn"
                                   title={t('jobNotes.clickToEdit')}
                                   onClick={() => openSalaryEdit(job.id, '')}
-                                >✎</button>
-                              </div>
-                            )}
+                                >
+                                  <span>{t('jobNotes.jdPrefix')}{comp.jd}</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="ca-sb-cmp-salary-btn is-muted"
+                                  title={t('jobNotes.clickToEdit')}
+                                  onClick={() => openSalaryEdit(job.id, '')}
+                                >
+                                  <span>{t('jobNotes.unknownStatus')}</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="ca-sb-cmp-salary-edit-icon"
+                                aria-label={t('jobNotes.editSalaryAria')}
+                                title={t('jobNotes.clickToEdit')}
+                                onClick={() => openSalaryEdit(job.id, comp.mine || '')}
+                              >
+                                <CmpSalaryIcon kind="pen" />
+                              </button>
+                            </div>
                             {annualCash && (
                               <span className="ca-sb-cmp-salary-cash">
                                 <span>≈ {annualCash}</span>
@@ -342,13 +390,34 @@ function InspectorBridgeStrip({
                             )}
                             {comp.pendingSuggestion && (
                               <div className="ca-sb-cmp-salary-suggest">
-                                <span>{t('jobNotes.pendingSuggest', { text: comp.pendingSuggestion.text })}</span>
+                                <span className="ca-sb-cmp-suggest-dot" aria-hidden="true" />
+                                <span className="ca-sb-cmp-suggest-copy">
+                                  <span>{t('jobNotes.pendingPrefix')} </span>
+                                  <strong>{comp.pendingSuggestion.text}</strong>
+                                </span>
                                 <button type="button" className="ca-sb-cmp-mini-btn is-primary" onClick={() => void handleSuggestion(job.id, 'accept', comp.pendingSuggestion)}>
                                   {t('jobNotes.replaceAction')}
                                 </button>
-                                <button type="button" className="ca-sb-cmp-mini-btn" aria-label={t('common.dismiss')} onClick={() => void handleSuggestion(job.id, 'dismiss', comp.pendingSuggestion)}>×</button>
+                                <button type="button" className="ca-sb-cmp-mini-btn is-icon" aria-label={t('common.dismiss')} onClick={() => void handleSuggestion(job.id, 'dismiss', comp.pendingSuggestion)}>
+                                  <CmpSalaryIcon kind="close" />
+                                </button>
                               </div>
                             )}
+                          </div>
+                        )}
+                        {!comp.mine && !comp.jd && comp.status !== 'unknown' && editingSalaryJobId !== job.id && comp.pendingSuggestion && (
+                          <div className="ca-sb-cmp-salary-suggest">
+                            <span className="ca-sb-cmp-suggest-dot" aria-hidden="true" />
+                            <span className="ca-sb-cmp-suggest-copy">
+                              <span>{t('jobNotes.pendingPrefix')} </span>
+                              <strong>{comp.pendingSuggestion.text}</strong>
+                            </span>
+                            <button type="button" className="ca-sb-cmp-mini-btn is-primary" onClick={() => void handleSuggestion(job.id, 'accept', comp.pendingSuggestion)}>
+                              {t('jobNotes.replaceAction')}
+                            </button>
+                            <button type="button" className="ca-sb-cmp-mini-btn is-icon" aria-label={t('common.dismiss')} onClick={() => void handleSuggestion(job.id, 'dismiss', comp.pendingSuggestion)}>
+                              <CmpSalaryIcon kind="close" />
+                            </button>
                           </div>
                         )}
                       </div>
