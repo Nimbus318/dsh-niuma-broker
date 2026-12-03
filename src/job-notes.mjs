@@ -280,6 +280,13 @@ function normalizePendingSuggestion(raw) {
   }
 }
 
+export function hasUserJobNote(entry) {
+  if (!entry || typeof entry !== 'object') return false
+  if (String(entry.body || '').trim()) return true
+  const slots = entry.slots && typeof entry.slots === 'object' ? entry.slots : {}
+  return JOB_NOTE_SLOTS.some(s => Boolean(slots[s]?.text || slots[s]?.status))
+}
+
 function normalizeJobNoteEntry(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const slots = {}
@@ -303,10 +310,19 @@ function normalizeJobNoteEntry(raw) {
     }
   }
   const log = (Array.isArray(raw.log) ? raw.log : [])
-    .filter(item => item && typeof item === 'object' && JOB_NOTE_SLOT_SET.has(item.slot))
+    .filter(item => item && typeof item === 'object' && (JOB_NOTE_SLOT_SET.has(item.slot) || item.slot === 'body'))
     .slice(-MAX_LOG_ENTRIES)
-    .map(item => ({
+    .map(item => (item.slot === 'body' ? {
       id: String(item.id || nextId()),
+      ...(item.txId ? { txId: String(item.txId) } : {}),
+      slot: 'body',
+      prevBody: cleanBody(item.prevBody),
+      nextBody: cleanBody(item.nextBody),
+      source: 'manual',
+      at: typeof item.at === 'string' ? item.at : '',
+    } : {
+      id: String(item.id || nextId()),
+      ...(item.txId ? { txId: String(item.txId) } : {}),
       slot: item.slot,
       prev: item.prev ? normalizeSlotEntry(item.prev) : null,
       next: item.next ? normalizeSlotEntry(item.next) : null,
@@ -360,18 +376,42 @@ function sameSlotMeaning(a, b) {
     && (a.status || '') === (b.status || '')
 }
 
+function sameSlotState(a, b) {
+  if (!a && !b) return true
+  if (!a || !b) return false
+  return sameSlotMeaning(a, b) && (a.source || 'chat') === (b.source || 'chat')
+}
+
+function saidMatchesUserTexts(said, compactedUserTexts) {
+  if (!Array.isArray(compactedUserTexts)) return true
+  const compactSaid = toAsciiDigits(said).replace(/\s+/gu, '').toLowerCase()
+  if (compactSaid.length < 2) return false
+  return compactedUserTexts.some(msg => msg.includes(compactSaid))
+}
+
 /**
  * Apply conversational facts from DSH model to `notesMap[jobId]`.
  * Auto-writes grounded user facts; protects existing `manual` slots via `pendingSuggestions`.
  */
-export function applyChatJobFacts(notesMap, jobId, facts = [], nowIso = new Date().toISOString()) {
+export function applyChatJobFacts(
+  notesMap,
+  jobId,
+  facts = [],
+  nowIso = new Date().toISOString(),
+  { userTexts = null } = {},
+) {
   const id = String(jobId || '').trim()
   if (!id) throw new Error('Missing jobId.')
   const list = (Array.isArray(facts) ? facts : []).slice(0, MAX_FACTS_PER_CALL)
   if (list.length === 0) throw new Error('At least one fact is required.')
 
+  const compactedUsers = Array.isArray(userTexts)
+    ? userTexts.map(t => toAsciiDigits(t).replace(/\s+/gu, '').toLowerCase()).filter(Boolean)
+    : null
+
   const nextMap = { ...(notesMap || {}) }
   const entry = cloneEntry(nextMap[id])
+  const txId = nextId()
   const applied = []
   const pendingConfirmations = []
   const rejected = []
@@ -385,6 +425,10 @@ export function applyChatJobFacts(notesMap, jobId, facts = [], nowIso = new Date
     const said = cleanText(fact?.said, MAX_SAID_TEXT)
     if (!said) {
       rejected.push({ slot, reason: 'missing_said' })
+      continue
+    }
+    if (compactedUsers && !saidMatchesUserTexts(said, compactedUsers)) {
+      rejected.push({ slot, reason: 'unverified_said' })
       continue
     }
     const isUnknown = fact?.status === 'unknown'
@@ -421,7 +465,7 @@ export function applyChatJobFacts(notesMap, jobId, facts = [], nowIso = new Date
         ...(parsed ? { parsed } : {}),
       }
       entry.updatedAt = nowIso
-      pendingConfirmations.push({ slot, text, prevText: prevSlot.text })
+      pendingConfirmations.push({ slot, text })
       continue
     }
 
@@ -435,6 +479,7 @@ export function applyChatJobFacts(notesMap, jobId, facts = [], nowIso = new Date
     delete entry.pendingSuggestions[slot]
     entry.log = appendLog(entry, {
       id: logId,
+      txId,
       slot,
       prev: prevSlot,
       next: nextSlot,
@@ -451,6 +496,8 @@ export function applyChatJobFacts(notesMap, jobId, facts = [], nowIso = new Date
 
   return {
     nextMap,
+    txId: applied.length > 0 ? txId : '',
+    logIds: applied.map(a => a.logId),
     applied,
     pendingConfirmations,
     rejected,
@@ -474,8 +521,14 @@ export function updateManualJobNote(
   let logId = ''
 
   if (typeof body === 'string') {
-    entry.body = cleanBody(body)
-    entry.updatedAt = nowIso
+    const prevBody = entry.body
+    const nextBody = cleanBody(body)
+    if (nextBody !== prevBody) {
+      logId = nextId()
+      entry.body = nextBody
+      entry.log = appendLog(entry, { id: logId, slot: 'body', prevBody, nextBody, source: 'manual', at: nowIso })
+      entry.updatedAt = nowIso
+    }
   }
 
   if (slot) {
@@ -518,13 +571,23 @@ export function updateManualJobNote(
 /**
  * Accept or dismiss a chat suggestion on a manually-edited slot.
  */
-export function resolvePendingSuggestion(notesMap, jobId, slot, accept, nowIso = new Date().toISOString()) {
+export function resolvePendingSuggestion(
+  notesMap,
+  jobId,
+  slot,
+  accept,
+  nowIso = new Date().toISOString(),
+  { expectedAt = '', expectedText = '' } = {},
+) {
   const id = String(jobId || '').trim()
   if (!id || !JOB_NOTE_SLOT_SET.has(slot)) throw new Error('Invalid job note suggestion target.')
   const nextMap = { ...(notesMap || {}) }
   const entry = cloneEntry(nextMap[id])
   const pending = entry.pendingSuggestions[slot]
   if (!pending) return { nextMap, note: nextMap[id] ?? null, resolved: false }
+  if (accept && ((expectedAt && pending.at !== expectedAt) || (expectedText && pending.text !== expectedText))) {
+    return { nextMap, note: nextMap[id] ?? null, resolved: false, stale: true }
+  }
 
   delete entry.pendingSuggestions[slot]
   if (accept) {
@@ -548,9 +611,11 @@ export function resolvePendingSuggestion(notesMap, jobId, slot, accept, nowIso =
 }
 
 /**
- * Undo a slot change from `log` (by logId, else latest matching slot, else latest log entry).
+ * Undo a transaction (`txId`) or single change (`logId`, `slot`, or latest log entry).
+ * When targeting an explicit `txId`/`logId`, refuses cleanly with `{ undone: false, stale: true }`
+ * if a later edit modified any of those slots.
  */
-export function undoJobNote(notesMap, jobId, { logId = '', slot = '' } = {}, nowIso = new Date().toISOString()) {
+export function undoJobNote(notesMap, jobId, { txId = '', logId = '', slot = '' } = {}, nowIso = new Date().toISOString()) {
   const id = String(jobId || '').trim()
   if (!id) throw new Error('Missing jobId.')
   const nextMap = { ...(notesMap || {}) }
@@ -559,29 +624,68 @@ export function undoJobNote(notesMap, jobId, { logId = '', slot = '' } = {}, now
     return { nextMap, undone: false, note: existing ?? null }
   }
   const entry = cloneEntry(existing)
-  let idx = -1
-  if (logId) {
-    idx = entry.log.findIndex(item => item.id === logId)
+  let indices = []
+  const explicitTarget = Boolean(txId || logId)
+  if (txId) {
+    for (let i = 0; i < entry.log.length; i += 1) {
+      if (entry.log[i].txId === txId) indices.push(i)
+    }
+  } else if (logId) {
+    const idx = entry.log.findIndex(item => item.id === logId)
+    if (idx >= 0) indices = [idx]
   } else if (slot) {
     for (let i = entry.log.length - 1; i >= 0; i -= 1) {
-      if (entry.log[i].slot === slot) { idx = i; break }
+      if (entry.log[i].slot === slot) { indices = [i]; break }
     }
   } else {
-    idx = entry.log.length - 1
+    indices = [entry.log.length - 1]
   }
-  if (idx < 0) return { nextMap, undone: false, note: existing }
+  if (indices.length === 0) return { nextMap, undone: false, note: existing }
 
-  const [target] = entry.log.splice(idx, 1)
-  if (target.prev) entry.slots[target.slot] = target.prev
-  else delete entry.slots[target.slot]
-  delete entry.pendingSuggestions[target.slot]
+  const targetSet = new Set(indices)
+  if (explicitTarget) {
+    for (const idx of indices) {
+      const item = entry.log[idx]
+      for (let k = idx + 1; k < entry.log.length; k += 1) {
+        if (!targetSet.has(k) && entry.log[k].slot === item.slot) {
+          return { nextMap, undone: false, stale: true, note: existing }
+        }
+      }
+      if (item.slot === 'body') {
+        if (entry.body !== cleanBody(item.nextBody)) {
+          return { nextMap, undone: false, stale: true, note: existing }
+        }
+      } else if (!sameSlotState(entry.slots[item.slot] ?? null, item.next)) {
+        return { nextMap, undone: false, stale: true, note: existing }
+      }
+    }
+  }
+
+  const restoredSlots = []
+  for (let i = indices.length - 1; i >= 0; i -= 1) {
+    const [target] = entry.log.splice(indices[i], 1)
+    if (target.slot === 'body') {
+      entry.body = cleanBody(target.prevBody)
+    } else {
+      if (target.prev) entry.slots[target.slot] = target.prev
+      else delete entry.slots[target.slot]
+      delete entry.pendingSuggestions[target.slot]
+    }
+    restoredSlots.push(target.slot)
+  }
   entry.updatedAt = nowIso
 
   const normalized = normalizeJobNoteEntry(entry)
   if (normalized) nextMap[id] = normalized
   else delete nextMap[id]
 
-  return { nextMap, undone: true, restoredSlot: target.slot, note: nextMap[id] ?? null }
+  return {
+    nextMap,
+    undone: true,
+    restoredSlot: restoredSlots[restoredSlots.length - 1] || '',
+    restoredSlots,
+    note: nextMap[id] ?? null,
+  }
 }
 
 export function deleteJobNote(notesMap, jobId) {

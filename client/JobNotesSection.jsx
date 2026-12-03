@@ -204,7 +204,12 @@ export default function JobNotesSection({ job, busy = false, focusNotes = false,
                         type="button"
                         className="ca-jd-notes-mini-btn is-primary"
                         disabled={saving || !!busy}
-                        onClick={() => void mutateNote({ type: 'accept-job-note-suggestion', slot: row.slot })}
+                        onClick={() => void mutateNote({
+                          type: 'accept-job-note-suggestion',
+                          slot: row.slot,
+                          expectedAt: row.pendingSuggestion.at || '',
+                          expectedText: row.pendingSuggestion.text || '',
+                        })}
                       >
                         {t('jobNotes.replaceAction')}
                       </button>
@@ -212,7 +217,12 @@ export default function JobNotesSection({ job, busy = false, focusNotes = false,
                         type="button"
                         className="ca-jd-notes-mini-btn"
                         disabled={saving || !!busy}
-                        onClick={() => void mutateNote({ type: 'dismiss-job-note-suggestion', slot: row.slot })}
+                        onClick={() => void mutateNote({
+                          type: 'dismiss-job-note-suggestion',
+                          slot: row.slot,
+                          expectedAt: row.pendingSuggestion.at || '',
+                          expectedText: row.pendingSuggestion.text || '',
+                        })}
                       >
                         ×
                       </button>

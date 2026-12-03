@@ -843,6 +843,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
             jobId: String(meta.jobId || ''),
             jobLabel: String(meta.jobLabel || ''),
             summaryText: String(meta.summaryText || ''),
+            txId: String(meta.txId || ''),
             logId: String(meta.logId || ''),
             count: Number(meta.count || meta.acceptedCount || 0),
             pendingCount: Number(meta.pendingCount || 0),
@@ -870,6 +871,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
       const TurnArtifacts = ({ turn, sessionId }) => {
         const [items, setItems] = React.useState([])
         const [undoneCalls, setUndoneCalls] = React.useState({})
+        const [staleCalls, setStaleCalls] = React.useState({})
         const [undoBusyId, setUndoBusyId] = React.useState('')
         const [sidebarForeground, setSidebarForeground] = React.useState(() => (
           Boolean(sessionId && getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() === sessionId)
@@ -931,15 +933,22 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
         }, [turn?.turn, sessionId])
 
         const handleUndoNote = async card => {
-          if (!card?.jobId || undoneCalls[card.callId] || undoBusyId === card.callId) return
+          if (!card?.jobId || undoneCalls[card.callId] || staleCalls[card.callId] || undoBusyId === card.callId) return
           setUndoBusyId(card.callId)
           try {
-            await request('inspector-action', {
+            const res = await request('inspector-action', {
               type: 'undo-job-note',
               jobId: card.jobId,
+              txId: card.txId || '',
               logId: card.logId || '',
             }, undefined, { locale: getActiveLocale() })
-            setUndoneCalls(cur => ({ ...cur, [card.callId]: true }))
+            if (res?.result?.stale) {
+              setStaleCalls(cur => ({ ...cur, [card.callId]: true }))
+              return
+            }
+            if (res?.result?.undone) {
+              setUndoneCalls(cur => ({ ...cur, [card.callId]: true }))
+            }
             if (typeof window !== 'undefined') {
               window.dispatchEvent(new CustomEvent('niuma:inspector-bump'))
               window.dispatchEvent(new CustomEvent('niuma:workspace-reload', { detail: {} }))
@@ -961,6 +970,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
             {summaryCards.map(card => {
               if (card.action === 'job-note' && !card.syncOnly) {
                 const isUndone = Boolean(undoneCalls[card.callId])
+                const isStale = Boolean(staleCalls[card.callId])
                 const noteText = isUndone
                   ? translate(getActiveLocale(), 'jobNotes.turnCardUndone', { job: card.jobLabel || card.jobId })
                   : Number(card.count || 0) > 0
@@ -980,10 +990,14 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
                         <button
                           type="button"
                           className="ca-sb-turn-inline-btn"
-                          disabled={isUndone || undoBusyId === card.callId}
+                          disabled={isUndone || isStale || undoBusyId === card.callId}
                           onClick={() => void handleUndoNote(card)}
                         >
-                          {isUndone ? translate(getActiveLocale(), 'jobNotes.undone') : translate(getActiveLocale(), 'jobNotes.undo')}
+                          {isUndone
+                            ? translate(getActiveLocale(), 'jobNotes.undone')
+                            : isStale
+                              ? translate(getActiveLocale(), 'jobNotes.undoStale')
+                              : translate(getActiveLocale(), 'jobNotes.undo')}
                         </button>
                       )}
                       {card.jobId && (

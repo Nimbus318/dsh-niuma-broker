@@ -940,14 +940,14 @@ export function createHostInspector({
     return true
   }
 
-  async function noteJobFacts({ jobId = '', facts = [] } = {}, locale = 'zh') {
+  async function noteJobFacts({ jobId = '', facts = [], userTexts = null } = {}, locale = 'zh') {
     const id = String(jobId || '').trim()
     const opp = (getControl()?.opportunities ?? []).find(j => j.id === id)
     if (!opp) throw new Error(isEnLocale(locale) ? `Role not found: ${id}` : `找不到指定岗位：${id}`)
     let outcome = null
     let updatedNote = null
     await runExclusive(() => mutateControl(next => {
-      outcome = applyChatJobFacts(next.jobNotes, id, facts)
+      outcome = applyChatJobFacts(next.jobNotes, id, facts, undefined, { userTexts })
       next.jobNotes = outcome.nextMap
       updatedNote = next.jobNotes[id] ?? null
     }))
@@ -963,6 +963,8 @@ export function createHostInspector({
       company: opp.company || '',
       title: opp.title || '',
       jobLabel,
+      txId: outcome.txId || '',
+      logIds: outcome.logIds || [],
       applied: outcome.applied,
       pendingConfirmations: outcome.pendingConfirmations,
       rejected: outcome.rejected,
@@ -1052,6 +1054,7 @@ export function createHostInspector({
         let outcome = null
         await runExclusive(() => mutateControl(next => {
           outcome = undoJobNote(next.jobNotes, jobId, {
+            txId: String(body.txId || '').trim(),
             logId: String(body.logId || '').trim(),
             slot: String(body.slot || '').trim(),
           })
@@ -1066,7 +1069,10 @@ export function createHostInspector({
         const accept = type === 'accept-job-note-suggestion'
         let outcome = null
         await runExclusive(() => mutateControl(next => {
-          outcome = resolvePendingSuggestion(next.jobNotes, jobId, String(body.slot || '').trim(), accept)
+          outcome = resolvePendingSuggestion(next.jobNotes, jobId, String(body.slot || '').trim(), accept, undefined, {
+            expectedAt: String(body.expectedAt || '').trim(),
+            expectedText: String(body.expectedText || '').trim(),
+          })
           next.jobNotes = outcome.nextMap
         }))
         if (outcome?.resolved) publish?.('opportunities.updated', { opportunityId: jobId, noteAction: accept ? 'accept' : 'dismiss' })

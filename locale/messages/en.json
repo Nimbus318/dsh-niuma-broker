@@ -1958,6 +1958,7 @@
     "sectionTitle": "My Notes",
     "undo": "Undo",
     "undone": "Undone",
+    "undoStale": "Updated later",
     "editBtn": "Edit",
     "saveFailed": "Could not save note. Please try again.",
     "sourceChat": "Chat",

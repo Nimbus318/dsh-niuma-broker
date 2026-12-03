@@ -90,15 +90,7 @@ export function registerWorkbenchDshTools({
         stage: j.stageLabel,
         pinned: j.pinned,
         closed: j.closed,
-        ...(j.comp ? {
-          comp: {
-            jd: j.comp.jd,
-            mine: j.comp.mine,
-            status: j.comp.status,
-            ...(j.comp.mineCash || j.comp.jdCash ? { annualCash: j.comp.mineCash || j.comp.jdCash } : {}),
-          },
-        } : {}),
-        ...(Array.isArray(j.noteSlots) && j.noteSlots.length > 0 ? { notes: j.noteSlots } : {}),
+        ...(j.comp?.jd ? { salaryHint: j.comp.jd } : {}),
       }))
       const activeJob = uiCtx.jobId ? picked.find(j => j.id === uiCtx.jobId) || jobs.find(j => j.id === uiCtx.jobId) || null : null
       return JSON.stringify({
@@ -203,7 +195,8 @@ export function registerWorkbenchDshTools({
             jd: item.comp?.jd || '',
             mine: item.comp?.mine || '',
             status: item.comp?.status || '',
-            ...(item.comp?.mineCash || item.comp?.jdCash ? { annualCash: item.comp.mineCash || item.comp.jdCash } : {}),
+            ...(item.comp?.mineCash ? { mineAnnualCash: item.comp.mineCash } : {}),
+            ...(item.comp?.jdCash ? { jdAnnualCash: item.comp.jdCash } : {}),
           },
           notes: (item.noteSlots || []).reduce((acc, s) => {
             if (s.slot !== 'comp' && s.text) acc[s.slot] = s.text
@@ -270,6 +263,7 @@ export function registerWorkbenchDshTools({
           jobId: parsed.jobId,
           jobLabel: parsed.jobLabel || '',
           summaryText: parsed.summaryText || '',
+          txId: parsed.txId || '',
           logId: parsed.latestLogId || '',
           count: Array.isArray(parsed.applied) ? parsed.applied.length : 0,
           pendingCount: Array.isArray(parsed.pendingConfirmations) ? parsed.pendingConfirmations.length : 0,
@@ -283,13 +277,45 @@ export function registerWorkbenchDshTools({
       kind: 'edit',
       title: currentLocale().startsWith('en') ? 'Save job note from chat' : '记录岗位备注',
     }),
-    execute: async (args = {}) => {
+    execute: async (args = {}, exec = {}) => {
       const gateEpoch = captureGate()
       if (typeof inspector.noteJobFacts !== 'function') {
         throw new Error('Job notes recording is unavailable in this host session.')
       }
-      const res = await inspector.noteJobFacts({ jobId: args?.jobId, facts: args?.facts }, currentLocale())
+      let userTexts = null
+      const sessionId = String(exec?.agent?.id || '').trim()
+      if (sessionId && typeof ctx?.sessionQuery?.readSession === 'function') {
+        try {
+          const snap = await ctx.sessionQuery.readSession(sessionId)
+          const events = Array.isArray(snap?.events) ? snap.events : []
+          userTexts = events
+            .filter(ev => ev?.type === 'user/message' && (!ev.data?.source?.kind || ev.data.source.kind === 'user'))
+            .map(ev => {
+              const content = ev.data?.content
+              return Array.isArray(content)
+                ? content.filter(p => p?.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n')
+                : ''
+            })
+            .filter(Boolean)
+        } catch {
+          userTexts = []
+        }
+      }
       assertGateUnchanged(gateEpoch)
+      const res = await inspector.noteJobFacts({ jobId: args?.jobId, facts: args?.facts, userTexts }, currentLocale())
+      assertGateUnchanged(gateEpoch)
+      if (
+        res.applied.length === 0
+        && res.pendingConfirmations.length === 0
+        && Array.isArray(res.rejected)
+        && res.rejected.some(r => r.reason === 'unverified_said')
+      ) {
+        throw new Error(
+          currentLocale().startsWith('en')
+            ? 'Refused unverified quote in `said`: facts must come from an actual user message in this conversation.'
+            : '拒绝记录未经对话核实的备注：`said` 必须摘自本会话中用户的真实发言。',
+        )
+      }
       return JSON.stringify(res)
     },
   }

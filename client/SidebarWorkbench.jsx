@@ -152,13 +152,15 @@ function InspectorBridgeStrip({
     }
   }
 
-  const handleSuggestion = async (jobId, mode) => {
+  const handleSuggestion = async (jobId, mode, pending = null) => {
     if (!postAction) return
     try {
       await postAction({
         type: mode === 'accept' ? 'accept-job-note-suggestion' : 'dismiss-job-note-suggestion',
         jobId,
         slot: 'comp',
+        ...(pending?.at ? { expectedAt: pending.at } : {}),
+        ...(pending?.text ? { expectedText: pending.text } : {}),
       })
       if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:workspace-reload', { detail: {} }))
     } catch {}
@@ -235,7 +237,7 @@ function InspectorBridgeStrip({
                   const company = job.company || job.id
                   const fit = job.aiRow?.fit || job.matchTierLabel || ''
                   const comp = job.comp || {}
-                  const annualCash = comp.mineCash || comp.jdCash || ''
+                  const annualCash = comp.mine ? comp.mineCash : (comp.status === 'unknown' ? '' : comp.jdCash)
                   const nonCompNotes = (job.noteSlots || []).filter(s => s.slot !== 'comp' && s.text)
                   const highlight = job.aiRow?.highlight || job.matchReason || ''
                   const gap = job.aiRow?.gap || job.matchCaution || ''
@@ -341,10 +343,10 @@ function InspectorBridgeStrip({
                             {comp.pendingSuggestion && (
                               <div className="ca-sb-cmp-salary-suggest">
                                 <span>{t('jobNotes.pendingSuggest', { text: comp.pendingSuggestion.text })}</span>
-                                <button type="button" className="ca-sb-cmp-mini-btn is-primary" onClick={() => void handleSuggestion(job.id, 'accept')}>
+                                <button type="button" className="ca-sb-cmp-mini-btn is-primary" onClick={() => void handleSuggestion(job.id, 'accept', comp.pendingSuggestion)}>
                                   {t('jobNotes.replaceAction')}
                                 </button>
-                                <button type="button" className="ca-sb-cmp-mini-btn" aria-label={t('common.dismiss')} onClick={() => void handleSuggestion(job.id, 'dismiss')}>×</button>
+                                <button type="button" className="ca-sb-cmp-mini-btn" aria-label={t('common.dismiss')} onClick={() => void handleSuggestion(job.id, 'dismiss', comp.pendingSuggestion)}>×</button>
                               </div>
                             )}
                           </div>

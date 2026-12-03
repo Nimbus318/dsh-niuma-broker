@@ -1958,6 +1958,7 @@
     "sectionTitle": "我的备注",
     "undo": "撤销",
     "undone": "已撤销",
+    "undoStale": "已有新修改",
     "editBtn": "修改",
     "saveFailed": "备注保存失败，请稍后重试。",
     "sourceChat": "对话",

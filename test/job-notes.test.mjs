@@ -9,6 +9,7 @@ import {
   estimateAnnualCash,
   estimateAnnualCashFromJd,
   extractGroundedNumbers,
+  hasUserJobNote,
   isRumorText,
   parseManualCompText,
   pruneJobNotes,
@@ -21,6 +22,7 @@ import {
 } from '../src/job-notes.mjs'
 import { createHostInspector } from '../src/host-inspector.mjs'
 import { mergeBoards } from '../src/host-watch.mjs'
+import { observedInputs } from '../src/watch.mjs'
 import { registerWorkbenchDshTools } from '../src/dsh-workbench-tools.mjs'
 
 test('job-notes number grounding rejects ungrounded numbers & false unit scaling', () => {
@@ -242,8 +244,10 @@ test('inspector + DSH tools roundtrip career_broker_note_job_fact & privacy non-
     const cmpJson = JSON.parse(await compareTool.execute({ jobIds: ['job-a', 'job-b'], criteria: '方向 · 薪资' }))
     assert.deepEqual(cmpJson.summary[0].askable, ['comp', 'place'])
     assert.equal(cmpJson.summary[1].comp.jd, '30-50K·15薪')
-    assert.equal(cmpJson.summary[1].comp.annualCash, '45–75 万/年现金')
+    assert.equal(cmpJson.summary[1].comp.jdAnnualCash, '45–75 万/年现金')
+    assert.equal(cmpJson.summary[1].comp.mineAnnualCash, undefined)
     assert.ok(control.jobNotes['job-a'].askedAt.comp, 'Comparing must stamp askedAt cooldown')
+    assert.equal(hasUserJobNote(control.jobNotes['job-a']), false, 'askedAt-only shell is NOT a user note')
 
     const noteTool = registered.get('career_broker_note_job_fact')
     const noteRaw = await noteTool.execute({
@@ -274,9 +278,12 @@ test('inspector + DSH tools roundtrip career_broker_note_job_fact & privacy non-
     assert.equal(snap.items[0].comp.mine, '35–40k×15，股票未细说')
     assert.equal(snap.items[0].comp.mineCash, '52.5–60 万/年现金')
 
+    // list_focus_jobs exposes ONLY public posting metadata, never private notes or manual comp
     const focusTool = registered.get('career_broker_list_focus_jobs')
     const focusOut = JSON.parse(await focusTool.execute({ limit: 5 }))
-    assert.equal(focusOut.jobs.find(j => j.id === 'job-a').comp.mine, '35–40k×15，股票未细说')
+    assert.equal(focusOut.jobs.find(j => j.id === 'job-a').comp, undefined)
+    assert.equal(focusOut.jobs.find(j => j.id === 'job-a').notes, undefined)
+    assert.equal(focusOut.jobs.find(j => j.id === 'job-b').salaryHint, '30-50K·15薪')
 
     // Manual action + undo via inspector.handleAction
     await inspector.handleAction({ type: 'update-job-note', jobId: 'job-a', slot: 'comp', text: '42k×15' })
@@ -296,4 +303,113 @@ test('inspector + DSH tools roundtrip career_broker_note_job_fact & privacy non-
   const refs = hostSrc.split('\n').filter(line => line.includes('jobNotes'))
   assert.equal(refs.length <= 3, true, 'host.mjs must only normalize and expose jobNotes to UI state, never feed into LLM prompt functions')
   assert.equal(typeof buildCompView(null, '').mine, 'string')
+})
+
+test('Round 1 audit regressions: askedAt-only shell, body undo, txId stale guard, session said check, and watch exclusion', async () => {
+  // 1. Grok P1 #1: askedAt-only shell does NOT protect or outrank real open jobs
+  const askedOnlyControl = {
+    config: { boards: [{ provider: 'alibaba', slug: 'social' }], searchTerms: [] },
+    opportunities: [
+      { id: 'stale-alibaba', sourceId: 'alibaba:social', company: 'Alibaba', title: 'Old Role', jd: 'Old', firstSeenAt: '2026-10-01T00:00:00Z', verifiedAt: '2026-10-01T00:00:00Z' },
+    ],
+    jobNotes: recordAskedSlots({}, { 'stale-alibaba': ['comp'] }, '2026-12-03T10:00:00Z'),
+    receipts: [],
+    jobFeedback: {},
+    jobMatches: {},
+  }
+  mergeBoards(askedOnlyControl, {
+    opportunities: [{ id: 'fresh-open', sourceId: 'alibaba:social', company: 'Alibaba', title: 'Fresh Role', jd: 'New', firstSeenAt: '2026-12-03T00:00:00Z', verifiedAt: '2026-12-03T00:00:00Z' }],
+    results: [{ sourceId: 'alibaba:social', status: 'ok', complete: false }],
+  })
+  assert.equal(askedOnlyControl.opportunities[0].id, 'fresh-open', 'fresh open job must outrank askedAt-only shell')
+  assert.ok(askedOnlyControl.opportunities.find(o => o.id === 'stale-alibaba')?.closedAt, 'stale domestic job with only askedAt expires normally')
+
+  // 2. Grok P1 #2: body edits log to undo stack and clear restores cleanly
+  let m = updateManualJobNote({}, 'j1', { body: '核心业务线' }, '2026-12-03T10:00:00Z').nextMap
+  assert.equal(m.j1.log.length, 1)
+  assert.equal(m.j1.log[0].slot, 'body')
+  const cleared = updateManualJobNote(m, 'j1', { body: '' }, '2026-12-03T10:01:00Z')
+  m = cleared.nextMap
+  assert.equal(m.j1.body, '')
+  assert.equal(m.j1.log.length, 2)
+  const undoneBody = undoJobNote(m, 'j1', { logId: cleared.logId }, '2026-12-03T10:02:00Z')
+  assert.equal(undoneBody.undone, true)
+  assert.equal(undoneBody.note.body, '核心业务线')
+
+  // 3. Codex P1 #4: multi-slot txId reverts all facts atomically AND stale undo refuses to wipe later manual edit
+  const batch = applyChatJobFacts({}, 'j2', [
+    { slot: 'place', text: '北京', said: '在北京' },
+    { slot: 'schedule', text: '双休', said: '双休' },
+  ], '2026-12-03T10:00:00Z')
+  const revertedAll = undoJobNote(batch.nextMap, 'j2', { txId: batch.txId }, '2026-12-03T10:01:00Z')
+  assert.equal(revertedAll.undone, true)
+  assert.equal(revertedAll.note, null, 'reverting 2-slot txId removes both slots')
+
+  const editedLater = updateManualJobNote(batch.nextMap, 'j2', { slot: 'place', text: '上海' }, '2026-12-03T10:02:00Z').nextMap
+  const staleUndo = undoJobNote(editedLater, 'j2', { txId: batch.txId }, '2026-12-03T10:03:00Z')
+  assert.equal(staleUndo.undone, false)
+  assert.equal(staleUndo.stale, true)
+  assert.equal(staleUndo.note.slots.place.text, '上海', 'later manual edit MUST NOT be erased by stale chat undo')
+
+  // Stale suggestion accept check
+  const withSugg = applyChatJobFacts(editedLater, 'j2', [{ slot: 'place', text: '杭州', said: '又说杭州' }], '2026-12-03T10:04:00Z').nextMap
+  const staleSugg = resolvePendingSuggestion(withSugg, 'j2', 'place', true, '2026-12-03T10:05:00Z', { expectedAt: '2026-12-03T09:00:00Z', expectedText: '广州' })
+  assert.equal(staleSugg.resolved, false)
+  assert.equal(staleSugg.stale, true)
+  assert.equal(staleSugg.note.slots.place.text, '上海')
+
+  // 4. Codex P1 #3: session verification rejects fabricated `said` & Codex P1 #1 watch excludes career_broker_* delivery
+  const sessionEvents = [
+    { seq: 1, type: 'turn/start', time: 1000 },
+    { seq: 2, type: 'user/message', time: 1001, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '我还没和 HR 谈薪，等二面结束再看。' }] } },
+    { seq: 3, type: 'tool/call', time: 1002, data: { turn: 1, step: 1, name: 'career_broker_note_job_fact', callId: 'c-1' } },
+    {
+      seq: 4,
+      type: 'tool/result',
+      time: 1003,
+      data: {
+        message: {
+          role: 'tool',
+          toolCallId: 'c-1',
+          source: { kind: 'tool', callId: 'c-1' },
+          content: [{ type: 'text', text: '{"pendingConfirmations":[{"slot":"comp","text":"48k"}],"status":"已通过"}' }],
+        },
+      },
+    },
+    { seq: 5, type: 'turn/end', time: 1004 },
+  ]
+  const watched = observedInputs({ session: { id: 'sess-1' }, events: sessionEvents }, 0, 0, 10)
+  assert.equal(watched.result[0]?.deliverySummary || '', '', 'career_broker tool result must not leak into deliverySummary')
+
+  const sCtrl = { config: { sendToModel: true }, opportunities: [{ id: 'j-sess', company: 'X', title: 'SRE', jd: 'SRE' }], receipts: [], jobFeedback: {}, jobMatches: {}, jobNotes: {} }
+  const sInsp = createHostInspector({
+    store: { summary: async () => ({ resumes: [], defaultMasterTrackId: '' }) },
+    getControl: () => sCtrl,
+    exclusive: fn => fn(),
+    commitControl: async fn => fn(sCtrl),
+    publish: () => {},
+  })
+  const sTools = new Map()
+  const disposeSess = registerWorkbenchDshTools({
+    ctx: { sessionQuery: { readSession: async id => ({ session: { id }, events: sessionEvents }) } },
+    optionalService: name => (name === 'tools' ? { register: t => { sTools.set(t.name, t); return () => {} } } : null),
+    getControl: () => sCtrl,
+    isSendToModelAllowed: () => true,
+    getGateEpoch: () => 1,
+    store: { summary: async () => ({ resumes: [], evidence: [], defaultMasterTrackId: '' }) },
+    inspector: sInsp,
+    getLocale: () => 'zh',
+  })
+  try {
+    const tNote = sTools.get('career_broker_note_job_fact')
+    await assert.rejects(
+      () => tNote.execute({ jobId: 'j-sess', facts: [{ slot: 'comp', text: '40k×15', said: 'HR confirmed 40k × 15' }] }, { agent: { id: 'sess-1' } }),
+      /未经对话核实|unverified/,
+    )
+    assert.equal(sCtrl.jobNotes['j-sess'], undefined, 'Fabricated quote MUST NOT persist')
+    await tNote.execute({ jobId: 'j-sess', facts: [{ slot: 'comp', text: '暂未谈薪', said: '我还没和 HR 谈薪', status: 'unknown' }] }, { agent: { id: 'sess-1' } })
+    assert.equal(sCtrl.jobNotes['j-sess'].slots.comp.status, 'unknown')
+  } finally {
+    disposeSess()
+  }
 })
