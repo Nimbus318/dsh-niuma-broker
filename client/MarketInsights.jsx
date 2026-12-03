@@ -648,8 +648,8 @@ export default function MarketInsights({
             <span className="ca-tip-pop is-right" role="tooltip">
               <strong>{t('insights.aiTooltipTitle')}</strong>
               <span>{(state.mode === 'search' && (config.boards?.length ?? 0) > 0 && config.sendToModel)
-                ? t('insights.aiTooltipAuto', { count: jdCount || activeCount })
-                : t('insights.aiTooltipManual', { count: jdCount || activeCount })}</span>
+                ? t('insights.aiTooltipAuto', { count: jdCount })
+                : t('insights.aiTooltipManual', { count: jdCount })}</span>
             </span>
           </span>
         </div>

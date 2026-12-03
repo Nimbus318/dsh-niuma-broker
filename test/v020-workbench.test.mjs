@@ -1225,14 +1225,17 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
 
     const cadenceTool = registered.get('career_broker_set_patrol_cadence')
     assert.ok(cadenceTool, 'career_broker_set_patrol_cadence should be registered')
-    const cadenceReply = await cadenceTool.execute({ intervalMinutes: 1440 })
-    assert.match(cadenceReply, /1440/)
-    assert.deepEqual(cadenceChanges, [1440])
-    assert.deepEqual(cadenceTool.output.presentationMeta({ intervalMinutes: 1440 }, cadenceReply), {
+    const cadenceReply = await cadenceTool.execute({ intervalMinutes: 300 })
+    assert.match(cadenceReply, /300/)
+    const cadenceDailyReply = await cadenceTool.execute({ intervalMinutes: 1440 })
+    assert.match(cadenceDailyReply, /1440/)
+    assert.deepEqual(cadenceChanges, [300, 1440])
+    assert.deepEqual(cadenceTool.output.presentationMeta({ intervalMinutes: 1440 }, cadenceDailyReply), {
       niumaWorkbench: true, intent: 'jobs', action: 'patrol-cadence', intervalMinutes: 1440, ok: true,
     })
-    await assert.rejects(() => cadenceTool.execute({ intervalMinutes: 1 }), /60、120、360/)
-    await assert.rejects(() => cadenceTool.execute({ intervalMinutes: 10081 }), /60、120、360/)
+    await assert.rejects(() => cadenceTool.execute({ intervalMinutes: 1 }), /60 至 10080/)
+    await assert.rejects(() => cadenceTool.execute({ intervalMinutes: 59 }), /60 至 10080/)
+    await assert.rejects(() => cadenceTool.execute({ intervalMinutes: 10081 }), /60 至 10080/)
 
     assert.deepEqual(bumpCalls, ['jobs', 'jobs', 'resume', 'resume', 'resume'])
   } finally {

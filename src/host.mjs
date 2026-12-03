@@ -104,7 +104,7 @@ function normalizeControlState(raw) {
   if (!raw) {
     return {
       version: 1, config: structuredClone(DEFAULT_CONFIG), cursors: {}, opportunities: [], pendingOpportunities: [], receipts: [],
-      drafts: [], watch: { lastRun: null, lastBoardRun: null, nextRun: null, sessionNextRun: null, lastError: null, results: [] },
+      drafts: [], watch: { lastRun: null, lastBoardRun: null, nextRun: null, sessionNextRun: null, pendingSessionIds: [], lastError: null, results: [] },
     }
   }
   const state = structuredClone(raw)
@@ -492,6 +492,9 @@ export async function apply(ctx) {
   let currentMode = initial.mode
   const persistedSessionWakeMs = Date.parse(control.watch?.sessionNextRun ?? '')
   let wakeAt = currentMode !== 'off' && Number.isFinite(persistedSessionWakeMs) ? persistedSessionWakeMs : null
+  if (currentMode !== 'off') {
+    for (const id of control.watch?.pendingSessionIds ?? []) if (typeof id === 'string' && id) pendingTurns.set(id, -1)
+  }
 
   function recordClientLocale(req) {
     const header = requestHeader(req, 'x-career-locale')
@@ -1100,12 +1103,11 @@ export async function apply(ctx) {
           locale: loc,
           basisResume,
         })
-        if (analysis.activeCount === 0) {
-          const msg = isEn
-            ? 'No active patrolled roles yet. Subscribe to company boards or run a patrol first.'
-            : '当前还没有在招巡检岗位，请先订阅公司招聘页或执行一次巡检。'
-          if (auto) return { skipped: true, reason: 'empty' }
-          throw new Error(msg)
+        if (analysis.activeCount === 0 || analysis.jdCount === 0) {
+          if (auto) return { skipped: true, reason: analysis.activeCount === 0 ? 'empty' : 'insufficient_jds' }
+          throw new Error(analysis.activeCount === 0
+            ? (isEn ? 'No active patrolled roles yet. Subscribe to company boards or run a patrol first.' : '当前还没有在招巡检岗位，请先订阅公司招聘页或执行一次巡检。')
+            : (isEn ? 'Full job descriptions are required for market synthesis (title-only listings are excluded).' : '生成市场研判需要包含完整职位描述的岗位（当前样本仅含标题，尚无完整 JD 正文）。'))
         }
         if (auto) {
           const check = shouldAutoRefreshMarketInsight({
@@ -1130,7 +1132,7 @@ export async function apply(ctx) {
         }
 
         const sourceLabels = [
-          isEn ? `${analysis.jdCount || analysis.activeCount} active JDs` : `${analysis.jdCount || analysis.activeCount} 份在招 JD`,
+          isEn ? `${analysis.jdCount} active JDs` : `${analysis.jdCount} 份在招 JD`,
           ...(basisResume ? [basisResume.title] : []),
           ...(shareableEvidence.length ? [isEn ? `${shareableEvidence.length} work notes` : `${shareableEvidence.length} 条日常工作素材`] : []),
         ]
@@ -1498,6 +1500,7 @@ export async function apply(ctx) {
       if ((patch.mode ?? current.mode) === 'off') {
         nextState.watch.nextRun = null
         nextState.watch.sessionNextRun = null
+        nextState.watch.pendingSessionIds = []
       } else if (current.mode !== 'off' || patch.mode) {
         if (shouldRefreshWatch) nextState.watch.nextRun = new Date().toISOString()
         else if ('intervalMinutes' in patch) {
@@ -3352,7 +3355,7 @@ ${uiLanguageDirective(loc)}`, {
             }
             if (sourceId === SESSION_SOURCE) {
               next.cursors = {}
-              if (next.watch) next.watch = { ...next.watch, sessionNextRun: null }
+              if (next.watch) next.watch = { ...next.watch, sessionNextRun: null, pendingSessionIds: [] }
             }
             if (sourceId === 'transcript' && body.erase) next.interviewNotes = []
             if (isRecordingSource && body.erase) {

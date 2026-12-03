@@ -816,3 +816,45 @@ test('strict full-JD accounting excludes title-only and jdPreview roles, aligns 
   const recorded = recordMarketHistorySnapshot([], mixedStats, '2026-12-01T00:00:00Z')
   assert.equal(recorded[0].methodVersion, INSIGHTS_METHOD_VERSION)
 })
+
+test('host rejects manual market-insight synthesis when active pool only contains title-only postings (jdCount === 0)', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'career-insights-nojd-'))
+  const harness = createFetchHarness()
+  let dispose
+  let llmCalled = 0
+  await apply({
+    profileContext: { dir },
+    connection: harness.connection,
+    sessionQuery: { listSessions: async () => [], readSession: async () => ({ events: [] }) },
+    llm: {
+      listProviders: () => [{ id: 'mock', models: [{ id: 'fast', name: 'Fast' }] }],
+      async *stream() {
+        llmCalled += 1
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+    get: () => undefined,
+    on() {},
+    emit() {},
+    provide() {},
+    effect(fn) { dispose = fn() },
+  })
+  t.after(async () => {
+    await dispose()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  await harness.call('POST', '/api/career-agent/action', {
+    action: 'configure',
+    config: { mode: 'search', model: 'mock:fast', sendToModel: true },
+  })
+  for (let i = 0; i < 4; i++) {
+    await harness.call('POST', '/api/career-agent/action', {
+      action: 'job-add',
+      job: { company: `Co${i}`, title: `Kubernetes Platform Engineer ${i}`, jd: '' },
+    })
+  }
+  const res = await harness.call('POST', '/api/career-agent/action', { action: 'market-insight', scope: 'all', force: true })
+  assert.equal(res.status, 400)
+  assert.equal(llmCalled, 0, 'model must not be called with sampleJds=0')
+})

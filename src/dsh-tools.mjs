@@ -401,17 +401,17 @@ export function registerBrokerDshTools({
       }),
     }
 
-    const ALLOWED_PATROL_CADENCES = [60, 120, 360, 720, 1440, 4320, 10080]
     const patrolCadenceTool = {
       name: 'career_broker_set_patrol_cadence',
-      description: 'Update ONLY Niuma Broker background board-patrol cadence (`intervalMinutes`: 60=1h, 120=2h, 360=6h, 720=12h, 1440=1d, 4320=3d, 10080=7d) when the user explicitly asks to change patrol frequency. Does NOT touch sendToModel or authorized sources.',
+      description: 'Update ONLY Niuma Broker background board-patrol cadence (`intervalMinutes`, 60..10080 minutes, e.g. 60=1h, 120=2h, 300=5h, 360=6h, 720=12h, 1440=1d, 10080=7d) when the user explicitly asks to change patrol frequency. Does NOT touch sendToModel or authorized sources.',
       parameters: {
         type: 'object',
         properties: {
           intervalMinutes: {
             type: 'integer',
-            enum: ALLOWED_PATROL_CADENCES,
-            description: 'Patrol interval in minutes (one of 60, 120, 360, 720, 1440, 4320, 10080)',
+            minimum: 60,
+            maximum: 10080,
+            description: 'Patrol interval in minutes (integer 60..10080, e.g. 60, 120, 300, 360, 720, 1440, 10080)',
           },
         },
         required: ['intervalMinutes'],
@@ -428,8 +428,8 @@ export function registerBrokerDshTools({
           return '当前环境不支持直接调整定时巡检频次。'
         }
         const minutes = Number(rawArgs?.intervalMinutes)
-        if (!Number.isInteger(minutes) || !ALLOWED_PATROL_CADENCES.includes(minutes)) {
-          throw new Error('巡检间隔（分钟）须为 60、120、360、720、1440、4320 或 10080 之一。')
+        if (!Number.isInteger(minutes) || minutes < 60 || minutes > 10080) {
+          throw new Error('巡检间隔（分钟）须为 60 至 10080 之间的整数（例如 60、360、1440）。')
         }
         const res = await setPatrolCadence(minutes)
         return res?.message || `已将官网定时巡检频次调整为每 ${minutes} 分钟一次。`

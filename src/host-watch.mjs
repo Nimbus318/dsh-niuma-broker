@@ -613,6 +613,17 @@ export function createHostWatch(deps) {
             : advanceBoardSchedule
               ? new Date(Date.now() + next.config.intervalMinutes * MINUTE).toISOString()
               : (next.watch?.nextRun ?? new Date(Date.now() + next.config.intervalMinutes * MINUTE).toISOString())
+          const finishedSet = runSessionScan && session.status === 'fulfilled'
+            ? (session.value?.finished ?? new Set())
+            : new Set()
+          const nextPendingSessionIds = core.mode === 'off'
+            ? []
+            : wantSessions
+              ? [...pending.keys()].filter(id => !finishedSet.has(id)).slice(0, 512)
+              : (Array.isArray(next.watch?.pendingSessionIds) ? next.watch.pendingSessionIds : [])
+          const prevLastBoardRun = next.watch?.lastBoardRun !== undefined
+            ? next.watch.lastBoardRun
+            : (next.watch?.lastRun ?? null)
           const nextSessionWakeIso = core.mode === 'off'
             ? null
             : wantSessions
@@ -620,9 +631,10 @@ export function createHostWatch(deps) {
               : (next.watch?.sessionNextRun ?? null)
           next.watch = {
             lastRun: new Date(job.startedAt).toISOString(),
-            lastBoardRun: boardScannedOk ? new Date(job.startedAt).toISOString() : (next.watch?.lastBoardRun ?? null),
+            lastBoardRun: boardScannedOk ? new Date(job.startedAt).toISOString() : prevLastBoardRun,
             nextRun: nextRunValue,
             sessionNextRun: nextSessionWakeIso,
+            pendingSessionIds: nextPendingSessionIds,
             lastError: errors.join(' / ') || null,
             results: mergedResults,
             queryRotation: Number(next.watch?.queryRotation) || 0,

@@ -1025,3 +1025,122 @@ test('host persists session backlog sessionNextRun across restart and anchors in
   const afterResize = await host.state()
   assert.equal(afterResize.watch.nextRun, new Date(t0 + 300 * 60_000).toISOString(), 'intervalMinutes must anchor on lastBoardRun')
 })
+
+test('restarted priority session backlog resumes before idle sessions and legacy lastRun upgrades into lastBoardRun', async t => {
+  // 1) Priority pendingTurns persisted across restart in a 60-session pool (where >40 idle sessions exist)
+  const dir = await mkdtemp(join(tmpdir(), 'career-watch-priority-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+
+  let fakeNow = Date.now() + 1000
+  const origNow = Date.now
+  Date.now = () => fakeNow
+  t.after(() => { Date.now = origNow })
+
+  const idleIds = Array.from({ length: 50 }, (_, i) => `sess-idle-${String(i + 1).padStart(2, '0')}`)
+  const hotIds = Array.from({ length: 6 }, (_, i) => `sess-hot-${i + 1}`)
+  const allIds = [...idleIds, ...hotIds]
+  const hotProcessed = new Set()
+
+  const sessionQuery = {
+    async listSessions() {
+      return allIds.map(id => ({ header: { id, origin: null } }))
+    },
+    async readTitleSnapshots() { return [] },
+    async readSession(id) {
+      if (hotIds.includes(id)) {
+        // 4 unread user messages per hot session -> 4 sessions saturate 16-message pass cap
+        return {
+          session: { id, origin: null },
+          events: [
+            { seq: 1, type: 'user/message', time: fakeNow - 40_000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: `hot-a ${id}` }] } },
+            { seq: 2, type: 'user/message', time: fakeNow - 30_000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: `hot-b ${id}` }] } },
+            { seq: 3, type: 'user/message', time: fakeNow - 20_000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: `hot-c ${id}` }] } },
+            { seq: 4, type: 'user/message', time: fakeNow - 10_000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: `hot-d ${id}` }] } },
+            { seq: 5, type: 'turn/end', time: fakeNow - 5_000, data: {} },
+          ],
+        }
+      }
+      return { session: { id, origin: null }, events: [{ seq: 1, type: 'turn/end', time: fakeNow - 120_000, data: {} }] }
+    },
+  }
+  const llm = {
+    listProviders: () => [{ id: 'fixture' }],
+    async *stream({ messages = [] }) {
+      const txt = JSON.stringify(messages)
+      for (const id of hotIds) if (txt.includes(id)) hotProcessed.add(id)
+      yield { type: 'text-delta', text: '{"records":[]}' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+
+  let host = await createHost({ dir, llm, sessionQuery, captureTimer: true })
+  try {
+    await host.action('session-scope', { projects: ['*'], mode: 'observe', watchSessions: true, sendToModel: true, model: 'fixture:mock', intervalMinutes: 360 })
+    // Drain initial cursor check across all idle sessions first
+    await host.fireBackgroundTimer()
+    await host.fireBackgroundTimer()
+    // Mark remaining hotIds via live turn/end events
+    fakeNow += 10_000
+    for (const id of hotIds) {
+      host.emitSessionEvent({ id, header: { id, origin: null } }, { type: 'turn/end', seq: 5 })
+    }
+    fakeNow += 16 * 60_000
+    await host.fireBackgroundTimer()
+    assert.equal(hotProcessed.size, 4, 'first pass processes first 4 priority hot sessions (4x4=16 messages)')
+    const afterFirst = await host.state()
+    assert.equal(afterFirst.watch.pendingSessionIds.length, 2, 'remaining 2 priority session IDs persist across restart')
+  } finally {
+    await host.close()
+  }
+
+  // Restart -> remaining 2 hot sessions are prioritized BEFORE the 50 idle sessions!
+  fakeNow += 2 * 60_000
+  host = await createHost({ dir, llm, sessionQuery, captureTimer: true })
+  t.after(() => host.close())
+  await host.fireBackgroundTimer()
+  assert.equal(hotProcessed.size, 6, 'all 6 priority sessions processed right after restart')
+
+  // 2) Legacy pre-lastBoardRun state upgrade preserves lastRun into lastBoardRun across session tick
+  const legDir = await mkdtemp(join(tmpdir(), 'career-watch-legacy-upgrade-'))
+  t.after(() => rm(legDir, { recursive: true, force: true }))
+  const tLegacy = fakeNow - 296 * 60_000
+  const legSessionQuery = {
+    async listSessions() { return [{ header: { id: 'sess-leg-1', origin: null } }] },
+    async readTitleSnapshots() { return [] },
+    async readSession(id) {
+      return {
+        session: { id, origin: null },
+        events: [
+          { seq: 1, type: 'user/message', time: fakeNow - 10_000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'leg msg' }] } },
+          { seq: 2, type: 'turn/end', time: fakeNow - 5_000, data: {} },
+        ],
+      }
+    },
+  }
+  let legHost = await createHost({ dir: legDir, llm, sessionQuery: legSessionQuery, captureTimer: true })
+  await legHost.action('session-scope', { projects: ['*'], mode: 'search', watchSessions: true, sendToModel: true, model: 'fixture:mock' })
+  await legHost.close()
+
+  const { readFile, writeFile } = await import('node:fs/promises')
+  const legStatePath = join(legDir, 'career-broker', 'watchdog.json')
+  const legState = JSON.parse(await readFile(legStatePath, 'utf8'))
+  legState.config.intervalMinutes = 360
+  legState.config.boards = [{ provider: 'greenhouse', slug: 'legacy-board', company: 'Legacy' }]
+  legState.watch = {
+    lastRun: new Date(tLegacy).toISOString(),
+    nextRun: new Date(tLegacy + 360 * 60_000).toISOString(),
+    lastError: null,
+    results: [],
+  }
+  await writeFile(legStatePath, JSON.stringify(legState))
+
+  legHost = await createHost({ dir: legDir, llm, sessionQuery: legSessionQuery, captureTimer: true })
+  t.after(() => legHost.close())
+  legHost.emitSessionEvent({ id: 'sess-leg-1', header: { id: 'sess-leg-1', origin: null } }, { type: 'turn/end', seq: 2 })
+  fakeNow += 16 * 60_000
+  await legHost.fireBackgroundTimer()
+  await legHost.action('configure', { config: { intervalMinutes: 300 } })
+  const afterLegResize = await legHost.state()
+  assert.equal(afterLegResize.watch.lastBoardRun, new Date(tLegacy).toISOString(), 'legacy lastRun must migrate into lastBoardRun')
+  assert.equal(afterLegResize.watch.nextRun, new Date(tLegacy + 300 * 60_000).toISOString(), 'upgraded cadence resize must anchor on legacy board time')
+})
