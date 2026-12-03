@@ -788,63 +788,57 @@
   gap: 6px 8px;
 }
 
-/* Left-Chat Inline Reference Chip (frosted mineral-blue badge with sculpted Niuma emblem) */
+/* Left-Chat Inline Reference Chips (bespoke duotone Job vs Resume badges with balanced spacing) */
 .ca-sb-inline-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: min(26ch, 100%);
-  margin: 0 2px;
-  padding: 2px 7px 2px 5px;
-  border-radius: 7px;
-  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-business-primary, #315bd6) 20%, rgba(255, 255, 255, 0.72));
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #315bd6) 8%, rgba(255, 255, 255, 0.78));
+  height: 22px;
+  max-width: min(216px, 100%);
+  margin: 3px 4px 3px 0;
+  padding: 0 8px 0 6px;
+  border-radius: 6px;
+  border: 0.5px solid color-mix(in srgb, #315bd6 22%, rgba(255, 255, 255, 0.7));
+  background: color-mix(in srgb, #315bd6 8%, rgba(255, 255, 255, 0.84));
   color: var(--dsw-alias-label-primary, #17191c);
   font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 530;
-  line-height: 1.45;
-  vertical-align: baseline;
+  font-size: 12.2px;
+  font-weight: 520;
+  line-height: 1;
+  vertical-align: -5px;
   cursor: pointer;
   box-shadow: 0 1px 1.5px rgba(20, 40, 90, 0.04);
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 
 .ca-sb-inline-chip:hover {
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #315bd6) 14%, rgba(255, 255, 255, 0.92));
-  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #315bd6) 38%, transparent);
-  color: var(--dsw-alias-state-business-primary, #244bc5);
+  background: color-mix(in srgb, #315bd6 14%, rgba(255, 255, 255, 0.94));
+  border-color: color-mix(in srgb, #315bd6 40%, transparent);
+  color: #244bc5;
   box-shadow: 0 2px 6px rgba(49, 91, 214, 0.12);
 }
 
-.ca-sb-inline-chip-emblem,
-.ca-sb-inline-chip-resume-icon {
-  flex: none;
+.ca-sb-inline-chip[data-kind="niuma-resume"] {
+  border-color: color-mix(in srgb, #1b7f5a 24%, rgba(255, 255, 255, 0.7));
+  background: color-mix(in srgb, #1b7f5a 8%, rgba(255, 255, 255, 0.86));
 }
 
-.ca-sb-inline-chip-resume-icon {
-  color: var(--dsw-alias-state-business-primary, #315bd6);
-  opacity: 0.92;
+.ca-sb-inline-chip[data-kind="niuma-resume"]:hover {
+  background: color-mix(in srgb, #1b7f5a 14%, rgba(255, 255, 255, 0.94));
+  border-color: color-mix(in srgb, #1b7f5a 42%, transparent);
+  color: #166c4c;
+  box-shadow: 0 2px 6px rgba(27, 127, 90, 0.12);
+}
+
+.ca-sb-inline-chip-icon {
+  flex: none;
+  display: block;
 }
 
 .ca-sb-inline-chip-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.ca-sb-inline-chip-arrow {
-  flex: none;
-  font-size: 10.5px;
-  line-height: 1;
-  color: var(--dsw-alias-state-business-primary, #315bd6);
-  opacity: 0.55;
-  transition: opacity 140ms ease, transform 140ms ease;
-}
-
-.ca-sb-inline-chip:hover .ca-sb-inline-chip-arrow {
-  opacity: 1;
-  transform: translate(1px, -1px);
 }
 
 [data-ds-dark-theme] .ca-sb-inline-chip {
@@ -859,9 +853,15 @@
   color: #ffffff;
 }
 
-[data-ds-dark-theme] .ca-sb-inline-chip-resume-icon,
-[data-ds-dark-theme] .ca-sb-inline-chip-arrow {
-  color: var(--dsw-alias-state-business-primary, #8ab4ff);
+[data-ds-dark-theme] .ca-sb-inline-chip[data-kind="niuma-resume"] {
+  background: color-mix(in srgb, #53c99b 14%, var(--dsw-alias-bg-layer-2, #252932));
+  border-color: color-mix(in srgb, #53c99b 26%, rgba(255, 255, 255, 0.08));
+}
+
+[data-ds-dark-theme] .ca-sb-inline-chip[data-kind="niuma-resume"]:hover {
+  background: color-mix(in srgb, #53c99b 24%, var(--dsw-alias-bg-layer-2, #252932));
+  border-color: color-mix(in srgb, #53c99b 48%, transparent);
+  color: #ffffff;
 }
 
 /* Shared Turn Cards Typography */
@@ -883,7 +883,7 @@
   gap: 8px;
   width: fit-content;
   max-width: 100%;
-  padding: 5px 10px 5px 7px;
+  padding: 5px 10px 5px 9px;
   border-radius: 10px;
   border: 0.5px solid color-mix(in srgb, var(--sb-ink) 11%, transparent);
   background: linear-gradient(180deg, color-mix(in srgb, var(--sb-layer) 64%, var(--sb-bg)), color-mix(in srgb, var(--sb-layer) 96%, var(--sb-bg)));
@@ -918,12 +918,6 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  background: var(--sb-bg);
-  border: 0.5px solid color-mix(in srgb, var(--sb-ink) 8%, transparent);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
 }
 
 .ca-sb-turn-card.is-quiet .ca-sb-turn-card-icon {
@@ -1411,8 +1405,4 @@
 [data-ds-dark-theme] .ca-sb-turn-card {
   border-color: rgba(255, 255, 255, 0.12);
   background: linear-gradient(180deg, color-mix(in srgb, var(--sb-layer-2) 55%, var(--sb-layer)), var(--sb-layer));
-}
-[data-ds-dark-theme] .ca-sb-turn-card-icon {
-  background: var(--sb-layer-2);
-  border-color: rgba(255, 255, 255, 0.08);
 }

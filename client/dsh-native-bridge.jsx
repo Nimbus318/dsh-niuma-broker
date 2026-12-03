@@ -30,11 +30,28 @@ function BrokerGuideIcon({ size = 18, className = '' } = {}) {
   return <BrokerBrandEmblem size={size} className={className} />
 }
 
-function ResumeGlyph({ size = 16, className }) {
+function JobChipBadge() {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true" className={className}>
-      <path d="M4 2h5.2L12.5 5.3V13a1.2 1.2 0 0 1-1.2 1.2H4A1.2 1.2 0 0 1 2.8 13V3.2A1.2 1.2 0 0 1 4 2Z" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" />
-      <path d="M9 2v3.5h3.5M5.2 8.2h5.6M5.2 10.8h4" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="ca-sb-inline-chip-icon">
+      <rect x="1.5" y="2" width="13" height="12" rx="3.2" fill="#2e5be0" />
+      <path d="M1.5 5.2C1.5 3.43 2.93 2 4.7 2h6.6c1.77 0 3.2 1.43 3.2 3.2v.6H1.5v-.6Z" fill="#688df7" fillOpacity="0.45" />
+      <rect x="3.6" y="4.5" width="8.8" height="1.7" rx="0.85" fill="#ffffff" />
+      <rect x="3.6" y="8.4" width="5.2" height="1.5" rx="0.75" fill="#d9e5ff" />
+      <rect x="3.6" y="10.9" width="4" height="1.4" rx="0.7" fill="#b7cdfc" />
+      <circle cx="11.3" cy="10.2" r="1.7" fill="#f7b944" />
+    </svg>
+  )
+}
+
+function ResumeChipBadge() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="ca-sb-inline-chip-icon">
+      <path d="M3.25 1.5h6.1l3.4 3.4v8.6a1.5 1.5 0 0 1-1.5 1.5h-8a1.5 1.5 0 0 1-1.5-1.5V3a1.5 1.5 0 0 1 1.5-1.5Z" fill="#1b7f5a" />
+      <path d="M9.35 1.5v2.4a1 1 0 0 0 1 1h2.4l-3.4-3.4Z" fill="#8adcb7" />
+      <circle cx="5.2" cy="5.8" r="1.2" fill="#ffffff" />
+      <rect x="7.1" y="5.2" width="3.7" height="1.2" rx="0.6" fill="#ccf4e2" />
+      <rect x="3.8" y="8.6" width="7.4" height="1.3" rx="0.65" fill="#ffffff" />
+      <rect x="3.8" y="11" width="5.4" height="1.3" rx="0.65" fill="#ccf4e2" />
     </svg>
   )
 }
@@ -766,11 +783,8 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
               }
             }}
           >
-            {isResume
-              ? <ResumeGlyph size={13} className="ca-sb-inline-chip-resume-icon" />
-              : <BrokerBrandEmblem size={14} className="ca-sb-inline-chip-emblem" />}
+            {isResume ? <ResumeChipBadge /> : <JobChipBadge />}
             <span className="ca-sb-inline-chip-text">{info?.label || info?.raw || raw}</span>
-            <span className="ca-sb-inline-chip-arrow" aria-hidden="true">↗</span>
           </button>
         )
       }
@@ -981,7 +995,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
                       })
                 return (
                   <div key={card.callId} className="ca-sb-turn-card is-job-note">
-                    <span className="ca-sb-turn-card-icon" aria-hidden="true"><BrokerBrandEmblem size={15} /></span>
+                    <span className="ca-sb-turn-card-icon" aria-hidden="true"><BrokerBrandEmblem size={18} /></span>
                     <span className="ca-sb-turn-card-label">{noteText}</span>
                     <span className="ca-sb-turn-note-actions">
                       {Number(card.count || 0) > 0 && card.jobId && (
@@ -1072,7 +1086,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
                   className={`ca-sb-turn-card${card.syncOnly ? ' is-quiet' : ''}`}
                   onClick={handleReplayClick}
                 >
-                  <span className="ca-sb-turn-card-icon" aria-hidden="true"><BrokerBrandEmblem size={15} /></span>
+                  <span className="ca-sb-turn-card-icon" aria-hidden="true"><BrokerBrandEmblem size={18} /></span>
                   <span className="ca-sb-turn-card-label">{labelText}</span>
                   <span className="ca-sb-turn-card-cta">
                     <span>{translate(getActiveLocale(), ctaKey)}</span>
