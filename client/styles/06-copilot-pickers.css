@@ -417,31 +417,6 @@
 .ca-tip-anchor.is-row-anchored {
   position: static;
 }
-.ca-inline-help {
-  appearance: none;
-  display: inline-grid;
-  place-items: center;
-  width: 15px;
-  height: 15px;
-  padding: 0;
-  border-radius: 999px;
-  border: 1px solid var(--ca-line);
-  background: var(--ca-layer);
-  color: var(--ca-subtle);
-  font-size: 10px;
-  font-weight: 640;
-  line-height: 1;
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
-}
-@media (hover: hover) {
-  .ca-inline-help:hover,
-  .ca-inline-help:focus-visible {
-    background: var(--ca-layer-2);
-    border-color: var(--ca-line-strong);
-    color: var(--ca-ink);
-  }
-}
 .ca-tip-pop {
   position: absolute;
   top: calc(100% + 7px);

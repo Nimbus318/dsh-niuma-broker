@@ -943,14 +943,6 @@
   margin: -6px 0;
 }
 
-.ca-ins-hm-corner,
-.ca-ins-hm-rowhead {
-  position: sticky;
-  left: 0;
-  z-index: 2;
-  background: var(--ca-bg);
-}
-
 .ca-page .ca-tip-pop {
   max-width: min(282px, calc(100cqi - 32px));
 }

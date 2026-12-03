@@ -404,9 +404,10 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       import Jobs from ${JSON.stringify(join(ROOT, 'client', 'JobsView.jsx'))};
       import JobsSpotlightDeck from ${JSON.stringify(join(ROOT, 'client', 'JobsSpotlightDeck.jsx'))};
       import { AnnotatedJd } from ${JSON.stringify(join(ROOT, 'client', 'JobJdWorkbench.jsx'))};
+      import MarketInsights from ${JSON.stringify(join(ROOT, 'client', 'MarketInsights.jsx'))};
       import { I18nProvider } from ${JSON.stringify(join(ROOT, 'client', 'i18n.jsx'))};
       import * as ReactShim from 'react';
-      export { apply, Evidence, LibrarySheet, Jobs, JobsSpotlightDeck, AnnotatedJd, I18nProvider, ReactShim };
+      export { apply, Evidence, LibrarySheet, Jobs, JobsSpotlightDeck, AnnotatedJd, MarketInsights, I18nProvider, ReactShim };
     `
 
     await esbuild({
@@ -451,7 +452,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     setGlobal('sessionStorage', { getItem: () => null, setItem() {}, removeItem() {} })
     setGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} })
 
-    const { apply, Evidence, LibrarySheet, Jobs, JobsSpotlightDeck, AnnotatedJd, I18nProvider, ReactShim } = await import(tempOut)
+    const { apply, Evidence, LibrarySheet, Jobs, JobsSpotlightDeck, AnnotatedJd, MarketInsights, I18nProvider, ReactShim } = await import(tempOut)
 
     const renderTree = (el, keyPath = '0') => {
       if (!el || typeof el !== 'object') return el
@@ -773,6 +774,51 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     })
     const evalButtons = findAll(emptySpotTree, n => n.type === 'Button' && n.props?.variant === 'primary')
     assert.equal(evalButtons.length, 1, 'Empty spotlight deck must offer eval CTA when pending manual jobs exist')
+
+    // 9. V3 MarketInsights mounts cleanly with populated v3 data and zero jargon
+    ReactShim.__reset()
+    const insTree = renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: MarketInsights,
+          props: {
+            state: {
+              config: { goal: '产品运营' },
+              evidence: [],
+              activeOperations: [],
+              marketRadar: {
+                loading: false,
+                basisResume: { id: 'r1', title: '产品运营简历' },
+                reports: {},
+                target: {
+                  activeCount: 10,
+                  jdCount: 9,
+                  v3: {
+                    meta: { evaluatedCount: 9, evaluatedD2: 8, totalOpenCount: 10, jdCount: 9, hasResume: true, resumeTooShort: false, pendingEvidenceCount: 0 },
+                    companyPulse: { items: [{ company: 'Acme', openNow: 3, opened28d: 3, closed28d: null, fitOpened28d: 1, trend: 'steady' }], totalCompanies: 1, newFit7dCount: 1, newFit7dCompanies: ['Acme'], newFit7dJobIds: ['1'] },
+                    blockerBreakdown: { totalD2: 8, sufficient: true, readyCount: 4, missingProofCount: 3, levelGapCount: 1, readyIds: ['1'], missingProofIds: ['2'], levelGapIds: ['3'], staleResumeEvalCount: 0, recurringMissingProofs: [{ key: 'k1', text: '独立负责核心业务增长与转化复盘', jobCount: 2, companyCount: 2, jobIds: ['2', '4'] }] },
+                    resumeHighlights: { hasResume: true, topLines: [{ id: 'R1', text: '主导会员体系改版，次月留存提升 12%', jobCount: 4, jobIds: ['1'] }], unusedCount: 2 },
+                    nextAction: { kind: 'missing_proof', quoteText: '独立负责核心业务增长与转化复盘', jobCount: 2, companyCount: 2, jobIds: ['2', '4'] },
+                  },
+                },
+                all: { activeCount: 10, jdCount: 9 },
+              },
+            },
+            act: noopAct,
+            busy: '',
+            onExploreJobs: () => {},
+            onOpenJobs: () => {},
+            onOpenResume: () => {},
+            onResumeWithPrompt: () => {},
+            onStartSession: () => {},
+            onSources: () => {},
+          },
+        },
+      },
+    })
+    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-v3-grid').length, 1)
+    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-split-bar').length, 1)
   } finally {
     for (const key of globalKeys) {
       if (savedDescriptors[key]) Object.defineProperty(globalThis, key, savedDescriptors[key])
