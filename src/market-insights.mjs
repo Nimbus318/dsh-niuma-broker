@@ -891,9 +891,9 @@ export function computeInsightsV3({
         if (Number.isFinite(b) && b < earliestSourceMs) earliestSourceMs = b
       }
       const hasFull28dHistory = Number.isFinite(earliestSourceMs) && earliestSourceMs <= cutoff28d
-      const trend = delta14 >= 3
-        ? 'up'
-        : (delta14 <= -3 && hasFull28dHistory ? 'down' : 'steady')
+      const trend = hasFull28dHistory
+        ? (delta14 >= 3 ? 'up' : (delta14 <= -3 ? 'down' : 'steady'))
+        : 'steady'
       return {
         company: c.company,
         sampleUrl: c.sampleUrl,
@@ -1048,9 +1048,14 @@ export function computeInsightsV3({
   const substantiveSegments = resumeSegmentsObj.segments.filter(
     s => s?.text && s.text.trim().length >= 14 && !/^#+\s/u.test(s.text.trim()),
   )
-  const unusedCount = matchedResumeEvalCount >= 5
-    ? substantiveSegments.filter(s => !segHits.has(s.id)).length
-    : 0
+  const unusedSegs = matchedResumeEvalCount >= 5
+    ? substantiveSegments.filter(s => !segHits.has(s.id))
+    : []
+  const unusedCount = unusedSegs.length
+  const unusedLines = unusedSegs.slice(0, 3).map(s => ({
+    id: s.id,
+    text: s.text.trim().slice(0, 110),
+  }))
 
   // Single Next Action Priority Cascade
   const workGem = coverageSummary?.hiddenGemSkills?.[0] || null
@@ -1134,6 +1139,7 @@ export function computeInsightsV3({
       staleEvalCount: staleResumeEvalCount,
       topLines,
       unusedCount,
+      unusedLines,
     },
     nextAction,
   }

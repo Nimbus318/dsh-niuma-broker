@@ -2,7 +2,7 @@ import React from 'react'
 import { DEFAULT_TRIAGE_BATCH_LIMIT, matchesJobFilter, migrateBoardsToHiringScope, reconcileJobSources, resolveDefaultHiringScope, TRIAGE_PROGRESS_CELLS } from '../src/job-view-scope.mjs'
 import { SAVED_STAGE_SET, exposureBucketOf, isSpotlightEligibleJob, localDayKey, recordBatchSkipExposure, selectSpotlightBatch } from '../src/jobs-deck.mjs'
 import { buildBoardsTogglePatch, formatBoardScanToast } from '../src/automation-toggles.mjs'
-import { Button, SegmentedControl, StateDot, Switch, Tag, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, SegmentedControl, StateDot, Switch, Tag, TextShimmer, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives'
 import { buildCuaCollectPrompt } from '../src/cua-prompt.mjs'
 import { CollectJobsPanel, PendingImportsDrawer } from './PendingImportsDrawer.jsx'
 import { JobCard } from './JobCard.jsx'
@@ -66,6 +66,63 @@ function formatIntervalLabel(minutes, t) {
 }
 
 const PATROL_CADENCE_OPTIONS = [60, 120, 360, 720, 1440, 4320, 10080]
+
+function PatrolCadencePicker({ value, options, disabled, labelFor, ariaLabel, onSelect }) {
+  const [open, setOpen] = React.useState(false)
+  const wrapRef = React.useRef(null)
+  useDismissOnOutsidePointer(wrapRef, open, setOpen)
+
+  React.useEffect(() => {
+    if (!open || typeof document === 'undefined') return undefined
+    const onKey = event => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open])
+
+  return (
+    <span className="ca-watch-freq-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className="ca-watch-freq-trigger"
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open ? 'true' : 'false'}
+        disabled={disabled}
+        onClick={() => setOpen(cur => !cur)}
+      >
+        <span>{labelFor(value)}</span>
+        <svg className="ca-watch-freq-caret" width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+          <path d="M3 4.5 6 7.5l3-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {open && (
+        <div className="ca-watch-freq-menu" role="listbox" aria-label={ariaLabel}>
+          {options.map(minutes => {
+            const active = minutes === value
+            return (
+              <button
+                key={minutes}
+                type="button"
+                role="option"
+                aria-selected={active ? 'true' : 'false'}
+                className={`ca-watch-freq-option${active ? ' is-selected' : ''}`}
+                onClick={() => {
+                  setOpen(false)
+                  onSelect?.(minutes)
+                }}
+              >
+                <span className="ca-watch-freq-check" aria-hidden="true">{active ? '✓' : ''}</span>
+                <span>{labelFor(minutes)}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </span>
+  )
+}
 
 function shortClock(iso, zone, locale = 'zh') {
   if (!iso) return ''
@@ -167,13 +224,13 @@ function WatchTransparencyBar({ state, busy, act, compact = false, activeCompany
           {(autoWatching || lastTime || (compact && !showDetails)) && (
             <span className="ca-watch-time-row">
               {autoWatching && (
-                <select
-                  className="ca-watch-freq-select"
-                  aria-label={t('jobs.watchFreqSelectAria')}
-                  value={String(currentInterval)}
+                <PatrolCadencePicker
+                  value={currentInterval}
+                  options={cadenceOptions}
                   disabled={!!busy}
-                  onChange={e => {
-                    const minutes = Number(e.target.value)
+                  ariaLabel={t('jobs.watchFreqSelectAria')}
+                  labelFor={m => formatIntervalLabel(m, t)}
+                  onSelect={minutes => {
                     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 10080 || minutes === currentInterval) return
                     void act(
                       'configure',
@@ -181,11 +238,7 @@ function WatchTransparencyBar({ state, busy, act, compact = false, activeCompany
                       t('jobs.watchFreqToast', { cadence: formatIntervalLabel(minutes, t) }),
                     )
                   }}
-                >
-                  {cadenceOptions.map(m => (
-                    <option key={m} value={String(m)}>{formatIntervalLabel(m, t)}</option>
-                  ))}
-                </select>
+                />
               )}
               {lastTime && (
                 <span className="ca-watch-time">

@@ -68,6 +68,7 @@ export default function MarketInsights({
   const { t, locale } = useI18n()
   const [scope, setScope] = React.useState('target') // 'target' | 'all'
   const [strategyTab, setStrategyTab] = React.useState('align') // 'align' | 'trends' | 'tiers'
+  const [companyExpanded, setCompanyExpanded] = React.useState(false)
   const [strategyCollapsed, setStrategyCollapsedState] = React.useState(() => readProfileSession('insightBriefCollapsed') !== '0')
   React.useEffect(() => subscribeProfileChange(() => {
     setStrategyCollapsedState(readProfileSession('insightBriefCollapsed') !== '0')
@@ -216,12 +217,15 @@ export default function MarketInsights({
     readyIds: [], missingProofIds: [], levelGapIds: [], staleResumeEvalCount: 0, recurringMissingProofs: [],
   }
   const pulse = v3?.companyPulse ?? { items: [], totalCompanies: 0 }
-  const highlights = v3?.resumeHighlights ?? { hasResume: false, topLines: [], unusedCount: 0, staleEvalCount: 0 }
+  const highlights = v3?.resumeHighlights ?? { hasResume: false, topLines: [], unusedCount: 0, unusedLines: [], staleEvalCount: 0 }
+  const unusedLines = list(highlights.unusedLines)
+  const hasResumeCard = highlights.hasResume && (highlights.topLines.length > 0 || unusedLines.length > 0 || highlights.unusedCount > 0)
+  const visibleCompanies = companyExpanded ? pulse.items : pulse.items.slice(0, 5)
+  const hiddenCompanyCount = Math.max(0, pulse.items.length - 5)
   const nextAction = v3?.nextAction ?? { kind: 'need_eval' }
   const displayRecurringQuotes = blocker.recurringMissingProofs.filter(
     q => !(nextAction.kind === 'missing_proof' && nextAction.quoteKey && q.key === nextAction.quoteKey),
   )
-  const hasPartialCompanyPulse = pulse.items.some(c => c.closed28d === null)
   const canGenerateAi = (stats?.jdCount ?? 0) > 0
 
   const renderNextActionCard = () => {
@@ -290,7 +294,7 @@ export default function MarketInsights({
           <div className="ca-ins-v3-focus-copy">
             <span className="ca-ins-v3-focus-kicker">{t('insights.nextActionLabel')}</span>
             <h3>{t('insights.nextNewFitTitle', { count: nextAction.jobCount })}</h3>
-            <p>{t('insights.nextNewFitDesc', { companies: list(nextAction.companies).join('、') || String(nextAction.companyCount || 1) })}</p>
+            <p>{list(nextAction.companies).join(' · ') || t('insights.nextNewFitDesc', { companies: String(nextAction.companyCount || 1) })}</p>
           </div>
           <div className="ca-ins-v3-focus-actions">
             <Button variant="primary" size="sm" onClick={() => jumpToTermJobs(t('insights.nextNewFitShort'), nextAction.jobIds)}>
@@ -324,7 +328,6 @@ export default function MarketInsights({
           <div className="ca-ins-v3-focus-copy">
             <span className="ca-ins-v3-focus-kicker">{t('insights.nextActionLabel')}</span>
             <h3>{t('insights.nextReadyTitle', { count: nextAction.readyCount })}</h3>
-            <p>{t('insights.nextReadyDesc')}</p>
           </div>
           <div className="ca-ins-v3-focus-actions">
             <Button variant="primary" size="sm" onClick={() => jumpToTermJobs(t('insights.bucketReady'), nextAction.jobIds)}>
@@ -485,116 +488,167 @@ export default function MarketInsights({
       {renderNextActionCard()}
 
       {/* Main 2-Column Plain-Language Insights */}
-      <section className="ca-ins-v3-grid" aria-label={t('insights.mainGridAria')}>
-        {/* Left: Why relevant roles are stuck */}
-        <div className="ca-ins-card">
-          <div className="ca-ins-card-head is-wrap">
-            <h4>
-              {totalD2 > 0
-                ? t('insights.blockerTitleWithCount', { count: totalD2 })
-                : t('insights.blockerTitleEmpty')}
-            </h4>
-          </div>
-
-          {totalD2 === 0 ? (
-            <div className="ca-ins-v3-cold-note">
-              <p>
-                {blocker.staleResumeEvalCount > 0
-                  ? t('insights.staleResumeEvalNote', { count: blocker.staleResumeEvalCount })
-                  : t('insights.blockerColdNote')}
-              </p>
-              <Button variant="outline" size="sm" onClick={() => onOpenJobs?.()}>
-                {t('insights.goEvaluateJobsBtn')}
-              </Button>
+      <section className={`ca-ins-v3-grid${hasResumeCard ? '' : ' is-single-left'}`} aria-label={t('insights.mainGridAria')}>
+        {/* Left Column: Why relevant roles are stuck + Strongest Resume Lines */}
+        <div className="ca-ins-v3-col-main">
+          <div className="ca-ins-card">
+            <div className="ca-ins-card-head is-wrap">
+              <h4>
+                {totalD2 > 0
+                  ? t('insights.blockerTitleWithCount', { count: totalD2 })
+                  : t('insights.blockerTitleEmpty')}
+              </h4>
             </div>
-          ) : (
-            <>
-              <div className="ca-ins-split-bar" role="presentation">
-                {blocker.readyCount > 0 && (
-                  <button
-                    type="button"
-                    className="ca-ins-split-seg is-ready"
-                    style={{ width: `${readyPct}%` }}
-                    title={t('insights.bucketReadyCount', { count: blocker.readyCount })}
-                    onClick={() => jumpToTermJobs(t('insights.bucketReady'), blocker.readyIds)}
-                  />
-                )}
-                {blocker.missingProofCount > 0 && (
-                  <button
-                    type="button"
-                    className="ca-ins-split-seg is-missing"
-                    style={{ width: `${missingPct}%` }}
-                    title={t('insights.bucketMissingCount', { count: blocker.missingProofCount })}
-                    onClick={() => jumpToTermJobs(t('insights.bucketMissing'), blocker.missingProofIds)}
-                  />
-                )}
-                {blocker.levelGapCount > 0 && (
-                  <button
-                    type="button"
-                    className="ca-ins-split-seg is-gap"
-                    style={{ width: `${levelPct}%` }}
-                    title={t('insights.bucketLevelCount', { count: blocker.levelGapCount })}
-                    onClick={() => jumpToTermJobs(t('insights.bucketLevel'), blocker.levelGapIds)}
-                  />
-                )}
+
+            {totalD2 === 0 ? (
+              <div className="ca-ins-v3-cold-note">
+                <p>
+                  {blocker.staleResumeEvalCount > 0
+                    ? t('insights.staleResumeEvalNote', { count: blocker.staleResumeEvalCount })
+                    : t('insights.blockerColdNote')}
+                </p>
+                <Button variant="outline" size="sm" onClick={() => onOpenJobs?.()}>
+                  {t('insights.goEvaluateJobsBtn')}
+                </Button>
               </div>
+            ) : (
+              <>
+                <div className="ca-ins-split-bar" role="presentation">
+                  {blocker.readyCount > 0 && (
+                    <button
+                      type="button"
+                      className="ca-ins-split-seg is-ready"
+                      style={{ width: `${readyPct}%` }}
+                      title={t('insights.bucketReadyCount', { count: blocker.readyCount })}
+                      onClick={() => jumpToTermJobs(t('insights.bucketReady'), blocker.readyIds)}
+                    />
+                  )}
+                  {blocker.missingProofCount > 0 && (
+                    <button
+                      type="button"
+                      className="ca-ins-split-seg is-missing"
+                      style={{ width: `${missingPct}%` }}
+                      title={t('insights.bucketMissingCount', { count: blocker.missingProofCount })}
+                      onClick={() => jumpToTermJobs(t('insights.bucketMissing'), blocker.missingProofIds)}
+                    />
+                  )}
+                  {blocker.levelGapCount > 0 && (
+                    <button
+                      type="button"
+                      className="ca-ins-split-seg is-gap"
+                      style={{ width: `${levelPct}%` }}
+                      title={t('insights.bucketLevelCount', { count: blocker.levelGapCount })}
+                      onClick={() => jumpToTermJobs(t('insights.bucketLevel'), blocker.levelGapIds)}
+                    />
+                  )}
+                </div>
 
-              <div className="ca-ins-split-legend">
-                <button type="button" className="ca-ins-legend-btn" onClick={() => blocker.readyCount > 0 && jumpToTermJobs(t('insights.bucketReady'), blocker.readyIds)}>
-                  <i className="ca-ins-swatch is-ready" />
-                  <span>{t('insights.bucketReadyCount', { count: blocker.readyCount })}</span>
-                </button>
-                <button type="button" className="ca-ins-legend-btn" onClick={() => blocker.missingProofCount > 0 && jumpToTermJobs(t('insights.bucketMissing'), blocker.missingProofIds)}>
-                  <i className="ca-ins-swatch is-missing" />
-                  <span>{t('insights.bucketMissingCount', { count: blocker.missingProofCount })}</span>
-                </button>
-                <button type="button" className="ca-ins-legend-btn" onClick={() => blocker.levelGapCount > 0 && jumpToTermJobs(t('insights.bucketLevel'), blocker.levelGapIds)}>
-                  <i className="ca-ins-swatch is-level" />
-                  <span>{t('insights.bucketLevelCount', { count: blocker.levelGapCount })}</span>
-                </button>
-              </div>
+                <div className="ca-ins-split-legend">
+                  <button type="button" className="ca-ins-legend-btn" onClick={() => blocker.readyCount > 0 && jumpToTermJobs(t('insights.bucketReady'), blocker.readyIds)}>
+                    <i className="ca-ins-swatch is-ready" />
+                    <span>{t('insights.bucketReadyCount', { count: blocker.readyCount })}</span>
+                  </button>
+                  <button type="button" className="ca-ins-legend-btn" onClick={() => blocker.missingProofCount > 0 && jumpToTermJobs(t('insights.bucketMissing'), blocker.missingProofIds)}>
+                    <i className="ca-ins-swatch is-missing" />
+                    <span>{t('insights.bucketMissingCount', { count: blocker.missingProofCount })}</span>
+                  </button>
+                  <button type="button" className="ca-ins-legend-btn" onClick={() => blocker.levelGapCount > 0 && jumpToTermJobs(t('insights.bucketLevel'), blocker.levelGapIds)}>
+                    <i className="ca-ins-swatch is-level" />
+                    <span>{t('insights.bucketLevelCount', { count: blocker.levelGapCount })}</span>
+                  </button>
+                </div>
 
-              {!blocker.sufficient && (
-                <p className="ca-meta">{t('insights.smallEvalNote', { count: totalD2 })}</p>
-              )}
+                {!blocker.sufficient && (
+                  <p className="ca-meta">{t('insights.smallEvalNote', { count: totalD2 })}</p>
+                )}
 
-              {displayRecurringQuotes.length > 0 ? (
-                <div className="ca-ins-quote-section">
-                  <span className="ca-ins-v3-subhead">{t('insights.recurringMissingHead')}</span>
-                  <div className="ca-ins-quote-list">
-                    {displayRecurringQuotes.map(item => (
-                      <div key={item.key} className="ca-ins-quote-row">
-                        <button
-                          type="button"
-                          className="ca-ins-quote-main"
-                          onClick={() => jumpToTermJobs(item.text, item.jobIds)}
-                        >
-                          <span className="ca-ins-quote-text">{item.text}</span>
-                          <span className="ca-ins-quote-meta">
-                            {t('insights.quoteCountMeta', { jobs: item.jobCount, companies: item.companyCount })}
-                          </span>
-                        </button>
-                        {typeof onStartSession === 'function' && (
+                {displayRecurringQuotes.length > 0 && (
+                  <div className="ca-ins-quote-section">
+                    <span className="ca-ins-v3-subhead">{t('insights.recurringMissingHead')}</span>
+                    <div className="ca-ins-quote-list">
+                      {displayRecurringQuotes.map(item => (
+                        <div key={item.key} className="ca-ins-quote-row">
                           <button
                             type="button"
-                            className="ca-text-button ca-nowrap-btn"
-                            onClick={() => onStartSession(buildRecordFactPrompt({ skill: item.text, goal: config.goal, locale }))}
+                            className="ca-ins-quote-main"
+                            onClick={() => jumpToTermJobs(item.text, item.jobIds)}
                           >
-                            {t('insights.logFactShort')}
+                            <span className="ca-ins-quote-text">{item.text}</span>
+                            <span className="ca-ins-quote-meta">
+                              {t('insights.quoteCountMeta', { jobs: item.jobCount, companies: item.companyCount })}
+                            </span>
                           </button>
-                        )}
-                      </div>
-                    ))}
+                          {typeof onStartSession === 'function' && (
+                            <button
+                              type="button"
+                              className="ca-text-button ca-nowrap-btn"
+                              onClick={() => onStartSession(buildRecordFactPrompt({ skill: item.text, goal: config.goal, locale }))}
+                            >
+                              {t('insights.logFactShort')}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ) : (nextAction.kind !== 'missing_proof' && (
-                <p className="ca-meta">{t('insights.noRecurringMissingNote')}</p>
-              ))}
+                )}
 
-              {blocker.staleResumeEvalCount > 0 && (
-                <p className="ca-meta">{t('insights.staleResumeEvalNote', { count: blocker.staleResumeEvalCount })}</p>
+                {blocker.staleResumeEvalCount > 0 && (
+                  <p className="ca-meta">{t('insights.staleResumeEvalNote', { count: blocker.staleResumeEvalCount })}</p>
+                )}
+              </>
+            )}
+          </div>
+
+          {hasResumeCard && (
+            <section className="ca-ins-card" aria-label={t('insights.resumeHighlightsAria')}>
+              <div className="ca-ins-card-head is-wrap">
+                <h4>{t('insights.resumeHighlightsTitle')}</h4>
+              </div>
+              {highlights.topLines.length > 0 && (
+                <div className="ca-ins-resume-lines">
+                  {highlights.topLines.map(line => (
+                    <button
+                      key={line.id}
+                      type="button"
+                      className="ca-ins-resume-line"
+                      onClick={() => jumpToTermJobs(line.text.slice(0, 24), line.jobIds)}
+                    >
+                      <span className="ca-ins-resume-quote">“{line.text}”</span>
+                      <span className="ca-ins-resume-hits">{t('insights.resumeLineHits', { count: line.jobCount })}</span>
+                    </button>
+                  ))}
+                </div>
               )}
-            </>
+              {(unusedLines.length > 0 || highlights.unusedCount > 0) && (
+                <div className="ca-ins-quote-section">
+                  <div className="ca-ins-resume-unused-head">
+                    <span className="ca-ins-v3-subhead">{t('insights.unusedResumeHead')}</span>
+                    <button type="button" className="ca-text-button" onClick={() => onOpenResume?.()}>
+                      {t('insights.goCheckResumeBtn')}
+                    </button>
+                  </div>
+                  {unusedLines.length > 0 && (
+                    <div className="ca-ins-resume-lines">
+                      {unusedLines.map(line => (
+                        <button
+                          key={line.id}
+                          type="button"
+                          className="ca-ins-resume-line is-unused"
+                          onClick={() => onOpenResume?.()}
+                        >
+                          <span className="ca-ins-resume-quote">“{line.text}”</span>
+                          <span className="ca-ins-resume-hits">{t('insights.resumeLineZeroHits')}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {highlights.unusedCount > unusedLines.length && (
+                    <span className="ca-meta">{t('insights.unusedResumeExtra', { count: highlights.unusedCount - unusedLines.length })}</span>
+                  )}
+                </div>
+              )}
+            </section>
           )}
         </div>
 
@@ -609,7 +663,7 @@ export default function MarketInsights({
           ) : (
             <>
               <div className="ca-ins-company-list">
-                {pulse.items.map(comp => (
+                {visibleCompanies.map(comp => (
                   <button
                     key={comp.company}
                     type="button"
@@ -643,45 +697,19 @@ export default function MarketInsights({
                   </button>
                 ))}
               </div>
-              {hasPartialCompanyPulse && (
-                <p className="ca-meta">{t('insights.companyPartialNote')}</p>
+              {hiddenCompanyCount > 0 && (
+                <button
+                  type="button"
+                  className="ca-text-button ca-ins-company-more-btn"
+                  onClick={() => setCompanyExpanded(cur => !cur)}
+                >
+                  {companyExpanded ? t('common.collapse') : t('insights.companyShowMore', { count: hiddenCompanyCount })}
+                </button>
               )}
             </>
           )}
         </div>
       </section>
-
-      {/* Bottom Card: Strongest Resume Lines */}
-      {highlights.hasResume && (highlights.topLines.length > 0 || highlights.unusedCount > 0) && (
-        <section className="ca-ins-card" aria-label={t('insights.resumeHighlightsAria')}>
-          <div className="ca-ins-card-head is-wrap">
-            <h4>{t('insights.resumeHighlightsTitle')}</h4>
-          </div>
-          {highlights.topLines.length > 0 && (
-            <div className="ca-ins-resume-lines">
-              {highlights.topLines.map(line => (
-                <button
-                  key={line.id}
-                  type="button"
-                  className="ca-ins-resume-line"
-                  onClick={() => jumpToTermJobs(line.text.slice(0, 24), line.jobIds)}
-                >
-                  <span className="ca-ins-resume-quote">“{line.text}”</span>
-                  <span className="ca-ins-resume-hits">{t('insights.resumeLineHits', { count: line.jobCount })}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {highlights.unusedCount > 0 && (
-            <div className="ca-ins-resume-unused-row">
-              <span className="ca-meta">{t('insights.unusedResumeLinesNote', { count: highlights.unusedCount })}</span>
-              <button type="button" className="ca-text-button" onClick={() => onOpenResume?.()}>
-                {t('insights.goCheckResumeBtn')}
-              </button>
-            </div>
-          )}
-        </section>
-      )}
 
       {/* Collapsible AI Weekly Summary */}
       {hasReportBody && (

@@ -632,6 +632,8 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       },
     })
     const spotlightTree = renderJobs(false)
+    assert.equal(findAll(spotlightTree, n => n.type === 'select').length, 0, 'Patrol bar must use custom PatrolCadencePicker instead of native <select>')
+    assert.equal(findAll(spotlightTree, n => n.props?.className === 'ca-watch-freq-trigger').length, 1)
     assert.equal(findAll(spotlightTree, n => n.props?.className === 'ca-sb-intake-foot').length, 1, 'Standalone mode must still render pending intake confirm/dismiss controls')
     assert.ok(findAll(spotlightTree, n => n.props?.['data-surface'] === 'jobs-spotlight').length === 1)
     assert.ok(findAll(spotlightTree, n => String(n.props?.className || '').split(/\s+/).includes('ca-pin-btn')).length >= 1)
@@ -796,9 +798,20 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
                   jdCount: 9,
                   v3: {
                     meta: { evaluatedCount: 9, evaluatedD2: 8, totalOpenCount: 10, jdCount: 9, hasResume: true, resumeTooShort: false, pendingEvidenceCount: 0 },
-                    companyPulse: { items: [{ company: 'Acme', sampleUrl: 'https://acme.example/jobs/1', openNow: 3, opened28d: 3, closed28d: null, fitOpened28d: 1, trend: 'up' }], totalCompanies: 1 },
+                    companyPulse: {
+                      items: Array.from({ length: 6 }, (_, i) => ({
+                        company: i === 0 ? 'Acme' : `PeerCo${i}`,
+                        sampleUrl: i === 0 ? 'https://acme.example/jobs/1' : '',
+                        openNow: 3,
+                        opened28d: 3,
+                        closed28d: null,
+                        fitOpened28d: 1,
+                        trend: i === 0 ? 'up' : 'steady',
+                      })),
+                      totalCompanies: 6,
+                    },
                     blockerBreakdown: { totalD2: 8, sufficient: true, readyCount: 4, missingProofCount: 3, levelGapCount: 1, readyIds: ['1'], missingProofIds: ['2'], levelGapIds: ['3'], staleResumeEvalCount: 0, recurringMissingProofs: [{ key: 'k1', text: '独立负责核心业务增长与转化复盘', jobCount: 2, companyCount: 2, jobIds: ['2', '4'] }] },
-                    resumeHighlights: { hasResume: true, topLines: [{ id: 'R1', text: '主导会员体系改版，次月留存提升 12%', jobCount: 4, jobIds: ['1'] }], unusedCount: 2 },
+                    resumeHighlights: { hasResume: true, topLines: [{ id: 'R1', text: '主导会员体系改版，次月留存提升 12%', jobCount: 4, jobIds: ['1'] }], unusedCount: 1, unusedLines: [{ id: 'R4', text: '日常周报排版模板整理', }] },
                     nextAction: { kind: 'missing_proof', quoteKey: 'k1', quoteText: '独立负责核心业务增长与转化复盘', jobCount: 2, companyCount: 2, jobIds: ['2', '4'] },
                   },
                 },
@@ -817,12 +830,13 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
         },
       },
     })
-    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-v3-grid').length, 1)
+    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-v3-col-main').length, 1)
     assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-split-bar').length, 1)
+    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-company-row').length, 5, 'Company pulse defaults to top 5 rows with expand toggle')
     const serializedIns = JSON.stringify(insTree)
     assert.equal(serializedIns.includes('api/career-agent/logo?domain=acme.example'), true, 'CompanyAvatar must resolve Acme domain via company prop')
-    assert.equal(serializedIns.includes('Hiring more') || serializedIns.includes('最近在多招'), true)
-    assert.equal(serializedIns.includes('Some employer pages only sample open listings') || serializedIns.includes('只展示在招清单'), true)
+    assert.equal(serializedIns.includes('Hiring more') || serializedIns.includes('近期扩招'), true)
+    assert.equal(serializedIns.includes('日常周报排版模板整理'), true)
     assert.equal(serializedIns.includes('career_broker_record_work_win'), false)
   } finally {
     for (const key of globalKeys) {

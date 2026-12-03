@@ -395,16 +395,91 @@
   flex-wrap: wrap;
   gap: 5px;
 }
-.ca-page select.ca-watch-freq-select {
-  width: auto;
-  min-height: 22px;
-  height: 22px;
-  padding: 0 6px;
-  font-size: 11.8px;
-  line-height: 20px;
+.ca-watch-freq-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.ca-watch-freq-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 0;
   border-radius: 6px;
-  color: var(--ca-muted);
+  padding: 2px 6px;
+  font-size: 11.8px;
+  font-weight: 520;
+  line-height: 1.35;
+  color: var(--ca-ink-2);
+  background: transparent;
+  cursor: pointer;
+  transition: background 120ms var(--ca-out), color 120ms var(--ca-out);
+}
+.ca-watch-freq-trigger:hover:not(:disabled),
+.ca-watch-freq-trigger[aria-expanded='true'] {
   background: var(--ca-layer);
+  color: var(--ca-ink);
+}
+.ca-watch-freq-trigger:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.ca-watch-freq-caret {
+  opacity: 0.6;
+  transition: transform 140ms var(--ca-out);
+}
+.ca-watch-freq-trigger[aria-expanded='true'] .ca-watch-freq-caret {
+  transform: rotate(180deg);
+}
+.ca-watch-freq-menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  z-index: 80;
+  min-width: 118px;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--dsw-alias-bg-base, #ffffff);
+  border: 0.5px solid var(--dsw-alias-border-l2, rgba(15, 23, 42, 0.12));
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+[data-ds-dark-theme] .ca-watch-freq-menu {
+  background: var(--dsw-alias-bg-layer-3, #232328);
+  border-color: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.12));
+}
+.ca-watch-freq-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: 0;
+  border-radius: 7px;
+  padding: 5px 8px;
+  background: transparent;
+  font-size: 12px;
+  color: var(--ca-ink-2);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ca-watch-freq-option:hover {
+  background: var(--ca-layer);
+  color: var(--ca-ink);
+}
+.ca-watch-freq-option.is-selected {
+  color: var(--ca-ink);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--ca-ink) 5%, transparent);
+}
+.ca-watch-freq-check {
+  width: 12px;
+  font-size: 11px;
+  color: var(--ca-ink);
+  text-align: center;
+  flex: none;
 }
 .ca-watch-prop-row.is-bottom {
   position: relative;

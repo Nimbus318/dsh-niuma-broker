@@ -1111,12 +1111,16 @@ test('computeInsightsV3 computes non-tech blockerBreakdown, complete vs sampled 
   assert.equal(byte?.closed28d, null)
   assert.equal(byte?.openNow, 1)
 
-  // Resume highlights ignore stale snapshot (R4 must NOT be credited) & count R4 as unused
+  // Resume highlights ignore stale snapshot (R4 must NOT be credited) & expose actual unusedLines
   assert.equal(v3.resumeHighlights.topLines[0]?.id, 'R2')
   assert.equal(v3.resumeHighlights.topLines[0]?.jobCount, 5)
   assert.equal(v3.resumeHighlights.topLines.some(l => l.id === 'R4'), false)
   assert.equal(v3.resumeHighlights.unusedCount, 1)
+  assert.equal(v3.resumeHighlights.unusedLines?.length, 1)
+  assert.ok(v3.resumeHighlights.unusedLines?.[0]?.text.includes('例会纪要'))
   assert.equal(v3.resumeHighlights.staleEvalCount, 1)
+  // Boards subscribed < 28 days ago stay 'steady' instead of showing fake 'up' trend
+  assert.equal(acme?.trend, 'steady')
 
   // Next action picks missing_proof across 2 jobs & 2 companies when totalD2 >= 8
   assert.equal(v3.nextAction.kind, 'missing_proof')
