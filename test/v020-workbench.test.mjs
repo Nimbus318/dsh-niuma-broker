@@ -626,6 +626,8 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
   const registeredEvents = []
   const openedTabs = []
   const insertedRefs = []
+  const insertCallOrder = []
+  let draftText = ''
   let mountedSession = 'sess-active'
 
   const fakeServices = {
@@ -639,9 +641,16 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
     },
     conversation: {
       input: {
+        requestDraftInitialization: (_binding, opts) => {
+          insertCallOrder.push(`init:${opts?.whenDraftExists || ''}`)
+          if (opts?.whenDraftExists === 'replace') insertedRefs.length = 0
+          draftText = opts?.prompt || ''
+          return 'initialized'
+        },
         for: () => ({
+          state: { getSnapshot: () => ({ draft: draftText, occurrences: [] }) },
           canInsertReferences: () => true,
-          addReferences: refs => { insertedRefs.push(...refs); return true },
+          addReferences: refs => { insertCallOrder.push('addReferences'); insertedRefs.push(...refs); return true },
           focus() {},
         }),
       },
@@ -801,6 +810,20 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
   // Verify guide uses sculpted Niuma Broker emblem (BrokerGuideIcon / BrokerBrandEmblem) rather than briefcase icon
   const tabReg = Array.from(registeredTabs.values())[0]
   assert.equal(typeof tabReg?.guide?.[0]?.icon, 'function')
+
+  // Verify onSendPrompt initializes draft BEFORE addReferences so replace never wipes the job mention chip
+  const paneReg = registeredSlots.get('sidebar.right.pane.tab:dsh-niuma-broker/workbench')
+  const paneTree = paneReg.comp({ sessionId: 'sess-active' })
+  const wbNode = (Array.isArray(paneTree.children) ? paneTree.children : [paneTree.children]).find(c => typeof c?.type === 'function')
+  assert.ok(wbNode?.props?.onSendPrompt)
+  wbNode.props.onSendPrompt({
+    job: { id: 'bd-1', company: '字节跳动', title: '混部调度研发工程师' },
+    prompt: '这个岗的薪资是 ',
+  })
+  assert.deepEqual(insertCallOrder, ['init:replace', 'addReferences'])
+  assert.equal(draftText, '这个岗的薪资是')
+  assert.equal(insertedRefs.length, 1)
+  assert.equal(insertedRefs[0].ref, '@[字节跳动 · 混部调度研发工程师](niuma-job:bd-1)')
 
   dispose()
   assert.equal(injectedStyles.length, 0, 'dispose MUST clean up injected workbench stylesheet')
@@ -963,10 +986,10 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.doesNotMatch(bridgeSrc, /dsh:floating-chat-expand/)
   assert.match(bridgeSrc, /requestDraftInitialization/)
   assert.match(bridgeSrc, /navBySession/)
-  assert.match(bridgeSrc, /else if \(!refsAdded\) return false/)
+  assert.match(bridgeSrc, /else if \(freshRefs\.length === 0 && !quote\) return false/)
   assert.match(bridgeSrc, /resetSelection:\s*true/)
   assert.match(bridgeSrc, /summarizeTurnArtifacts/)
-  assert.match(bridgeSrc, /const effectivePrompt = \(!refsAdded && freshRefs\.length > 0\)/)
+  assert.match(bridgeSrc, /const effectivePrompt = \(!hasAddRefs && freshRefs\.length > 0\)/)
   assert.match(bridgeSrc, /isForeground/)
   assert.match(bridgeSrc, /data-niuma-spotlight/)
   assert.match(bridgeSrc, /querySelectorAll/)

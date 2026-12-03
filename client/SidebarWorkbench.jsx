@@ -330,7 +330,7 @@ function InspectorBridgeStrip({
                               <button
                                 type="button"
                                 className="ca-sb-cmp-salary-ask-btn"
-                                onClick={() => onSendPrompt?.({ job, prompt: t('jobNotes.chatSalaryDraft', { company }) })}
+                                onClick={() => onSendPrompt?.({ job, prompt: t('jobNotes.chatSalaryDraft') })}
                               >
                                 <CmpSalaryIcon kind="chat" />
                                 <span>{t('jobNotes.chatFillShort')}</span>

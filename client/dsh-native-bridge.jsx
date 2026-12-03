@@ -393,7 +393,6 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     const snap = input.state?.getSnapshot?.()
     const existingDraftStr = String(snap?.draft || '')
 
-    let refsAdded = false
     let freshRefs = []
     if (references.length > 0) {
       if (typeof input.canInsertReferences === 'function' && !input.canInsertReferences()) return false
@@ -416,46 +415,13 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
         if (existingRefs.has(r.ref) || existingDraftStr.includes(r.ref)) return false
         return true
       })
-      if (freshRefs.length === 0) {
-        refsAdded = true
-      } else if (typeof input.addReferences === 'function') {
-        try {
-          refsAdded = Boolean(input.addReferences(freshRefs.map(ref => ({
-            source: 'niuma-workbench',
-            ref: ref.ref,
-            label: ref.label,
-            appearance: 'file',
-            clipboardText: ref.ref,
-          }))))
-        } catch {}
-      }
     }
 
-    let ok = refsAdded
+    let ok = references.length > 0 && freshRefs.length === 0
+    const hasAddRefs = typeof input.addReferences === 'function'
     const bodyPrompt = String(prompt || '').trim()
-    let quoteAdded = false
-    const cleanQuote = String(quote?.text || '').trim()
-    if (cleanQuote && existingDraftStr.includes(cleanQuote)) {
-      quoteAdded = true
-    } else if (quote && typeof input.insertQuote === 'function') {
-      try {
-        const summaryObj = typeof quote.summary === 'object' && quote.summary
-          ? quote.summary
-          : quote.summary
-            ? { label: quote.label || 'JD', title: quote.summary, body: quote.body || quote.text }
-            : undefined
-        if (input.insertQuote(quote.text, summaryObj)) quoteAdded = true
-      } catch {}
-    }
-    if (quote && !quoteAdded && typeof input.captureInsertion === 'function' && typeof input.insertText === 'function') {
-      try {
-        const span = input.captureInsertion()
-        if (input.insertText(`${quote.text} `, span)) quoteAdded = true
-      } catch {}
-    }
-    if (quoteAdded) ok = true
     if (bodyPrompt) {
-      const effectivePrompt = (!refsAdded && freshRefs.length > 0)
+      const effectivePrompt = (!hasAddRefs && freshRefs.length > 0)
         ? [freshRefs.map(r => r.ref).join(' '), bodyPrompt].filter(Boolean).join('\n')
         : bodyPrompt
       const existingDraft = existingDraftStr.trim()
@@ -474,21 +440,54 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
           if (res !== 'blocked') {
             ok = true
             lastSeededPromptBySession.set(sessionId, normIncoming)
-          } else if (!refsAdded) return false
+          } else if (freshRefs.length === 0 && !quote) return false
         } catch {
-          if (!refsAdded) return false
+          if (freshRefs.length === 0 && !quote) return false
         }
-      } else if (!refsAdded && typeof input.setDraft === 'function' && (isReplacingOwned || !normExisting)) {
+      } else if (typeof input.setDraft === 'function' && (isReplacingOwned || !normExisting)) {
         try {
           input.setDraft(effectivePrompt)
           ok = true
           lastSeededPromptBySession.set(sessionId, normIncoming)
         } catch {}
-      } else if (refsAdded) {
-        // Live addReferences succeeded; keep structured chips rather than overwriting if prompt init is absent
-        ok = true
       }
-    } else if (!ok && freshRefs.length > 0 && typeof input.setDraft === 'function') {
+    }
+
+    // Add structured chips and quotes AFTER requestDraftInitialization so 'replace' never wipes them out.
+    let refsAdded = ok && references.length > 0 && freshRefs.length === 0
+    if (freshRefs.length > 0 && hasAddRefs) {
+      try {
+        refsAdded = Boolean(input.addReferences(freshRefs.map(ref => ({
+          source: 'niuma-workbench',
+          ref: ref.ref,
+          label: ref.label,
+          appearance: 'file',
+          clipboardText: ref.ref,
+        }))))
+      } catch {}
+    }
+    if (refsAdded) ok = true
+
+    const cleanQuote = String(quote?.text || '').trim()
+    let quoteAdded = Boolean(cleanQuote && existingDraftStr.includes(cleanQuote))
+    if (quote && !quoteAdded && typeof input.insertQuote === 'function') {
+      try {
+        const summaryObj = typeof quote.summary === 'object' && quote.summary
+          ? quote.summary
+          : quote.summary
+            ? { label: quote.label || 'JD', title: quote.summary, body: quote.body || quote.text }
+            : undefined
+        if (input.insertQuote(quote.text, summaryObj)) quoteAdded = true
+      } catch {}
+    }
+    if (quote && !quoteAdded && typeof input.captureInsertion === 'function' && typeof input.insertText === 'function') {
+      try {
+        const span = input.captureInsertion()
+        if (input.insertText(`${quote.text} `, span)) quoteAdded = true
+      } catch {}
+    }
+    if (quoteAdded) ok = true
+    if (!ok && freshRefs.length > 0 && typeof input.setDraft === 'function') {
       try {
         input.setDraft(`${freshRefs.map(r => r.ref).join(' ')} `)
         ok = true
@@ -995,7 +994,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
                       })
                 return (
                   <div key={card.callId} className="ca-sb-turn-card is-job-note">
-                    <span className="ca-sb-turn-card-icon" aria-hidden="true"><BrokerBrandEmblem size={18} /></span>
+                    <span className="ca-sb-turn-card-icon" aria-hidden="true"><BrokerBrandEmblem size={14} /></span>
                     <span className="ca-sb-turn-card-label">{noteText}</span>
                     <span className="ca-sb-turn-note-actions">
                       {Number(card.count || 0) > 0 && card.jobId && (
@@ -1086,7 +1085,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
                   className={`ca-sb-turn-card${card.syncOnly ? ' is-quiet' : ''}`}
                   onClick={handleReplayClick}
                 >
-                  <span className="ca-sb-turn-card-icon" aria-hidden="true"><BrokerBrandEmblem size={18} /></span>
+                  <span className="ca-sb-turn-card-icon" aria-hidden="true"><BrokerBrandEmblem size={14} /></span>
                   <span className="ca-sb-turn-card-label">{labelText}</span>
                   <span className="ca-sb-turn-card-cta">
                     <span>{translate(getActiveLocale(), ctaKey)}</span>
