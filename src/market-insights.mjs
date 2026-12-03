@@ -6,6 +6,11 @@ const MAX_HISTORY_DAYS = 30
 const FEATURE_CACHE_LIMIT = 4000
 export const MIN_MARKET_INSIGHT_JDS = 8
 export const MIN_MARKET_INSIGHT_COMPANIES = 3
+export const INSIGHTS_METHOD_VERSION = 2
+
+export function isFullJdJob(job) {
+  return Boolean(job && job.jdPreview !== true && String(job.jd || '').trim().length >= 40)
+}
 
 function boundaryAscii(raw) {
   const escaped = raw.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
@@ -593,7 +598,7 @@ export function extractJobMarketFeatures(job) {
     .update(location)
     .digest('hex')
     .slice(0, 24)
-  const cacheKey = id ? `${id}|${contentHash}|${job?.verifiedAt || ''}` : ''
+  const cacheKey = id ? `${id}|${contentHash}|${job?.jdPreview ? '1' : '0'}|${job?.verifiedAt || ''}` : ''
   if (cacheKey && featureCache.has(cacheKey)) return featureCache.get(cacheKey)
 
   const combined = `${title}\n${jd}`
@@ -626,7 +631,7 @@ export function extractJobMarketFeatures(job) {
     skillIds,
     clusterIds,
     locations,
-    hasJd: jd.trim().length >= 40,
+    hasJd: isFullJdJob(job),
     isSenior: SENIOR_TITLE_RE.test(title),
   }
 
@@ -705,7 +710,13 @@ function dayKeyInUtc(ms) {
 
 function findBaselineSnapshot(history, scope, nowMs) {
   const scoped = (Array.isArray(history) ? history : [])
-    .filter(item => item && (item.scope || 'target') === scope && Array.isArray(item.topSkills) && item.topSkills.length > 0)
+    .filter(item => (
+      item
+      && item.methodVersion === INSIGHTS_METHOD_VERSION
+      && (item.scope || 'target') === scope
+      && Array.isArray(item.topSkills)
+      && item.topSkills.length > 0
+    ))
     .sort((a, b) => String(a.dateKey || a.at || '').localeCompare(String(b.dateKey || b.at || '')))
   if (scoped.length === 0) return { baseline: null, historyPoints: scoped }
   const todayKey = dayKeyInUtc(nowMs)
@@ -781,7 +792,6 @@ export function analyzeMarketCorpus({
   const cutoff14d = nowMs - 14 * DAY_MS
   const cohortFeatures = cohort.map(job => ({ job, feats: extractJobMarketFeatures(job) }))
   const jdCount = cohortFeatures.reduce((n, row) => n + (row.feats.hasJd ? 1 : 0), 0)
-  const useFullJdPool = jdCount > 0
   const jdCompanies = new Set()
   let seniorCount = 0
   let new7d = 0
@@ -803,8 +813,8 @@ export function analyzeMarketCorpus({
       dailyAdded.set(dk, (dailyAdded.get(dk) || 0) + 1)
     }
 
-    if (!useFullJdPool || feats.hasJd) {
-      if (feats.hasJd) jdCompanies.add(compKey)
+    if (feats.hasJd) {
+      jdCompanies.add(compKey)
       const jobCategories = new Set()
       for (const sid of feats.skillIds) {
         skillCounts.set(sid, (skillCounts.get(sid) || 0) + 1)
@@ -887,9 +897,9 @@ export function analyzeMarketCorpus({
     if (closedMs >= cutoff7d) closed7d += 1
   }
 
-  const denominator = Math.max(1, jdCount > 0 ? jdCount : cohort.length)
+  const denominator = Math.max(1, jdCount)
   const titleOnlyCount = Math.max(0, cohort.length - jdCount)
-  const jdCompanyCount = useFullJdPool ? jdCompanies.size : companyStats.size
+  const jdCompanyCount = jdCompanies.size
   const totalCompanies = Math.max(1, jdCompanyCount)
   const { baseline, historyPoints } = findBaselineSnapshot(history, scope, nowMs)
   const baselineSkillPct = new Map(
@@ -1091,6 +1101,7 @@ export function analyzeMarketCorpus({
     .join(',')
   const fingerprint = createHash('sha256')
     .update(JSON.stringify({
+      methodVersion: INSIGHTS_METHOD_VERSION,
       scope,
       goal: String(goal || '').trim(),
       searchTerms: (Array.isArray(searchTerms) ? searchTerms : []).map(s => String(s || '').trim()).sort(),
@@ -1150,6 +1161,7 @@ export function recordMarketHistorySnapshot(existingHistory, analysis, nowIso = 
   const dateKey = String(nowIso).slice(0, 10)
   const scope = analysis.scope || 'target'
   const entry = {
+    methodVersion: INSIGHTS_METHOD_VERSION,
     dateKey,
     at: nowIso,
     scope,
@@ -1189,7 +1201,7 @@ export function recordMarketHistorySnapshot(existingHistory, analysis, nowIso = 
 }
 
 export function selectRepresentativeJds(cohort = [], limit = 14) {
-  const withJd = (Array.isArray(cohort) ? cohort : []).filter(job => String(job?.jd || '').trim().length >= 80)
+  const withJd = (Array.isArray(cohort) ? cohort : []).filter(isFullJdJob)
   if (!withJd.length) return []
 
   // Sort by match score + recency so we pick the sharpest representative JDs.
@@ -1268,17 +1280,7 @@ export function buildMarketInsightSystem(locale = 'zh') {
     "gaps": [
       { "skill": "1-2个真正高优的短板", "priority": "high | medium", "why": "≤60字为何重要", "howInCurrentJob": "≤70字在职低成本补齐动作" }
     ]
-  },
-  "actionPlan": [
-    {
-      "title": "2-3条可执行动作（10-24字）",
-      "horizon": "this_week | this_month | quarter",
-      "kind": "resume | work | learn | watch",
-      "detail": "≤70字具体做法与验收标准",
-      "studyTopic": "适合开独立学习对话的 1 个技术词，否则留空字符串",
-      "filterTerm": "适合看对应 JD 的 1 个检索词，否则留空字符串"
-    }
-  ]
+  }
 }`
   return locale === 'zh' ? base : `${base}\n\n${uiLanguageDirective(locale)}`
 }
@@ -1489,28 +1491,6 @@ export function normalizeMarketInsightReport(raw, locale = 'zh') {
     .filter(Boolean)
     .slice(0, 3)
 
-  const actionPlan = (Array.isArray(src.actionPlan) ? src.actionPlan : [])
-    .map(item => {
-      if (!item || typeof item !== 'object') return null
-      const title = clampText(item.title, 70)
-      const detail = clampText(item.detail, 160)
-      if (!title || !detail) return null
-      const horizon = ['this_week', 'this_month', 'quarter'].includes(item.horizon) ? item.horizon : 'this_month'
-      const kind = ['resume', 'work', 'learn', 'watch'].includes(item.kind) ? item.kind : 'work'
-      const studyTopic = clampText(item.studyTopic, 60)
-      const filterTerm = clampText(item.filterTerm, 50)
-      return {
-        title,
-        horizon,
-        kind,
-        detail,
-        ...(studyTopic ? { studyTopic } : {}),
-        ...(filterTerm ? { filterTerm } : {}),
-      }
-    })
-    .filter(Boolean)
-    .slice(0, 4)
-
   return {
     headline: clampText(
       src.headline,
@@ -1526,7 +1506,6 @@ export function normalizeMarketInsightReport(raw, locale = 'zh') {
       hiddenGems,
       gaps,
     },
-    actionPlan,
   }
 }
 
@@ -1543,7 +1522,7 @@ export function shouldAutoRefreshMarketInsight({
   const patrolEnabled = boardsOn !== undefined ? boardsOn === true : mode === 'search'
   if (!sendToModel || mode !== 'search' || !patrolEnabled) return { should: false, reason: 'disabled' }
   if (!analysis || analysis.jdCount < minJdCount) return { should: false, reason: 'insufficient_jds' }
-  const companyCount = analysis.stats?.companyCount ?? analysis.companyCount
+  const companyCount = analysis.jdCompanyCount ?? analysis.stats?.jdCompanyCount ?? analysis.stats?.companyCount ?? analysis.companyCount
   if (Number.isFinite(companyCount) && companyCount < minCompanyCount) {
     return { should: false, reason: 'insufficient_companies' }
   }

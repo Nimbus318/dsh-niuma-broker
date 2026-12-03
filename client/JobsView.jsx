@@ -138,7 +138,8 @@ function WatchTransparencyBar({ state, busy, act, compact = false, activeCompany
     : autoWatching ? t('jobs.watchActive')
     : t('jobs.watchPaused')
 
-  const lastTime = shortClock(watch?.lastRun, config.timezone, locale)
+  const lastBoardIso = watch?.lastBoardRun !== undefined ? watch.lastBoardRun : watch?.lastRun
+  const lastTime = shortClock(lastBoardIso, config.timezone, locale)
   const currentInterval = Number(config.intervalMinutes) || 360
   const cadenceOptions = PATROL_CADENCE_OPTIONS.includes(currentInterval)
     ? PATROL_CADENCE_OPTIONS
@@ -1347,7 +1348,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
 
     {compareBanner}
 
-    {inSidebar && pendingIntakes.length > 0 && (
+    {pendingIntakes.length > 0 && (
       <section className="ca-sb-bridge-card ca-sb-intake-card">
         {pendingIntakes.length > 1 && (
           <div className="ca-sb-bridge-head">

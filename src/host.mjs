@@ -104,7 +104,7 @@ function normalizeControlState(raw) {
   if (!raw) {
     return {
       version: 1, config: structuredClone(DEFAULT_CONFIG), cursors: {}, opportunities: [], pendingOpportunities: [], receipts: [],
-      drafts: [], watch: { lastRun: null, nextRun: null, lastError: null, results: [] },
+      drafts: [], watch: { lastRun: null, lastBoardRun: null, nextRun: null, sessionNextRun: null, lastError: null, results: [] },
     }
   }
   const state = structuredClone(raw)
@@ -475,7 +475,6 @@ export async function apply(ctx) {
   const recentChatProvenance = new Map()
   const inFlightJobIntel = new Map()
   let closed = false
-  let wakeAt = null
   const pendingTurns = new Map()
   let scheduleRun = null
   let nextSyncAt = 0
@@ -491,6 +490,8 @@ export async function apply(ctx) {
   const initial = await store.summary()
   let sessionGrant = initial.sources.find(row => row.id === SESSION_SOURCE && !row.revokedAt)
   let currentMode = initial.mode
+  const persistedSessionWakeMs = Date.parse(control.watch?.sessionNextRun ?? '')
+  let wakeAt = currentMode !== 'off' && Number.isFinite(persistedSessionWakeMs) ? persistedSessionWakeMs : null
 
   function recordClientLocale(req) {
     const header = requestHeader(req, 'x-career-locale')
@@ -1166,17 +1167,13 @@ export async function apply(ctx) {
         const output = await modelJson(ctx.llm, llmConfig, buildMarketInsightSystem(loc), input, controller.signal, {
           timeoutMs: 110_000,
           onProgress: ({ text: raw, reasoning, chars, reasoningChars }) => {
-            const phase = raw.includes('"actionPlan"') ? 'advising'
-              : (raw.includes('"personalAlignment"') || chars > 500) ? 'aligning'
-                : 'trends'
+            const phase = (raw.includes('"personalAlignment"') || chars > 500) ? 'aligning' : 'trends'
             activeTracker.update(phase, {
               chars,
               reasoningChars,
-              detail: phase === 'advising'
-                ? (isEn ? 'Writing actionable on-the-job positioning steps…' : '正在生成在职卡位与补齐行动建议…')
-                : phase === 'aligning'
-                  ? (isEn ? 'Cross-checking market demands against your resume and work history…' : '正在将市场高频要求与你的简历和日常工作经历交叉对标…')
-                  : (isEn ? 'Synthesizing hot market themes and requirement tiers…' : '正在提炼市场热门方向与人才要求分层…'),
+              detail: phase === 'aligning'
+                ? (isEn ? 'Cross-checking market demands against your resume and work history…' : '正在将市场高频要求与你的简历和日常工作经历交叉对标…')
+                : (isEn ? 'Synthesizing hot market themes and requirement tiers…' : '正在提炼市场热门方向与人才要求分层…'),
               preview: extractReadableExcerpt(raw, reasoning, loc),
             })
           },
@@ -1191,7 +1188,6 @@ export async function apply(ctx) {
           || report.personalAlignment.strengths.length > 0
           || report.personalAlignment.hiddenGems.length > 0
           || report.personalAlignment.gaps.length > 0
-          || report.actionPlan.length > 0
         if (!hasSubstantiveBody) {
           if (auto) return { skipped: true, reason: 'empty_model_output' }
           throw new Error(isEn
@@ -1499,17 +1495,20 @@ export async function apply(ctx) {
         && JSON.stringify(current.sources.filter(row => !row.revokedAt && !row.id.startsWith('recording:'))
           .map(({ id, projects }) => ({ id, projects }))) !== JSON.stringify(sources))) nextState.drafts = []
       if ((next.historyDays ?? Infinity) > (control.config.historyDays ?? Infinity)) nextState.cursors = {}
-      if ((patch.mode ?? current.mode) === 'off') nextState.watch.nextRun = null
-      else if (current.mode !== 'off' || patch.mode) {
+      if ((patch.mode ?? current.mode) === 'off') {
+        nextState.watch.nextRun = null
+        nextState.watch.sessionNextRun = null
+      } else if (current.mode !== 'off' || patch.mode) {
         if (shouldRefreshWatch) nextState.watch.nextRun = new Date().toISOString()
         else if ('intervalMinutes' in patch) {
-          const previous = Date.parse(nextState.watch.lastRun)
+          const anchorRaw = nextState.watch.lastBoardRun !== undefined ? nextState.watch.lastBoardRun : nextState.watch.lastRun
+          const previous = Date.parse(anchorRaw ?? '')
           const anchor = Number.isFinite(previous) ? previous : Date.now()
           nextState.watch.nextRun = new Date(anchor + next.intervalMinutes * MINUTE).toISOString()
         }
       }
     })
-    if (!isDisplayOnly && shouldRefreshWatch) wakeAt = null
+    if (!isDisplayOnly && (shouldRefreshWatch || patch.mode === 'off')) wakeAt = null
     if (sessionProjects || sources || patch.mode === 'off') pendingTurns.clear()
     publish('settings.changed')
     return { mode: patch.mode ?? current.mode }
@@ -3351,7 +3350,10 @@ ${uiLanguageDirective(loc)}`, {
                 next.discoveryDirections = null
               }
             }
-            if (sourceId === SESSION_SOURCE) next.cursors = {}
+            if (sourceId === SESSION_SOURCE) {
+              next.cursors = {}
+              if (next.watch) next.watch = { ...next.watch, sessionNextRun: null }
+            }
             if (sourceId === 'transcript' && body.erase) next.interviewNotes = []
             if (isRecordingSource && body.erase) {
               next.recordings = (next.recordings ?? []).filter(row => row.sourceId !== rawRecId)
@@ -3623,7 +3625,8 @@ ${uiLanguageDirective(loc)}`, {
       stageOpportunities,
       registerAtsBoard: registerAtsBoardFromAgent,
       setPatrolCadence: async intervalMinutes => exclusive(async () => {
-        await configure({ intervalMinutes }, undefined, { refreshWatch: false })
+        if (closed) throw new Error('牛马经纪人服务已关闭。')
+        await configure({ intervalMinutes })
         const cadence = intervalMinutes % 1440 === 0
           ? `每 ${intervalMinutes / 1440} 天一次`
           : intervalMinutes % 60 === 0

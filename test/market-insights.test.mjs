@@ -6,10 +6,12 @@ import { join } from 'node:path'
 import { apply } from '../src/host.mjs'
 import { createFetchHarness } from './_fetch-harness.mjs'
 import {
+  INSIGHTS_METHOD_VERSION,
   analyzeMarketCorpus,
   extractJobMarketFeatures,
   normalizeMarketInsightReport,
   recordMarketHistorySnapshot,
+  selectRepresentativeJds,
   shouldAutoRefreshMarketInsight,
 } from '../src/market-insights.mjs'
 
@@ -74,6 +76,7 @@ test('analyzeMarketCorpus computes 3-way coverage (covered / in_work_only / gap)
 
   const priorHistory = [
     {
+      methodVersion: INSIGHTS_METHOD_VERSION,
       dateKey: '2026-11-15',
       at: '2026-11-15T10:00:00.000Z',
       scope: 'target',
@@ -203,14 +206,13 @@ test('normalizeMarketInsightReport safely handles partial or noisy model payload
       hiddenGems: [{ point: '工作已做沙箱隔离', detail: '建议将冷启动优化数据写入主干简历。', evidenceTitle: '弹性沙箱' }],
       gaps: [{ skill: 'vLLM', priority: 'high', why: '高频核心需求', howInCurrentJob: '用开源小集群做一次吞吐压测' }],
     },
-    actionPlan: [{ title: '补齐沙箱成果到简历', horizon: 'this_week', kind: 'resume', detail: '补充压测数据与租户隔离设计。' }],
   }, 'zh')
 
   assert.equal(report.hotTrends.length, 1)
   assert.equal(report.hotTrends[0].heat, 'surging')
   assert.equal(report.personalAlignment.hiddenGems.length, 1)
   assert.equal(report.personalAlignment.gaps[0].priority, 'high')
-  assert.equal(report.actionPlan[0].horizon, 'this_week')
+  assert.equal(Object.hasOwn(report, 'actionPlan'), false)
 })
 
 test('host exposes live marketRadar, generates market-insight report, and purges provenance on forget(erase)', async t => {
@@ -240,9 +242,6 @@ test('host exposes live marketRadar, generates market-insight report, and purges
             hiddenGems: [{ point: 'Firecracker 沙箱实践', detail: '日常已落地但尚未写入简历。', evidenceTitle: '上线弹性沙箱' }],
             gaps: [{ skill: 'vLLM 推理优化', priority: 'high', why: '高频拉分要求', howInCurrentJob: '在内部工具链接入本地 vLLM 并做吞吐基准测试' }],
           },
-          actionPlan: [
-            { title: '把沙箱经历写入主干简历', horizon: 'this_week', kind: 'resume', detail: '补充隔离架构与冷启动指标。', filterTerm: 'Sandbox' },
-          ],
         }
         yield { type: 'block-end', index: 0, block: { type: 'text', text: JSON.stringify(payload) } }
         yield { type: 'finish', reason: { kind: 'stop' } }
@@ -739,4 +738,81 @@ test('extractJobMarketFeatures refreshes cached skills on equal-length JD update
   })
   assert.equal(updated.skillIds.has('golang'), true)
   assert.equal(updated.skillIds.has('python'), false)
+})
+
+test('strict full-JD accounting excludes title-only and jdPreview roles, aligns jdCompanyCount threshold, and ignores v1 snapshots', () => {
+  const titleAndPreviewJobs = [
+    ...Array.from({ length: 5 }, (_, i) => ({
+      id: `t-${i}`,
+      company: `TitleCo${i % 3}`,
+      title: 'Kubernetes AI Infra Engineer',
+      location: '上海',
+      jd: '',
+    })),
+    ...Array.from({ length: 4 }, (_, i) => ({
+      id: `p-${i}`,
+      company: `PreviewCo${i % 2}`,
+      title: 'Kubernetes Platform Engineer',
+      location: '北京',
+      jdPreview: true,
+      jd: '负责大规模 Kubernetes 调度、大模型推理加速、GPU 虚拟化与分布式系统稳定性建设，参与核心引擎开发。',
+    })),
+  ]
+
+  const emptyJdStats = analyzeMarketCorpus({
+    opportunities: titleAndPreviewJobs,
+    scope: 'all',
+    locale: 'zh',
+  })
+  assert.equal(emptyJdStats.jdCount, 0)
+  assert.equal(emptyJdStats.jdCompanyCount, 0)
+  assert.equal(emptyJdStats.topSkills.length, 0, 'title-only and jdPreview roles must never fabricate skill % rows')
+  assert.equal(selectRepresentativeJds(titleAndPreviewJobs).length, 0)
+  assert.deepEqual(
+    shouldAutoRefreshMarketInsight({ analysis: emptyJdStats, sendToModel: true, mode: 'search', boardsOn: true }),
+    { should: false, reason: 'insufficient_jds' },
+  )
+
+  // 10 full JDs from only 2 companies + 3 title-only roles from 3 other companies -> companyCount=5, jdCompanyCount=2 (<3)
+  const fullJdTwoCos = Array.from({ length: 10 }, (_, i) => ({
+    id: `full-${i}`,
+    company: i % 2 === 0 ? 'FullCoA' : 'FullCoB',
+    title: 'AI Infra Engineer',
+    location: '上海',
+    jd: '负责 Kubernetes 与 Go 微服务治理、大模型推理服务编排、性能调优及稳定性建设，要求三年以上分布式系统研发经验。',
+  }))
+  const threeTitleCos = Array.from({ length: 3 }, (_, i) => ({
+    id: `tc-${i}`,
+    company: `EmptyCo${i}`,
+    title: 'Kubernetes Engineer',
+    location: '杭州',
+    jd: '',
+  }))
+  const legacyV1Snapshot = {
+    // Missing methodVersion: INSIGHTS_METHOD_VERSION
+    dateKey: '2026-11-20',
+    at: '2026-11-20T00:00:00Z',
+    scope: 'all',
+    activeCount: 13,
+    topSkills: [{ id: 'kubernetes', count: 13, pct: 100 }],
+  }
+  const mixedStats = analyzeMarketCorpus({
+    opportunities: [...fullJdTwoCos, ...threeTitleCos],
+    history: [legacyV1Snapshot],
+    scope: 'all',
+    locale: 'zh',
+    nowMs: Date.parse('2026-12-03T00:00:00Z'),
+  })
+  assert.equal(mixedStats.jdCount, 10)
+  assert.equal(mixedStats.jdCompanyCount, 2)
+  assert.equal(mixedStats.companyCount, 5)
+  assert.equal(mixedStats.trendReady, false, 'legacy v1 snapshots without methodVersion=2 must be skipped')
+  assert.equal(mixedStats.topSkills[0]?.deltaPct, null)
+  assert.deepEqual(
+    shouldAutoRefreshMarketInsight({ analysis: mixedStats, sendToModel: true, mode: 'search', boardsOn: true }),
+    { should: false, reason: 'insufficient_companies' },
+  )
+
+  const recorded = recordMarketHistorySnapshot([], mixedStats, '2026-12-01T00:00:00Z')
+  assert.equal(recorded[0].methodVersion, INSIGHTS_METHOD_VERSION)
 })

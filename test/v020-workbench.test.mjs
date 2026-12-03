@@ -1209,6 +1209,9 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
     const winReply = await winTool.execute({ title: 'KV 缓存优化', text: '将首字延迟降低 30%', sourceRef: 'PR #418 · infer-gateway' })
     assert.match(winReply, /已将工作成果「KV 缓存优化」放入牛马经纪人待审区/)
     assert.equal(ingestedEvents.at(-1)?.sourceRef, 'PR #418 · infer-gateway')
+    const winBlankRefReply = await winTool.execute({ title: '调优流水线', text: '降低编译耗时 20%' })
+    assert.match(winBlankRefReply, /已将工作成果「调优流水线」放入牛马经纪人待审区/)
+    assert.equal(Object.hasOwn(ingestedEvents.at(-1), 'sourceRef'), false, 'blank sourceRef must not be fabricated')
     assert.deepEqual(winTool.output.presentationMeta({ title: 'KV 缓存优化' }, winReply), {
       niumaWorkbench: true, intent: 'resume', action: 'work-win', title: 'KV 缓存优化', count: 1,
     })
@@ -1228,10 +1231,10 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
     assert.deepEqual(cadenceTool.output.presentationMeta({ intervalMinutes: 1440 }, cadenceReply), {
       niumaWorkbench: true, intent: 'jobs', action: 'patrol-cadence', intervalMinutes: 1440, ok: true,
     })
-    await assert.rejects(() => cadenceTool.execute({ intervalMinutes: 0 }), /1 至 10080/)
-    await assert.rejects(() => cadenceTool.execute({ intervalMinutes: 10081 }), /1 至 10080/)
+    await assert.rejects(() => cadenceTool.execute({ intervalMinutes: 1 }), /60、120、360/)
+    await assert.rejects(() => cadenceTool.execute({ intervalMinutes: 10081 }), /60、120、360/)
 
-    assert.deepEqual(bumpCalls, ['jobs', 'jobs', 'resume', 'resume'])
+    assert.deepEqual(bumpCalls, ['jobs', 'jobs', 'resume', 'resume', 'resume'])
   } finally {
     disposeBroker()
   }

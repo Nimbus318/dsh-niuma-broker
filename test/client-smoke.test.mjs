@@ -609,16 +609,17 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       pendingOpportunities: [],
       recordings: { sources: [] },
       notifications: [],
-      intakes: [],
+      intakes: [{ id: 'intake-1', status: 'pending', kind: 'receipt', opportunityId: 'j-spot-1', summary: 'Submitted' }],
       personalSync: { items: {} },
     }
-    const renderJobs = () => renderTree({
+    const renderJobs = (inSidebar = false) => renderTree({
       type: I18nProvider,
       props: {
         children: {
           type: Jobs,
           props: {
             state: jobsState,
+            inSidebar,
             act: noopAct,
             busy: '',
             onOpenJob: () => {},
@@ -629,7 +630,8 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
         },
       },
     })
-    const spotlightTree = renderJobs()
+    const spotlightTree = renderJobs(false)
+    assert.equal(findAll(spotlightTree, n => n.props?.className === 'ca-sb-intake-foot').length, 1, 'Standalone mode must still render pending intake confirm/dismiss controls')
     assert.ok(findAll(spotlightTree, n => n.props?.['data-surface'] === 'jobs-spotlight').length === 1)
     assert.ok(findAll(spotlightTree, n => String(n.props?.className || '').split(/\s+/).includes('ca-pin-btn')).length >= 1)
     const modeTab = findAll(spotlightTree, n => n.type === 'SegmentedControl' && n.props?.id === 'jobs-view-mode')[0]

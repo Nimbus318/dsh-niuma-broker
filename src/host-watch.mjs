@@ -600,15 +600,29 @@ export function createHostWatch(deps) {
             : runScope === 'sessions'
               ? [...sessionResults, ...recordingResults, ...prevResults.filter(row => !isSessionRow(row))]
               : (preserveBoardRows ? [...sessionResults, ...recordingResults, ...prevResults.filter(row => !isSessionRow(row))] : freshResults)
+          const boardScannedOk = runBoardScan && board.status === 'fulfilled' && boardConfigFresh
+          const hasRecordingBacklog = Boolean(
+            recorded?.work.length
+            && (next.recordings ?? []).some(row => row.kind === 'work' && row.status === 'pending' && !row.lastAttemptAt
+              && recordingSources.has(row.sourceId) && recordingGrant(core, row.sourceId)),
+          )
+          const hasSessionBacklog = (runSessionScan && session.status === 'fulfilled' && Boolean(session.value?.backlog)) || hasRecordingBacklog
           const advanceBoardSchedule = runScope === 'all' && (manual || boardDueNow)
           const nextRunValue = core.mode === 'off'
             ? null
             : advanceBoardSchedule
               ? new Date(Date.now() + next.config.intervalMinutes * MINUTE).toISOString()
               : (next.watch?.nextRun ?? new Date(Date.now() + next.config.intervalMinutes * MINUTE).toISOString())
+          const nextSessionWakeIso = core.mode === 'off'
+            ? null
+            : wantSessions
+              ? (hasSessionBacklog ? new Date(Date.now() + MINUTE).toISOString() : null)
+              : (next.watch?.sessionNextRun ?? null)
           next.watch = {
             lastRun: new Date(job.startedAt).toISOString(),
+            lastBoardRun: boardScannedOk ? new Date(job.startedAt).toISOString() : (next.watch?.lastBoardRun ?? null),
             nextRun: nextRunValue,
+            sessionNextRun: nextSessionWakeIso,
             lastError: errors.join(' / ') || null,
             results: mergedResults,
             queryRotation: Number(next.watch?.queryRotation) || 0,

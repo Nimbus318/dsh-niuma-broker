@@ -439,9 +439,8 @@ export default function MarketInsights({
   const activeCount = stats?.activeCount ?? 0
   const jdCount = stats?.jdCount ?? 0
   const titleOnlyCount = stats?.titleOnlyCount ?? Math.max(0, activeCount - jdCount)
-  const companyCount = stats?.companyCount ?? 0
-  const jdCompanyCount = stats?.jdCompanyCount ?? companyCount
-  const sampleJobCount = jdCount || activeCount
+  const jdCompanyCount = stats?.jdCompanyCount ?? 0
+  const sampleJobCount = jdCount
   const totalActiveCount = allStats?.activeCount ?? activeCount
   const hasAnyJobs = totalActiveCount > 0
 
@@ -682,10 +681,10 @@ export default function MarketInsights({
                   })
                 : t('insights.sampleBoundaryExact', {
                     companies: jdCompanyCount,
-                    jds: jdCount || activeCount,
+                    jds: jdCount,
                   })}
             </span>
-            {sampleJobCount < MIN_MARKET_INSIGHT_JDS || companyCount < MIN_MARKET_INSIGHT_COMPANIES ? (
+            {sampleJobCount < MIN_MARKET_INSIGHT_JDS || jdCompanyCount < MIN_MARKET_INSIGHT_COMPANIES ? (
               <span className="ca-meta">
                 {' '}
                 {t('insights.sampleSmallNote', {
@@ -1050,7 +1049,7 @@ export default function MarketInsights({
             <h4>{t('insights.tableTitle')}</h4>
             <HelpTip
               title={t('insights.tableTitle')}
-              text={t('insights.tableSub', { count: jdCount || activeCount })}
+              text={t('insights.tableSub', { count: jdCount })}
             />
           </div>
           <div className="ca-ins-card-tools">
@@ -1074,7 +1073,11 @@ export default function MarketInsights({
         </div>
 
         {filteredSkills.length === 0 ? (
-          <p className="ca-meta" style={{ margin: '12px 0' }}>{t('insights.noSkillsInFilter')}</p>
+          <p className="ca-meta" style={{ margin: '12px 0' }}>
+            {jdCount === 0
+              ? t('insights.sampleSmallNote', { minCompanies: MIN_MARKET_INSIGHT_COMPANIES, minJds: MIN_MARKET_INSIGHT_JDS })
+              : t('insights.noSkillsInFilter')}
+          </p>
         ) : (
           <div className="ca-ins-table-wrap">
             <table className="ca-ins-table">

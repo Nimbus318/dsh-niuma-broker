@@ -164,7 +164,7 @@ test('Blocker 1: jobs board fetch (scope=boards) never reads work sessions, curs
         return
       }
       // Return empty JSON for non-distill background calls (e.g. triage/insight)
-      yield { type: 'text-delta', text: '{}' }
+      yield { type: 'text-delta', text: '{"records":[]}' }
       yield { type: 'finish', reason: { kind: 'stop' } }
     },
   }
@@ -566,7 +566,7 @@ test('0.30.1 Blocker 1 (observe): board-only Save and Save-and-Fetch preserve qu
         yield { type: 'finish', reason: { kind: 'stop' } }
         return
       }
-      yield { type: 'text-delta', text: '{}' }
+      yield { type: 'text-delta', text: '{"records":[]}' }
       yield { type: 'finish', reason: { kind: 'stop' } }
     },
   }
@@ -876,7 +876,7 @@ test('session wakeAt trigger does NOT run scanBoards or shorten future board wat
     async *stream({ messages = [] }) {
       const txt = JSON.stringify(messages)
       distillCalls.push(txt)
-      yield { type: 'text-delta', text: '{}' }
+      yield { type: 'text-delta', text: '{"records":[]}' }
       yield { type: 'finish', reason: { kind: 'stop' } }
     },
   }
@@ -913,4 +913,115 @@ test('session wakeAt trigger does NOT run scanBoards or shorten future board wat
   assert.ok(distillCalls.length >= 2, 'session wakeAt trigger still processes queued session')
   const afterWake = await host.state()
   assert.equal(afterWake.watch.nextRun, expectedBoardNextRun, 'board watch.nextRun must remain 6h ahead')
+})
+
+test('host persists session backlog sessionNextRun across restart and anchors intervalMinutes on lastBoardRun', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'career-watch-restart-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+
+  const t0 = Date.now() + 1000
+  let fakeNow = t0
+  const origNow = Date.now
+  Date.now = () => fakeNow
+  t.after(() => { Date.now = origNow })
+
+  let boardFetchCalls = 0
+  const origFetch = globalThis.fetch
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).includes('boards-api.greenhouse.io/v1/boards/persist-board')) {
+      boardFetchCalls += 1
+      return new Response(JSON.stringify({
+        jobs: [{
+          id: 9401,
+          title: 'Systems Engineer',
+          location: { name: 'Remote' },
+          absolute_url: 'https://job-boards.greenhouse.io/persist-board/jobs/9401',
+          updated_at: '2026-12-01T00:00:00Z',
+          content: '<p>Distributed systems role.</p>',
+        }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    return origFetch(url, opts)
+  }
+  t.after(() => { globalThis.fetch = origFetch })
+
+  // 17 authorized sessions (>16 batch cap per tick) with short 1-day lookback window
+  const sessionIds = Array.from({ length: 17 }, (_, i) => `sess-b-${String(i + 1).padStart(2, '0')}`)
+  const distilledIds = []
+  const sessionQuery = {
+    async listSessions() {
+      return sessionIds.map(id => ({ header: { id, origin: null } }))
+    },
+    async readTitleSnapshots() { return [] },
+    async readSession(id) {
+      return {
+        session: { id, origin: null },
+        events: [
+          { seq: 1, type: 'user/message', time: fakeNow - 30_000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: `delivered ${id}` }] } },
+          { seq: 2, type: 'turn/end', time: fakeNow - 20_000, data: {} },
+        ],
+      }
+    },
+  }
+  const llm = {
+    listProviders: () => [{ id: 'fixture' }],
+    async *stream({ messages = [] }) {
+      const txt = JSON.stringify(messages)
+      for (const id of sessionIds) {
+        if (txt.includes(id)) distilledIds.push(id)
+      }
+      yield { type: 'text-delta', text: '{"records":[]}' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+
+  let host = await createHost({ dir, llm, sessionQuery, captureTimer: true })
+  try {
+    await host.action('session-scope', { projects: ['*'], mode: 'search', watchSessions: true, sendToModel: true, model: 'fixture:mock', historyDays: 1 })
+    await host.action('configure', {
+      config: {
+        mode: 'search',
+        watchSessions: true,
+        sendToModel: true,
+        model: 'fixture:mock',
+        intervalMinutes: 360,
+        boards: [{ provider: 'greenhouse', slug: 'persist-board', company: 'Persist Board' }],
+      },
+    })
+
+    // First tick scans board at t0 and processes 16 sessions, leaving 1 session in backlog (+1m)
+    await host.fireBackgroundTimer()
+    assert.equal(boardFetchCalls, 1)
+    assert.equal(distilledIds.length, 16)
+    const afterFirstTick = await host.state()
+    assert.equal(afterFirstTick.watch.lastBoardRun, new Date(t0).toISOString())
+    assert.ok(afterFirstTick.watch.sessionNextRun, 'sessionNextRun must be persisted on backlog')
+    assert.equal(afterFirstTick.watch.nextRun, new Date(t0 + 60_000).toISOString())
+  } finally {
+    await host.close()
+  }
+
+  // Restart host 2 minutes later -> persisted sessionNextRun wakes backlog without scanning board!
+  fakeNow = t0 + 2 * 60_000
+  host = await createHost({ dir, llm, sessionQuery, captureTimer: true })
+  t.after(() => host.close())
+  await host.fireBackgroundTimer()
+  assert.equal(boardFetchCalls, 1, 'restarted backlog wake must NOT re-scan boards before board nextRun')
+  assert.equal(distilledIds.length, 17, '17th backlog session must be processed right after restart')
+  const afterRestartTick = await host.state()
+  assert.equal(afterRestartTick.watch.lastBoardRun, new Date(t0).toISOString(), 'session tick must NOT overwrite lastBoardRun')
+  assert.equal(afterRestartTick.watch.sessionNextRun, null, 'sessionNextRun clears after backlog drains')
+
+  // Later at +296m another session tick fires, then cadence changes 6h -> 5h -> must anchor on t0 (300m), NOT +596m!
+  fakeNow = t0 + 296 * 60_000
+  sessionIds.push('sess-b-42')
+  host.emitSessionEvent({ id: 'sess-b-42', header: { id: 'sess-b-42', origin: null } }, { type: 'turn/end', seq: 2 })
+  fakeNow = t0 + 312 * 60_000 // only trigger session wake? wait: >296+15=311m (still < 360m board patrol)
+  await host.fireBackgroundTimer()
+  assert.equal(boardFetchCalls, 1)
+
+  const resized = await host.action('configure', { config: { intervalMinutes: 300 } })
+  assert.equal(resized.status, 200)
+  const afterResize = await host.state()
+  assert.equal(afterResize.watch.nextRun, new Date(t0 + 300 * 60_000).toISOString(), 'intervalMinutes must anchor on lastBoardRun')
 })
