@@ -3598,7 +3598,6 @@ test('PR2 UI wiring: removes /100 scores & meters across index & Composer, simpl
   const jobCardSrc = await readFile(new URL('../client/JobCard.jsx', import.meta.url), 'utf8')
   const panelSrc = await readFile(new URL('../client/TriageRubricPanel.jsx', import.meta.url), 'utf8')
   const uiSrc = `${indexSrc}\n${jobsViewSrc}\n${jobCardSrc}\n${panelSrc}`
-  const composerSrc = await readFile(new URL('../client/Composer.jsx', import.meta.url), 'utf8')
   const { readClientCss } = await import('../build.mjs')
   const cssSrc = await readClientCss()
   const zhMessages = JSON.parse(await readFile(new URL('../locale/messages/zh.json', import.meta.url), 'utf8'))
@@ -3606,7 +3605,6 @@ test('PR2 UI wiring: removes /100 scores & meters across index & Composer, simpl
 
   assert.doesNotMatch(uiSrc, /<span>\/ 100<\/span>|<strong>\{match\.score\}<\/strong>/)
   assert.doesNotMatch(uiSrc, /ca-score-meter|ca-score-bars|ca-score-num|ca-score-row-bar|llmCalibration|tierLegendTop/)
-  assert.doesNotMatch(composerSrc, /composer\.scoreUnit/)
   assert.match(panelSrc, /export function cleanTriageDisplayText/)
   assert.doesNotMatch(panelSrc, /TriageConfirmDialog/)
   assert.match(panelSrc, /export function TriageReceiptBanner/)

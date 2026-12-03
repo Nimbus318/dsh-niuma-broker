@@ -1,6 +1,5 @@
 import React from 'react'
 import { Button, SegmentedControl, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import Composer from './Composer.jsx'
 import { DistillEmblem } from './Emblems.jsx'
 import { SideSheet } from './Motion.jsx'
 import { useI18n } from './i18n.jsx'
@@ -201,11 +200,13 @@ function RecordEvidence({ config, busy, act, onDone }) {
   const [text, setText] = React.useState('')
   const [role, setRole] = React.useState('')
   const [impact, setImpact] = React.useState('')
+  const [sourceRef, setSourceRef] = React.useState('')
   const submit = async (event) => {
     event.preventDefault()
     const payload = {
       id: crypto.randomUUID(), sourceId: 'manual', projectId: project.trim() || 'personal',
       kind: 'manual', occurredAt: new Date().toISOString(),
+      ...(sourceRef.trim() ? { sourceRef: sourceRef.trim().slice(0, 240) } : {}),
       evidence: [{ title: title.trim(), text: text.trim(), role: role.trim() || undefined, impact: impact.trim() || undefined }],
     }
     if (await act('ingest', { event: payload }, t('evidence.toastRecorded'))) onDone()
@@ -217,6 +218,8 @@ function RecordEvidence({ config, busy, act, onDone }) {
       <label>{t('evidence.myRoleLabel')}<input value={role} onChange={event => setRole(event.target.value)} /></label>
       <label>{t('evidence.formMetricsLabel')}<input value={impact} onChange={event => setImpact(event.target.value)} /></label>
     </div>
+    <label>{t('evidence.formSourceRefLabel')}<input value={sourceRef} onChange={event => setSourceRef(event.target.value)} maxLength={240} placeholder={t('evidence.formSourceRefPlaceholder')} /></label>
+    <p className="ca-meta">{t('evidence.privateGuardHint')}</p>
     <div className="ca-form-actions">
       <Button variant="ghost" size="sm" onClick={onDone}>{t('common.cancel')}</Button>
       <Button type="submit" variant="primary" size="sm" disabled={!!busy}>{t('evidence.saveWin')}</Button>
@@ -299,7 +302,6 @@ export function LibrarySheet({ evidence, reflections, state, config, busy, act, 
   const [distillFeedback, setDistillFeedback] = React.useState(null)
   const activeEvidence = evidence.filter(item => ['pending', 'approved'].includes(item.status)).toReversed()
   const activeReflections = reflections.filter(item => ['pending', 'approved'].includes(item.status)).toReversed()
-  const libraryIntakes = list(state?.intakes).filter(entry => ['evidence', 'reflection', 'clarify'].includes(entry?.kind))
 
   const sessionSource = list(config.sources).find(s => s.id === 'dsh-session' && !s.revokedAt)
   const sessionProjects = sessionSource?.projects ?? []
@@ -445,24 +447,6 @@ export function LibrarySheet({ evidence, reflections, state, config, busy, act, 
         </div>
       )}
 
-      {/* Embedded natural-language quick capture when standalone; when in sidebar, quiet trigger sits inline below */}
-      {!inSidebar && (
-        <Composer
-          compact
-          surface="library"
-          config={config}
-          act={act}
-          busy={busy}
-          intakes={libraryIntakes}
-          placeholderOverride={t('evidence.libraryPlaceholder')}
-          fallbackOverride={t('evidence.libraryFallback')}
-          onApplied={kind => {
-            if (kind === 'reflection') setLibTab('reflections')
-            else if (kind === 'evidence') setLibTab('evidence')
-          }}
-        />
-      )}
-
       {/* Segmented tabs + inline chat/manual add triggers */}
       <div className="ca-library-tabs-row">
         <SegmentedControl
@@ -476,7 +460,7 @@ export function LibrarySheet({ evidence, reflections, state, config, busy, act, 
           ]}
         />
         <div className="ca-inline">
-          {inSidebar && typeof onStartSession === 'function' && (
+          {typeof onStartSession === 'function' && (
             <Button
               variant="ghost"
               size="sm"

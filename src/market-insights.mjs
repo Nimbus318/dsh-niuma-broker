@@ -779,14 +779,15 @@ export function analyzeMarketCorpus({
 
   const cutoff7d = nowMs - 7 * DAY_MS
   const cutoff14d = nowMs - 14 * DAY_MS
-  let jdCount = 0
+  const cohortFeatures = cohort.map(job => ({ job, feats: extractJobMarketFeatures(job) }))
+  const jdCount = cohortFeatures.reduce((n, row) => n + (row.feats.hasJd ? 1 : 0), 0)
+  const useFullJdPool = jdCount > 0
+  const jdCompanies = new Set()
   let seniorCount = 0
   let new7d = 0
   let new14d = 0
 
-  for (const job of cohort) {
-    const feats = extractJobMarketFeatures(job)
-    if (feats.hasJd) jdCount += 1
+  for (const { job, feats } of cohortFeatures) {
     if (feats.isSenior) seniorCount += 1
 
     const compName = String(job.company || '').trim() || (isEn ? 'Unknown' : '未知公司')
@@ -802,27 +803,30 @@ export function analyzeMarketCorpus({
       dailyAdded.set(dk, (dailyAdded.get(dk) || 0) + 1)
     }
 
-    const jobCategories = new Set()
-    for (const sid of feats.skillIds) {
-      skillCounts.set(sid, (skillCounts.get(sid) || 0) + 1)
-      if (feats.isSenior) skillSeniorCounts.set(sid, (skillSeniorCounts.get(sid) || 0) + 1)
-      let ids = skillJobIds.get(sid)
-      if (!ids) {
-        ids = []
-        skillJobIds.set(sid, ids)
+    if (!useFullJdPool || feats.hasJd) {
+      if (feats.hasJd) jdCompanies.add(compKey)
+      const jobCategories = new Set()
+      for (const sid of feats.skillIds) {
+        skillCounts.set(sid, (skillCounts.get(sid) || 0) + 1)
+        if (feats.isSenior) skillSeniorCounts.set(sid, (skillSeniorCounts.get(sid) || 0) + 1)
+        let ids = skillJobIds.get(sid)
+        if (!ids) {
+          ids = []
+          skillJobIds.set(sid, ids)
+        }
+        if (ids.length < 100) ids.push(job.id)
+        let cset = skillCompanies.get(sid)
+        if (!cset) {
+          cset = new Set()
+          skillCompanies.set(sid, cset)
+        }
+        cset.add(compKey)
+        const spec = SKILL_BY_ID.get(sid)
+        if (spec) jobCategories.add(spec.category)
       }
-      if (ids.length < 100) ids.push(job.id)
-      let cset = skillCompanies.get(sid)
-      if (!cset) {
-        cset = new Set()
-        skillCompanies.set(sid, cset)
+      for (const catId of jobCategories) {
+        categoryJobHits.set(catId, (categoryJobHits.get(catId) || 0) + 1)
       }
-      cset.add(compKey)
-      const spec = SKILL_BY_ID.get(sid)
-      if (spec) jobCategories.add(spec.category)
-    }
-    for (const catId of jobCategories) {
-      categoryJobHits.set(catId, (categoryJobHits.get(catId) || 0) + 1)
     }
 
     for (const cid of feats.clusterIds) {
@@ -884,7 +888,9 @@ export function analyzeMarketCorpus({
   }
 
   const denominator = Math.max(1, jdCount > 0 ? jdCount : cohort.length)
-  const totalCompanies = Math.max(1, companyStats.size)
+  const titleOnlyCount = Math.max(0, cohort.length - jdCount)
+  const jdCompanyCount = useFullJdPool ? jdCompanies.size : companyStats.size
+  const totalCompanies = Math.max(1, jdCompanyCount)
   const { baseline, historyPoints } = findBaselineSnapshot(history, scope, nowMs)
   const baselineSkillPct = new Map(
     (baseline?.topSkills ?? []).map(item => [item.id, Number(item.pct ?? 0)]),
@@ -1104,7 +1110,9 @@ export function analyzeMarketCorpus({
     activeCount: cohort.length,
     totalActiveCount: activeJobs.length,
     jdCount,
+    titleOnlyCount,
     companyCount: companyStats.size,
+    jdCompanyCount,
     seniorCount,
     regularCount: Math.max(0, cohort.length - seniorCount),
     seniorSharePct: cohort.length > 0 ? Math.round((seniorCount / cohort.length) * 100) : 0,

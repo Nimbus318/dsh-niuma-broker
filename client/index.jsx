@@ -17,7 +17,7 @@ import {
   migrateLegacyStorageLocked, readProfileLocal, readProfileSession, subscribeProfileMismatch,
   writeProfileLocal, writeProfileSession,
 } from './profile-storage.js'
-import { sourceMatchesForgotten, useHasResumeChatStreaming, useHasRunningComposer } from './draft-hooks.jsx'
+import { sourceMatchesForgotten, useHasResumeChatStreaming } from './draft-hooks.jsx'
 import { LiveBeacon, SidebarSurfaceContext, SlidingTabs } from './Motion.jsx'
 import { connectHostLocale, translate } from '../src/i18n/index.mjs'
 import { CAREER_AGENT_CSS, installDshNativeBridge, openWorkbenchFromBridge, triggerSidebarSpotlight } from './dsh-native-bridge.jsx'
@@ -495,7 +495,6 @@ function PanelBody({
   const tailorJobActive = useHasTrackedOperation('tailor', content?.activeOperations)
   const jdProbeActive = useHasTrackedOperation('jd-probe', content?.activeOperations)
   const discoverCompaniesActive = useHasTrackedOperation('discover-companies', content?.activeOperations)
-  const jobsComposerActive = useHasRunningComposer('jobs')
   const marketInsightActive = useHasTrackedOperation('market-insight', content?.activeOperations)
 
   const resumeRunning = tailorResumeActive || resumeRebaseActive || resumeChatStreamingActive
@@ -505,7 +504,6 @@ function PanelBody({
     || tailorJobActive
     || jdProbeActive
     || discoverCompaniesActive
-    || jobsComposerActive
   const insightsRunning = marketInsightActive || Boolean(content?.marketRadar?.running)
   const tabCounts = { resume: resumePendingCount, jobs: jobsPendingCount }
   const runningTabs = { resume: resumeRunning, jobs: jobsRunning, insights: insightsRunning }

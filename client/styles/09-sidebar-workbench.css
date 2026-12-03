@@ -107,15 +107,6 @@
   }
 }
 
-@container ca-page (max-width: 560px) {
-  .ca-ins-quad-readout {
-    height: auto;
-    min-height: 32px;
-    flex-wrap: wrap;
-    padding: 6px 10px;
-  }
-}
-
 @container ca-page (max-width: 550px) {
   .ca-page.ca-in-sidebar .ca-source-trigger {
     padding: 0 8px;

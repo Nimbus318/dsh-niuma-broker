@@ -365,7 +365,6 @@
   align-items: center;
   justify-content: center;
 }
-.ca-compose-field-pad { padding: 12px 14px 4px; }
 
 /* GhostInput (Claude Code + Cursor Tab predictive overlay + silky L→R ink sweep on Tab) */
 .ca-ghost-wrap {

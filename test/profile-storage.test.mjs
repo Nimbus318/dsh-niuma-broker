@@ -29,16 +29,13 @@ import {
   writeProfileSession,
 } from '../client/profile-storage.js'
 import {
-  getComposerState,
   getDraft,
   getResumeChatState,
   hasAnyResumeChatStreaming,
-  hasRunningComposer,
   invalidateDraftsBySource,
   registerResumeChatCallbacks,
   resetDraftStoreForTests,
   resetResumeChatStore,
-  runComposerTask,
   setDraft,
   setResumeChatState,
   startResumeChatStream,
@@ -175,20 +172,12 @@ test('isolates localStorage, sessionStorage, draft-store, and localePref across 
   assert.equal(JSON.parse(session.backing.get('niuma.p.profileB0002.draft.v1:debrief:greenhouse:acme:123:text')), 'Profile B debrief draft')
 })
 
-test('drops late async runComposerTask and startResumeChatStream results after profile switch', async t => {
+test('drops late async startResumeChatStream results after profile switch', async t => {
   const { session } = installIsolatedStorages(t)
 
   activateProfileScope('profileA0001')
   const ctxA = captureProfileContext()
   assert.equal(isProfileContextCurrent(ctxA), true)
-
-  const deferredComposer = Promise.withResolvers()
-  const composerPromise = runComposerTask('jobs', {
-    label: 'Filtering in A...',
-    nextText: 'Find infra roles',
-    runnerFn: () => deferredComposer.promise,
-  })
-  assert.equal(hasRunningComposer('jobs'), true)
 
   const encoder = new TextEncoder()
   let streamController = null
@@ -223,10 +212,9 @@ test('drops late async runComposerTask and startResumeChatStream results after p
   assert.equal(capturedProfileHeader, 'profileA0001')
   assert.equal(hasAnyResumeChatStreaming(), true)
 
-  // Switch to Profile B while both async tasks from A are still pending
+  // Switch to Profile B while the async stream from A is still pending
   activateProfileScope('profileB0002')
   assert.equal(isProfileContextCurrent(ctxA), false)
-  assert.equal(hasRunningComposer('jobs'), false)
   assert.equal(hasAnyResumeChatStreaming(), false)
 
   const unregisterB = registerResumeChatCallbacks('res-1', {
@@ -235,17 +223,7 @@ test('drops late async runComposerTask and startResumeChatStream results after p
     onApplyDirect: p => callbacksB.push(p),
   })
 
-  // Resolve A's composer task and finish A's stream late
-  deferredComposer.resolve({
-    ok: true,
-    result: {
-      ephemeral: true,
-      kind: 'filter',
-      summary: 'Stale A filter result',
-      data: { label: 'Stale A', opportunityIds: ['job-A'], reasons: { 'job-A': 'match' } },
-    },
-  })
-
+  // Finish A's stream late
   if (streamController) {
     try {
       streamController.enqueue(encoder.encode(`${JSON.stringify({ type: 'text', delta: 'Leaked A delta' })}\n`))
@@ -255,13 +233,10 @@ test('drops late async runComposerTask and startResumeChatStream results after p
     } catch {}
   }
 
-  await Promise.allSettled([composerPromise, chatPromise])
+  await Promise.allSettled([chatPromise])
   unregisterB()
 
-  // Profile B sees zero leaked composer results, zero callbacks, zero chat messages, zero session writes
-  assert.equal(hasRunningComposer('jobs'), false)
-  assert.equal(getComposerState('jobs').assistantReply, null)
-  assert.equal(getComposerState('jobs').history.length, 0)
+  // Profile B sees zero leaked callbacks, zero chat messages, zero session writes
   assert.deepEqual(callbacksB, [])
   assert.equal(getResumeChatState('res-1').messages.length, 0)
   assert.equal(listProfileSessionKeys('', { profileKey: 'profileB0002' }).length, 0)

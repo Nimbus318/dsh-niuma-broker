@@ -1271,15 +1271,16 @@ test('Tab does not send the prompt when tabAutocomplete is disabled during model
 
 test('client Tab suggest inputs gate on tabAutocomplete, strip markdown/history, and keep manual draft-intake working', async () => {
   const { readFile } = await import('node:fs/promises')
+  const { existsSync } = await import('node:fs')
   const ghostSrc = await readFile(new URL('../client/GhostInput.jsx', import.meta.url), 'utf8')
   const resumeAgentSrc = await readFile(new URL('../client/ResumeAgent.jsx', import.meta.url), 'utf8')
-  const composerSrc = await readFile(new URL('../client/Composer.jsx', import.meta.url), 'utf8')
   const jobDetailSrc = (await Promise.all([
     readFile(new URL('../client/JobDetailSheet.jsx', import.meta.url), 'utf8'),
     readFile(new URL('../client/JobJdWorkbench.jsx', import.meta.url), 'utf8'),
   ])).join('\n')
   const sourcesSrc = await readFile(new URL('../client/Sources.jsx', import.meta.url), 'utf8')
 
+  assert.equal(existsSync(new URL('../client/Composer.jsx', import.meta.url)), false)
   assert.equal(ghostSrc.includes('explicitInteractive'), false)
   assert.equal(/\bmarkdown\s*[:=]/.test(ghostSrc), false)
   assert.match(ghostSrc, /if \(!focused \|\| !suggestEnabled \|\| composing \|\| composingRef\.current \|\| !value\.trim\(\)\)/)
@@ -1292,14 +1293,7 @@ test('client Tab suggest inputs gate on tabAutocomplete, strip markdown/history,
   )
   assert.equal(/\bmarkdown\b/.test(resumeSuggestBlock), false)
   assert.equal(/\bhistory\b/.test(resumeSuggestBlock), false)
-  assert.match(composerSrc, /allowTabSuggest = config\?\.tabAutocomplete !== false/)
-  const composerSuggestBlock = composerSrc.slice(
-    composerSrc.indexOf('const suggestContext = React.useMemo'),
-    composerSrc.indexOf('const fallbackHint = replying'),
-  )
-  assert.equal(/\bhistory\b/.test(composerSuggestBlock), false)
-  assert.match(ghostSrc, /surface === 'jd-study' && Array\.isArray\(suggestContext\.history\)/)
-  assert.match(jobDetailSrc, /allowStudySuggest = state\.config\?\.tabAutocomplete !== false/)
+  assert.equal(jobDetailSrc.includes('jd-study-chat'), false)
   assert.equal(sourcesSrc.includes("t('sources.tabModelTitle')"), false)
 
   const dir = await mkdtemp(join(tmpdir(), 'niuma-tab-manual-send-'))
@@ -1510,7 +1504,7 @@ test('F03 regression: Panel calls all running-indicator Hooks unconditionally wi
     assert.ok(panelBlock.includes(`useHasTrackedOperation('${op}'`), `missing unconditional hook for ${op}`)
   }
   assert.ok(panelBlock.includes('useHasResumeChatStreaming()'))
-  assert.ok(panelBlock.includes("useHasRunningComposer('jobs')"))
+  assert.equal(panelBlock.includes('useHasRunningComposer'), false)
 })
 
 test('useResumeAgent delegates polling and tracking to useTrackedOperation without duplicate fetch loop', async () => {
@@ -2143,7 +2137,7 @@ test('resume-chat streams versioned TurnTrace NDJSON frames with per-turn effort
   }
 })
 
-test('jd-study-chat streams versioned NDJSON frames, scrubs thinking from persisted state, supports replaceLast, and draft-intake emits trace', async () => {
+test('jd-study-chat endpoint is retired, jd-probe persists brief without thinking, draft-intake emits trace, and bound.background preserves signal', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'career-jd-study-stream-'))
   try {
     let llmCallCount = 0
@@ -2165,7 +2159,7 @@ test('jd-study-chat streams versioned NDJSON frames, scrubs thinking from persis
           config: controls,
           stream: async function* () {
             llmCallCount++
-            if (llmCallCount === 1 || llmCallCount === 6) {
+            if (llmCallCount === 1) {
               yield {
                 type: 'text-delta',
                 index: 0,
@@ -2177,8 +2171,8 @@ test('jd-study-chat streams versioned NDJSON frames, scrubs thinking from persis
                   studyTip: '先梳理 block table 映射关系。',
                 }),
               }
-              yield { type: 'finish', reason: { kind: 'stop' } }
-            } else if (llmCallCount === 4) {
+              yield { type: 'finish', reason: { kind: 'stop' }, replayState: { secretToken: 'STUDY_REPLAY_SECRET' } }
+            } else {
               yield {
                 type: 'text-delta',
                 index: 0,
@@ -2189,13 +2183,6 @@ test('jd-study-chat streams versioned NDJSON frames, scrubs thinking from persis
                 }),
               }
               yield { type: 'finish', reason: { kind: 'stop' } }
-            } else if (llmCallCount === 5) {
-              yield { type: 'text-delta', index: 0, text: '半截截断回答…' }
-              yield { type: 'finish', reason: { kind: 'max-tokens' } }
-            } else {
-              yield { type: 'reasoning-delta', index: 0, text: 'STUDY_SECRET_REASONING' }
-              yield { type: 'text-delta', index: 0, text: llmCallCount === 2 ? '第一轮：**KV Cache：**解释' : '重答后的 **PagedAttention** 拆解。' }
-              yield { type: 'finish', reason: { kind: 'stop' }, replayState: { secretToken: 'STUDY_REPLAY_SECRET' } }
             }
           },
         }
@@ -2224,46 +2211,16 @@ test('jd-study-chat streams versioned NDJSON frames, scrubs thinking from persis
         term: 'KV Cache',
       })
       assert.equal(probeInit.status, 200, JSON.stringify(probeInit.data))
+      assert.equal(JSON.stringify(probeInit.data).includes('STUDY_REPLAY_SECRET'), false)
 
-      const streamRes = await call('POST', '/api/career-agent/jd-study-chat', {
+      // Embedded jd-study-chat endpoint was retired in favor of left-sidebar DSH chat
+      const retiredRes = await call('POST', '/api/career-agent/jd-study-chat', {
         turnId: 'study-turn-1',
         id: jobId,
         term: 'KV Cache',
         question: '为什么它能降低显存占用？',
       })
-      assert.equal(streamRes.status, 200)
-      assert.equal(streamRes.raw.includes('STUDY_REPLAY_SECRET'), false, 'replayState must never leak')
-      const events = streamRes.raw.trim().split('\n').map(l => JSON.parse(l))
-      assert.ok(events.every((e, i) => e.v === 1 && e.turnId === 'study-turn-1' && e.seq === i + 1))
-      const ctxEv = events.find(e => e.type === 'context')
-      assert.ok(ctxEv.items.some(i => i.kind === 'topic' && i.label === 'KV Cache'))
-      assert.ok(ctxEv.items.some(i => i.kind === 'job'))
-      assert.equal(events.at(-1).type, 'done')
-
-      // Check persisted probe: answer stored with trace summary, raw thinking never persisted
-      const stateAfter = await call('GET', '/api/career-agent/state')
-      const oppAfter = (stateAfter.data.state ?? stateAfter.data).opportunities.find(o => o.id === jobId)
-      const probeAfter = oppAfter?.probes?.find(p => p.term === 'KV Cache')
-      const msgs = probeAfter?.messages ?? []
-      assert.equal(msgs.length, 2)
-      assert.equal(msgs[1].trace.modelName, 'DeepSeek V3')
-      assert.equal(msgs[1].trace.thinkingText, undefined)
-      assert.equal(JSON.stringify(probeAfter).includes('STUDY_SECRET_REASONING'), false)
-
-      // replaceLast regenerates trailing pair in place instead of appending duplicates
-      const regenRes = await call('POST', '/api/career-agent/jd-study-chat', {
-        turnId: 'study-turn-2',
-        id: jobId,
-        term: 'KV Cache',
-        question: '为什么它能降低显存占用？',
-        replaceLast: true,
-      })
-      assert.equal(regenRes.status, 200)
-      const stateAfterRegen = await call('GET', '/api/career-agent/state')
-      const oppRegen = (stateAfterRegen.data.state ?? stateAfterRegen.data).opportunities.find(o => o.id === jobId)
-      const regenMsgs = oppRegen?.probes?.find(p => p.term === 'KV Cache')?.messages ?? []
-      assert.equal(regenMsgs.length, 2)
-      assert.match(regenMsgs[1].text, /PagedAttention/)
+      assert.equal(retiredRes.status, 404)
 
       // draft-intake returns factual trace on ephemeral answers
       const intakeRes = await call('POST', '/api/career-agent/action', {
@@ -2274,57 +2231,6 @@ test('jd-study-chat streams versioned NDJSON frames, scrubs thinking from persis
       assert.equal(intakeRes.data.result.trace.outcome, 'ok')
       assert.equal(intakeRes.data.result.trace.modelName, 'deepseek-v3')
       assert.ok(Array.isArray(intakeRes.data.result.trace.contextItems))
-
-      // Regression: incomplete max-tokens stream on replaceLast must NOT overwrite complete answer
-      const truncRes = await call('POST', '/api/career-agent/jd-study-chat', {
-        turnId: 'study-turn-trunc',
-        id: jobId,
-        term: 'KV Cache',
-        question: '为什么它能降低显存占用？',
-        replaceLast: true,
-      })
-      assert.equal(truncRes.status, 200)
-      const truncEvents = truncRes.raw.trim().split('\n').map(l => JSON.parse(l))
-      assert.equal(truncEvents.at(-1).type, 'error')
-      const stateAfterTrunc = await call('GET', '/api/career-agent/state')
-      const msgsAfterTrunc = (stateAfterTrunc.data.state ?? stateAfterTrunc.data).opportunities
-        .find(o => o.id === jobId)?.probes?.find(p => p.term === 'KV Cache')?.messages ?? []
-      assert.equal(msgsAfterTrunc.length, 2)
-      assert.match(msgsAfterTrunc[1].text, /PagedAttention/)
-
-      // Regression: stale replaceTurnId / expectedUpdatedAt must fail with 409 REVISION_CHANGED before LLM runs
-      const staleRegenRes = await call('POST', '/api/career-agent/jd-study-chat', {
-        turnId: 'study-turn-stale-req',
-        id: jobId,
-        term: 'KV Cache',
-        question: '为什么它能降低显存占用？',
-        replaceLast: true,
-        replaceTurnId: 'study-turn-old-from-other-tab',
-      })
-      assert.equal(staleRegenRes.status, 409)
-      assert.equal(staleRegenRes.data.code, 'REVISION_CHANGED')
-
-      // Regression: pre-upgrade client sending follow-up via legacy jd-probe+question must reject before touching saved thread
-      const legacyProbeRes = await call('POST', '/api/career-agent/action', {
-        action: 'jd-probe',
-        id: jobId,
-        term: 'KV Cache',
-        question: '旧版浏览器页签追问不应清空聊天记录',
-      })
-      assert.equal(legacyProbeRes.status, 409)
-      assert.equal(legacyProbeRes.data.code, 'CLIENT_OUTDATED')
-      const probeAfterLegacy = (await call('GET', '/api/career-agent/state')).data.opportunities
-        .find(o => o.id === jobId)?.probes?.find(p => p.term === 'KV Cache')
-      assert.equal(probeAfterLegacy?.messages?.length, 2)
-
-      // Regenerating initial brief without question must still preserve existing chat messages
-      const refreshBriefRes = await call('POST', '/api/career-agent/action', {
-        action: 'jd-probe',
-        id: jobId,
-        term: 'kv cache',
-      })
-      assert.equal(refreshBriefRes.status, 200)
-      assert.equal(refreshBriefRes.data.result.messages.length, 2)
 
       // Regression: bound.background in PanelBody must preserve 4th abort signal arg
       const { readFile } = await import('node:fs/promises')

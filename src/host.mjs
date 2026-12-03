@@ -83,7 +83,6 @@ export const FETCH_ROUTES = Object.freeze([
   { slug: 'local-preview', methods: ['POST'], requestBody: 'streaming' },
   { slug: 'export-pdf', methods: ['POST'], requestBody: 'streaming' },
   { slug: 'resume-chat', methods: ['POST'], requestBody: 'streaming' },
-  { slug: 'jd-study-chat', methods: ['POST'], requestBody: 'streaming' },
   { slug: 'suggest', methods: ['POST'], requestBody: 'streaming' },
   { slug: 'suggest-directions', methods: ['POST'], requestBody: 'streaming' },
 ])
@@ -3559,7 +3558,7 @@ ${uiLanguageDirective(loc)}`, {
         })))
       }
       const postRoutes = new Set([
-        'local-preview', 'export-pdf', 'resume-chat', 'jd-study-chat',
+        'local-preview', 'export-pdf', 'resume-chat',
         'suggest', 'suggest-directions',
       ])
       if (method === 'POST' && (postRoutes.has(slug) || slug === 'action' || slug === 'inspector-action')) {

@@ -136,6 +136,27 @@ test('analyzeMarketCorpus computes 3-way coverage (covered / in_work_only / gap)
   assert.equal(h2.at(-1).dateKey, '2026-11-22')
 })
 
+test('analyzeMarketCorpus aligns skill numerator with jdCount denominator so title-only jobs cannot inflate percentages', () => {
+  const fullJd = 'Build Kubernetes multi-tenant cluster control plane and Go microservices with high reliability.'
+  const mixedJobs = [
+    { id: 'f1', company: 'Alpha', title: 'AI Infra Engineer', jd: fullJd },
+    { id: 'f2', company: 'Beta', title: 'Platform Engineer', jd: fullJd },
+    { id: 't1', company: 'Gamma', title: 'Go / Kubernetes Engineer', jd: '' },
+    { id: 't2', company: 'Delta', title: 'Golang Systems Engineer', jd: 'Short note' },
+    { id: 't3', company: 'Epsilon', title: 'Go Platform Engineer', jd: '' },
+  ]
+  const out = analyzeMarketCorpus({ opportunities: mixedJobs, scope: 'all', locale: 'en' })
+  assert.equal(out.activeCount, 5)
+  assert.equal(out.jdCount, 2)
+  assert.equal(out.titleOnlyCount, 3)
+  assert.equal(out.jdCompanyCount, 2)
+  const goSkill = out.topSkills.find(s => s.id === 'golang')
+  assert.ok(goSkill)
+  assert.equal(goSkill.count, 2, 'title-only jobs must NOT be counted in skill numerator when full JDs exist')
+  assert.equal(goSkill.companyCount, 2)
+  assert.equal(goSkill.pct, 100)
+})
+
 test('shouldAutoRefreshMarketInsight respects consent, weekly cadence, significant shifts, and cooldowns', () => {
   const now = Date.parse('2026-11-22T12:00:00.000Z')
   const analysis = { activeCount: 50, jdCount: 45, fingerprint: 'fp-new' }

@@ -1,7 +1,7 @@
 import React from 'react'
 import { Button, Checkbox, SegmentedControl, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AiTraceCard, useTrackedOperation } from './AiActivity.jsx'
-import Composer, { resolveDefaultModelRoute, useModels } from './Composer.jsx'
+import { resolveDefaultModelRoute, useModels } from './model-route.js'
 import { CopyButton, SideSheet } from './Motion.jsx'
 import { bucketIdOf, StageLogo } from './LifecycleMachine.jsx'
 import CompanyAvatar from './CompanyAvatar.jsx'
@@ -1414,18 +1414,8 @@ export default function JobDetailSheet({
           }}
         />}
 
-        {/* Compact natural-language / email paste quick recorder (standalone) OR native DSH triggers (sidebar) */}
-        {!inSidebar ? (
-          <Composer
-            compact
-            config={config}
-            act={act}
-            busy={busy}
-            placeholderOverride={t('jobDetail.pasteEmailPlaceholder')}
-            intakes={(state.intakes ?? []).filter(entry => entry.data?.opportunityId === job.id || entry.opportunityId === job.id)}
-            opportunity={job}
-          />
-        ) : (
+        {/* Native DSH triggers */}
+        {onStartSession && (
           <div className="ca-sb-native-actions">
             <Button
               variant="outline"

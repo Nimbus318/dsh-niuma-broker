@@ -1055,12 +1055,17 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   const jobsSrc = readFileSync(new URL('../client/JobsView.jsx', import.meta.url), 'utf8')
   const detailSrc = readFileSync(new URL('../client/JobDetailSheet.jsx', import.meta.url), 'utf8')
   const jdSrc = readFileSync(new URL('../client/JobJdWorkbench.jsx', import.meta.url), 'utf8')
+  const insightsSrc = readFileSync(new URL('../client/MarketInsights.jsx', import.meta.url), 'utf8')
   assert.match(resumeWbSrc, /\{editable && !inSidebar && <FloatingResumeCommandBar/)
   assert.match(resumeWbSrc, /inSidebar && typeof onStartSession === 'function'/)
-  assert.match(libSrc, /!inSidebar && \(\s*<Composer/)
-  assert.match(jobsSrc, /!inSidebar && \(\s*<Composer/)
-  assert.match(detailSrc, /!inSidebar \? \(\s*<Composer/)
-  assert.match(jdSrc, /\{!inSidebar && studyOpen &&/)
+  assert.doesNotMatch(libSrc, /<Composer\b/)
+  assert.doesNotMatch(jobsSrc, /<Composer\b/)
+  assert.doesNotMatch(detailSrc, /<Composer\b/)
+  assert.doesNotMatch(jdSrc, /jd-study-chat/)
+  assert.match(jdSrc, /handleTermEscalate|onStartSession/)
+  assert.doesNotMatch(insightsSrc, /CapabilityRadarChart|SkillQuadrantChart|actionPlanTitle/)
+  assert.match(insightsSrc, /ca-ins-table/)
+  assert.match(insightsSrc, /sampleBoundary/)
 
   // Smooth left<->right linkage checks: non-modal inline SideSheet, broker tool meta & inspector bumps, debrief & multi-select compare
   const motionSrc = readFileSync(new URL('../client/Motion.jsx', import.meta.url), 'utf8')
@@ -1163,6 +1168,7 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   const registered = new Map()
   const bumpCalls = []
   const cadenceChanges = []
+  const ingestedEvents = []
   const disposeBroker = registerBrokerDshTools({
     ctx: {},
     optionalService: name => (name === 'tools' ? { register: def => { registered.set(def.name, def); return () => registered.delete(def.name) } } : null),
@@ -1174,7 +1180,10 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
       return { intervalMinutes, message: `已将官网定时巡检频次调整为每 ${intervalMinutes} 分钟一次（${intervalMinutes} 分钟），未改动授权或送模开关。` }
     },
     store: {
-      ingestEvents: async evs => ({ accepted: true, evidence: evs }),
+      ingestEvents: async evs => {
+        ingestedEvents.push(...evs)
+        return { accepted: true, evidence: evs }
+      },
       importResume: async ({ title, text }) => ({ id: 'res-draft-1', title, text, status: 'pending' }),
     },
     ensureManualAuthorized: async () => {},
@@ -1197,8 +1206,9 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
     })
 
     const winTool = registered.get('career_broker_record_work_win')
-    const winReply = await winTool.execute({ title: 'KV 缓存优化', text: '将首字延迟降低 30%' })
+    const winReply = await winTool.execute({ title: 'KV 缓存优化', text: '将首字延迟降低 30%', sourceRef: 'PR #418 · infer-gateway' })
     assert.match(winReply, /已将工作成果「KV 缓存优化」放入牛马经纪人待审区/)
+    assert.equal(ingestedEvents.at(-1)?.sourceRef, 'PR #418 · infer-gateway')
     assert.deepEqual(winTool.output.presentationMeta({ title: 'KV 缓存优化' }, winReply), {
       niumaWorkbench: true, intent: 'resume', action: 'work-win', title: 'KV 缓存优化', count: 1,
     })

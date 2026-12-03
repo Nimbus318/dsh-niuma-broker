@@ -1,5 +1,5 @@
 import React from 'react'
-import { DEFAULT_TRIAGE_BATCH_LIMIT, matchesJobFilter, migrateBoardsToHiringScope, planJobSources, reconcileJobSources, resolveDefaultHiringScope, TRIAGE_PROGRESS_CELLS } from '../src/job-view-scope.mjs'
+import { DEFAULT_TRIAGE_BATCH_LIMIT, matchesJobFilter, migrateBoardsToHiringScope, reconcileJobSources, resolveDefaultHiringScope, TRIAGE_PROGRESS_CELLS } from '../src/job-view-scope.mjs'
 import { SAVED_STAGE_SET, exposureBucketOf, isSpotlightEligibleJob, localDayKey, recordBatchSkipExposure, selectSpotlightBatch } from '../src/jobs-deck.mjs'
 import { buildBoardsTogglePatch, formatBoardScanToast } from '../src/automation-toggles.mjs'
 import { Button, SegmentedControl, StateDot, Switch, Tag, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -9,7 +9,6 @@ import { JobCard } from './JobCard.jsx'
 import JobsSpotlightDeck, { LegacyPurgeControl } from './JobsSpotlightDeck.jsx'
 import { TriageReceiptBanner } from './TriageRubricPanel.jsx'
 import FollowUps from './FollowUps.jsx'
-import Composer from './Composer.jsx'
 import RecordingQueue from './RecordingQueue.jsx'
 import BoardSubscribeSheet from './BoardSubscribeSheet.jsx'
 import CompanyAvatar from './CompanyAvatar.jsx'
@@ -722,10 +721,6 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   })
   const [exposureMap, setExposureMap] = React.useState(() => readJsonLocal(SPOTLIGHT_EXPOSURE_KEY, {}))
   const [spotlightExhausted, setSpotlightExhausted] = React.useState(false)
-  const [seedPrompt, setSeedPrompt] = React.useState({ text: '', nonce: 0 })
-  const clearSeedPrompt = React.useCallback(() => {
-    setSeedPrompt(cur => (cur.text ? { text: '', nonce: cur.nonce } : cur))
-  }, [])
   const [extraVisible, setExtraVisible] = React.useState(0)
   const [triaging, setTriaging] = React.useState(false)
   const [lastRunReceipt, setLastRunReceipt] = React.useState(null)
@@ -934,23 +929,6 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
       return
     }
     setKeywordFilter(cur => (cur.toLowerCase() === clean.toLowerCase() ? '' : clean))
-  }
-  const applyAiFilter = next => {
-    if (!next) {
-      setAiFilter(null)
-      return
-    }
-    selectViewMode('all', { persist: false })
-    setShowDismissed(false)
-    setStageFilter(next.stage && ['all', 'saved', 'applied', 'interview', 'offer', 'closed'].includes(next.stage) ? next.stage : 'all')
-    setCompanyFilter(null)
-    setKeywordFilter('')
-    setQuery('')
-    setAiFilter({
-      label: next.label || t('composer.aiFilterLabel'),
-      ids: Array.isArray(next.ids) ? next.ids : [],
-      reasons: next.reasons || {},
-    })
   }
 
   const aiOrderMap = React.useMemo(
@@ -1675,27 +1653,6 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
 
         {/* Transparent Background Watchdog Status Bar (shown on right rail in standalone view) */}
         {!inSidebar && watchBar}
-
-        {/* Standalone career command bar (omitted inside DSH sidebar where native chat owns commands) */}
-        {!inSidebar && (
-          <Composer config={config} act={act} busy={busy} intakes={state.intakes} opportunities={state.opportunities}
-            viewSourceIds={companyFilter?.sourceIds}
-            initialText={seedPrompt.text}
-            initialTextKey={seedPrompt.nonce}
-            onSeedConsumed={clearSeedPrompt}
-            onApplyFilter={applyAiFilter}
-            onOpenJob={onOpenJob}
-            onApplied={(kind, data) => {
-              clearSeedPrompt()
-              if (kind === 'resume') onResume?.()
-              if (kind === 'search') {
-                selectViewMode('all', { persist: false })
-                resetToAllActive()
-                const sourceIds = planJobSources(data)
-                if (sourceIds.length) setCompanyFilter(channelFilter(sourceIds))
-              }
-            }} />
-        )}
 
         <RecordingQueue recordings={state.recordings} opportunities={state.opportunities} config={config}
           busy={busy} act={act} onOpenJob={onOpenJob} />

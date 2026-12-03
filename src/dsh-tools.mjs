@@ -248,14 +248,15 @@ export function registerBrokerDshTools({
 
     const workWinTool = {
       name: 'career_broker_record_work_win',
-      description: 'Record a completed work achievement as a Pending work-win card ONLY when the user explicitly asks to log/remember it (e.g. "记一笔", "记录成果", "record this work win"). NEVER call passively or for brainstorms.',
+      description: 'Record ONE verifiable personal work fact as a private Pending work-win card ONLY when the user explicitly asks to log/remember it (e.g. "记一笔", "记录成果", "record this work win"). Separate personal action/metrics from team credit, include origin pointer when available, keep private (`shareable: false`) until user approves, and NEVER call passively or for brainstorms.',
       parameters: {
         type: 'object',
         properties: {
           title: { type: 'string', description: 'Concise factual achievement title (8-30 chars)' },
-          text: { type: 'string', description: 'Factual description of what was delivered/resolved (first-person or neutral resume style, no third-person narration)' },
+          text: { type: 'string', description: 'Factual description of what YOU delivered/resolved (first-person or neutral resume style, separating personal work from team credit)' },
           role: { type: 'string', description: 'Your explicit ownership role if stated' },
           impact: { type: 'string', description: 'Verified outcome or quantified metric if any' },
+          sourceRef: { type: 'string', description: 'Optional verifiable origin pointer (PR/doc/ticket/session reference, max 240 chars)' },
           reasonTag: { type: 'string', enum: ['impact', 'gap', 'milestone', 'ownership'], description: 'Optional reason tag' },
           reasonText: { type: 'string', description: 'Optional 1-sentence reason why this belongs on the resume' },
         },
@@ -271,6 +272,9 @@ export function registerBrokerDshTools({
       execute: async (rawArgs = {}) => exclusive(async () => {
         const title = String(rawArgs?.title || '').trim().slice(0, 180)
         const text = String(rawArgs?.text || '').trim().slice(0, 6000)
+        const sourceRef = typeof rawArgs?.sourceRef === 'string' && rawArgs.sourceRef.trim()
+          ? rawArgs.sourceRef.trim().slice(0, 240)
+          : 'DSH 对话主动记录'
         if (!title || !text) throw new Error('记录工作成果需要非空的标题和事实描述。')
         await ensureManualAuthorized?.('dsh-agent')
         const eventId = `win-${randomUUID()}`
@@ -280,7 +284,7 @@ export function registerBrokerDshTools({
           projectId: 'dsh-agent',
           kind: 'work-evidence',
           occurredAt: new Date().toISOString(),
-          sourceRef: 'DSH 对话主动记录',
+          sourceRef,
           evidence: [{
             title,
             text,

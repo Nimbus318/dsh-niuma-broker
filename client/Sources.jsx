@@ -1,6 +1,6 @@
 import React from 'react'
 import { Button, SegmentedControl, StateDot, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import { resolveDefaultModelRow, useModels } from './Composer.jsx'
+import { resolveDefaultModelRow, useModels } from './model-route.js'
 import { DistillEmblem, IntelEmblem, PatrolEmblem } from './Emblems.jsx'
 import { InfoTip, LiveBeacon, SideSheet, useMenuDismiss } from './Motion.jsx'
 import { SOURCE_LABELS, sourceLabel } from './shared.js'

@@ -296,7 +296,7 @@ test('client production bundle has zero unbound global identifiers and catches s
   }
 })
 
-test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidence request, and Composer dismiss cleanly', async () => {
+test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidence request, and RecordEvidence sourceRef cleanly', async () => {
   const tempDir = await mkdtemp(join(tmpdir(), 'niuma-client-smoke-'))
   const tempOut = join(tempDir, 'probe.mjs')
   const globalKeys = ['window', 'document', 'sessionStorage', 'localStorage', 'fetch']
@@ -401,14 +401,12 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     const entrySrc = `
       import { apply } from ${JSON.stringify(join(ROOT, 'client', 'index.jsx'))};
       import { Evidence, LibrarySheet } from ${JSON.stringify(join(ROOT, 'client', 'ResumeLibrary.jsx'))};
-      import Composer from ${JSON.stringify(join(ROOT, 'client', 'Composer.jsx'))};
       import Jobs from ${JSON.stringify(join(ROOT, 'client', 'JobsView.jsx'))};
       import JobsSpotlightDeck from ${JSON.stringify(join(ROOT, 'client', 'JobsSpotlightDeck.jsx'))};
       import { AnnotatedJd } from ${JSON.stringify(join(ROOT, 'client', 'JobJdWorkbench.jsx'))};
-      import { getComposerState, updateComposerStore } from ${JSON.stringify(join(ROOT, 'client', 'draft-store.js'))};
       import { I18nProvider } from ${JSON.stringify(join(ROOT, 'client', 'i18n.jsx'))};
       import * as ReactShim from 'react';
-      export { apply, Evidence, LibrarySheet, Composer, Jobs, JobsSpotlightDeck, AnnotatedJd, getComposerState, updateComposerStore, I18nProvider, ReactShim };
+      export { apply, Evidence, LibrarySheet, Jobs, JobsSpotlightDeck, AnnotatedJd, I18nProvider, ReactShim };
     `
 
     await esbuild({
@@ -453,7 +451,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     setGlobal('sessionStorage', { getItem: () => null, setItem() {}, removeItem() {} })
     setGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} })
 
-    const { apply, Evidence, LibrarySheet, Composer, Jobs, JobsSpotlightDeck, AnnotatedJd, getComposerState, updateComposerStore, I18nProvider, ReactShim } = await import(tempOut)
+    const { apply, Evidence, LibrarySheet, Jobs, JobsSpotlightDeck, AnnotatedJd, I18nProvider, ReactShim } = await import(tempOut)
 
     const renderTree = (el, keyPath = '0') => {
       if (!el || typeof el !== 'object') return el
@@ -545,32 +543,11 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.equal(fetchCalls.length, 1)
     assert.equal(fetchCalls[0].url, 'api/career-agent/action')
 
-    // 4. Dismiss AssistantReplyCard in Composer without ReferenceError: setHistory
+    // 4. Render LibrarySheet in RecordEvidence mode and verify sourceRef input renders cleanly
     ReactShim.__reset()
-    updateComposerStore('jobs', {
-      assistantReply: { kind: 'answer', summary: 'Done', data: { answer: 'Detailed reply' } },
-      history: [{ role: 'user', text: 'Prior question' }],
-    })
-    const composerTree = renderTree({
-      type: I18nProvider,
-      props: {
-        children: {
-          type: Composer,
-          props: {
-            config: { sources: [], model: 'deepseek-chat' },
-            act: noopAct,
-            busy: '',
-            opportunities: [],
-            surface: 'jobs',
-          },
-        },
-      },
-    })
-    const dismissBtn = findAll(composerTree, n => n.type === 'button' && n.props?.className === 'ca-copilot-close')[0]
-    assert.equal(typeof dismissBtn?.props?.onClick, 'function', 'Composer AssistantReplyCard dismiss button should render')
-    dismissBtn.props.onClick()
-    assert.equal(getComposerState('jobs').assistantReply, null)
-    assert.deepEqual(getComposerState('jobs').history, [])
+    findAll(renderLib(), n => n.type === 'Button' && n.props?.icon?.props?.name === 'plus')[0].props.onClick()
+    const sourceRefInputs = findAll(renderLib(), n => n.type === 'input' && /PR|Issue|Doc|RFC/i.test(String(n.props?.placeholder || '')))
+    assert.equal(sourceRefInputs.length, 1, 'RecordEvidence should render sourceRef input')
 
     // 5. Render JobsView in Spotlight mode AND switch to All Roles + Scope Filter tabs cleanly
     ReactShim.__reset()

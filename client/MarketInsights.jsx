@@ -38,12 +38,6 @@ function heatLabel(heat, t) {
   return t('insights.heatHot')
 }
 
-function horizonLabel(horizon, t) {
-  if (horizon === 'this_week') return t('insights.horizonWeek')
-  if (horizon === 'quarter') return t('insights.horizonQuarter')
-  return t('insights.horizonMonth')
-}
-
 function shortSkillTag(label, { maxZh = 8, maxLatin = 13 } = {}) {
   const clean = String(label || '').trim()
   const beforeParen = clean.replace(/\s*\([^)]*\)\s*/gu, '').trim()
@@ -88,475 +82,11 @@ function buildResumeWeavePrompt({ title, detail, locale }) {
   return `请结合我日常工作素材中与「${title}」相关的真实落地经历，帮我提炼补进默认主干简历，严格基于已有事实不编造。${detail ? `参考要点：${detail}` : ''}`
 }
 
-/* ==========================================================================
-   Chart 1: 5-Axis Capability Radar (Market Pull vs Resume vs Daily Work)
-   ========================================================================== */
-function CapabilityRadarChart({ axes = [], hasResume, t }) {
-  const [hoveredId, setHoveredId] = React.useState('')
-  const count = axes.length
-  if (count < 3) return null
-
-  const cx = 165
-  const cy = 126
-  const maxR = 82
-  const rings = [25, 50, 75, 100]
-  const maxVal = Math.max(60, ...axes.map(a => Number(a.marketPct || 0)))
-  const scaleMax = Math.min(100, Math.ceil(maxVal / 20) * 20)
-
-  const pointAt = (index, valuePct) => {
-    const angle = (-Math.PI / 2) + (index * 2 * Math.PI) / count
-    const ratio = Math.max(0, Math.min(1, valuePct / Math.max(1, scaleMax)))
-    const r = ratio * maxR
-    return {
-      x: cx + Math.cos(angle) * r,
-      y: cy + Math.sin(angle) * r,
-      angle,
-    }
+function buildRecordFactPrompt({ skill, goal, locale }) {
+  if (locale === 'en') {
+    return `Help me record 1 verifiable work fact related to "${skill}"${goal ? ` (target: ${goal})` : ''} using career_broker_record_work_win: ask/verify what I personally built or resolved, the verifiable outcome, and an origin pointer (PR/doc/ticket), keeping it private until I approve.`
   }
-
-  const polyString = getter => axes.map((a, i) => {
-    const p = pointAt(i, getter(a))
-    return `${p.x.toFixed(1)},${p.y.toFixed(1)}`
-  }).join(' ')
-
-  const hasWorkDelta = axes.some(a => (a.withWorkAxisVal || 0) > (a.resumeAxisVal || 0))
-  const activeAxis = axes.find(a => a.id === hoveredId) ?? null
-
-  return (
-    <div className="ca-ins-radar-wrap">
-      <svg
-        className="ca-ins-radar-svg"
-        viewBox="0 0 330 254"
-        role="img"
-        aria-label={t('insights.radarAria')}
-      >
-        {/* Concentric pentagon grid rings */}
-        {rings.map(pct => {
-          const pts = axes.map((_, i) => {
-            const p = pointAt(i, (pct / 100) * scaleMax)
-            return `${p.x.toFixed(1)},${p.y.toFixed(1)}`
-          }).join(' ')
-          return (
-            <polygon
-              key={pct}
-              points={pts}
-              fill="none"
-              stroke="currentColor"
-              strokeOpacity={pct === 100 ? 0.14 : 0.08}
-              strokeWidth={pct === 100 ? 1 : 0.75}
-              strokeDasharray={pct === 100 ? undefined : '2.5 2.5'}
-            />
-          )
-        })}
-
-        {/* Radial spokes */}
-        {axes.map((axis, i) => {
-          const outer = pointAt(i, scaleMax)
-          const isHot = hoveredId === axis.id
-          return (
-            <line
-              key={axis.id}
-              x1={cx}
-              y1={cy}
-              x2={outer.x}
-              y2={outer.y}
-              stroke="currentColor"
-              strokeOpacity={isHot ? 0.35 : 0.1}
-              strokeWidth={isHot ? 1.2 : 0.75}
-            />
-          )
-        })}
-
-        {/* Layer 1: Market Pull polygon */}
-        <polygon
-          points={polyString(a => a.marketPct || 0)}
-          className="ca-ins-radar-market"
-        />
-
-        {/* Layer 2: Resume + Daily Work extension polygon (if daily work covers extra skills) */}
-        {hasWorkDelta && (
-          <polygon
-            points={polyString(a => a.withWorkAxisVal || 0)}
-            className="ca-ins-radar-work"
-          />
-        )}
-
-        {/* Layer 3: Master Resume Coverage polygon */}
-        {hasResume && (
-          <polygon
-            points={polyString(a => a.resumeAxisVal || 0)}
-            className="ca-ins-radar-resume"
-          />
-        )}
-
-        {/* Vertices & generous sector hit targets (zero hover jitter) */}
-        {axes.map((axis, i) => {
-          const mp = pointAt(i, axis.marketPct || 0)
-          const rp = pointAt(i, axis.resumeAxisVal || 0)
-          const wp = pointAt(i, axis.withWorkAxisVal || 0)
-          const lp = pointAt(i, scaleMax * 1.24)
-          const anchor = Math.abs(lp.x - cx) < 12 ? 'middle' : (lp.x > cx ? 'start' : 'end')
-          const dy = lp.y < cy - maxR * 0.7 ? -2 : (lp.y > cy + maxR * 0.7 ? 9 : 4)
-          const isHot = hoveredId === axis.id
-          const stepAngle = (2 * Math.PI) / count
-          const a1 = mp.angle - stepAngle / 2
-          const a2 = mp.angle + stepAngle / 2
-          const hitR = maxR * 1.55
-          const wedge = `${cx},${cy} ${(cx + Math.cos(a1) * hitR).toFixed(1)},${(cy + Math.sin(a1) * hitR).toFixed(1)} ${(cx + Math.cos(mp.angle) * hitR).toFixed(1)},${(cy + Math.sin(mp.angle) * hitR).toFixed(1)} ${(cx + Math.cos(a2) * hitR).toFixed(1)},${(cy + Math.sin(a2) * hitR).toFixed(1)}`
-          return (
-            <g
-              key={axis.id}
-              className="ca-ins-radar-axis-group"
-              onMouseEnter={() => setHoveredId(axis.id)}
-              onMouseLeave={() => setHoveredId(cur => (cur === axis.id ? '' : cur))}
-            >
-              <polygon points={wedge} fill="transparent" />
-              <circle cx={mp.x} cy={mp.y} r={isHot ? 4 : 2.8} className="ca-ins-radar-dot-market" />
-              {hasWorkDelta && (axis.withWorkAxisVal || 0) > (axis.resumeAxisVal || 0) && (
-                <circle cx={wp.x} cy={wp.y} r={isHot ? 4 : 3} className="ca-ins-radar-dot-work" />
-              )}
-              {hasResume && (
-                <circle cx={rp.x} cy={rp.y} r={isHot ? 4.2 : 3} className="ca-ins-radar-dot-resume" />
-              )}
-              <text
-                x={lp.x}
-                y={lp.y + dy}
-                textAnchor={anchor}
-                className={`ca-ins-radar-label${isHot ? ' is-active' : ''}`}
-              >
-                {axis.label}
-              </text>
-            </g>
-          )
-        })}
-      </svg>
-
-      <div className="ca-ins-radar-foot">
-        {activeAxis ? (
-          <div className="ca-ins-radar-readout">
-            <div className="ca-ins-radar-readout-line">
-              <strong>{activeAxis.label}</strong>
-              <span>{t('insights.radarAxisMarket', { pct: activeAxis.marketPct, count: activeAxis.marketCount })}</span>
-              {hasResume && (
-                <span>· {t('insights.radarAxisResume', { pct: activeAxis.resumeCoveragePct })}</span>
-              )}
-            </div>
-            {activeAxis.gapSkill && (
-              <div className="ca-ins-radar-readout-sub">
-                <span className="ca-ins-radar-gap-hint">{t('insights.radarAxisGap', { skill: shortSkillTag(activeAxis.gapSkill) })}</span>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="ca-ins-radar-legend">
-            <span><i className="ca-ins-swatch is-market" />{t('insights.legendMarketPull')}</span>
-            {hasResume && <span><i className="ca-ins-swatch is-resume" />{t('insights.legendYourResume')}</span>}
-            {hasWorkDelta && <span><i className="ca-ins-swatch is-work" />{t('insights.legendWithWork')}</span>}
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
-
-/* ==========================================================================
-   Chart 2: 2D Skill Quadrant Bubble Matrix (Company Breadth × JD Density)
-   ========================================================================== */
-function estimateLabelWidth(text) {
-  let w = 0
-  for (const ch of String(text || '')) {
-    w += /[\u4e00-\u9fff]/u.test(ch) ? 10.5 : 6.2
-  }
-  return w + 4
-}
-
-function SkillQuadrantChart({ skills = [], totalCompanies = 1, hasWorkOnly = false, onSelectSkill, t }) {
-  const [hoveredId, setHoveredId] = React.useState('')
-
-  const plotW = 760
-  const plotH = 330
-  const padL = 62
-  const padR = 28
-  const padT = 28
-  const padB = 46
-  const innerW = plotW - padL - padR
-  const innerH = plotH - padT - padB
-
-  const layout = React.useMemo(() => {
-    if (!skills.length) return null
-    const seniorVals = skills.map(s => Number(s.seniorPct ?? 0))
-    const pcts = skills.map(s => Number(s.pct || 0))
-    const maxCount = Math.max(1, ...skills.map(s => Number(s.count || 0)))
-
-    const rawMinX = Math.min(...seniorVals)
-    const rawMaxX = Math.max(...seniorVals)
-    const xMin = Math.max(0, Math.floor(Math.max(0, rawMinX - 5) / 5) * 5)
-    const xMax = Math.min(100, Math.max(xMin + 20, Math.ceil((rawMaxX + 5) / 5) * 5))
-
-    const rawMinP = Math.min(...pcts)
-    const rawMaxP = Math.max(...pcts)
-    const yMin = Math.max(0, Math.floor(Math.max(0, rawMinP - 5) / 5) * 5)
-    const yMax = Math.min(100, Math.max(yMin + 20, Math.ceil((rawMaxP + 6) / 10) * 10))
-
-    // Adaptive median quadrant splitters
-    const sortedX = [...seniorVals].sort((a, b) => a - b)
-    const sortedP = [...pcts].sort((a, b) => a - b)
-    const medX = sortedX[Math.floor(sortedX.length / 2)]
-    const medP = sortedP[Math.floor(sortedP.length / 2)]
-    const toX = v => padL + ((v - xMin) / Math.max(1, xMax - xMin)) * innerW
-    const toY = p => padT + (1 - (p - yMin) / Math.max(1, yMax - yMin)) * innerH
-
-    const midX = Math.max(padL + innerW * 0.28, Math.min(plotW - padR - innerW * 0.25, toX(medX)))
-    const midY = Math.max(padT + innerH * 0.25, Math.min(plotH - padB - innerH * 0.25, toY(medP)))
-
-    // Step 1: initial positions with jewel-like radii (5.5..13.5)
-    const nodes = skills.map((skill, idx) => {
-      const sv = Number(skill.seniorPct ?? 0)
-      const p = Number(skill.pct || 0)
-      const r = 5.5 + Math.sqrt((skill.count || 1) / maxCount) * 8
-      return {
-        skill,
-        rank: idx,
-        r,
-        anchorX: toX(sv),
-        anchorY: toY(p),
-        x: Math.max(padL + r + 6, Math.min(plotW - padR - r - 6, toX(sv))),
-        y: Math.max(padT + r + 6, Math.min(plotH - padB - r - 6, toY(p))),
-      }
-    })
-
-    // Step 2: gentle 28-pass 2D force relaxation keeping bubbles faithful to coordinates without overlapping
-    for (let iter = 0; iter < 28; iter += 1) {
-      for (let i = 0; i < nodes.length; i += 1) {
-        for (let j = i + 1; j < nodes.length; j += 1) {
-          const a = nodes[i]
-          const b = nodes[j]
-          let dx = b.x - a.x
-          let dy = b.y - a.y
-          let dist = Math.hypot(dx, dy)
-          const minDist = a.r + b.r + 7
-          if (dist < minDist) {
-            if (dist < 0.01) {
-              dx = (i % 2 === 0 ? 1 : -1)
-              dy = (j % 2 === 0 ? 0.6 : -0.6)
-              dist = Math.hypot(dx, dy)
-            }
-            const push = (minDist - dist) * 0.45
-            const ux = dx / dist
-            const uy = dy / dist
-            a.x -= ux * push
-            a.y -= uy * push
-            b.x += ux * push
-            b.y += uy * push
-          }
-        }
-      }
-      // Pull lightly back toward true coordinates & clamp within plot box
-      for (const n of nodes) {
-        n.x += (n.anchorX - n.x) * 0.06
-        n.y += (n.anchorY - n.y) * 0.06
-        n.x = Math.max(padL + n.r + 6, Math.min(plotW - padR - n.r - 6, n.x))
-        n.y = Math.max(padT + n.r + 6, Math.min(plotH - padB - n.r - 6, n.y))
-      }
-    }
-
-    // Step 3: 4-way bounding-box label placement solver (zero label/bubble overlap & zero edge clipping)
-    const placedBoxes = []
-    const labelH = 14
-    const boxOverlaps = (box, other) => !(
-      box.x2 < other.x1 - 3 || box.x1 > other.x2 + 3 || box.y2 < other.y1 - 2 || box.y1 > other.y2 + 2
-    )
-    const boxHitsBubble = (box, selfIdx) => nodes.some((n, idx) => {
-      if (idx === selfIdx) return false
-      const nearestX = Math.max(box.x1, Math.min(n.x, box.x2))
-      const nearestY = Math.max(box.y1, Math.min(n.y, box.y2))
-      return Math.hypot(n.x - nearestX, n.y - nearestY) < n.r + 3
-    })
-
-    const positioned = nodes.map((node, idx) => {
-      const tag = shortSkillTag(node.skill.label)
-      const lw = estimateLabelWidth(tag)
-      const candidates = [
-        // Right
-        { anchor: 'start', lx: node.x + node.r + 6, ly: node.y + 3.5, x1: node.x + node.r + 6, x2: node.x + node.r + 6 + lw, y1: node.y - 7, y2: node.y + 7 },
-        // Left
-        { anchor: 'end', lx: node.x - node.r - 6, ly: node.y + 3.5, x1: node.x - node.r - 6 - lw, x2: node.x - node.r - 6, y1: node.y - 7, y2: node.y + 7 },
-        // Top
-        { anchor: 'middle', lx: node.x, ly: node.y - node.r - 5, x1: node.x - lw / 2, x2: node.x + lw / 2, y1: node.y - node.r - 5 - labelH, y2: node.y - node.r - 3 },
-        // Bottom
-        { anchor: 'middle', lx: node.x, ly: node.y + node.r + 13, x1: node.x - lw / 2, x2: node.x + lw / 2, y1: node.y + node.r + 2, y2: node.y + node.r + 2 + labelH },
-      ]
-      let chosen = null
-      for (const c of candidates) {
-        const inBounds = c.x1 >= padL + 2 && c.x2 <= plotW - padR - 2 && c.y1 >= padT + 2 && c.y2 <= plotH - padB - 2
-        if (!inBounds) continue
-        if (placedBoxes.some(b => boxOverlaps(c, b))) continue
-        if (boxHitsBubble(c, idx)) continue
-        chosen = c
-        break
-      }
-      // Show label cleanly for all collision-free bubbles (prioritizing top ranks & in_work_only)
-      const defaultVisible = Boolean(chosen) && (idx < 12 || node.skill.coverage === 'in_work_only')
-      if (defaultVisible && chosen) placedBoxes.push(chosen)
-      // Fallback placement for hover state if a low-rank bubble was crowded out
-      const hoverPlacement = chosen || candidates.find(c => c.x1 >= padL && c.x2 <= plotW - padR) || candidates[1]
-      return { ...node, tag, labelPos: hoverPlacement, defaultVisible }
-    })
-
-    // Build crisp percentage X ticks & Y ticks
-    const xMid = Math.round((xMin + xMax) / 2)
-    const xTicks = [xMin, xMid, xMax]
-    const yMid = Math.round((yMin + yMax) / 2)
-    const yTicks = [yMin, yMid, yMax]
-
-    return { points: positioned, midX, midY, xTicks, yTicks, toX, toY }
-  }, [skills, innerW, innerH])
-
-  if (!layout) {
-    return <p className="ca-meta" style={{ margin: '12px 0' }}>{t('insights.noSkillsInFilter')}</p>
-  }
-
-  const { points, midX, midY, xTicks, yTicks, toX, toY } = layout
-  const hovered = points.find(p => p.skill.id === hoveredId) ?? null
-
-  return (
-    <div className="ca-ins-quad-wrap">
-      <div className="ca-ins-quad-inspector" aria-live="polite">
-        {hovered ? (
-          <div className="ca-ins-quad-readout">
-            <strong>{hovered.skill.label}</strong>
-            <span className={`ca-insights-cov-dot is-${hovered.skill.coverage}`}>
-              {hovered.skill.coverage === 'covered'
-                ? t('insights.covCovered')
-                : hovered.skill.coverage === 'in_work_only'
-                  ? t('insights.covWorkOnly')
-                  : t('insights.covGap')}
-            </span>
-            <span className="ca-meta">
-              {t('insights.quadHoverStat', {
-                pct: hovered.skill.pct,
-                count: hovered.skill.count,
-                seniorPct: hovered.skill.seniorPct ?? 0,
-                companies: hovered.skill.companyCount ?? 1,
-                totalCompanies: Math.max(1, totalCompanies),
-              })}
-            </span>
-            {hovered.skill.deltaPct !== null && hovered.skill.deltaPct !== 0 && (
-              <span className={`ca-insights-delta is-${hovered.skill.trend}`}>
-                {hovered.skill.deltaPct > 0 ? `↑ +${hovered.skill.deltaPct}%` : `↓ ${hovered.skill.deltaPct}%`}
-              </span>
-            )}
-          </div>
-        ) : (
-          <div className="ca-ins-quad-legend">
-            <span><i className="ca-ins-dot is-covered" />{t('insights.covCovered')}</span>
-            {hasWorkOnly && <span><i className="ca-ins-dot is-in_work_only" />{t('insights.covWorkOnly')}</span>}
-            <span><i className="ca-ins-dot is-gap" />{t('insights.covGap')}</span>
-          </div>
-        )}
-      </div>
-
-      <svg
-        className="ca-ins-quad-svg"
-        viewBox={`0 0 ${plotW} ${plotH}`}
-        role="img"
-        aria-label={t('insights.quadChartAria')}
-      >
-        {/* Subtle quadrant shading for Top-Right Core Consensus zone */}
-        <rect
-          x={midX}
-          y={padT}
-          width={plotW - padR - midX}
-          height={midY - padT}
-          className="ca-ins-quad-core-bg"
-          rx="6"
-        />
-
-        {/* Horizontal Y-grid & ticks */}
-        {yTicks.map(tick => {
-          const y = toY(tick)
-          return (
-            <g key={`y-${tick}`}>
-              <line x1={padL} y1={y} x2={plotW - padR} y2={y} stroke="currentColor" strokeOpacity="0.07" strokeWidth="0.75" />
-              <text x={padL - 10} y={y + 3.5} textAnchor="end" className="ca-ins-axis-tick">{tick}%</text>
-            </g>
-          )
-        })}
-
-        {/* Vertical X-grid & seniority-% ticks */}
-        {xTicks.map(tick => {
-          const x = toX(tick)
-          return (
-            <g key={`x-${tick}`}>
-              <line x1={x} y1={padT} x2={x} y2={plotH - padB} stroke="currentColor" strokeOpacity="0.06" strokeWidth="0.75" />
-              <text x={x} y={plotH - padB + 14} textAnchor="middle" className="ca-ins-axis-tick">
-                {tick}%
-              </text>
-            </g>
-          )
-        })}
-
-        {/* Median Quadrant Dividers */}
-        <line x1={midX} y1={padT} x2={midX} y2={plotH - padB} stroke="currentColor" strokeOpacity="0.16" strokeDasharray="3 3" />
-        <line x1={padL} y1={midY} x2={plotW - padR} y2={midY} stroke="currentColor" strokeOpacity="0.16" strokeDasharray="3 3" />
-
-        {/* Quadrant corner watermarks */}
-        <text x={plotW - padR - 8} y={padT + 14} textAnchor="end" className="ca-ins-quad-watermark is-core">
-          {t('insights.quadTopRight')}
-        </text>
-        <text x={padL + 8} y={padT + 14} textAnchor="start" className="ca-ins-quad-watermark">
-          {t('insights.quadTopLeft')}
-        </text>
-        <text x={plotW - padR - 8} y={plotH - padB - 7} textAnchor="end" className="ca-ins-quad-watermark">
-          {t('insights.quadBottomRight')}
-        </text>
-        <text x={padL + 8} y={plotH - padB - 7} textAnchor="start" className="ca-ins-quad-watermark">
-          {t('insights.quadBottomLeft')}
-        </text>
-
-        {/* Axis Titles — cleanly separated from tick labels */}
-        <text x={padL + innerW / 2} y={plotH - 8} textAnchor="middle" className="ca-ins-axis-title">
-          {t('insights.quadXAxis')}
-        </text>
-        <text x={15} y={padT + innerH / 2} textAnchor="middle" transform={`rotate(-90 15 ${padT + innerH / 2})`} className="ca-ins-axis-title">
-          {t('insights.quadYAxis')}
-        </text>
-
-        {/* Bubbles (render non-hovered first, hovered on top) */}
-        {[...points]
-          .sort((a, b) => Number(a.skill.id === hoveredId) - Number(b.skill.id === hoveredId))
-          .map(({ skill, x, y, r, tag, labelPos, defaultVisible }) => {
-            const isHot = hoveredId === skill.id
-            const isDim = Boolean(hoveredId) && !isHot
-            const showLabel = isHot || defaultVisible
-            return (
-              <g
-                key={skill.id}
-                className={`ca-ins-bubble is-${skill.coverage}${isHot ? ' is-active' : ''}${isDim ? ' is-dim' : ''}`}
-                onMouseEnter={() => setHoveredId(skill.id)}
-                onMouseLeave={() => setHoveredId('')}
-                onClick={() => onSelectSkill?.(skill)}
-              >
-                {skill.coverage === 'in_work_only' && (
-                  <circle cx={x} cy={y} r={r + 3.5} className="ca-ins-bubble-halo" />
-                )}
-                <circle cx={x} cy={y} r={isHot ? r + 2 : r} className="ca-ins-bubble-core" />
-                {showLabel && labelPos && (
-                  <text
-                    x={labelPos.lx}
-                    y={labelPos.ly}
-                    textAnchor={labelPos.anchor}
-                    className="ca-ins-bubble-label"
-                  >
-                    {tag}
-                  </text>
-                )}
-              </g>
-            )
-          })}
-      </svg>
-    </div>
-  )
+  return `我想针对目标岗位要求的「${skill}」补录一条真实工作事实，请用 career_broker_record_work_win 帮我整理：确认我本人做了什么、可核验结果口径和出处指针（PR/文档/会话），先存为私有待审事实，绝不编造。`
 }
 
 /* ==========================================================================
@@ -823,7 +353,7 @@ function PatrolActivityChart({ series = [], history = [], t }) {
       </svg>
 
       <div className="ca-ins-activity-foot">
-        <div className="ca-ins-radar-legend">
+        <div className="ca-ins-activity-legend">
           <span><i className="ca-ins-swatch is-resume" />{t('insights.legendAdded')}</span>
           <span><i className="ca-ins-swatch is-muted" />{t('insights.legendClosed')}</span>
           {snapPolyline && <span><i className="ca-ins-swatch is-market" />{t('insights.legendActivePool')}</span>}
@@ -854,14 +384,7 @@ export default function MarketInsights({
   const { t, locale } = useI18n()
   const [scope, setScope] = React.useState('target') // 'target' | 'all'
   const [skillFilter, setSkillFilter] = React.useState('all') // 'all' | 'covered' | 'in_work_only' | 'gap'
-  const [skillView, setSkillView] = React.useState('quadrant') // 'quadrant' | 'table'
   const insightsRootRef = React.useRef(null)
-  const skillViewTouchedRef = React.useRef(false)
-  React.useLayoutEffect(() => {
-    if (skillViewTouchedRef.current) return
-    const pageW = insightsRootRef.current?.closest?.('.ca-page')?.clientWidth
-    if (pageW && pageW < 540) setSkillView('table')
-  }, [])
   const [strategyTab, setStrategyTab] = React.useState('align') // 'align' | 'trends' | 'tiers'
   const [strategyCollapsed, setStrategyCollapsedState] = React.useState(() => readProfileSession('insightBriefCollapsed') === '1')
   React.useEffect(() => subscribeProfileChange(() => {
@@ -915,10 +438,10 @@ export default function MarketInsights({
   const running = insightOp.running || Boolean(radar?.running)
   const activeCount = stats?.activeCount ?? 0
   const jdCount = stats?.jdCount ?? 0
+  const titleOnlyCount = stats?.titleOnlyCount ?? Math.max(0, activeCount - jdCount)
   const companyCount = stats?.companyCount ?? 0
+  const jdCompanyCount = stats?.jdCompanyCount ?? companyCount
   const sampleJobCount = jdCount || activeCount
-  const sampleSufficient = sampleJobCount >= MIN_MARKET_INSIGHT_JDS && companyCount >= MIN_MARKET_INSIGHT_COMPANIES
-  const effectiveSkillView = sampleSufficient ? skillView : 'table'
   const totalActiveCount = allStats?.activeCount ?? activeCount
   const hasAnyJobs = totalActiveCount > 0
 
@@ -1008,7 +531,6 @@ export default function MarketInsights({
       || list(report.personalAlignment?.strengths).length > 0
       || list(report.personalAlignment?.hiddenGems).length > 0
       || list(report.personalAlignment?.gaps).length > 0
-      || list(report.actionPlan).length > 0
     ),
   )
 
@@ -1146,33 +668,33 @@ export default function MarketInsights({
       )}
 
       {/* ================================================================
-          SECTION 1: FOCAL HERO — Dynamic Capability Radar + Verdict & Telemetry
+          SECTION 1: SAMPLE BOUNDARY & COVERAGE SUMMARY
          ================================================================ */}
-      <section className={`ca-ins-hero${sampleSufficient ? '' : ' is-low-sample'}`} aria-label={t('insights.heroAria')}>
-        {sampleSufficient && (
-          <div className="ca-ins-hero-visual">
-            <div className="ca-ins-hero-visual-head">
-              <div className="ca-ins-title-with-tip">
-                <span className="ca-ins-kicker">{t('insights.radarTitle')}</span>
-                <HelpTip title={t('insights.radarTitle')} text={t('insights.radarHelpTip')} />
-              </div>
-            </div>
-            <CapabilityRadarChart axes={radarAxes} hasResume={coverage.hasResume} t={t} />
-          </div>
-        )}
-
+      <section className="ca-ins-hero" aria-label={t('insights.heroAria')}>
         <div className="ca-ins-hero-main">
-          {!sampleSufficient && (
-            <div className="ca-ins-low-sample" role="status">
-              <strong>{t('insights.lowSampleTitle')}</strong>
-              <span>{t('insights.lowSampleDesc', {
-                companies: companyCount,
-                jds: sampleJobCount,
-                minCompanies: MIN_MARKET_INSIGHT_COMPANIES,
-                minJds: MIN_MARKET_INSIGHT_JDS,
-              })}</span>
-            </div>
-          )}
+          <div className="ca-ins-sample-boundary" role="status">
+            <span>
+              {titleOnlyCount > 0
+                ? t('insights.sampleBoundaryWithTitleOnly', {
+                    companies: jdCompanyCount,
+                    jds: jdCount,
+                    titleOnly: titleOnlyCount,
+                  })
+                : t('insights.sampleBoundaryExact', {
+                    companies: jdCompanyCount,
+                    jds: jdCount || activeCount,
+                  })}
+            </span>
+            {sampleJobCount < MIN_MARKET_INSIGHT_JDS || companyCount < MIN_MARKET_INSIGHT_COMPANIES ? (
+              <span className="ca-meta">
+                {' '}
+                {t('insights.sampleSmallNote', {
+                  minCompanies: MIN_MARKET_INSIGHT_COMPANIES,
+                  minJds: MIN_MARKET_INSIGHT_JDS,
+                })}
+              </span>
+            ) : null}
+          </div>
           <div className="ca-ins-hero-meta-row">
             <span className="ca-inline-mark ca-ins-kicker">
               <DeepSeekMark size={13} />
@@ -1329,7 +851,6 @@ export default function MarketInsights({
                   {t('insights.collapsedSummary', {
                     trends: list(report.hotTrends).length,
                     gaps: list(report.personalAlignment?.gaps).length,
-                    actions: list(report.actionPlan).length,
                   })}
                 </span>
               </span>
@@ -1429,8 +950,10 @@ export default function MarketInsights({
                       ))}
                     </div>
                   )}
+                </div>
 
-                  {list(report.personalAlignment?.gaps).length > 0 && (
+                {list(report.personalAlignment?.gaps).length > 0 && (
+                  <div className="ca-insights-col">
                     <div className="ca-insights-subblock">
                       <span className="ca-insights-subblock-label">{t('insights.gapsLabel')}</span>
                       {report.personalAlignment.gaps.map((gap, idx) => (
@@ -1465,61 +988,6 @@ export default function MarketInsights({
                         </div>
                       ))}
                     </div>
-                  )}
-                </div>
-
-                {list(report.actionPlan).length > 0 && (
-                  <div className="ca-insights-col">
-                    <span className="ca-insights-subblock-label">{t('insights.actionPlanTitle')}</span>
-                    <ol className="ca-insights-action-list">
-                      {report.actionPlan.map((step, idx) => (
-                        <li key={`${step.title}-${idx}`} className="ca-insights-action-item">
-                          <div className="ca-insights-action-head">
-                            <strong>{step.title}</strong>
-                            <span className="ca-insights-horizon-chip">{horizonLabel(step.horizon, t)}</span>
-                          </div>
-                          <p>{step.detail}</p>
-                          <div className="ca-insights-action-links">
-                            {step.kind === 'resume' && (
-                              <button
-                                type="button"
-                                className="ca-text-button"
-                                onClick={() => {
-                                  const prompt = buildResumeWeavePrompt({
-                                    title: step.title,
-                                    detail: step.detail,
-                                    locale,
-                                  })
-                                  const reportSources = Array.isArray(reportEntry?.provenance?.sourceIds) ? reportEntry.provenance.sourceIds.filter(Boolean) : []
-                                  onResumeWithPrompt?.(reportSources.length ? { text: prompt, sourceIds: reportSources } : prompt)
-                                }}
-                              >
-                                {t('insights.weaveIntoResume')}
-                              </button>
-                            )}
-                            {step.filterTerm && (
-                              <button type="button" className="ca-text-button" onClick={() => jumpToTermJobs(step.filterTerm)}>
-                                {t('insights.viewMatchingJds', { term: step.filterTerm })}
-                              </button>
-                            )}
-                            {step.studyTopic && (
-                              <button
-                                type="button"
-                                className="ca-text-button"
-                                onClick={() => onStartSession?.(buildStudyPrompt({
-                                  topic: step.studyTopic,
-                                  why: step.detail,
-                                  goal: config.goal,
-                                  locale,
-                                }))}
-                              >
-                                {t('insights.studyInDsh')}
-                              </button>
-                            )}
-                          </div>
-                        </li>
-                      ))}
-                    </ol>
                   </div>
                 )}
               </div>
@@ -1574,15 +1042,15 @@ export default function MarketInsights({
       )}
 
       {/* ================================================================
-          SECTION 3: 2D Skill Value Quadrant (Seniority Bar × JD Density)
+          SECTION 3: Verifiable JD Requirement × Evidence Coverage Table
          ================================================================ */}
-      <section className="ca-ins-card" aria-label={t('insights.quadChartAria')}>
+      <section className="ca-ins-card" aria-label={t('insights.tableAria')}>
         <div className="ca-ins-card-head is-wrap">
           <div className="ca-ins-title-with-tip">
-            <h4>{t('insights.quadTitle')}</h4>
+            <h4>{t('insights.tableTitle')}</h4>
             <HelpTip
-              title={t('insights.quadTitle')}
-              text={t('insights.quadSub', { count: jdCount || activeCount })}
+              title={t('insights.tableTitle')}
+              text={t('insights.tableSub', { count: jdCount || activeCount })}
             />
           </div>
           <div className="ca-ins-card-tools">
@@ -1602,39 +1070,11 @@ export default function MarketInsights({
                 ))}
               </div>
             )}
-            {sampleSufficient && (
-              <div className="ca-insights-filter-pills" role="tablist" aria-label={t('insights.viewModeAria')}>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={effectiveSkillView === 'quadrant'}
-                  className={`ca-insights-filter-pill${effectiveSkillView === 'quadrant' ? ' is-active' : ''}`}
-                  onClick={() => { skillViewTouchedRef.current = true; setSkillView('quadrant') }}
-                >
-                  {t('insights.viewQuadrant')}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={effectiveSkillView === 'table'}
-                  className={`ca-insights-filter-pill${effectiveSkillView === 'table' ? ' is-active' : ''}`}
-                  onClick={() => { skillViewTouchedRef.current = true; setSkillView('table') }}
-                >
-                  {t('insights.viewTable')}
-                </button>
-              </div>
-            )}
           </div>
         </div>
 
-        {effectiveSkillView === 'quadrant' ? (
-          <SkillQuadrantChart
-            skills={filteredSkills}
-            totalCompanies={stats?.companyCount ?? 1}
-            hasWorkOnly={hasWorkOnly}
-            onSelectSkill={skill => jumpToTermJobs(skill.label, skill.jobIds)}
-            t={t}
-          />
+        {filteredSkills.length === 0 ? (
+          <p className="ca-meta" style={{ margin: '12px 0' }}>{t('insights.noSkillsInFilter')}</p>
         ) : (
           <div className="ca-ins-table-wrap">
             <table className="ca-ins-table">
@@ -1645,6 +1085,7 @@ export default function MarketInsights({
                   <th className="is-num">{t('insights.tableCompaniesCol')}</th>
                   <th className="is-num">{t('insights.tableJobsCol')}</th>
                   <th className="is-num">{t('insights.tableShareCol')}</th>
+                  <th className="is-num">{t('insights.tableActionCol')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1660,7 +1101,7 @@ export default function MarketInsights({
                             : t('insights.covGap')}
                       </span>
                     </td>
-                    <td className="is-num">{skill.companyCount ?? 1} / {stats?.companyCount ?? 1}</td>
+                    <td className="is-num">{skill.companyCount ?? 1} / {Math.max(1, jdCompanyCount)}</td>
                     <td className="is-num">{skill.count}</td>
                     <td className="is-num">
                       <b>{skill.pct}%</b>
@@ -1668,6 +1109,43 @@ export default function MarketInsights({
                         <span className={`ca-insights-delta is-${skill.trend}`} style={{ marginLeft: 6 }}>
                           {skill.deltaPct > 0 ? `+${skill.deltaPct}%` : `${skill.deltaPct}%`}
                         </span>
+                      )}
+                    </td>
+                    <td className="is-num" onClick={e => e.stopPropagation()}>
+                      {skill.coverage === 'in_work_only' ? (
+                        <button
+                          type="button"
+                          className="ca-text-button"
+                          onClick={() => {
+                            const leadEvidence = skill.matchedEvidence?.[0]
+                            const prompt = buildResumeWeavePrompt({
+                              title: leadEvidence?.title || skill.label,
+                              detail: `${skill.label} (${skill.pct}%)`,
+                              locale,
+                            })
+                            const leadSourceId = leadEvidence?.sourceId || (leadEvidence?.id ? evidenceSourceById.get(leadEvidence.id) : '')
+                            const sourceIds = leadSourceId ? [leadSourceId] : []
+                            onResumeWithPrompt?.(sourceIds.length ? { text: prompt, sourceIds } : prompt)
+                          }}
+                        >
+                          {t('insights.addShort')}
+                        </button>
+                      ) : skill.coverage === 'gap' && typeof onStartSession === 'function' ? (
+                        <button
+                          type="button"
+                          className="ca-text-button"
+                          onClick={() => onStartSession(buildRecordFactPrompt({ skill: skill.label, goal: config.goal, locale }))}
+                        >
+                          {t('insights.recordFactBtn')}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ca-text-button"
+                          onClick={() => jumpToTermJobs(skill.label, skill.jobIds)}
+                        >
+                          {t('insights.viewJobsShort')}
+                        </button>
                       )}
                     </td>
                   </tr>
