@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import { uiLanguageDirective } from './i18n/prompt.mjs'
 import { CN_PROVIDERS } from './host-provenance.mjs'
+import { CITY_ALIAS_GROUPS, extractTargetCities } from './job-triage.mjs'
+import { SAVED_STAGE_SET } from './jobs-deck.mjs'
 import { isNonExperienceResumeLine } from './resume-apply.mjs'
 import { RESUME_SNAPSHOT_MAX_CHARS, segmentTextForRubric } from './triage-rubric.mjs'
 
@@ -569,15 +571,108 @@ const ROLE_CLUSTERS = [
 }))
 
 const LOCATION_RULES = [
-  { id: 'shanghai', zh: '上海', en: 'Shanghai', patterns: compilePatterns(['上海', 'Shanghai']) },
-  { id: 'beijing', zh: '北京', en: 'Beijing', patterns: compilePatterns(['北京', 'Beijing']) },
-  { id: 'shenzhen', zh: '深圳', en: 'Shenzhen', patterns: compilePatterns(['深圳', 'Shenzhen']) },
-  { id: 'hangzhou', zh: '杭州', en: 'Hangzhou', patterns: compilePatterns(['杭州', 'Hangzhou']) },
-  { id: 'guangzhou', zh: '广州', en: 'Guangzhou', patterns: compilePatterns(['广州', 'Guangzhou']) },
-  { id: 'chengdu', zh: '成都', en: 'Chengdu', patterns: compilePatterns(['成都', 'Chengdu']) },
-  { id: 'remote', zh: '远程 / 混合', en: 'Remote / Hybrid', patterns: compilePatterns(['远程', '居家办公', 'Remote', 'Hybrid', '混合办公', 'Distributed']) },
-  { id: 'overseas', zh: '海外 / 港澳台', en: 'Global / APAC / US', patterns: compilePatterns(['新加坡', 'Singapore', '香港', 'Hong Kong', 'San Francisco', 'New York', 'Seattle', 'London', 'Tokyo', '硅谷', '美国', '日本']) },
+  { id: 'shanghai', zh: '上海', en: 'Shanghai', addToken: '上海', patterns: compilePatterns(['上海', 'Shanghai']) },
+  { id: 'beijing', zh: '北京', en: 'Beijing', addToken: '北京', patterns: compilePatterns(['北京', 'Beijing']) },
+  { id: 'shenzhen', zh: '深圳', en: 'Shenzhen', addToken: '深圳', patterns: compilePatterns(['深圳', 'Shenzhen']) },
+  { id: 'hangzhou', zh: '杭州', en: 'Hangzhou', addToken: '杭州', patterns: compilePatterns(['杭州', 'Hangzhou']) },
+  { id: 'guangzhou', zh: '广州', en: 'Guangzhou', addToken: '广州', patterns: compilePatterns(['广州', 'Guangzhou']) },
+  { id: 'chengdu', zh: '成都', en: 'Chengdu', addToken: '成都', patterns: compilePatterns(['成都', 'Chengdu']) },
+  { id: 'nanjing', zh: '南京', en: 'Nanjing', addToken: '南京', patterns: compilePatterns(['南京', 'Nanjing']) },
+  { id: 'suzhou', zh: '苏州', en: 'Suzhou', addToken: '苏州', patterns: compilePatterns(['苏州', 'Suzhou']) },
+  { id: 'wuhan', zh: '武汉', en: 'Wuhan', addToken: '武汉', patterns: compilePatterns(['武汉', 'Wuhan']) },
+  { id: 'xian', zh: '西安', en: "Xi'an", addToken: '西安', patterns: compilePatterns(['西安', 'Xian', "Xi'an"]) },
+  { id: 'chongqing', zh: '重庆', en: 'Chongqing', addToken: '重庆', patterns: compilePatterns(['重庆', 'Chongqing']) },
+  { id: 'tianjin', zh: '天津', en: 'Tianjin', addToken: '天津', patterns: compilePatterns(['天津', 'Tianjin']) },
+  { id: 'xiamen', zh: '厦门', en: 'Xiamen', addToken: '厦门', patterns: compilePatterns(['厦门', 'Xiamen']) },
+  { id: 'hefei', zh: '合肥', en: 'Hefei', addToken: '合肥', patterns: compilePatterns(['合肥', 'Hefei']) },
+  { id: 'changsha', zh: '长沙', en: 'Changsha', addToken: '长沙', patterns: compilePatterns(['长沙', 'Changsha']) },
+  { id: 'remote', zh: '远程 / 混合', en: 'Remote / Hybrid', addToken: '远程', patterns: compilePatterns(['远程', '居家办公', 'Remote', 'Hybrid', '混合办公', 'Distributed']) },
+  { id: 'overseas', zh: '海外 / 港澳台', en: 'Global / APAC / US', addToken: '', patterns: compilePatterns(['新加坡', 'Singapore', '香港', 'Hong Kong', 'San Francisco', 'New York', 'Seattle', 'London', 'Tokyo', '硅谷', '美国', '日本']) },
 ]
+
+const SKIP_RAW_CITY_RE = /^(?:中国|国内|全国|不限|未注明|其他|其它|china|nationwide|anywhere|multiple|unknown|tbd)$/iu
+const PROVINCE_PREFIX_RE = /^(?:中国|国内|广东省?|浙江省?|江苏省?|四川省?|湖北省?|陕西省?|福建省?|安徽省?|湖南省?|山东省?|河南省?)[·/\-\s]*/u
+
+function resolveCityRule(text = '') {
+  const clean = String(text || '').trim()
+  if (!clean) return null
+  for (const rule of LOCATION_RULES) {
+    if (matchesAny(clean, rule.patterns)) return rule
+  }
+  return null
+}
+
+/**
+ * Normalizes messy location strings ("北京市", "北京/朝阳", "Shanghai, China") into one clean city bucket.
+ */
+export function resolvePrimaryCity(rawLocation = '', locale = 'zh') {
+  const isEn = locale === 'en'
+  const raw = String(rawLocation || '').trim()
+  if (!raw) return null
+  const parts = raw
+    .split(/[\/,，、;；|·\s]+/u)
+    .map(p => p.replace(PROVINCE_PREFIX_RE, '').replace(/市$/u, '').trim())
+    .filter(p => p && !SKIP_RAW_CITY_RE.test(p))
+  for (const part of parts) {
+    const rule = resolveCityRule(part)
+    if (rule) {
+      return {
+        id: rule.id,
+        label: isEn ? rule.en : rule.zh,
+        addToken: isEn && rule.id === 'remote' ? 'Remote' : rule.addToken,
+      }
+    }
+  }
+  const fallbackRule = resolveCityRule(raw)
+  if (fallbackRule) {
+    return {
+      id: fallbackRule.id,
+      label: isEn ? fallbackRule.en : fallbackRule.zh,
+      addToken: isEn && fallbackRule.id === 'remote' ? 'Remote' : fallbackRule.addToken,
+    }
+  }
+  const first = parts[0] || ''
+  if (!first || first.length > 12 || SKIP_RAW_CITY_RE.test(first)) return null
+  return {
+    id: `city:${first.toLowerCase()}`,
+    label: first,
+    addToken: first,
+  }
+}
+
+function resolveTargetCitySet(goal = '', searchTerms = []) {
+  const tokens = extractTargetCities(goal, searchTerms, '')
+  const ids = new Set()
+  for (const tok of tokens) {
+    const rule = resolveCityRule(tok)
+    if (rule) {
+      ids.add(rule.id)
+      continue
+    }
+    const low = String(tok || '').trim().toLowerCase().replace(/市$/u, '')
+    const group = CITY_ALIAS_GROUPS.find(g => g.includes(low))
+    if (group?.[0]) {
+      const groupedRule = resolveCityRule(group[0])
+      ids.add(groupedRule ? groupedRule.id : `city:${group[0]}`)
+    } else if (low) {
+      ids.add(`city:${low}`)
+    }
+  }
+  return ids
+}
+
+export function appendCityToGoal(goal = '', cityToken = '') {
+  const cleanCity = String(cityToken || '').trim().replace(/市$/u, '')
+  const cleanGoal = String(goal || '').trim()
+  if (!cleanCity) return cleanGoal
+  const targetRule = resolveCityRule(cleanCity)
+  const existingIds = resolveTargetCitySet(cleanGoal, [])
+  if (targetRule && existingIds.has(targetRule.id)) return cleanGoal
+  if (!targetRule && existingIds.has(`city:${cleanCity.toLowerCase()}`)) return cleanGoal
+  if (!cleanGoal) return cleanCity
+  const sep = /[\u4e00-\u9fff]/u.test(cleanGoal) ? ' · ' : ', '
+  return `${cleanGoal}${sep}${cleanCity}`
+}
 
 const SENIOR_TITLE_RE = /(?:资深|专家|首席|架构师|负责人|总监|主管|合伙人|VP|Head of|Lead|Tech Lead|Staff|Principal|Senior|Sr\.|Director|Architect|P7|P8|P9|3-1|3-2|T10|T11|T12)/iu
 
@@ -745,6 +840,23 @@ function normalizeMatchText(rawText = '') {
     .toLowerCase()
 }
 
+function isEvaluatedJob(job) {
+  const m = job?.match
+  if (!m) return false
+  if (m.zone === 'rubric_v2') return m.rubric?.incomplete !== true
+  return m.zone === 'legacy_v1' || m.mode === 'llm'
+}
+
+function cleanResumeHighlightText(raw = '', maxLen = 110) {
+  const cleaned = String(raw || '')
+    .replace(/\n+#+\s+[^\n]*/gu, '')
+    .replace(/\s+/gu, ' ')
+    .replace(/^[-•*·]\s+/u, '')
+    .trim()
+  if (!cleaned || /^#+\s/u.test(cleaned) || isNonExperienceResumeLine(cleaned)) return ''
+  return cleaned.slice(0, maxLen)
+}
+
 export function computeInsightsV3({
   cohort = [],
   openVisibleJobs = null,
@@ -756,6 +868,10 @@ export function computeInsightsV3({
   basisResume = null,
   evidence = [],
   coverageSummary = null,
+  topSkills = [],
+  receipts = [],
+  goal = '',
+  searchTerms = [],
   jdCount = 0,
   titleOnlyCount = 0,
   jdCompanyCount = 0,
@@ -1042,12 +1158,17 @@ export function computeInsightsV3({
 
   const totalD2 = readyIds.length + missingProofIds.length + levelGapIds.length
   const topLines = [...segHits.values()]
-    .map(h => ({ id: h.id, text: h.text, jobCount: h.jobIds.length, jobIds: h.jobIds.slice(0, 100) }))
+    .map(h => {
+      const cleanedText = cleanResumeHighlightText(h.text, 120)
+      if (!cleanedText || cleanedText.length < 8) return null
+      return { id: h.id, text: cleanedText, jobCount: h.jobIds.length, jobIds: h.jobIds.slice(0, 100) }
+    })
+    .filter(Boolean)
     .sort((a, b) => (b.jobCount - a.jobCount) || a.id.localeCompare(b.id))
     .slice(0, 3)
 
   const substantiveSegments = resumeSegmentsObj.segments.filter(
-    s => s?.text && s.text.trim().length >= 14 && !isNonExperienceResumeLine(s.text),
+    s => s?.text && cleanResumeHighlightText(s.text, 120).length >= 14,
   )
   const unusedSegs = matchedResumeEvalCount >= 5
     ? substantiveSegments.filter(s => !segHits.has(s.id))
@@ -1055,8 +1176,209 @@ export function computeInsightsV3({
   const unusedCount = unusedSegs.length
   const unusedLines = unusedSegs.slice(0, 3).map(s => ({
     id: s.id,
-    text: s.text.trim().slice(0, 110),
+    text: cleanResumeHighlightText(s.text, 110),
   }))
+
+  // Chart 1 & 2 & 3 & 4: Truthful countable datasets (funnel, companyFit, cityFit, skillBars)
+  const cohortList = Array.isArray(cohort) ? cohort : []
+  const engagedReceiptJobIds = new Set(
+    (Array.isArray(receipts) ? receipts : []).map(r => r?.opportunityId).filter(Boolean),
+  )
+  const targetCityIds = resolveTargetCitySet(goal, searchTerms)
+  const hasCityFilter = targetCityIds.size > 0
+
+  const funnelEvaluatedIds = []
+  const funnelTopIds = []
+  const funnelGoodIds = []
+  const funnelInProgressIds = []
+  const companyFitMap = new Map()
+  const cityFitMap = new Map()
+  let cohortHasEvaluated = false
+
+  for (const job of cohortList) {
+    if (!job?.id) continue
+    const evaluated = isEvaluatedJob(job)
+    const tier = evaluated ? job.match?.tier : ''
+    const isTop = tier === 'top'
+    const isGood = tier === 'good'
+    const isFit = isTop || isGood
+    const isStretch = tier === 'stretch'
+    const stage = job.stage ?? job.status ?? 'discovered'
+    const jobReceiptCount = Number(job.receiptCount ?? (Array.isArray(job.receipts) ? job.receipts.length : 0))
+    const inProgress = !SAVED_STAGE_SET.has(stage) || jobReceiptCount > 0 || engagedReceiptJobIds.has(job.id)
+    const openedMs = parseIsoMs(job.firstSeenAt || job.createdAt || job.verifiedAt)
+    const isNew7d = Number.isFinite(openedMs) && openedMs >= cutoff7d
+
+    if (evaluated) {
+      cohortHasEvaluated = true
+      if (funnelEvaluatedIds.length < 100) funnelEvaluatedIds.push(job.id)
+      if (isTop && funnelTopIds.length < 100) funnelTopIds.push(job.id)
+      else if (isGood && funnelGoodIds.length < 100) funnelGoodIds.push(job.id)
+    }
+    if (inProgress && funnelInProgressIds.length < 100) funnelInProgressIds.push(job.id)
+
+    const compName = String(job.company || '').trim() || (isEn ? 'Unknown' : '未知公司')
+    const compKey = compName.toLowerCase()
+    let compEntry = companyFitMap.get(compKey)
+    if (!compEntry) {
+      compEntry = {
+        company: compName,
+        sampleUrl: String(job.url || ''),
+        openNow: 0,
+        evaluatedCount: 0,
+        topCount: 0,
+        goodCount: 0,
+        stretchCount: 0,
+        new7d: 0,
+        topIds: [],
+        goodIds: [],
+        allIds: [],
+      }
+      companyFitMap.set(compKey, compEntry)
+    }
+    if (!compEntry.sampleUrl && job.url) compEntry.sampleUrl = String(job.url)
+    compEntry.openNow += 1
+    if (isNew7d) compEntry.new7d += 1
+    if (compEntry.allIds.length < 100) compEntry.allIds.push(job.id)
+    if (evaluated) {
+      compEntry.evaluatedCount += 1
+      if (isTop) {
+        compEntry.topCount += 1
+        if (compEntry.topIds.length < 100) compEntry.topIds.push(job.id)
+      } else if (isGood) {
+        compEntry.goodCount += 1
+        if (compEntry.goodIds.length < 100) compEntry.goodIds.push(job.id)
+      } else if (isStretch) {
+        compEntry.stretchCount += 1
+      }
+    }
+
+    const city = resolvePrimaryCity(job.location || '', locale)
+    if (city) {
+      let cityEntry = cityFitMap.get(city.id)
+      if (!cityEntry) {
+        cityEntry = {
+          id: city.id,
+          label: city.label,
+          addToken: city.addToken,
+          isTarget: !hasCityFilter || targetCityIds.has(city.id),
+          openNow: 0,
+          evaluatedCount: 0,
+          topCount: 0,
+          goodCount: 0,
+          topIds: [],
+          goodIds: [],
+          allIds: [],
+        }
+        cityFitMap.set(city.id, cityEntry)
+      }
+      cityEntry.openNow += 1
+      if (cityEntry.allIds.length < 100) cityEntry.allIds.push(job.id)
+      if (evaluated) {
+        cityEntry.evaluatedCount += 1
+        if (isTop) {
+          cityEntry.topCount += 1
+          if (cityEntry.topIds.length < 100) cityEntry.topIds.push(job.id)
+        } else if (isGood) {
+          cityEntry.goodCount += 1
+          if (cityEntry.goodIds.length < 100) cityEntry.goodIds.push(job.id)
+        }
+      }
+    }
+  }
+
+  const funnelFitIds = [...funnelTopIds, ...funnelGoodIds].slice(0, 100)
+  const funnelTopCount = cohortList.filter(j => isEvaluatedJob(j) && j.match?.tier === 'top').length
+  const funnelGoodCount = cohortList.filter(j => isEvaluatedJob(j) && j.match?.tier === 'good').length
+  const funnelEvaluatedCount = cohortList.filter(isEvaluatedJob).length
+  const funnelInProgressCount = cohortList.filter(j => {
+    const stage = j?.stage ?? j?.status ?? 'discovered'
+    const rc = Number(j?.receiptCount ?? (Array.isArray(j?.receipts) ? j.receipts.length : 0))
+    return !SAVED_STAGE_SET.has(stage) || rc > 0 || engagedReceiptJobIds.has(j?.id)
+  }).length
+
+  const companyFitItems = [...companyFitMap.values()]
+    .map(c => {
+      const fitCount = c.topCount + c.goodCount
+      const fitJobIds = [...c.topIds, ...c.goodIds].slice(0, 100)
+      return {
+        company: c.company,
+        sampleUrl: c.sampleUrl,
+        openNow: c.openNow,
+        evaluatedCount: c.evaluatedCount,
+        topCount: c.topCount,
+        goodCount: c.goodCount,
+        fitCount,
+        stretchCount: c.stretchCount,
+        new7d: c.new7d,
+        lowSample: cohortHasEvaluated && c.evaluatedCount > 0 && c.evaluatedCount < 15,
+        fitJobIds,
+        allJobIds: c.allIds,
+      }
+    })
+    .sort((a, b) => (
+      cohortHasEvaluated
+        ? (b.fitCount - a.fitCount) || (b.topCount - a.topCount) || (b.evaluatedCount - a.evaluatedCount) || (b.openNow - a.openNow) || a.company.localeCompare(b.company)
+        : (b.openNow - a.openNow) || (b.new7d - a.new7d) || a.company.localeCompare(b.company)
+    ))
+    .slice(0, 16)
+
+  const companyMaxBar = Math.max(
+    1,
+    ...companyFitItems.map(c => (cohortHasEvaluated ? c.fitCount : c.openNow)),
+  )
+
+  const cityFitItems = [...cityFitMap.values()]
+    .map(c => {
+      const fitCount = c.topCount + c.goodCount
+      return {
+        id: c.id,
+        label: c.label,
+        addToken: c.addToken,
+        isTarget: c.isTarget,
+        openNow: c.openNow,
+        evaluatedCount: c.evaluatedCount,
+        topCount: c.topCount,
+        goodCount: c.goodCount,
+        fitCount,
+        fitJobIds: [...c.topIds, ...c.goodIds].slice(0, 100),
+        allJobIds: c.allIds,
+      }
+    })
+    .sort((a, b) => (
+      cohortHasEvaluated
+        ? (b.fitCount - a.fitCount) || (b.topCount - a.topCount) || (b.openNow - a.openNow) || a.label.localeCompare(b.label)
+        : (b.openNow - a.openNow) || a.label.localeCompare(b.label)
+    ))
+    .slice(0, 10)
+
+  const cityMaxBar = Math.max(
+    1,
+    ...cityFitItems.map(c => (cohortHasEvaluated ? c.fitCount : c.openNow)),
+  )
+
+  const offTargetHighlight = hasCityFilter
+    ? (cityFitItems.find(c => (
+      !c.isTarget
+      && Boolean(c.addToken)
+      && c.id !== 'overseas'
+      && (cohortHasEvaluated ? c.fitCount >= 3 : c.openNow >= 10)
+    )) || null)
+    : null
+
+  const skillBarItems = (Array.isArray(topSkills) ? topSkills : [])
+    .filter(s => (s?.count ?? 0) > 0)
+    .slice(0, 8)
+    .map(s => ({
+      id: s.id,
+      label: s.label,
+      count: s.count,
+      pct: s.pct,
+      coverage: s.coverage || 'gap',
+      evidenceTitle: s.matchedEvidence?.[0]?.title || '',
+      jobIds: Array.isArray(s.jobIds) ? s.jobIds.slice(0, 100) : [],
+    }))
+  const skillMaxCount = Math.max(1, ...skillBarItems.map(s => s.count))
 
   // Single Next Action Priority Cascade
   const workGem = coverageSummary?.hiddenGemSkills?.[0] || null
@@ -1142,6 +1464,49 @@ export function computeInsightsV3({
       unusedCount,
       unusedLines,
     },
+    funnel: {
+      openCount: cohortList.length,
+      evaluatedCount: funnelEvaluatedCount,
+      topCount: funnelTopCount,
+      goodCount: funnelGoodCount,
+      fitCount: funnelTopCount + funnelGoodCount,
+      inProgressCount: funnelInProgressCount,
+      newFit7dCount: cohortList.filter(j => {
+        if (!isEvaluatedJob(j)) return false
+        const t = j.match?.tier
+        if (t !== 'top' && t !== 'good') return false
+        const ms = parseIsoMs(j.firstSeenAt || j.createdAt || j.verifiedAt)
+        return Number.isFinite(ms) && ms >= cutoff7d
+      }).length,
+      evaluatedIds: funnelEvaluatedIds,
+      fitIds: funnelFitIds,
+      inProgressIds: funnelInProgressIds,
+      newFit7dIds: cohortList.filter(j => {
+        if (!isEvaluatedJob(j)) return false
+        const t = j.match?.tier
+        if (t !== 'top' && t !== 'good') return false
+        const ms = parseIsoMs(j.firstSeenAt || j.createdAt || j.verifiedAt)
+        return Number.isFinite(ms) && ms >= cutoff7d
+      }).map(j => j.id).slice(0, 100),
+    },
+    companyFit: {
+      items: companyFitItems,
+      totalCompanies: companyFitMap.size,
+      hasEvaluated: cohortHasEvaluated,
+      maxBarValue: companyMaxBar,
+    },
+    cityFit: {
+      items: cityFitItems,
+      totalCities: cityFitMap.size,
+      hasCityFilter,
+      hasEvaluated: cohortHasEvaluated,
+      maxBarValue: cityMaxBar,
+      offTargetHighlight,
+    },
+    skillBars: {
+      items: skillBarItems,
+      maxCount: skillMaxCount,
+    },
     nextAction,
   }
 }
@@ -1175,6 +1540,7 @@ export function analyzeMarketCorpus({
   allRawOpportunities = null,
   activeBoardIds = null,
   watchResults = [],
+  receipts = [],
   resumeText = '',
   evidence = [],
   goal = '',
@@ -1602,6 +1968,10 @@ export function analyzeMarketCorpus({
       basisResume,
       evidence,
       coverageSummary,
+      topSkills,
+      receipts,
+      goal,
+      searchTerms,
       jdCount,
       titleOnlyCount,
       jdCompanyCount,

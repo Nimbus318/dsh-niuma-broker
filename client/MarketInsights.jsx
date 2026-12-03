@@ -47,6 +47,20 @@ function buildResumeWeavePrompt({ title, detail, locale }) {
   return `请结合我已确认的工作成果中与「${title}」相关的真实经历，帮我自然补进默认简历里，严格基于已有事实不编造。${detail ? `参考信息：${detail}` : ''}`
 }
 
+function appendCityToGoalText(goal = '', cityToken = '') {
+  const cleanCity = String(cityToken || '').trim().replace(/市$/u, '')
+  const cleanGoal = String(goal || '').trim()
+  if (!cleanCity) return cleanGoal
+  if (!cleanGoal) return cleanCity
+  const escaped = cleanCity.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+  const re = /^[a-z]+$/iu.test(cleanCity)
+    ? new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'iu')
+    : new RegExp(escaped, 'u')
+  if (re.test(cleanGoal)) return cleanGoal
+  const sep = /[\u4e00-\u9fff]/u.test(cleanGoal) ? ' · ' : ', '
+  return `${cleanGoal}${sep}${cleanCity}`
+}
+
 function buildRecordFactPrompt({ skill, goal, locale }) {
   if (locale === 'en') {
     return `Several matching roles highlight "${skill}"${goal ? ` (${goal})` : ''}. Briefly ask me what I actually did and what verifiable result I achieved, so we can save it as a private work note only visible to me.`
@@ -69,6 +83,8 @@ export default function MarketInsights({
   const [scope, setScope] = React.useState('target') // 'target' | 'all'
   const [strategyTab, setStrategyTab] = React.useState('align') // 'align' | 'trends' | 'tiers'
   const [companyExpanded, setCompanyExpanded] = React.useState(false)
+  const [cityExpanded, setCityExpanded] = React.useState(false)
+  const [addingCityId, setAddingCityId] = React.useState('')
   const [strategyCollapsed, setStrategyCollapsedState] = React.useState(() => readProfileSession('insightBriefCollapsed') !== '0')
   React.useEffect(() => subscribeProfileChange(() => {
     setStrategyCollapsedState(readProfileSession('insightBriefCollapsed') !== '0')
@@ -122,7 +138,7 @@ export default function MarketInsights({
 
   const running = insightOp.running || Boolean(radar?.running)
   const totalActiveCount = allStats?.activeCount ?? stats?.activeCount ?? 0
-  const hasAnyJobs = totalActiveCount > 0 || (v3?.companyPulse?.items?.length ?? 0) > 0
+  const hasAnyJobs = totalActiveCount > 0 || (v3?.companyFit?.items?.length ?? v3?.companyPulse?.items?.length ?? 0) > 0
 
   const runInsight = async () => {
     if (running) return
@@ -212,21 +228,74 @@ export default function MarketInsights({
     resumeTooShort: false,
     pendingEvidenceCount: 0,
   }
-  const blocker = v3?.blockerBreakdown ?? {
-    totalD2: 0, sufficient: false, readyCount: 0, missingProofCount: 0, levelGapCount: 0,
-    readyIds: [], missingProofIds: [], levelGapIds: [], staleResumeEvalCount: 0, recurringMissingProofs: [],
+  const funnel = v3?.funnel ?? {
+    openCount: stats?.activeCount ?? meta.totalOpenCount ?? 0,
+    evaluatedCount: meta.evaluatedCount ?? 0,
+    topCount: 0,
+    goodCount: 0,
+    fitCount: 0,
+    inProgressCount: 0,
+    newFit7dCount: 0,
+    evaluatedIds: [],
+    fitIds: [],
+    inProgressIds: [],
+    newFit7dIds: [],
   }
-  const pulse = v3?.companyPulse ?? { items: [], totalCompanies: 0 }
-  const highlights = v3?.resumeHighlights ?? { hasResume: false, topLines: [], unusedCount: 0, unusedLines: [], staleEvalCount: 0 }
-  const unusedLines = list(highlights.unusedLines)
-  const hasResumeCard = highlights.hasResume && (highlights.topLines.length > 0 || unusedLines.length > 0 || highlights.unusedCount > 0)
-  const visibleCompanies = companyExpanded ? pulse.items : pulse.items.slice(0, 5)
-  const hiddenCompanyCount = Math.max(0, pulse.items.length - 5)
+  const companyFit = v3?.companyFit ?? {
+    items: list(v3?.companyPulse?.items).map(c => ({
+      company: c.company,
+      sampleUrl: c.sampleUrl || '',
+      openNow: c.openNow ?? 0,
+      evaluatedCount: 0,
+      topCount: 0,
+      goodCount: c.fitOpened28d ?? 0,
+      fitCount: c.fitOpened28d ?? 0,
+      lowSample: false,
+      fitJobIds: [],
+      allJobIds: [],
+    })),
+    totalCompanies: v3?.companyPulse?.totalCompanies ?? 0,
+    hasEvaluated: false,
+    maxBarValue: Math.max(1, ...list(v3?.companyPulse?.items).map(c => c.openNow ?? 0)),
+  }
+  const cityFit = v3?.cityFit ?? {
+    items: [],
+    totalCities: 0,
+    hasCityFilter: false,
+    hasEvaluated: false,
+    maxBarValue: 1,
+    offTargetHighlight: null,
+  }
+  const skillBars = v3?.skillBars ?? {
+    items: list(stats?.topSkills).slice(0, 8).map(s => ({
+      id: s.id,
+      label: s.label,
+      count: s.count,
+      pct: s.pct,
+      coverage: s.coverage || 'gap',
+      evidenceTitle: s.matchedEvidence?.[0]?.title || '',
+      jobIds: list(s.jobIds),
+    })),
+    maxCount: Math.max(1, ...list(stats?.topSkills).slice(0, 8).map(s => s.count ?? 0)),
+  }
+  const visibleCompanies = companyExpanded ? companyFit.items : companyFit.items.slice(0, 6)
+  const hiddenCompanyCount = Math.max(0, companyFit.items.length - 6)
+  const visibleCities = cityExpanded ? cityFit.items : cityFit.items.slice(0, 6)
+  const hiddenCityCount = Math.max(0, cityFit.items.length - 6)
   const nextAction = v3?.nextAction ?? { kind: 'need_eval' }
-  const displayRecurringQuotes = blocker.recurringMissingProofs.filter(
-    q => !(nextAction.kind === 'missing_proof' && nextAction.quoteKey && q.key === nextAction.quoteKey),
-  )
   const canGenerateAi = (stats?.jdCount ?? 0) > 0
+
+  const handleAddTargetCity = async city => {
+    if (!city?.addToken || addingCityId) return
+    const nextGoal = appendCityToGoalText(config.goal, city.addToken)
+    if (nextGoal === String(config.goal || '').trim()) return
+    setAddingCityId(city.id)
+    try {
+      await act('configure', { config: { goal: nextGoal } }, t('insights.cityAddedToast', { city: city.label }))
+    } finally {
+      setAddingCityId('')
+    }
+  }
 
   const renderNextActionCard = () => {
     if (nextAction.kind === 'work_gem') {
@@ -323,19 +392,7 @@ export default function MarketInsights({
     }
 
     if (nextAction.kind === 'ready_to_apply') {
-      return (
-        <section className="ca-ins-v3-focus" aria-label={t('insights.nextActionAria')}>
-          <div className="ca-ins-v3-focus-copy">
-            <span className="ca-ins-v3-focus-kicker">{t('insights.nextActionLabel')}</span>
-            <h3>{t('insights.nextReadyTitle', { count: nextAction.readyCount })}</h3>
-          </div>
-          <div className="ca-ins-v3-focus-actions">
-            <Button variant="primary" size="sm" onClick={() => jumpToTermJobs(t('insights.bucketReady'), nextAction.jobIds)}>
-              {t('insights.viewMatchedJobs', { count: nextAction.readyCount })}
-            </Button>
-          </div>
-        </section>
-      )
+      return null
     }
 
     if (nextAction.kind === 'level_gap_focus') {
@@ -404,11 +461,6 @@ export default function MarketInsights({
       </section>
     )
   }
-
-  const totalD2 = blocker.totalD2 || 0
-  const readyPct = totalD2 > 0 ? (blocker.readyCount / totalD2) * 100 : 0
-  const missingPct = totalD2 > 0 ? (blocker.missingProofCount / totalD2) * 100 : 0
-  const levelPct = totalD2 > 0 ? Math.max(0, 100 - readyPct - missingPct) : 0
 
   return (
     <div className="ca-insights-screen" data-surface="insights">
@@ -484,218 +536,180 @@ export default function MarketInsights({
         />
       )}
 
+      {/* Top Market Overview Funnel */}
+      <section className="ca-ins-funnel" aria-label={t('insights.funnelAria')}>
+        <div className="ca-ins-funnel-steps">
+          <button
+            type="button"
+            className="ca-ins-funnel-step"
+            onClick={() => onOpenJobs?.()}
+          >
+            <span className="ca-ins-funnel-label">{t('insights.funnelOpen')}</span>
+            <strong className="ca-ins-funnel-val">{funnel.openCount.toLocaleString()}</strong>
+          </button>
+          <span className="ca-ins-funnel-arrow" aria-hidden="true">›</span>
+          <button
+            type="button"
+            className="ca-ins-funnel-step"
+            onClick={() => (
+              funnel.evaluatedIds.length > 0
+                ? jumpToTermJobs(t('insights.funnelEvaluated'), funnel.evaluatedIds)
+                : onOpenJobs?.()
+            )}
+          >
+            <span className="ca-ins-funnel-label">{t('insights.funnelEvaluated')}</span>
+            <strong className="ca-ins-funnel-val">{funnel.evaluatedCount.toLocaleString()}</strong>
+          </button>
+          <span className="ca-ins-funnel-arrow" aria-hidden="true">›</span>
+          <button
+            type="button"
+            className="ca-ins-funnel-step is-highlight"
+            onClick={() => (
+              funnel.fitIds.length > 0
+                ? jumpToTermJobs(t('insights.funnelFit'), funnel.fitIds)
+                : onOpenJobs?.()
+            )}
+          >
+            <span className="ca-ins-funnel-label">{t('insights.funnelFit')}</span>
+            <strong className="ca-ins-funnel-val">{funnel.fitCount.toLocaleString()}</strong>
+            {funnel.fitCount > 0 && (
+              <span className="ca-ins-funnel-sub">
+                {t('insights.funnelFitSub', { top: funnel.topCount, good: funnel.goodCount })}
+              </span>
+            )}
+          </button>
+          <span className="ca-ins-funnel-arrow" aria-hidden="true">›</span>
+          <button
+            type="button"
+            className={`ca-ins-funnel-step${funnel.inProgressCount > 0 ? ' is-progress' : ''}`}
+            onClick={() => (
+              funnel.inProgressIds.length > 0
+                ? jumpToTermJobs(t('insights.funnelProgress'), funnel.inProgressIds)
+                : onOpenJobs?.()
+            )}
+          >
+            <span className="ca-ins-funnel-label">{t('insights.funnelProgress')}</span>
+            <strong className="ca-ins-funnel-val">{funnel.inProgressCount.toLocaleString()}</strong>
+          </button>
+        </div>
+        {(funnel.newFit7dCount > 0 || funnel.evaluatedCount === 0) && (
+          <div className="ca-ins-funnel-aside">
+            {funnel.newFit7dCount > 0 && (
+              <button
+                type="button"
+                className="ca-ins-fresh-pill"
+                onClick={() => jumpToTermJobs(t('insights.nextNewFitShort'), funnel.newFit7dIds)}
+              >
+                {t('insights.funnelNewFit7d', { count: funnel.newFit7dCount })}
+              </button>
+            )}
+            {funnel.evaluatedCount === 0 && (
+              <Button variant="outline" size="sm" onClick={() => onOpenJobs?.()}>
+                {t('insights.funnelEvalMore')}
+              </Button>
+            )}
+          </div>
+        )}
+      </section>
+
       {/* Top Focused Recommendation */}
       {renderNextActionCard()}
 
-      {/* Main 2-Column Plain-Language Insights */}
-      <section className={`ca-ins-v3-grid${hasResumeCard ? '' : ' is-single-left'}`} aria-label={t('insights.mainGridAria')}>
-        {/* Left Column: Why relevant roles are stuck + Strongest Resume Lines */}
-        <div className="ca-ins-v3-col-main">
-          <div className="ca-ins-card">
-            <div className="ca-ins-card-head is-wrap">
-              <h4>
-                {totalD2 > 0
-                  ? t('insights.blockerTitleWithCount', { count: totalD2 })
-                  : t('insights.blockerTitleEmpty')}
-              </h4>
+      {/* Main 2-Column Truthful Charts: Companies + Cities */}
+      <section className="ca-ins-charts-grid" aria-label={t('insights.mainGridAria')}>
+        {/* Chart A: Best-Fit Companies */}
+        <section className="ca-ins-card" aria-label={t('insights.companyChartTitle')}>
+          <div className="ca-ins-chart-head">
+            <div className="ca-ins-chart-titles">
+              <h4>{t('insights.companyChartTitle')}</h4>
+              <p className="ca-ins-chart-sub">{t('insights.companyChartSub')}</p>
             </div>
-
-            {totalD2 === 0 ? (
-              <div className="ca-ins-v3-cold-note">
-                <p>
-                  {blocker.staleResumeEvalCount > 0
-                    ? t('insights.staleResumeEvalNote', { count: blocker.staleResumeEvalCount })
-                    : t('insights.blockerColdNote')}
-                </p>
-                <Button variant="outline" size="sm" onClick={() => onOpenJobs?.()}>
-                  {t('insights.goEvaluateJobsBtn')}
-                </Button>
+            {companyFit.hasEvaluated && (
+              <div className="ca-ins-chart-legend" aria-hidden="true">
+                <span className="ca-ins-legend-item">
+                  <i className="ca-ins-legend-dot is-top" />
+                  {t('insights.companyLegendTop')}
+                </span>
+                <span className="ca-ins-legend-item">
+                  <i className="ca-ins-legend-dot is-good" />
+                  {t('insights.companyLegendGood')}
+                </span>
               </div>
-            ) : (
-              <>
-                <div className="ca-ins-split-bar" role="presentation">
-                  {blocker.readyCount > 0 && (
-                    <button
-                      type="button"
-                      className="ca-ins-split-seg is-ready"
-                      style={{ width: `${readyPct}%` }}
-                      title={t('insights.bucketReadyCount', { count: blocker.readyCount })}
-                      onClick={() => jumpToTermJobs(t('insights.bucketReady'), blocker.readyIds)}
-                    />
-                  )}
-                  {blocker.missingProofCount > 0 && (
-                    <button
-                      type="button"
-                      className="ca-ins-split-seg is-missing"
-                      style={{ width: `${missingPct}%` }}
-                      title={t('insights.bucketMissingCount', { count: blocker.missingProofCount })}
-                      onClick={() => jumpToTermJobs(t('insights.bucketMissing'), blocker.missingProofIds)}
-                    />
-                  )}
-                  {blocker.levelGapCount > 0 && (
-                    <button
-                      type="button"
-                      className="ca-ins-split-seg is-gap"
-                      style={{ width: `${levelPct}%` }}
-                      title={t('insights.bucketLevelCount', { count: blocker.levelGapCount })}
-                      onClick={() => jumpToTermJobs(t('insights.bucketLevel'), blocker.levelGapIds)}
-                    />
-                  )}
-                </div>
-
-                <div className="ca-ins-split-legend">
-                  <button type="button" className="ca-ins-legend-btn" onClick={() => blocker.readyCount > 0 && jumpToTermJobs(t('insights.bucketReady'), blocker.readyIds)}>
-                    <i className="ca-ins-swatch is-ready" />
-                    <span>{t('insights.bucketReadyCount', { count: blocker.readyCount })}</span>
-                  </button>
-                  <button type="button" className="ca-ins-legend-btn" onClick={() => blocker.missingProofCount > 0 && jumpToTermJobs(t('insights.bucketMissing'), blocker.missingProofIds)}>
-                    <i className="ca-ins-swatch is-missing" />
-                    <span>{t('insights.bucketMissingCount', { count: blocker.missingProofCount })}</span>
-                  </button>
-                  <button type="button" className="ca-ins-legend-btn" onClick={() => blocker.levelGapCount > 0 && jumpToTermJobs(t('insights.bucketLevel'), blocker.levelGapIds)}>
-                    <i className="ca-ins-swatch is-level" />
-                    <span>{t('insights.bucketLevelCount', { count: blocker.levelGapCount })}</span>
-                  </button>
-                </div>
-
-                {!blocker.sufficient && (
-                  <p className="ca-meta">{t('insights.smallEvalNote', { count: totalD2 })}</p>
-                )}
-
-                {displayRecurringQuotes.length > 0 && (
-                  <div className="ca-ins-quote-section">
-                    <span className="ca-ins-v3-subhead">{t('insights.recurringMissingHead')}</span>
-                    <div className="ca-ins-quote-list">
-                      {displayRecurringQuotes.map(item => (
-                        <div key={item.key} className="ca-ins-quote-row">
-                          <button
-                            type="button"
-                            className="ca-ins-quote-main"
-                            onClick={() => jumpToTermJobs(item.text, item.jobIds)}
-                          >
-                            <span className="ca-ins-quote-text">{item.text}</span>
-                            <span className="ca-ins-quote-meta">
-                              {t('insights.quoteCountMeta', { jobs: item.jobCount, companies: item.companyCount })}
-                            </span>
-                          </button>
-                          {typeof onStartSession === 'function' && (
-                            <button
-                              type="button"
-                              className="ca-text-button ca-nowrap-btn"
-                              onClick={() => onStartSession(buildRecordFactPrompt({ skill: item.text, goal: config.goal, locale }))}
-                            >
-                              {t('insights.logFactShort')}
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {blocker.staleResumeEvalCount > 0 && (
-                  <p className="ca-meta">{t('insights.staleResumeEvalNote', { count: blocker.staleResumeEvalCount })}</p>
-                )}
-              </>
             )}
           </div>
 
-          {hasResumeCard && (
-            <section className="ca-ins-card" aria-label={t('insights.resumeHighlightsAria')}>
-              <div className="ca-ins-card-head is-wrap">
-                <h4>{t('insights.resumeHighlightsTitle')}</h4>
-              </div>
-              {highlights.topLines.length > 0 && (
-                <div className="ca-ins-resume-lines">
-                  {highlights.topLines.map(line => (
-                    <button
-                      key={line.id}
-                      type="button"
-                      className="ca-ins-resume-line"
-                      onClick={() => jumpToTermJobs(line.text.slice(0, 24), line.jobIds)}
-                    >
-                      <span className="ca-ins-resume-quote">“{line.text}”</span>
-                      <span className="ca-ins-resume-hits">{t('insights.resumeLineHits', { count: line.jobCount })}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-              {(unusedLines.length > 0 || highlights.unusedCount > 0) && (
-                <div className="ca-ins-quote-section">
-                  <div className="ca-ins-resume-unused-head">
-                    <span className="ca-ins-v3-subhead">{t('insights.unusedResumeHead')}</span>
-                    <button type="button" className="ca-text-button" onClick={() => onOpenResume?.()}>
-                      {t('insights.goCheckResumeBtn')}
-                    </button>
-                  </div>
-                  {unusedLines.length > 0 && (
-                    <div className="ca-ins-resume-lines">
-                      {unusedLines.map(line => (
-                        <button
-                          key={line.id}
-                          type="button"
-                          className="ca-ins-resume-line is-unused"
-                          onClick={() => onOpenResume?.()}
-                        >
-                          <span className="ca-ins-resume-quote">“{line.text}”</span>
-                          <span className="ca-ins-resume-hits">{t('insights.resumeLineZeroHits')}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {highlights.unusedCount > unusedLines.length && (
-                    <span className="ca-meta">{t('insights.unusedResumeExtra', { count: highlights.unusedCount - unusedLines.length })}</span>
-                  )}
-                </div>
-              )}
-            </section>
+          {!companyFit.hasEvaluated && companyFit.items.length > 0 && (
+            <p className="ca-meta">{t('insights.companyColdHint')}</p>
           )}
-        </div>
 
-        {/* Right: Target Companies Recent 4-Week Hiring Pulse */}
-        <div className="ca-ins-card">
-          <div className="ca-ins-card-head is-wrap">
-            <h4>{t('insights.companyPulseTitle')}</h4>
-          </div>
-
-          {pulse.items.length === 0 ? (
+          {companyFit.items.length === 0 ? (
             <p className="ca-meta">{t('insights.companyPulseEmpty')}</p>
           ) : (
             <>
-              <div className="ca-ins-company-list">
-                {visibleCompanies.map(comp => (
-                  <button
-                    key={comp.company}
-                    type="button"
-                    className="ca-ins-company-row"
-                    onClick={() => onExploreJobs?.({
-                      company: { key: comp.company, company: comp.company, label: comp.company },
-                    })}
-                  >
-                    <span className="ca-ins-company-left">
-                      <CompanyAvatar company={comp.company} url={comp.sampleUrl || ''} size={20} />
-                      <span className="ca-ins-company-name">{comp.company}</span>
-                    </span>
-                    <span className="ca-ins-company-metrics">
-                      <span>
-                        {comp.opened28d > 0
-                          ? t('insights.companyOpened28d', { count: comp.opened28d })
-                          : t('insights.companyOpenNow', { count: comp.openNow })}
+              <div className="ca-ins-bar-list">
+                {visibleCompanies.map(comp => {
+                  const totalVal = companyFit.hasEvaluated ? comp.fitCount : comp.openNow
+                  const maxVal = Math.max(1, companyFit.maxBarValue)
+                  const topPct = companyFit.hasEvaluated ? (comp.topCount / maxVal) * 100 : 0
+                  const goodPct = companyFit.hasEvaluated ? (comp.goodCount / maxVal) * 100 : 0
+                  const openPct = !companyFit.hasEvaluated ? (totalVal / maxVal) * 100 : 0
+                  return (
+                    <button
+                      key={comp.company}
+                      type="button"
+                      className={`ca-ins-bar-row${comp.lowSample ? ' is-low-sample' : ''}`}
+                      onClick={() => (
+                        comp.fitJobIds.length > 0
+                          ? onExploreJobs?.({ label: `${comp.company} · ${t('insights.funnelFit')}`, ids: comp.fitJobIds })
+                          : onExploreJobs?.({ company: { key: comp.company, company: comp.company, label: comp.company } })
+                      )}
+                    >
+                      <span className="ca-ins-bar-label">
+                        <CompanyAvatar company={comp.company} url={comp.sampleUrl || ''} size={18} />
+                        <span className="ca-ins-bar-name" title={comp.company}>{comp.company}</span>
                       </span>
-                      {comp.fitOpened28d > 0 && (
-                        <span className="ca-ins-fit-pill">{t('insights.companyFitCount', { count: comp.fitOpened28d })}</span>
-                      )}
-                      {comp.closed28d !== null && comp.closed28d > 0 && (
-                        <span className="ca-meta">{t('insights.companyClosed28d', { count: comp.closed28d })}</span>
-                      )}
-                      {comp.trend !== 'steady' && (
-                        <span className={`ca-ins-trend-label is-${comp.trend}`}>
-                          {comp.trend === 'up' ? t('insights.companyTrendUp') : t('insights.companyTrendDown')}
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                ))}
+                      <span className="ca-ins-bar-track" aria-hidden="true">
+                        {companyFit.hasEvaluated ? (
+                          <>
+                            {comp.topCount > 0 && (
+                              <span
+                                className="ca-ins-bar-seg is-top"
+                                style={{ width: `${Math.max(3, topPct)}%` }}
+                              />
+                            )}
+                            {comp.goodCount > 0 && (
+                              <span
+                                className="ca-ins-bar-seg is-good"
+                                style={{ width: `${Math.max(3, goodPct)}%` }}
+                              />
+                            )}
+                          </>
+                        ) : (
+                          comp.openNow > 0 && (
+                            <span
+                              className="ca-ins-bar-seg is-neutral"
+                              style={{ width: `${Math.max(4, openPct)}%` }}
+                            />
+                          )
+                        )}
+                      </span>
+                      <span className="ca-ins-bar-meta">
+                        {companyFit.hasEvaluated ? (
+                          <>
+                            <strong>{t('insights.companyFitMeta', { fit: comp.fitCount })}</strong>
+                            <span className="ca-ins-bar-sub">
+                              {t(comp.lowSample ? 'insights.companyLowSampleMeta' : 'insights.companyReviewedMeta', {
+                                reviewed: comp.evaluatedCount,
+                              })}
+                            </span>
+                          </>
+                        ) : (
+                          <strong>{t('insights.companyOpenMeta', { count: comp.openNow })}</strong>
+                        )}
+                      </span>
+                    </button>
+                  )
+                })}
               </div>
               {hiddenCompanyCount > 0 && (
                 <button
@@ -703,13 +717,203 @@ export default function MarketInsights({
                   className="ca-text-button ca-ins-company-more-btn"
                   onClick={() => setCompanyExpanded(cur => !cur)}
                 >
-                  {companyExpanded ? t('common.collapse') : t('insights.companyShowMore', { count: hiddenCompanyCount })}
+                  {companyExpanded ? t('insights.companyShowLess') : t('insights.companyShowMore', { count: hiddenCompanyCount })}
                 </button>
               )}
             </>
           )}
-        </div>
+        </section>
+
+        {/* Chart B: City Opportunity Map + Off-Target Discovery */}
+        <section className="ca-ins-card" aria-label={t('insights.cityChartTitle')}>
+          <div className="ca-ins-chart-head">
+            <div className="ca-ins-chart-titles">
+              <h4>{t('insights.cityChartTitle')}</h4>
+              <p className="ca-ins-chart-sub">{t('insights.cityChartSub')}</p>
+            </div>
+            {cityFit.hasCityFilter && (
+              <div className="ca-ins-chart-legend" aria-hidden="true">
+                <span className="ca-ins-legend-item">
+                  <i className="ca-ins-legend-dot is-city-target" />
+                  {t('insights.cityLegendTarget')}
+                </span>
+                <span className="ca-ins-legend-item">
+                  <i className="ca-ins-legend-dot is-city-offtarget" />
+                  {t('insights.cityLegendOther')}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {cityFit.offTargetHighlight && (
+            <div className="ca-ins-city-callout">
+              <span className="ca-ins-city-callout-text">
+                {t(cityFit.hasEvaluated ? 'insights.cityOffTargetBanner' : 'insights.cityOffTargetBannerCold', {
+                  city: cityFit.offTargetHighlight.label,
+                  count: cityFit.hasEvaluated ? cityFit.offTargetHighlight.fitCount : cityFit.offTargetHighlight.openNow,
+                })}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="ca-nowrap-btn"
+                disabled={Boolean(busy) || addingCityId === cityFit.offTargetHighlight.id}
+                onClick={() => void handleAddTargetCity(cityFit.offTargetHighlight)}
+              >
+                {t('insights.cityAddGoalBtn')}
+              </Button>
+            </div>
+          )}
+
+          {cityFit.items.length === 0 ? (
+            <p className="ca-meta">{t('insights.companyPulseEmpty')}</p>
+          ) : (
+            <>
+              <div className="ca-ins-bar-list">
+                {visibleCities.map(city => {
+                  const val = cityFit.hasEvaluated ? city.fitCount : city.openNow
+                  const pct = Math.max(val > 0 ? 4 : 0, (val / Math.max(1, cityFit.maxBarValue)) * 100)
+                  const jumpIds = city.fitJobIds?.length > 0 ? city.fitJobIds : city.allJobIds
+                  return (
+                    <div key={city.id} className="ca-ins-city-row">
+                      <button
+                        type="button"
+                        className={`ca-ins-bar-row${city.isTarget ? '' : ' is-off-target'}`}
+                        onClick={() => jumpToTermJobs(city.label, jumpIds)}
+                      >
+                        <span className="ca-ins-bar-label">
+                          <span className="ca-ins-bar-name">{city.label}</span>
+                          {!city.isTarget && (
+                            <span className="ca-ins-offtarget-tag">{t('insights.cityOffTargetTag')}</span>
+                          )}
+                        </span>
+                        <span className="ca-ins-bar-track" aria-hidden="true">
+                          {val > 0 && (
+                            <span
+                              className={`ca-ins-bar-seg${city.isTarget ? ' is-city-target' : ' is-city-offtarget'}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          )}
+                        </span>
+                        <span className="ca-ins-bar-meta">
+                          <strong>
+                            {cityFit.hasEvaluated
+                              ? t('insights.companyFitMeta', { fit: city.fitCount })
+                              : t('insights.companyOpenMeta', { count: city.openNow })}
+                          </strong>
+                        </span>
+                      </button>
+                      {!city.isTarget && city.addToken && (!cityFit.offTargetHighlight || cityFit.offTargetHighlight.id !== city.id) && (
+                        <button
+                          type="button"
+                          className="ca-text-button ca-nowrap-btn"
+                          disabled={Boolean(busy) || addingCityId === city.id}
+                          onClick={() => void handleAddTargetCity(city)}
+                        >
+                          {t('insights.cityAddGoalBtn')}
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+              {hiddenCityCount > 0 && (
+                <button
+                  type="button"
+                  className="ca-text-button ca-ins-company-more-btn"
+                  onClick={() => setCityExpanded(cur => !cur)}
+                >
+                  {cityExpanded ? t('insights.cityShowLess') : t('insights.cityShowMore')}
+                </button>
+              )}
+            </>
+          )}
+        </section>
       </section>
+
+      {/* Chart C: Most Requested Skills & Resume Coverage */}
+      {skillBars.items.length > 0 && (
+        <section className="ca-ins-card" aria-label={t('insights.skillsChartTitle')}>
+          <div className="ca-ins-chart-head">
+            <div className="ca-ins-chart-titles">
+              <h4>{t('insights.skillsChartTitle')}</h4>
+              <p className="ca-ins-chart-sub">{t('insights.skillsChartSub')}</p>
+            </div>
+            <div className="ca-ins-chart-legend">
+              <span className="ca-ins-legend-item">
+                <i className="ca-ins-legend-dot is-skill-covered" />
+                {t('insights.skillStateCovered')}
+              </span>
+              <span className="ca-ins-legend-item">
+                <i className="ca-ins-legend-dot is-skill-work" />
+                {t('insights.skillStateWorkOnly')}
+              </span>
+              <span className="ca-ins-legend-item">
+                <i className="ca-ins-legend-dot is-skill-gap" />
+                {t('insights.skillStateGap')}
+              </span>
+            </div>
+          </div>
+
+          <div className="ca-ins-skill-grid">
+            {skillBars.items.map(skill => {
+              const pct = Math.max(4, Math.round((skill.count / Math.max(1, skillBars.maxCount)) * 100))
+              const toneClass = skill.coverage === 'covered'
+                ? 'is-skill-covered'
+                : skill.coverage === 'in_work_only'
+                  ? 'is-skill-work'
+                  : 'is-skill-gap'
+              return (
+                <div key={skill.id} className="ca-ins-skill-row">
+                  <div className="ca-ins-skill-head">
+                    <button
+                      type="button"
+                      className="ca-ins-skill-name-btn"
+                      onClick={() => jumpToTermJobs(skill.label, skill.jobIds)}
+                    >
+                      {skill.label}
+                    </button>
+                    <div className="ca-ins-skill-right">
+                      <span className="ca-ins-skill-count">{t('insights.skillCountMeta', { count: skill.count })}</span>
+                      {skill.coverage === 'in_work_only' && (
+                        <button
+                          type="button"
+                          className="ca-ins-skill-cta is-work"
+                          onClick={() => {
+                            const prompt = buildResumeWeavePrompt({
+                              title: skill.evidenceTitle || skill.label,
+                              detail: skill.label,
+                              locale,
+                            })
+                            onResumeWithPrompt?.(prompt)
+                          }}
+                        >
+                          {t('insights.skillWeaveBtn')}
+                        </button>
+                      )}
+                      {skill.coverage === 'gap' && typeof onStartSession === 'function' && (
+                        <button
+                          type="button"
+                          className="ca-ins-skill-cta"
+                          onClick={() => onStartSession(buildRecordFactPrompt({ skill: skill.label, goal: config.goal, locale }))}
+                        >
+                          {t('insights.skillLogBtn')}
+                        </button>
+                      )}
+                      {skill.coverage === 'covered' && (
+                        <span className="ca-ins-skill-covered-tag">{t('insights.skillStateCovered')}</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="ca-ins-bar-track is-slim" aria-hidden="true">
+                    <span className={`ca-ins-bar-seg ${toneClass}`} style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Collapsible AI Weekly Summary */}
       {hasReportBody && (

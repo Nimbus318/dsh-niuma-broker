@@ -8,6 +8,7 @@ import { createFetchHarness } from './_fetch-harness.mjs'
 import {
   INSIGHTS_METHOD_VERSION,
   analyzeMarketCorpus,
+  appendCityToGoal,
   extractJobMarketFeatures,
   normalizeMarketInsightReport,
   recordMarketHistorySnapshot,
@@ -1254,4 +1255,89 @@ test('V3 gate regressions: baseline scrape suppression, small-sample guard, L=un
   })
   assert.equal(shortRes.v3.blockerBreakdown.readyCount, 0)
   assert.equal(shortRes.v3.blockerBreakdown.staleResumeEvalCount, 1)
+})
+
+test('v3 countable charts compute funnel, companyFit, normalized cityFit off-target discovery, skillBars, and clean resume highlights', async () => {
+  const { createHash } = await import('node:crypto')
+  const { segmentTextForRubric } = await import('../src/triage-rubric.mjs')
+  const nowMs = Date.parse('2026-12-04T00:00:00.000Z')
+  const resumeText = [
+    '# 个人经历',
+    '- 负责公司内部大规模 Kubernetes 与 Go 调度平台建设，稳定运行三年以上，支持千卡训练任务。',
+    '- GPA 3.9/4.0 荣誉毕业。\n## 核心技能\n- Go、Kubernetes',
+  ].join('\n')
+  const segs = segmentTextForRubric(resumeText, 'R')
+  const snapshotHash = createHash('sha256').update(segs.numberedText).digest('hex').slice(0, 12)
+  const jdInfra = 'Responsible for Golang distributed infrastructure, Kubernetes scheduling, and Python automation services at production scale.'
+
+  const jobs = [
+    // ByteCo: 3 fit (2 top + 1 good), 1 skip => 4 evaluated out of 5 open, Beijing & 北京市 merged
+    { id: 'c1', company: 'ByteCo', sourceId: 'feishu:b', title: 'Infra', location: '北京', jd: jdInfra, firstSeenAt: '2026-12-01T00:00:00Z', match: { zone: 'rubric_v2', tier: 'top', rubric: { D: 2, E: 2, L: 2, resumeId: 'r1', snapshotHash, jdEvidence: [], resumeEvidence: [{ id: 'R2' }] } } },
+    { id: 'c2', company: 'ByteCo', sourceId: 'feishu:b', title: 'Infra 2', location: '北京市', jd: jdInfra, firstSeenAt: '2026-11-20T00:00:00Z', match: { zone: 'rubric_v2', tier: 'top', rubric: { D: 2, E: 2, L: 2, resumeId: 'r1', snapshotHash, jdEvidence: [], resumeEvidence: [{ id: 'R2' }] } } },
+    { id: 'c3', company: 'ByteCo', sourceId: 'feishu:b', title: 'Infra 3', location: '杭州', jd: jdInfra, firstSeenAt: '2026-11-20T00:00:00Z', stage: 'interview_confirmed', receipts: [{ id: 'rc1' }], match: { zone: 'rubric_v2', tier: 'good', rubric: { D: 2, E: 2, L: 2, resumeId: 'r1', snapshotHash, jdEvidence: [], resumeEvidence: [] } } },
+    { id: 'c4', company: 'ByteCo', sourceId: 'feishu:b', title: 'Skip 1', location: '上海', jd: jdInfra, firstSeenAt: '2026-11-20T00:00:00Z', match: { zone: 'rubric_v2', tier: 'skip', rubric: { D: 1, E: 1, L: 1, resumeId: 'r1', snapshotHash, jdEvidence: [], resumeEvidence: [] } } },
+    { id: 'c5', company: 'ByteCo', sourceId: 'feishu:b', title: 'Open Unevaluated', location: '上海市', jd: jdInfra, firstSeenAt: '2026-11-20T00:00:00Z' },
+    // MiniCo: 3 fit in 杭州市 / 杭州 -> triggers off-target highlight!
+    { id: 'm1', company: 'MiniCo', sourceId: 'feishu:m', title: 'Agent Infra', location: '杭州市', jd: jdInfra, firstSeenAt: '2026-12-02T00:00:00Z', match: { zone: 'rubric_v2', tier: 'top', rubric: { D: 2, E: 2, L: 2, resumeId: 'r1', snapshotHash, jdEvidence: [], resumeEvidence: [] } } },
+    { id: 'm2', company: 'MiniCo', sourceId: 'feishu:m', title: 'Scheduler', location: '杭州', jd: jdInfra, firstSeenAt: '2026-11-21T00:00:00Z', match: { zone: 'rubric_v2', tier: 'good', rubric: { D: 2, E: 2, L: 2, resumeId: 'r1', snapshotHash, jdEvidence: [], resumeEvidence: [] } } },
+  ]
+
+  const res = analyzeMarketCorpus({
+    opportunities: jobs,
+    allRawOpportunities: jobs,
+    activeBoardIds: new Set(['feishu:b', 'feishu:m']),
+    receipts: [{ opportunityId: 'c3' }],
+    resumeText,
+    basisResume: { id: 'r1', title: 'Main' },
+    evidence: [{ id: 'ev1', status: 'approved', shareable: true, title: 'Python Tooling', text: 'Built Python automation CLI' }],
+    goal: '上海 / 北京 AI 基础设施工程师',
+    scope: 'all',
+    locale: 'zh',
+    nowMs,
+  })
+
+  // 1. Funnel counts
+  assert.equal(res.v3.funnel.openCount, 7)
+  assert.equal(res.v3.funnel.evaluatedCount, 6)
+  assert.equal(res.v3.funnel.topCount, 3)
+  assert.equal(res.v3.funnel.goodCount, 2)
+  assert.equal(res.v3.funnel.fitCount, 5)
+  assert.equal(res.v3.funnel.inProgressCount, 1)
+  assert.equal(res.v3.funnel.newFit7dCount, 2)
+
+  // 2. CompanyFit counts & lowSample flag (<15 reviewed)
+  assert.equal(res.v3.companyFit.hasEvaluated, true)
+  assert.equal(res.v3.companyFit.items[0].company, 'ByteCo')
+  assert.equal(res.v3.companyFit.items[0].fitCount, 3)
+  assert.equal(res.v3.companyFit.items[0].evaluatedCount, 4)
+  assert.equal(res.v3.companyFit.items[0].lowSample, true)
+
+  // 3. CityFit merges 北京+北京市 and 杭州+杭州市, surfaces 杭州 as off-target highlight
+  const beijing = res.v3.cityFit.items.find(c => c.id === 'beijing')
+  const hangzhou = res.v3.cityFit.items.find(c => c.id === 'hangzhou')
+  assert.equal(beijing.fitCount, 2)
+  assert.equal(beijing.openNow, 2)
+  assert.equal(beijing.isTarget, true)
+  assert.equal(hangzhou.fitCount, 3)
+  assert.equal(hangzhou.openNow, 3)
+  assert.equal(hangzhou.isTarget, false)
+  assert.equal(res.v3.cityFit.offTargetHighlight?.id, 'hangzhou')
+  assert.equal(res.v3.cityFit.offTargetHighlight?.fitCount, 3)
+
+  // 4. SkillBars 3-state coverage (Go/K8s covered vs Python in_work_only)
+  const k8sBar = res.v3.skillBars.items.find(s => s.id === 'kubernetes')
+  const pyBar = res.v3.skillBars.items.find(s => s.id === 'python')
+  assert.equal(k8sBar?.coverage, 'covered')
+  assert.equal(pyBar?.coverage, 'in_work_only')
+  assert.equal(pyBar?.evidenceTitle, 'Python Tooling')
+
+  // 5. No leaked markdown headings in topLines or unusedLines
+  for (const row of [...res.v3.resumeHighlights.topLines, ...res.v3.resumeHighlights.unusedLines]) {
+    assert.equal(row.text.includes('## 核心技能'), false, `should strip embedded heading from "${row.text}"`)
+  }
+
+  // 6. appendCityToGoal adds safely without duplicating
+  assert.equal(appendCityToGoal('上海 / 北京 AI Infra', '杭州'), '上海 / 北京 AI Infra · 杭州')
+  assert.equal(appendCityToGoal('上海 / 北京 AI Infra · 杭州', '杭州市'), '上海 / 北京 AI Infra · 杭州')
+  assert.equal(appendCityToGoal('', '杭州'), '杭州')
 })

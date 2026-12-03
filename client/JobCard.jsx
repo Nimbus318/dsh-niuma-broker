@@ -124,6 +124,86 @@ function latestJobSummary(item, timezone, t, locale) {
   return customNote
 }
 
+function extractCityBadgeText(rawLocation = '') {
+  const clean = String(rawLocation || '')
+    .trim()
+    .split(/[\/,，、;；|·\s]+/u)[0]
+    ?.replace(/^(?:中国|国内|广东省?|浙江省?|江苏省?|四川省?|湖北省?|陕西省?)[·/\-\s]*/u, '')
+    .replace(/市$/u, '')
+    .trim()
+  return clean || ''
+}
+
+function shortenCardCaution(rawCaution = '') {
+  const clean = String(rawCaution || '')
+    .replace(/^[留意注意提示：:\s]+/u, '')
+    .replace(/^(?:必需的|岗位要求|现有履历|履历中?|候选人)/u, '')
+    .replace(/[。；;！!]+$/u, '')
+    .trim()
+  if (!clean) return ''
+  return clean.length > 14 ? `${clean.slice(0, 13)}…` : clean
+}
+
+function buildCardFactChips({
+  item,
+  match,
+  isMissingJd,
+  isEvaluated,
+  isDiscoveryStage,
+  isDismissed,
+  batchResolved,
+  displayCaution,
+  originLabel,
+  liveProgressText,
+  maxChips = 3,
+  t,
+}) {
+  const chips = []
+  if (batchResolved && isDismissed) {
+    chips.push({ key: 'dismissed', tone: 'neutral', text: t('jobs.spotlightDismissedStatus'), title: '' })
+  }
+  if (isMissingJd) {
+    chips.push({ key: 'missing-jd', tone: 'warn', text: t('jobs.cardFactMissingJd'), title: displayCaution || t('jobs.cardFactMissingJd') })
+  } else if (displayCaution) {
+    const locCaution = list(match?.factSignals).find(s => s?.key === 'location' && s?.kind === 'caution')
+    if (locCaution || /不在目标城市|outside.*city/iu.test(displayCaution)) {
+      const city = extractCityBadgeText(item.location)
+      const label = city
+        ? t('jobs.cardFactLocationMismatch', { city })
+        : t('jobs.cautionPrefix', { text: shortenCardCaution(displayCaution) })
+      chips.push({ key: 'caution', tone: 'warn', text: label, title: displayCaution })
+    } else {
+      const short = shortenCardCaution(displayCaution)
+      if (short) {
+        chips.push({ key: 'caution', tone: 'warn', text: t('jobs.cautionPrefix', { text: short }), title: displayCaution })
+      }
+    }
+  }
+
+  if (isDiscoveryStage && liveProgressText && chips.length < maxChips) {
+    chips.push({ key: 'progress', tone: 'info', text: liveProgressText, title: liveProgressText })
+  }
+
+  if (isEvaluated && chips.length < maxChips) {
+    if (Number(match?.rubric?.D ?? 0) >= 2 && chips.length < maxChips) {
+      chips.push({ key: 'dir', tone: 'good', text: t('jobs.cardFactDirectionOk'), title: '' })
+    }
+    if (Number(match?.rubric?.E ?? 0) >= 2 && chips.length < maxChips) {
+      chips.push({ key: 'ev', tone: 'good', text: t('jobs.cardFactEvidenceOk'), title: '' })
+    }
+    const locMatch = list(match?.factSignals).find(s => s?.key === 'location' && s?.kind === 'match')
+    if (locMatch && chips.length < maxChips) {
+      chips.push({ key: 'loc-ok', tone: 'neutral', text: t('jobs.cardFactLocationOk'), title: locMatch.detail || '' })
+    }
+  }
+
+  if (originLabel && chips.length < maxChips) {
+    chips.push({ key: 'origin', tone: 'neutral', text: originLabel, title: originLabel })
+  }
+
+  return chips.slice(0, maxChips)
+}
+
 function nextStepHintForStage(stage, t) {
   switch (stage) {
     case 'contacted':
@@ -249,6 +329,23 @@ export function JobCard({
   const stageText = stageLabel(stage, t) || t('stage.discovered')
   const cardAriaLabel = [item.title || t('common.role'), companyName, stageText].filter(Boolean).join(' · ')
   const liveProgressText = latestNote || nextStepNote
+  const hasStageBadge = !isDiscoveryStage || receipts.length > 0
+  const showScoreInFacts = hasStageBadge && (isDiscoveryStage || isEvaluated)
+  const factChips = buildCardFactChips({
+    item,
+    match,
+    isMissingJd,
+    isEvaluated,
+    isDiscoveryStage,
+    isDismissed,
+    batchResolved,
+    displayCaution,
+    originLabel,
+    liveProgressText,
+    maxChips: showScoreInFacts ? 2 : 3,
+    t,
+  })
+  const hasFacts = showScoreInFacts || factChips.length > 0
   const compSlot = item.jobNote?.slots?.comp
   const cardCompText = compSlot && compSlot.status !== 'unknown' ? String(compSlot.text || '').trim() : ''
   const extraNoteSlots = listFilledNoteSlots(item.jobNote).filter(s => s.slot !== 'comp' && s.text)
@@ -267,6 +364,7 @@ export function JobCard({
       data-fit-tier={isEvaluated ? (match?.tier || '') : ''}
       data-match-zone={matchZone}
     >
+      {/* Slot 1: Eyebrow */}
       <div className="ca-jc-eyebrow">
         <div className="ca-jc-eyebrow-left">
           <CompanyAvatar
@@ -274,11 +372,10 @@ export function JobCard({
             domain={matchedBoard?.domain || ''}
             slug={matchedBoard?.slug || ''}
             url={item.url}
-            size={22}
+            size={20}
             className="ca-jc-avatar"
           />
           <span className="ca-jc-company-text" title={companyMetaText}>{companyMetaText}</span>
-          {originLabel && <span className="ca-job-origin-tag">{originLabel}</span>}
           {cardCompText && <span className="ca-jc-comp-pill" title={cardCompText}>{cardCompText}</span>}
           {noteDotPreview && <span className="ca-jc-note-dot" title={noteDotPreview} aria-label={noteDotPreview} />}
           {liveOps.anyRunning && (
@@ -289,7 +386,7 @@ export function JobCard({
           )}
         </div>
         <div className="ca-jc-status" onClick={event => event.stopPropagation()}>
-          {(!isDiscoveryStage || receipts.length > 0) && (
+          {hasStageBadge ? (
             <button
               type="button"
               className="ca-jc-stage-btn"
@@ -298,8 +395,7 @@ export function JobCard({
             >
               <Tag tone={stageTone}>{stageText}</Tag>
             </button>
-          )}
-          {(isDiscoveryStage || isEvaluated) && (
+          ) : (
             <MatchScoreBadge
               match={match}
               intel={item.intel || null}
@@ -315,6 +411,7 @@ export function JobCard({
         </div>
       </div>
 
+      {/* Slot 2: Title Row */}
       <div className="ca-jc-title-row">
         <h3>
           <button
@@ -327,90 +424,137 @@ export function JobCard({
           </button>
         </h3>
         {item.closedAt && <Tag tone="danger">{t('jobs.closedTag')}</Tag>}
-        {batchResolved && isDismissed && <Tag tone="neutral">{t('jobs.spotlightDismissedStatus')}</Tag>}
-        {batchResolved && !isPinned && !isDismissed && !isDiscoveryStage && !item.closedAt && (
-          <Tag tone="info">{t('jobs.spotlightTrackedStatus')}</Tag>
+      </div>
+
+      {/* Slot 3: Uniform Summary / Next Step Line */}
+      <div className="ca-jc-summary">
+        {aiReason ? (
+          <div className="ca-job-ai-reason">
+            <span className="ca-job-ai-mark" aria-hidden="true"><DeepSeekMark size={11} /></span>
+            <span className="ca-job-ai-reason-text">{aiReason}</span>
+          </div>
+        ) : !isDiscoveryStage && liveProgressText ? (
+          <p className="ca-job-latest">{t('jobs.cardNextStepPrefix', { text: liveProgressText })}</p>
+        ) : displayReason ? (
+          <div className="ca-jc-reason">
+            {(match?.mode === 'llm' || (!isEvaluated && intelVerdict)) && (
+              <span className="ca-job-ai-mark" aria-hidden="true"><DeepSeekMark size={11} /></span>
+            )}
+            <span className="ca-jc-reason-text">{displayReason}</span>
+          </div>
+        ) : (
+          <div className="ca-jc-unassessed">
+            <span>{t('jobs.cardNotEvaluated')}</span>
+            {canRecheck && onRecheckMatch && (
+              <button
+                type="button"
+                className="ca-text-button"
+                disabled={rechecking || !!busy}
+                onClick={event => {
+                  event.stopPropagation()
+                  void recheck()
+                }}
+              >
+                {t('jobs.cardCheckFitBtn')}
+              </button>
+            )}
+          </div>
         )}
       </div>
 
-      {(aiReason || liveProgressText || displayReason || displayCaution) && (
-        <div className="ca-jc-copy">
-          {aiReason ? (
-            <div className="ca-job-ai-reason">
-              <span className="ca-job-ai-mark" aria-hidden="true"><DeepSeekMark size={11} /></span>
-              <span className="ca-job-ai-reason-text">{aiReason}</span>
-            </div>
-          ) : !isDiscoveryStage && liveProgressText ? (
-            <p className="ca-job-latest">{liveProgressText}</p>
-          ) : (
-            <>
-              {displayReason && (
-                <div className="ca-jc-reason">
-                  {(match?.mode === 'llm' || (!isEvaluated && intelVerdict)) && (
-                    <span className="ca-job-ai-mark" aria-hidden="true"><DeepSeekMark size={11} /></span>
-                  )}
-                  <span className="ca-jc-reason-text">{displayReason}</span>
-                </div>
-              )}
-              {displayCaution && !displayReason.includes(displayCaution) && (
-                <p className="ca-jc-caution">{t('jobs.cautionPrefix', { text: displayCaution })}</p>
-              )}
-              {liveProgressText && <p className="ca-job-latest">{liveProgressText}</p>}
-            </>
-          )}
-        </div>
-      )}
+      {/* Slot 4: Compact Single-Row Facts & Watch Chips */}
+      <div
+        className={`ca-jc-facts${hasFacts ? '' : ' is-empty'}`}
+        onClick={showScoreInFacts ? (event => event.stopPropagation()) : undefined}
+        aria-hidden={hasFacts ? undefined : 'true'}
+      >
+        {showScoreInFacts && (
+          <MatchScoreBadge
+            match={match}
+            intel={item.intel || null}
+            isDismissed={isDismissed}
+            basisResume={basisResume}
+            open={scoreOpen}
+            onToggle={() => setScoreOpen(v => !v)}
+            onClose={() => setScoreOpen(false)}
+            onRecheck={canRecheck && onRecheckMatch ? recheck : undefined}
+            rechecking={rechecking}
+          />
+        )}
+        {factChips.map(chip => (
+          <span
+            key={chip.key}
+            className={`ca-jc-fact-chip is-${chip.tone}`}
+            title={chip.title || undefined}
+          >
+            {chip.text}
+          </span>
+        ))}
+      </div>
 
-      <div className="ca-jc-actions" onClick={event => event.stopPropagation()}>
-        <div className="ca-inline">
-          {!isDismissed && (
-            <PinStarButton
-              pinned={isPinned}
-              compact
-              disabled={!!busy}
-              onToggle={() => void submitFeedback(isPinned ? 'clear' : 'pinned')}
-            />
-          )}
-          {!item.closedAt && !isDismissed && (
-            <Button variant="ghost" size="sm" disabled={!!busy} onClick={handleTailor}>
-              {t('jobs.tailorResume')}
+      {/* Slot 5: Symmetrical Footer Actions + Optional Dismiss Bar */}
+      <div className="ca-jc-footer" onClick={event => event.stopPropagation()}>
+        <div className="ca-jc-actions">
+          <div className="ca-inline">
+            {!isDismissed && (
+              <PinStarButton
+                pinned={isPinned}
+                compact
+                disabled={!!busy}
+                onToggle={() => void submitFeedback(isPinned ? 'clear' : 'pinned')}
+              />
+            )}
+            {!item.closedAt && !isDismissed && (
+              <Button variant="ghost" size="sm" disabled={!!busy} onClick={handleTailor}>
+                {t('jobs.tailorResume')}
+              </Button>
+            )}
+            {onAddToChat && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className={`ca-add-to-chat-btn${justAdded ? ' is-done' : ''}`}
+                icon={<Icon name={justAdded ? 'check' : 'chatPlus'} size={13} />}
+                disabled={!!busy}
+                title={t('workbench.addJobToChatTitle')}
+                onClick={handleAddToChat}
+              >
+                {justAdded ? t('workbench.addedToChatShort') : t('workbench.addToChatBtn')}
+              </Button>
+            )}
+          </div>
+          {isDismissed ? (
+            <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => void submitFeedback('clear')}>
+              {t('common.restore')}
             </Button>
-          )}
-          {onAddToChat && (
+          ) : (!item.closedAt && isDiscoveryStage) ? (
+            <Button variant="ghost" size="sm" className="ca-jc-dismiss-btn" disabled={!!busy} onClick={() => setDismissOpen(v => !v)}>
+              {t('jobs.hideJob')}
+            </Button>
+          ) : !item.closedAt ? (
             <Button
               variant="ghost"
               size="sm"
-              className={`ca-add-to-chat-btn${justAdded ? ' is-done' : ''}`}
-              icon={<Icon name={justAdded ? 'check' : 'chatPlus'} size={13} />}
+              className="ca-jc-progress-btn"
               disabled={!!busy}
-              title={t('workbench.addJobToChatTitle')}
-              onClick={handleAddToChat}
+              onClick={() => onSelect(item.id, 'progress')}
             >
-              {justAdded ? t('workbench.addedToChatShort') : t('workbench.addToChatBtn')}
+              {t('jobs.cardRecordProgressBtn')}
             </Button>
-          )}
+          ) : null}
         </div>
-        {isDismissed ? (
-          <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => void submitFeedback('clear')}>
-            {t('common.restore')}
-          </Button>
-        ) : (!item.closedAt && isDiscoveryStage) ? (
-          <Button variant="ghost" size="sm" className="ca-jc-dismiss-btn" disabled={!!busy} onClick={() => setDismissOpen(v => !v)}>
-            {t('jobs.hideJob')}
-          </Button>
-        ) : null}
-      </div>
 
-      {dismissOpen && (
-        <div className="ca-feedback-bar" onClick={event => event.stopPropagation()}>
-          <span className="ca-feedback-prompt">{t('jobs.feedbackPrompt')}</span>
-          <button type="button" className="ca-feedback-opt" onClick={() => void submitFeedback('dismissed', 'direction')}>{t('jobs.reasonDirection')}</button>
-          <button type="button" className="ca-feedback-opt" onClick={() => void submitFeedback('dismissed', 'location')}>{t('jobs.reasonLocation')}</button>
-          <button type="button" className="ca-feedback-opt" onClick={() => void submitFeedback('dismissed', 'company')}>{t('jobs.reasonCompany')}</button>
-          <button type="button" className="ca-feedback-opt is-quiet" onClick={() => void submitFeedback('dismissed', 'other')}>{t('jobs.reasonOther')}</button>
-          <button type="button" className="ca-text-button" onClick={() => setDismissOpen(false)}>{t('common.cancel')}</button>
-        </div>
-      )}
+        {dismissOpen && (
+          <div className="ca-feedback-bar">
+            <span className="ca-feedback-prompt">{t('jobs.feedbackPrompt')}</span>
+            <button type="button" className="ca-feedback-opt" onClick={() => void submitFeedback('dismissed', 'direction')}>{t('jobs.reasonDirection')}</button>
+            <button type="button" className="ca-feedback-opt" onClick={() => void submitFeedback('dismissed', 'location')}>{t('jobs.reasonLocation')}</button>
+            <button type="button" className="ca-feedback-opt" onClick={() => void submitFeedback('dismissed', 'company')}>{t('jobs.reasonCompany')}</button>
+            <button type="button" className="ca-feedback-opt is-quiet" onClick={() => void submitFeedback('dismissed', 'other')}>{t('jobs.reasonOther')}</button>
+            <button type="button" className="ca-text-button" onClick={() => setDismissOpen(false)}>{t('common.cancel')}</button>
+          </div>
+        )}
+      </div>
     </article>
   )
 }

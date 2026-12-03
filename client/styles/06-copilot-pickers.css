@@ -977,17 +977,6 @@
   max-width: 140px;
 }
 
-.ca-job-origin-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--ca-layer);
-  color: var(--ca-subtle);
-  font-size: 11px;
-  line-height: 1.5;
-  white-space: nowrap;
-}
 .ca-live-op-pill {
   display: inline-flex;
   align-items: center;

@@ -1028,7 +1028,7 @@ export function resolveCachedJobMatch(cached, job, profile, locale = 'zh', { cur
   }
 }
 
-const CITY_ALIAS_GROUPS = [
+export const CITY_ALIAS_GROUPS = [
   ['上海', 'shanghai'],
   ['北京', 'beijing'],
   ['深圳', 'shenzhen'],
@@ -1223,7 +1223,7 @@ function parseAvoidHints(goal = '') {
   return [...new Set(hints)].slice(0, 10)
 }
 
-function extractTargetCities(goal = '', searchTerms = [], resumeHead = '') {
+export function extractTargetCities(goal = '', searchTerms = [], resumeHead = '') {
   const explicitText = `${goal} ${(searchTerms || []).join(' ')}`.toLowerCase()
   const explicit = CITY_TOKENS.filter(city => hasTerm(explicitText, city))
   if (explicit.length) return [...new Set(explicit)]

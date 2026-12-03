@@ -779,7 +779,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     const evalButtons = findAll(emptySpotTree, n => n.type === 'Button' && n.props?.variant === 'primary')
     assert.equal(evalButtons.length, 1, 'Empty spotlight deck must offer eval CTA when pending manual jobs exist')
 
-    // 9. V3 MarketInsights mounts cleanly with populated v3 data and zero jargon
+    // 9. Redesigned MarketInsights mounts cleanly with truthful funnel, companyFit, cityFit, and skillBars
     ReactShim.__reset()
     const insTree = renderTree({
       type: I18nProvider,
@@ -788,7 +788,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
           type: MarketInsights,
           props: {
             state: {
-              config: { goal: '产品运营' },
+              config: { goal: '上海 / 北京产品运营' },
               evidence: [],
               activeOperations: [],
               marketRadar: {
@@ -796,28 +796,63 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
                 basisResume: { id: 'r1', title: '产品运营简历' },
                 reports: {},
                 target: {
-                  activeCount: 10,
-                  jdCount: 9,
+                  activeCount: 40,
+                  jdCount: 36,
                   v3: {
-                    meta: { evaluatedCount: 9, evaluatedD2: 8, totalOpenCount: 10, jdCount: 9, hasResume: true, resumeTooShort: false, pendingEvidenceCount: 0 },
-                    companyPulse: {
-                      items: Array.from({ length: 6 }, (_, i) => ({
+                    meta: { evaluatedCount: 28, evaluatedD2: 20, totalOpenCount: 40, jdCount: 36, hasResume: true, resumeTooShort: false, pendingEvidenceCount: 0 },
+                    funnel: {
+                      openCount: 40,
+                      evaluatedCount: 28,
+                      topCount: 10,
+                      goodCount: 6,
+                      fitCount: 16,
+                      inProgressCount: 2,
+                      newFit7dCount: 3,
+                      evaluatedIds: ['1'],
+                      fitIds: ['1', '2'],
+                      inProgressIds: ['3'],
+                      newFit7dIds: ['1'],
+                    },
+                    companyFit: {
+                      items: Array.from({ length: 8 }, (_, i) => ({
                         company: i === 0 ? 'Acme' : `PeerCo${i}`,
                         sampleUrl: i === 0 ? 'https://acme.example/jobs/1' : '',
-                        openNow: 3,
-                        opened28d: 3,
-                        closed28d: null,
-                        fitOpened28d: 1,
-                        trend: i === 0 ? 'up' : 'steady',
+                        openNow: 6,
+                        evaluatedCount: 5,
+                        topCount: i === 0 ? 4 : 2,
+                        goodCount: 1,
+                        fitCount: i === 0 ? 5 : 3,
+                        lowSample: i > 0,
+                        fitJobIds: ['1'],
+                        allJobIds: ['1'],
                       })),
-                      totalCompanies: 6,
+                      totalCompanies: 8,
+                      hasEvaluated: true,
+                      maxBarValue: 5,
                     },
-                    blockerBreakdown: { totalD2: 8, sufficient: true, readyCount: 4, missingProofCount: 3, levelGapCount: 1, readyIds: ['1'], missingProofIds: ['2'], levelGapIds: ['3'], staleResumeEvalCount: 0, recurringMissingProofs: [{ key: 'k1', text: '独立负责核心业务增长与转化复盘', jobCount: 2, companyCount: 2, jobIds: ['2', '4'] }] },
-                    resumeHighlights: { hasResume: true, topLines: [{ id: 'R1', text: '主导会员体系改版，次月留存提升 12%', jobCount: 4, jobIds: ['1'] }], unusedCount: 1, unusedLines: [{ id: 'R4', text: '日常周报排版模板整理', }] },
+                    cityFit: {
+                      items: [
+                        { id: 'beijing', label: '北京', addToken: '北京', isTarget: true, openNow: 18, evaluatedCount: 14, topCount: 5, goodCount: 3, fitCount: 8, fitJobIds: ['1'], allJobIds: ['1'] },
+                        { id: 'hangzhou', label: '杭州', addToken: '杭州', isTarget: false, openNow: 12, evaluatedCount: 10, topCount: 4, goodCount: 2, fitCount: 6, fitJobIds: ['2'], allJobIds: ['2'] },
+                      ],
+                      totalCities: 2,
+                      hasCityFilter: true,
+                      hasEvaluated: true,
+                      maxBarValue: 8,
+                      offTargetHighlight: { id: 'hangzhou', label: '杭州', addToken: '杭州', isTarget: false, openNow: 12, fitCount: 6, fitJobIds: ['2'], allJobIds: ['2'] },
+                    },
+                    skillBars: {
+                      items: [
+                        { id: 'user_growth', label: '用户增长', count: 22, pct: 61, coverage: 'covered', evidenceTitle: '', jobIds: ['1'] },
+                        { id: 'sql_bi', label: 'SQL 数据分析', count: 18, pct: 50, coverage: 'in_work_only', evidenceTitle: '留存分析项目', jobIds: ['2'] },
+                        { id: 'ab_testing', label: 'A/B 实验', count: 12, pct: 33, coverage: 'gap', evidenceTitle: '', jobIds: ['3'] },
+                      ],
+                      maxCount: 22,
+                    },
                     nextAction: { kind: 'missing_proof', quoteKey: 'k1', quoteText: '独立负责核心业务增长与转化复盘', jobCount: 2, companyCount: 2, jobIds: ['2', '4'] },
                   },
                 },
-                all: { activeCount: 10, jdCount: 9 },
+                all: { activeCount: 40, jdCount: 36 },
               },
             },
             act: noopAct,
@@ -832,18 +867,19 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
         },
       },
     })
-    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-v3-col-main').length, 1)
-    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-split-bar').length, 1)
-    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-company-row').length, 5, 'Company pulse defaults to top 5 rows with expand toggle')
+    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-funnel').length, 1)
+    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-charts-grid').length, 1)
+    assert.equal(findAll(insTree, n => typeof n.props?.className === 'string' && n.props.className.startsWith('ca-ins-bar-row') && !String(n.props.className).includes('is-off-target') && n.type === 'button').length >= 6, true, 'Company fit defaults to top 6 rows with expand toggle')
     const serializedIns = JSON.stringify(insTree)
     assert.equal(serializedIns.includes('api/career-agent/logo?domain=acme.example'), true, 'CompanyAvatar must resolve Acme domain via company prop')
-    assert.equal(serializedIns.includes('Hiring more') || serializedIns.includes('近期扩招'), true)
-    assert.equal(serializedIns.includes('日常周报排版模板整理'), true)
-    assert.equal(serializedIns.includes('{quote}'), false, 'nextMissingTitle must interpolate {quote}')
+    assert.equal(serializedIns.includes('「杭州」不在你的目标城市里，但有 6 个适合你的岗位') || serializedIns.includes("杭州 isn't in your target cities yet"), true)
+    assert.equal(serializedIns.includes('加入目标') || serializedIns.includes('Add city'), true)
+    assert.equal(serializedIns.includes('补进简历') || serializedIns.includes('Add to resume'), true)
+    assert.equal(serializedIns.includes('{quote}') || serializedIns.includes('{city}') || serializedIns.includes('{count}'), false, 'No unresolved template placeholders')
     assert.equal(serializedIns.includes('独立负责核心业务增长与转化复盘'), true)
     assert.equal(serializedIns.includes('career_broker_record_work_win'), false)
 
-    // 10. JobCard salary pill + JobNotesSection + FollowUps-at-top render cleanly
+    // 10. JobCard renders exact 5-slot subgrid structure, salary pill, fact chips, and symmetrical footer action
     ReactShim.__reset()
     const jcTree = renderTree({
       type: I18nProvider,
@@ -855,8 +891,17 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
               id: 'jc-1',
               company: 'ByteDance',
               title: 'Infra',
+              location: '杭州',
               stage: 'interview_confirmed',
-              receipts: [],
+              receipts: [{ id: 'rc-1', type: 'interview_confirmed', round: '二面', occurredAt: '2026-12-03T10:00:00Z', startsAt: '2026-12-04T07:00:00Z' }],
+              match: {
+                zone: 'rubric_v2',
+                tier: 'top',
+                reason: '方向匹配核心系统调度需求',
+                caution: '工作地杭州，不在目标城市内',
+                rubric: { D: 2, E: 2, L: 2 },
+                factSignals: [{ key: 'location', kind: 'caution', label: '地点偏好', detail: '地点在 杭州' }],
+              },
               jobNote: { slots: { comp: { text: '35k×15', source: 'chat' }, place: { text: '杭州', source: 'chat' } }, body: '' },
             },
             config: {},
@@ -867,9 +912,15 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
         },
       },
     })
+    const cardArticle = findAll(jcTree, n => n.type === 'article' && String(n.props?.className || '').includes('ca-job-card'))[0]
+    assert.equal(cardArticle.props.children.length, 5, 'JobCard article must always render exactly 5 direct children for CSS subgrid')
     const jcJson = JSON.stringify(jcTree)
     assert.equal(jcJson.includes('35k×15'), true)
     assert.equal(jcJson.includes('ca-jc-note-dot'), true)
+    assert.equal(jcJson.includes('ca-jc-summary'), true)
+    assert.equal(jcJson.includes('ca-jc-facts'), true)
+    assert.equal(jcJson.includes('ca-jc-footer'), true)
+    assert.equal(jcJson.includes('记进展') || jcJson.includes('Update'), true)
 
     ReactShim.__reset()
     const jnTree = renderTree({
