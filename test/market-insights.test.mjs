@@ -1227,4 +1227,23 @@ test('V3 gate regressions: baseline scrape suppression, small-sample guard, L=un
   assert.equal(targetRes.v3.blockerBreakdown.readyCount, 0, 'L=unknown must NOT be counted as ready_to_apply')
   assert.equal(targetRes.v3.blockerBreakdown.levelGapCount, 8, 'L=unknown and L=1 counted in levelGapCount')
   assert.equal(targetRes.v3.nextAction.kind, 'level_gap_focus')
+
+  // 4. Short (<40 char) resume switched to another branch still flags stale resumeId & excludes readyIds
+  const shortText = '6年分布式平台研发经验。'
+  const shortSegs = segmentTextForRubric(shortText, 'R')
+  const shortHash = createHash('sha256').update(shortSegs.numberedText).digest('hex').slice(0, 12)
+  const shortRes = analyzeMarketCorpus({
+    opportunities: [{
+      id: 'sh-1', company: 'ShortCo', sourceId: 'greenhouse:s', title: 'Platform Engineer', jd: fullJd,
+      match: { zone: 'rubric_v2', tier: 'good', rubric: { D: 3, E: 2, L: 2, resumeId: 'r-old-branch', snapshotHash: shortHash, jdEvidence: [{ id: 'J1', text: 'Own production infrastructure' }], resumeEvidence: [] } },
+    }],
+    allRawOpportunities: [],
+    activeBoardIds: new Set(['greenhouse:s']),
+    resumeText: shortText,
+    basisResume: { id: 'r-new-branch', title: 'New Short Branch' },
+    scope: 'all',
+    nowMs,
+  })
+  assert.equal(shortRes.v3.blockerBreakdown.readyCount, 0)
+  assert.equal(shortRes.v3.blockerBreakdown.staleResumeEvalCount, 1)
 })

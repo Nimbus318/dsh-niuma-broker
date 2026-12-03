@@ -913,10 +913,12 @@ export function computeInsightsV3({
     .slice(0, 8)
 
   // Resume segmentation & hash matching buildTriageResumeSnapshot (job-triage.mjs:2032-2039)
-  const resumeSegmentsObj = hasResume
+  const hasResumeText = cleanResume.length > 0
+  const hasBasisIdentity = Boolean(hasResumeText || basisResume?.id)
+  const resumeSegmentsObj = hasResumeText
     ? segmentTextForRubric(String(resumeText || '').slice(0, RESUME_SNAPSHOT_MAX_CHARS), 'R')
     : { text: '', segments: [], byId: new Map(), numberedText: '' }
-  const currentSnapshotHash = hasResume && resumeSegmentsObj.numberedText
+  const currentSnapshotHash = hasResumeText && resumeSegmentsObj.numberedText
     ? createHash('sha256').update(resumeSegmentsObj.numberedText).digest('hex').slice(0, 12)
     : ''
 
@@ -952,12 +954,11 @@ export function computeInsightsV3({
     const E = rubric.E
     const L = rubric.L
     const isCurrentResumeMatch = Boolean(
-      hasResume
-      && currentSnapshotHash
-      && rubric.snapshotHash === currentSnapshotHash
+      hasBasisIdentity
+      && (!currentSnapshotHash || rubric.snapshotHash === currentSnapshotHash)
       && (!basisResume?.id || !rubric.resumeId || rubric.resumeId === basisResume.id),
     )
-    if (hasResume && !isCurrentResumeMatch && rubric.snapshotHash) {
+    if (hasBasisIdentity && !isCurrentResumeMatch && (rubric.snapshotHash || rubric.resumeId)) {
       staleResumeEvalCount += 1
       continue
     }
@@ -994,7 +995,8 @@ export function computeInsightsV3({
       const hasKnownPassLevel = L === null || L === 2 || L === 3
       const canApplyReady = hasKnownPassLevel
         && (tier === 'top' || tier === 'good')
-        && (!hasResume || isCurrentResumeMatch)
+        && hasResume
+        && isCurrentResumeMatch
       if (canApplyReady) {
         readyIds.push(job.id)
       } else {

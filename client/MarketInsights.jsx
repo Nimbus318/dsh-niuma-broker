@@ -49,9 +49,9 @@ function buildResumeWeavePrompt({ title, detail, locale }) {
 
 function buildRecordFactPrompt({ skill, goal, locale }) {
   if (locale === 'en') {
-    return `Several matching roles ask for stronger experience in "${skill}"${goal ? ` (${goal})` : ''}. Briefly ask me what I actually did and what verifiable result I achieved, so we can save it as a private work note only visible to me.`
+    return `Several matching roles highlight "${skill}"${goal ? ` (${goal})` : ''}. Briefly ask me what I actually did and what verifiable result I achieved, so we can save it as a private work note only visible to me.`
   }
-  return `有几个很对口的岗位都在重点看「${skill}」相关经历。请用两三句话帮我确认我到底做过什么、有没有可核实的结果和出处，再记成一条仅自己可见的工作事实。`
+  return `有几个很对口的岗位都重点提到了「${skill}」。请用两三句话帮我确认我到底做过什么、有没有可核实的结果和出处，再记成一条仅自己可见的工作事实。`
 }
 
 export default function MarketInsights({
