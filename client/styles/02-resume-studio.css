@@ -71,6 +71,10 @@
 .ca-add-to-chat-btn:hover:not(:disabled) {
   color: var(--ca-ink);
 }
+.ca-add-to-chat-btn.is-done,
+.ca-add-to-chat-btn.is-done:hover:not(:disabled) {
+  color: var(--ca-success);
+}
 .ca-studio-icon-btn {
   appearance: none;
   flex: none;

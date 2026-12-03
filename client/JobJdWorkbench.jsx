@@ -131,18 +131,23 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, i
   const { matched, focused, learn = [], gaps, risks } = annotated.summary
   const learnItems = React.useMemo(() => {
     const base = Array.isArray(learn) ? learn : []
+    const matchedKeys = new Set(
+      [...matched, ...focused]
+        .map(item => String(item?.term || '').toLowerCase())
+        .filter(Boolean),
+    )
     const seen = new Set(base.map(item => String(item?.term || '').toLowerCase()).filter(Boolean))
     const savedExtra = []
     for (const p of Array.isArray(job.probes) ? job.probes : []) {
       const term = String(p?.term || '').trim()
       if (!term) continue
       const key = term.toLowerCase()
-      if (seen.has(key)) continue
+      if (matchedKeys.has(key) || seen.has(key)) continue
       seen.add(key)
       savedExtra.push({ term, isBonus: Boolean(p.isBonus), reason: '' })
     }
     return savedExtra.length > 0 ? [...base, ...savedExtra] : base
-  }, [learn, job.probes])
+  }, [learn, matched, focused, job.probes])
   const matchCount = matched.length + focused.length
   const learnCount = learnItems.length + gaps.length
   const riskCount = risks.length
@@ -522,7 +527,9 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, i
           translation: seg.translation,
           question: seg.question ? t('jobDetail.jdRiskQuestion', { question: seg.question }) : '',
         })
-      : t('jobDetail.jdTermTooltip', { reason: seg.reason, term: seg.term })
+      : bucket === 'match'
+        ? t('jobDetail.jdMatchTooltip', { reason: seg.reason, term: seg.term })
+        : t('jobDetail.jdTermTooltip', { reason: seg.reason, term: seg.term })
     const handleClick = () => {
       if (bucket === 'risk') {
         setActiveLens('risk')
@@ -530,6 +537,9 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, i
         window.requestAnimationFrame(() => {
           inspectorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
         })
+      } else if (bucket === 'match') {
+        setPinnedTerm(cur => (cur === key ? '' : key))
+        setPinPulse(v => v + 1)
       } else {
         void openProbe(seg.term || seg.text, Boolean(seg.isBonus), { scrollToInspector: true })
       }

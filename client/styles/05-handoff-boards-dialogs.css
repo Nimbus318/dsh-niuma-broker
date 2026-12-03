@@ -823,19 +823,33 @@
   justify-content: flex-end;
 }
 
-/* Crisp hairline focus spotlight when deep-linking into a Sources section */
+/* Crisp hairline focus spotlight when deep-linking into a Sources section (zero layout shift) */
 .ca-spotlight-target {
+  position: relative;
   border-radius: 14px;
   transition: box-shadow 260ms var(--ca-out), background-color 260ms ease;
 }
 .ca-spotlight-target.is-spotlight {
-  padding: 10px 12px;
-  margin: -10px -12px;
+  background: color-mix(in srgb, var(--ca-blue) 4%, var(--ca-layer));
+  box-shadow: 0 0 0 1.5px var(--ca-blue), 0 0 0 5px color-mix(in srgb, var(--ca-blue) 12%, transparent);
+  animation: ca-target-spotlight-pulse 1.4s ease-in-out 2;
+}
+.ca-sheet-group.ca-spotlight-target.is-spotlight {
+  background: transparent;
+  box-shadow: none;
+  animation: none;
+}
+.ca-sheet-group.ca-spotlight-target.is-spotlight::after {
+  content: '';
+  position: absolute;
+  inset: -6px -8px;
+  border-radius: 14px;
+  pointer-events: none;
   background: color-mix(in srgb, var(--ca-blue) 4%, transparent);
   box-shadow: 0 0 0 1.5px var(--ca-blue), 0 0 0 5px color-mix(in srgb, var(--ca-blue) 12%, transparent);
-  animation: ca-spotlight-pulse 1.4s ease-in-out 2;
+  animation: ca-target-spotlight-pulse 1.4s ease-in-out 2;
 }
-@keyframes ca-spotlight-pulse {
+@keyframes ca-target-spotlight-pulse {
   0%, 100% { box-shadow: 0 0 0 1.5px var(--ca-blue), 0 0 0 4px color-mix(in srgb, var(--ca-blue) 11%, transparent); }
   50% { box-shadow: 0 0 0 1.5px var(--ca-blue), 0 0 0 7px color-mix(in srgb, var(--ca-blue) 18%, transparent); }
 }
@@ -2099,17 +2113,6 @@
   transform: translateY(-3.2px);
 }
 
-/* Harmonized JobCard mini stage pips matching the v0.17.0 mineral architectural palette */
-.ca-stage-steps.is-tone-indigo .ca-stage-pip.is-done { background: color-mix(in srgb, #253e59 54%, transparent); }
-.ca-stage-steps.is-tone-indigo .ca-stage-pip.is-current { background: #253e59; }
-.ca-stage-steps.is-tone-blue .ca-stage-pip.is-done { background: color-mix(in srgb, #2c6088 56%, transparent); }
-.ca-stage-steps.is-tone-blue .ca-stage-pip.is-current { background: #2c6088; }
-.ca-stage-steps.is-tone-violet .ca-stage-pip.is-done { background: color-mix(in srgb, #b95228 56%, transparent); }
-.ca-stage-steps.is-tone-violet .ca-stage-pip.is-current { background: #b95228; }
-.ca-stage-steps.is-tone-emerald .ca-stage-pip.is-done { background: color-mix(in srgb, #1c6e51 60%, transparent); }
-.ca-stage-steps.is-tone-emerald .ca-stage-pip.is-current { background: #1c6e51; }
-.ca-stage-steps.is-closed .ca-stage-pip { background: var(--ca-line-subtle); }
-
 @keyframes ca-sm-flow-dash {
   from { stroke-dashoffset: 16; }
   to { stroke-dashoffset: 0; }
@@ -2353,233 +2356,10 @@
   }
 }
 
-/* ==========================================================================
-   v0.15.11 LINEAR FULL-WIDTH JOB LIST (HOVER-REVEAL ACTIONS) + DETAIL RAIL
-   ========================================================================== */
-.ca-job-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  border-radius: 14px;
-  border: 1px solid var(--ca-line);
-  background: var(--ca-bg);
-  overflow: hidden;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
-}
-.ca-job-card {
-  --row-accent: #253e59;
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  padding: 13px 16px;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  cursor: pointer;
-  transition: background-color 150ms ease;
-}
-.ca-job-card[data-tone="indigo"] { --row-accent: #253e59; }
-.ca-job-card[data-tone="blue"] { --row-accent: #2c6088; }
-.ca-job-card[data-tone="violet"] { --row-accent: #b95228; }
-.ca-job-card[data-tone="emerald"] { --row-accent: #1c6e51; }
-.ca-job-card[data-tone="slate"] { --row-accent: #6c6861; }
-
-/* Crisp macOS / Linear inset hairline divider aligned with title column */
-.ca-job-card + .ca-job-card::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 65px;
-  right: 16px;
-  height: 0.5px;
-  background: var(--ca-line-subtle);
-  pointer-events: none;
-  transition: opacity 150ms ease;
-}
-/* Subtle stage-colored left tick gliding in on hover */
-.ca-job-card::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 10px;
-  bottom: 10px;
-  width: 2.5px;
-  border-radius: 0 3px 3px 0;
-  background: var(--row-accent);
-  transform: scaleY(0);
-  opacity: 0;
-  pointer-events: none;
-  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
-}
-.ca-job-card:active {
-  transform: none;
-  background: color-mix(in srgb, var(--ca-layer) 95%, var(--ca-bg));
-}
-.ca-job-monogram {
-  margin-top: 0;
-  flex: none;
-}
-.ca-job-card-main {
-  gap: 3px;
-}
-.ca-job-card-side {
-  position: relative;
-  flex: none;
-  align-self: center;
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-end;
-  min-width: 0;
-  min-height: 36px;
-  gap: 10px;
-}
-.ca-job-card-stage {
-  flex: none;
-  margin: 0 -4px 0 0;
-  transition: background-color 140ms ease;
-}
-.ca-job-card-actions {
-  position: static;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 2px;
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 150ms ease;
-}
-.ca-job-card-actions button {
-  flex: none;
-  white-space: nowrap;
-}
-
-@media (hover: hover) {
-  .ca-job-card-actions {
-    position: absolute;
-    right: calc(100% + 6px);
-    top: 50%;
-    transform: translateY(-50%);
-    z-index: 3;
-    padding: 3px 4px 3px 22px;
-    border-radius: 8px;
-    background: linear-gradient(
-      90deg,
-      transparent 0%,
-      color-mix(in srgb, var(--ca-layer) 68%, var(--ca-bg)) 18px,
-      color-mix(in srgb, var(--ca-layer) 68%, var(--ca-bg)) 100%
-    );
-  }
-  .ca-job-card:hover,
-  .ca-job-card:focus-within {
-    background: color-mix(in srgb, var(--ca-layer) 68%, var(--ca-bg));
-    box-shadow: none;
-    transform: none;
-  }
-  .ca-job-card:hover::after,
-  .ca-job-card:focus-within::after {
-    transform: scaleY(1);
-    opacity: 0.9;
-  }
-  .ca-job-card:hover .ca-job-card-actions,
-  .ca-job-card:focus-within .ca-job-card-actions {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-
-@media (hover: none) {
-  .ca-job-card {
-    align-items: flex-start;
-  }
-  .ca-job-card-side {
-    min-height: 0;
-    gap: 8px;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-  }
-  .ca-job-card-actions {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-@container ca-page (max-width: 640px) {
-  .ca-job-card-side {
-    min-height: 0;
-    gap: 8px;
-    justify-content: flex-end;
-  }
-  .ca-job-card-actions {
-    position: static;
-    transform: none;
-    margin-right: auto;
-    padding: 0;
-    background: none;
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
 @container ca-page (min-width: 780px) {
-  .ca-jobs-cockpit.is-single-col .ca-job-list {
-    display: grid;
+  .ca-jobs-cockpit.is-single-col .ca-job-list,
+  .ca-spotlight-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    box-shadow: none;
-    overflow: visible;
-  }
-  .ca-jobs-cockpit.is-single-col .ca-job-list .ca-job-card {
-    flex-wrap: wrap;
-    align-items: flex-start;
-    align-content: space-between;
-    height: 100%;
-    padding: 14px 15px 12px;
-    border-radius: 14px;
-    border: 1px solid var(--ca-line);
-    background: var(--ca-bg);
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
-    transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
-  }
-  .ca-jobs-cockpit.is-single-col .ca-job-list .ca-job-card + .ca-job-card::before,
-  .ca-jobs-cockpit.is-single-col .ca-job-list .ca-job-card::after {
-    display: none;
-  }
-  .ca-jobs-cockpit.is-single-col .ca-job-list .ca-job-card:hover {
-    border-color: var(--ca-line-strong);
-    background: var(--ca-bg);
-    box-shadow: var(--ca-shadow-soft);
-    transform: translateY(-1px);
-  }
-  .ca-jobs-cockpit.is-single-col .ca-job-list .ca-job-card-main {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  .ca-jobs-cockpit.is-single-col .ca-job-list .ca-job-card-side {
-    width: 100%;
-    min-height: 0;
-    gap: 8px;
-    justify-content: flex-end;
-    padding-top: 8px;
-    margin-top: auto;
-    border-top: 0.5px solid var(--ca-line-subtle);
-  }
-  .ca-jobs-cockpit.is-single-col .ca-job-list .ca-job-card-actions {
-    position: static;
-    transform: none;
-    margin-right: auto;
-    padding: 0;
-    background: none;
-    opacity: 1;
-    pointer-events: auto;
-  }
-  .ca-jobs-cockpit.is-single-col .ca-job-list .ca-job-card > .ca-feedback-bar {
-    margin-left: 0;
-    width: 100%;
   }
 }
 

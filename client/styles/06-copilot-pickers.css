@@ -558,19 +558,6 @@
   z-index: 40;
   transform: none !important;
 }
-.ca-job-card.is-score-open .ca-job-card-stage {
-  transform: none !important;
-}
-.ca-job-card.is-score-open .ca-job-card-actions {
-  opacity: 0 !important;
-  pointer-events: none !important;
-}
-.ca-job-card-stage.is-score {
-  padding: 0;
-  margin: 0;
-  background: transparent !important;
-  cursor: default;
-}
 .ca-score-wrap {
   position: relative;
   display: inline-flex;
@@ -925,12 +912,6 @@
   max-width: 140px;
 }
 
-.ca-job-meta-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
 .ca-job-origin-tag {
   display: inline-flex;
   align-items: center;

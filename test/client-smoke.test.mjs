@@ -654,7 +654,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     })
     const spotlightTree = renderJobs()
     assert.ok(findAll(spotlightTree, n => n.props?.['data-surface'] === 'jobs-spotlight').length === 1)
-    assert.ok(findAll(spotlightTree, n => n.props?.className === 'ca-pin-btn').length >= 1)
+    assert.ok(findAll(spotlightTree, n => String(n.props?.className || '').split(/\s+/).includes('ca-pin-btn')).length >= 1)
     const modeTab = findAll(spotlightTree, n => n.type === 'SegmentedControl' && n.props?.id === 'jobs-view-mode')[0]
     assert.ok(modeTab, 'Top mode SegmentedControl should render')
     assert.deepEqual(modeTab.props?.options?.map(o => o.value), ['spotlight', 'all', 'pinned'])
@@ -734,6 +734,45 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     })
     const topicBtns = findAll(openLearnTree, n => n.type === 'button' && String(n.props?.className || '').includes('ca-jd-topic-pill'))
     assert.ok(topicBtns.some(btn => findAll(btn, c => c.type === 'span' && c.props?.children === 'RDMA').length > 0))
+
+    // 7b. Regression: matched resume terms stay out of learnItems even if previously probed, and clicking them never fires jd-probe
+    ReactShim.__reset()
+    let matchProbeCalls = 0
+    const matchAct = Object.assign(async action => {
+      if (action === 'jd-probe') matchProbeCalls += 1
+      return { ok: true }
+    }, { background: async () => ({ ok: true }) })
+    const matchProps = {
+      job: {
+        id: 'j-match-no-probe',
+        company: 'MockCo',
+        title: 'Infra',
+        jd: '熟悉 Kubernetes 与 RDMA 调优。',
+        intel: { roleRealism: '偏底层', insights: [], riskNotes: [], diligence: [], lookupTerms: ['RDMA'] },
+        probes: [{ term: 'Kubernetes', isBonus: false, summary: '历史误查缓存', messages: [] }],
+      },
+      state: {
+        resumes: [{ id: 'r-1', status: 'approved', text: '负责 Kubernetes 集群调度架构开发' }],
+        evidence: [],
+        reflections: [],
+        config: {},
+        activeOperations: [],
+      },
+      tailoredResumes: [],
+      busy: '',
+      act: matchAct,
+    }
+    const matchTree = renderTree({ type: I18nProvider, props: { children: { type: AnnotatedJd, props: matchProps } } })
+    const matchLearnTab = findAll(matchTree, n => n.type === 'button' && n.props?.role === 'tab')[0]
+    assert.equal(findAll(matchLearnTab, n => n.type === 'span' && n.props?.className === 'ca-jd-lens-count')[0]?.props?.children, 1)
+    const k8sMark = findAll(matchTree, n => n.type === 'mark' && n.props?.['data-jd-term'] === 'kubernetes')[0]
+    assert.ok(k8sMark && String(k8sMark.props?.className || '').includes('is-match'))
+    k8sMark.props.onClick()
+    const afterMatchClick = renderTree({ type: I18nProvider, props: { children: { type: AnnotatedJd, props: matchProps } } })
+    assert.equal(matchProbeCalls, 0, 'Clicking a matched JD term must never invoke jd-probe')
+    assert.ok(findAll(afterMatchClick, n => n.type === 'mark' && n.props?.['data-jd-term'] === 'kubernetes' && String(n.props?.className || '').includes('is-pinned')).length > 0)
+    const afterLearnTab = findAll(afterMatchClick, n => n.type === 'button' && n.props?.role === 'tab')[0]
+    assert.equal(afterLearnTab?.props?.['aria-selected'], false, 'Clicking a matched term must not open unlisted terms panel')
 
     // 8. F5: Empty Spotlight deck shows Eval button when pending manual roles exist
     ReactShim.__reset()
