@@ -990,7 +990,12 @@ export function createHostInspector({
     const type = String(body?.type || '').trim()
     switch (type) {
       case 'select-jobs':
-        return setJobsComparison({ jobIds: body.jobIds })
+        return setJobsComparison({
+          jobIds: body.jobIds,
+          ...(body.criteria !== undefined ? { criteria: body.criteria } : {}),
+          ...(body.verdict !== undefined ? { verdict: body.verdict } : {}),
+          ...(body.watchouts !== undefined ? { watchouts: body.watchouts } : {}),
+        })
       case 'clear-compare': {
         state.jobs = { jobIds: [], criteria: '', verdict: '', watchouts: [], rowsById: {}, updatedAt: null }
         return { version: bump('jobs') }

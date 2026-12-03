@@ -21,12 +21,12 @@ export function DeepSeekMark({ size = 13, className = '' }) {
 }
 
 /** Finalized Niuma Broker Brand Mark — A「石墨浮雕 · 细金线」SVG (109.5:99 aspect ratio) */
-export function BrokerBrandEmblem({ size = 22 }) {
+export function BrokerBrandEmblem({ size = 22, className = '' }) {
   const height = size
   const width = Math.round(size * (109.5 / 99) * 100) / 100
   return (
     <img
-      className="ca-brand-mark"
+      className={`ca-brand-mark${className ? ` ${className}` : ''}`}
       src={brandGraphiteFineSvg}
       width={width}
       height={height}

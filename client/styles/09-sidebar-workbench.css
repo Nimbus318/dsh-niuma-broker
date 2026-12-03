@@ -197,7 +197,7 @@
   .ca-watch-actions {
     gap: 4px;
   }
-  .ca-watch-actions button {
+  .ca-watch-actions .ca-watch-scan-btn {
     padding-inline: 8px;
     font-size: 12px;
   }
@@ -226,10 +226,10 @@
   .ca-watch-actions {
     gap: 3px;
   }
-  .ca-watch-actions button svg {
+  .ca-watch-actions .ca-watch-scan-btn svg {
     display: none;
   }
-  .ca-watch-actions button {
+  .ca-watch-actions .ca-watch-scan-btn {
     height: 25px;
     padding-inline: 6px;
     font-size: 11px;
@@ -788,35 +788,43 @@
   gap: 6px 8px;
 }
 
-/* Left-Chat Inline Reference Chip (DSH native file-ref craft) */
+/* Left-Chat Inline Reference Chip (frosted mineral-blue badge with sculpted Niuma emblem) */
 .ca-sb-inline-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: min(24ch, 100%);
+  max-width: min(26ch, 100%);
   margin: 0 2px;
-  padding: 1px 7px 1px 5px;
-  border-radius: 6px;
-  border: 0;
-  background: var(--dsw-alias-bg-layer-2, #f1f3f6);
+  padding: 2px 7px 2px 5px;
+  border-radius: 7px;
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-business-primary, #315bd6) 20%, rgba(255, 255, 255, 0.72));
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #315bd6) 8%, rgba(255, 255, 255, 0.78));
   color: var(--dsw-alias-label-primary, #17191c);
   font-family: inherit;
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: 530;
   line-height: 1.45;
   vertical-align: baseline;
   cursor: pointer;
-  transition: background 140ms ease;
+  box-shadow: 0 1px 1.5px rgba(20, 40, 90, 0.04);
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 
 .ca-sb-inline-chip:hover {
-  background: color-mix(in srgb, var(--dsw-alias-label-primary, #17191c) 8%, var(--dsw-alias-bg-layer-2, #f1f3f6));
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #315bd6) 14%, rgba(255, 255, 255, 0.92));
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #315bd6) 38%, transparent);
+  color: var(--dsw-alias-state-business-primary, #244bc5);
+  box-shadow: 0 2px 6px rgba(49, 91, 214, 0.12);
 }
 
-.ca-sb-inline-chip svg {
+.ca-sb-inline-chip-emblem,
+.ca-sb-inline-chip-resume-icon {
   flex: none;
+}
+
+.ca-sb-inline-chip-resume-icon {
   color: var(--dsw-alias-state-business-primary, #315bd6);
-  opacity: 0.9;
+  opacity: 0.92;
 }
 
 .ca-sb-inline-chip-text {
@@ -825,16 +833,34 @@
   white-space: nowrap;
 }
 
+.ca-sb-inline-chip-arrow {
+  flex: none;
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--dsw-alias-state-business-primary, #315bd6);
+  opacity: 0.55;
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.ca-sb-inline-chip:hover .ca-sb-inline-chip-arrow {
+  opacity: 1;
+  transform: translate(1px, -1px);
+}
+
 [data-ds-dark-theme] .ca-sb-inline-chip {
-  background: var(--dsw-alias-bg-layer-2, #252932);
+  background: color-mix(in srgb, #8ab4ff 14%, var(--dsw-alias-bg-layer-2, #252932));
+  border-color: color-mix(in srgb, #8ab4ff 26%, rgba(255, 255, 255, 0.08));
   color: var(--dsw-alias-label-primary, #eef0f4);
 }
 
 [data-ds-dark-theme] .ca-sb-inline-chip:hover {
-  background: color-mix(in srgb, #ffffff 10%, var(--dsw-alias-bg-layer-2, #252932));
+  background: color-mix(in srgb, #8ab4ff 24%, var(--dsw-alias-bg-layer-2, #252932));
+  border-color: color-mix(in srgb, #8ab4ff 48%, transparent);
+  color: #ffffff;
 }
 
-[data-ds-dark-theme] .ca-sb-inline-chip svg {
+[data-ds-dark-theme] .ca-sb-inline-chip-resume-icon,
+[data-ds-dark-theme] .ca-sb-inline-chip-arrow {
   color: var(--dsw-alias-state-business-primary, #8ab4ff);
 }
 
@@ -854,29 +880,32 @@
 .ca-sb-turn-card {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   width: fit-content;
   max-width: 100%;
-  padding: 5px 10px 5px 9px;
-  border-radius: 8px;
-  border: 1px solid var(--sb-line);
-  background: var(--sb-bg);
+  padding: 5px 10px 5px 7px;
+  border-radius: 10px;
+  border: 0.5px solid color-mix(in srgb, var(--sb-ink) 11%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--sb-layer) 64%, var(--sb-bg)), color-mix(in srgb, var(--sb-layer) 96%, var(--sb-bg)));
   color: var(--sb-ink);
   font-family: inherit;
   font-size: 12.5px;
   line-height: 1.4;
   cursor: pointer;
-  transition: background 140ms ease, border-color 140ms ease;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
 
 .ca-sb-turn-card:hover {
-  border-color: rgba(49, 91, 214, 0.3);
-  background: var(--sb-layer);
+  border-color: color-mix(in srgb, var(--sb-blue) 36%, transparent);
+  background: var(--sb-bg);
+  box-shadow: 0 2px 8px rgba(49, 91, 214, 0.08);
 }
 
 .ca-sb-turn-card.is-quiet {
   background: var(--sb-layer);
   border-color: transparent;
+  box-shadow: none;
 }
 
 .ca-sb-turn-card.is-quiet:hover {
@@ -889,15 +918,20 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  color: var(--sb-blue);
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--sb-bg);
+  border: 0.5px solid color-mix(in srgb, var(--sb-ink) 8%, transparent);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
 }
 
 .ca-sb-turn-card.is-quiet .ca-sb-turn-card-icon {
-  color: var(--sb-muted);
+  opacity: 0.78;
 }
 
 .ca-sb-turn-card-label {
-  font-weight: 500;
+  font-weight: 530;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -911,7 +945,7 @@
   padding-left: 4px;
   color: var(--sb-blue);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 560;
 }
 
 .ca-sb-turn-card.is-quiet .ca-sb-turn-card-cta {
@@ -1331,6 +1365,11 @@
   justify-content: space-between;
   padding-right: 7px;
 }
+.ca-sb-turn-card.is-job-note:hover {
+  border-color: color-mix(in srgb, var(--sb-ink) 16%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--sb-layer) 64%, var(--sb-bg)), color-mix(in srgb, var(--sb-layer) 96%, var(--sb-bg)));
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
 .ca-sb-turn-note-actions {
   display: inline-flex;
   align-items: center;
@@ -1340,22 +1379,40 @@
 }
 .ca-sb-turn-inline-btn {
   appearance: none;
-  padding: 2px 7px;
+  height: 22px;
+  padding: 0 8px;
   border-radius: 6px;
-  border: 1px solid var(--sb-line);
-  background: var(--sb-layer);
+  border: 0.5px solid var(--sb-line);
+  background: var(--sb-bg);
   color: var(--sb-muted);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 11.4px;
+  font-weight: 520;
   cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.ca-sb-turn-inline-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--sb-ink) 22%, transparent);
+  color: var(--sb-ink);
 }
 .ca-sb-turn-inline-btn.is-primary {
   border-color: transparent;
-  background: color-mix(in srgb, var(--sb-blue) 12%, transparent);
+  background: color-mix(in srgb, var(--sb-blue) 12%, var(--sb-bg));
   color: var(--sb-blue);
   font-weight: 560;
+}
+.ca-sb-turn-inline-btn.is-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--sb-blue) 18%, var(--sb-bg));
 }
 .ca-sb-turn-inline-btn:disabled {
   opacity: 0.55;
   cursor: default;
+}
+[data-ds-dark-theme] .ca-sb-turn-card {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--sb-layer-2) 55%, var(--sb-layer)), var(--sb-layer));
+}
+[data-ds-dark-theme] .ca-sb-turn-card-icon {
+  background: var(--sb-layer-2);
+  border-color: rgba(255, 255, 255, 0.08);
 }

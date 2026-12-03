@@ -144,6 +144,17 @@ export function registerWorkbenchDshTools({
       required: ['jobIds'],
     },
     output: makeOutput((args, value) => {
+      const clip = (v, n) => String(v || '').trim().slice(0, n)
+      const criteria = clip(args?.criteria, 140)
+      const verdict = clip(args?.verdict, 320)
+      const watchouts = Array.isArray(args?.watchouts)
+        ? args.watchouts.map(w => clip(w, 140)).filter(Boolean).slice(0, 4)
+        : []
+      const extraMeta = {
+        ...(criteria ? { criteria } : {}),
+        ...(verdict ? { verdict } : {}),
+        ...(watchouts.length > 0 ? { watchouts } : {}),
+      }
       try {
         const parsed = JSON.parse(String(value || '{}'))
         return {
@@ -152,9 +163,15 @@ export function registerWorkbenchDshTools({
           version: parsed.version,
           jobIds: parsed.jobIds,
           count: Array.isArray(parsed.jobIds) ? parsed.jobIds.length : 0,
+          ...extraMeta,
         }
       } catch {
-        return { niumaWorkbench: true, intent: 'jobs', jobIds: Array.isArray(args?.jobIds) ? args.jobIds : [] }
+        return {
+          niumaWorkbench: true,
+          intent: 'jobs',
+          jobIds: Array.isArray(args?.jobIds) ? args.jobIds : [],
+          ...extraMeta,
+        }
       }
     }),
     presentCall: args => {

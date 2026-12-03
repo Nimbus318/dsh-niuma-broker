@@ -3,6 +3,7 @@ import { getActiveLocale, I18nProvider } from './i18n.jsx'
 import { translate } from '../src/i18n/index.mjs'
 import { request } from './shared.js'
 import { sourceMatchesForgotten } from './draft-store.js'
+import { BrokerBrandEmblem } from './Emblems.jsx'
 import { SidebarWorkbench } from './SidebarWorkbench.jsx'
 
 const WORKBENCH_TAB_ID = 'dsh-niuma-broker/workbench'
@@ -25,13 +26,8 @@ const WORKBENCH_TOOL_INTENTS = new Map([
 
 let activeBridgeHandle = null
 
-function JobsGlyph({ size = 16, className }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true" className={className}>
-      <rect x="2" y="4.5" width="12" height="9" rx="1.8" stroke="currentColor" strokeWidth="1.25" />
-      <path d="M5.5 4.5V3.3c0-.72.58-1.3 1.3-1.3h2.4c.72 0 1.3.58 1.3 1.3v1.2M2 8.2h12" stroke="currentColor" strokeWidth="1.25" />
-    </svg>
-  )
+function BrokerGuideIcon({ size = 18, className = '' } = {}) {
+  return <BrokerBrandEmblem size={size} className={className} />
 }
 
 function ResumeGlyph({ size = 16, className }) {
@@ -271,11 +267,11 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
   let navSeq = 0
   const navBySession = new Map()
   const navListeners = new Set()
-  const openWorkbench = ({ sessionId = '', tab = 'resume', jobIds = null, resumeId = '', drawer = '', resetSelection = false, focusNotes = false } = {}) => {
+  const openWorkbench = ({ sessionId = '', tab = 'resume', jobIds = null, resumeId = '', drawer = '', resetSelection = false, focusNotes = false, userInitiated = false } = {}) => {
     const sr = getService(ctx, 'sidebarRight')
     const mountedSessionId = String(sr?.mounted?.getSnapshot?.() || '')
     const targetSessionId = String(sessionId || mountedSessionId)
-    if (sessionId && mountedSessionId && mountedSessionId !== String(sessionId)) return false
+    if (!userInitiated && sessionId && mountedSessionId && mountedSessionId !== String(sessionId)) return false
     const nextNav = {
       seq: ++navSeq,
       tab: tab === 'insights' ? 'insights' : tab === 'jobs' ? 'jobs' : 'resume',
@@ -562,7 +558,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
         guide: [{
           id: 'niuma-workbench',
           order: 70,
-          icon: JobsGlyph,
+          icon: BrokerGuideIcon,
           title: () => t('workbench.sidebarTitle'),
           description: () => t('workbench.guideWorkbenchDesc'),
         }],
@@ -642,14 +638,13 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
           const ref = formatJobMention(job)
           const label = [job.company, job.title].filter(Boolean).join(' · ') || job.id
           const targetSid = sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
-          const prompt = translate(getActiveLocale(), 'workbench.askJobQuotePrompt', { quote: text })
           if (targetSid && insertIntoSession(targetSid, {
-            prompt,
             references: [{ ref, label }],
             quote: { label: job.company || 'JD', title: label, text },
           })) {
             return true
           }
+          const prompt = translate(getActiveLocale(), 'workbench.askJobQuotePrompt', { quote: text })
           const ws = getService(ctx, 'uiWorkspace')
           if (typeof ws?.startSession === 'function') {
             ws.startSession(undefined, { prompt: `${ref} ${prompt}`.trim(), whenDraftExists: 'keep' })
@@ -751,7 +746,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
       })
       const ChipComp = ({ node, raw, data }) => {
         const info = node?.data ?? data
-        const Glyph = info?.kind === 'niuma-resume' ? ResumeGlyph : JobsGlyph
+        const isResume = info?.kind === 'niuma-resume'
         return (
           <button
             type="button"
@@ -760,15 +755,22 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
             onClick={() => {
               if (info?.kind === 'niuma-job') {
                 void request('inspector-action', { type: 'select-jobs', jobIds: [info.entityId] }, undefined, { locale: getActiveLocale() })
-                openWorkbench({ tab: 'jobs', jobIds: [info.entityId] })
+                  .then(() => { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:inspector-bump')) })
+                  .catch(() => {})
+                openWorkbench({ tab: 'jobs', jobIds: [info.entityId], userInitiated: true })
               } else if (info?.kind === 'niuma-resume') {
                 void request('inspector-action', { type: 'select-resume', resumeId: info.entityId }, undefined, { locale: getActiveLocale() })
-                openWorkbench({ tab: 'resume', resumeId: info.entityId })
+                  .then(() => { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:inspector-bump')) })
+                  .catch(() => {})
+                openWorkbench({ tab: 'resume', resumeId: info.entityId, userInitiated: true })
               }
             }}
           >
-            <Glyph size={13} />
+            {isResume
+              ? <ResumeGlyph size={13} className="ca-sb-inline-chip-resume-icon" />
+              : <BrokerBrandEmblem size={14} className="ca-sb-inline-chip-emblem" />}
             <span className="ca-sb-inline-chip-text">{info?.label || info?.raw || raw}</span>
+            <span className="ca-sb-inline-chip-arrow" aria-hidden="true">↗</span>
           </button>
         )
       }
@@ -833,6 +835,10 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
             title: meta.title || '',
             resumeId: String(meta.resumeId || ''),
             jobId: String(meta.jobId || ''),
+            jobIds: Array.isArray(meta.jobIds) ? meta.jobIds.map(String).filter(Boolean) : [],
+            criteria: String(meta.criteria || ''),
+            verdict: String(meta.verdict || ''),
+            watchouts: Array.isArray(meta.watchouts) ? meta.watchouts.map(String).filter(Boolean) : [],
             jobLabel: String(meta.jobLabel || ''),
             summaryText: String(meta.summaryText || ''),
             txId: String(meta.txId || ''),
@@ -975,7 +981,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
                       })
                 return (
                   <div key={card.callId} className="ca-sb-turn-card is-job-note">
-                    <span className="ca-sb-turn-card-icon" aria-hidden="true"><JobsGlyph size={13} /></span>
+                    <span className="ca-sb-turn-card-icon" aria-hidden="true"><BrokerBrandEmblem size={15} /></span>
                     <span className="ca-sb-turn-card-label">{noteText}</span>
                     <span className="ca-sb-turn-note-actions">
                       {Number(card.count || 0) > 0 && card.jobId && (
@@ -1001,6 +1007,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
                             tab: 'jobs',
                             jobIds: [card.jobId],
                             focusNotes: true,
+                            userInitiated: true,
                           })}
                         >
                           {translate(getActiveLocale(), 'jobNotes.editBtn')}
@@ -1032,21 +1039,40 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
                   : !card.syncOnly && card.action === 'resume-draft'
                     ? 'workbench.reviewResumeDraftCta'
                     : 'workbench.openRight'
-              const Glyph = targetTab === 'resume' ? ResumeGlyph : JobsGlyph
+              const jobIdsList = Array.isArray(card.jobIds) ? card.jobIds.filter(Boolean) : []
+              const handleReplayClick = () => {
+                if (targetTab === 'jobs' && jobIdsList.length > 0) {
+                  void request('inspector-action', {
+                    type: 'select-jobs',
+                    jobIds: jobIdsList,
+                    ...(card.criteria ? { criteria: card.criteria } : {}),
+                    ...(card.verdict ? { verdict: card.verdict } : {}),
+                    ...(Array.isArray(card.watchouts) && card.watchouts.length > 0 ? { watchouts: card.watchouts } : {}),
+                  }, undefined, { locale: getActiveLocale() })
+                    .then(() => { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:inspector-bump')) })
+                    .catch(() => {})
+                }
+                openWorkbench({
+                  sessionId,
+                  tab: targetTab,
+                  drawer: targetDrawer,
+                  jobIds: targetTab === 'jobs' && jobIdsList.length > 0 ? jobIdsList : null,
+                  resumeId: card.resumeId || '',
+                  resetSelection: targetTab === 'jobs' ? jobIdsList.length !== 1 : !card.resumeId,
+                  userInitiated: true,
+                })
+                if (typeof window !== 'undefined' && targetTab === 'jobs') {
+                  window.dispatchEvent(new CustomEvent('niuma:reveal-compare', { detail: { at: Date.now() } }))
+                }
+              }
               return (
                 <button
                   type="button"
                   key={card.callId}
                   className={`ca-sb-turn-card${card.syncOnly ? ' is-quiet' : ''}`}
-                  onClick={() => openWorkbench({
-                    sessionId,
-                    tab: targetTab,
-                    drawer: targetDrawer,
-                    resumeId: card.resumeId || '',
-                    resetSelection: !card.resumeId,
-                  })}
+                  onClick={handleReplayClick}
                 >
-                  <span className="ca-sb-turn-card-icon" aria-hidden="true"><Glyph size={13} /></span>
+                  <span className="ca-sb-turn-card-icon" aria-hidden="true"><BrokerBrandEmblem size={15} /></span>
                   <span className="ca-sb-turn-card-label">{labelText}</span>
                   <span className="ca-sb-turn-card-cta">
                     <span>{translate(getActiveLocale(), ctaKey)}</span>

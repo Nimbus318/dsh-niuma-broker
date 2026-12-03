@@ -110,7 +110,7 @@ function readJobsCompareState(snapshot) {
   const jobsState = snapshot?.jobs || {}
   const compareItems = Array.isArray(jobsState.items) && jobsState.activeFilter === 'compare' ? jobsState.items : []
   const watchouts = Array.isArray(jobsState.watchouts) ? jobsState.watchouts : []
-  const hasBanner = Boolean(jobsState.verdict || watchouts.length > 0)
+  const hasBanner = Boolean(jobsState.verdict || watchouts.length > 0 || compareItems.length >= 2)
   return { jobsState, compareItems, watchouts, hasBanner }
 }
 
@@ -136,9 +136,22 @@ function InspectorBridgeStrip({
   const [savingSalaryJobId, setSavingSalaryJobId] = React.useState('')
   const quoteTimerRef = React.useRef(null)
   const flashTimerRef = React.useRef(null)
+  const cardRef = React.useRef(null)
   React.useEffect(() => () => {
     if (quoteTimerRef.current) window.clearTimeout(quoteTimerRef.current)
     if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current)
+  }, [])
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    const onReveal = () => {
+      setCollapsed(false)
+      window.requestAnimationFrame(() => {
+        cardRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+      })
+    }
+    window.addEventListener('niuma:reveal-compare', onReveal)
+    return () => window.removeEventListener('niuma:reveal-compare', onReveal)
   }, [])
 
   React.useEffect(() => {
@@ -210,7 +223,7 @@ function InspectorBridgeStrip({
       : t('workbench.jobsHeading')
     const verdictSnippet = String(jobsState.verdict || '').replace(/\s+/gu, ' ').trim()
     return (
-      <section className={`ca-sb-bridge-card${collapsed ? ' is-collapsed' : ''}`}>
+      <section ref={cardRef} className={`ca-sb-bridge-card${collapsed ? ' is-collapsed' : ''}`}>
         <div className="ca-sb-bridge-head">
           <div className="ca-sb-bridge-title">
             <strong>{headingText}</strong>

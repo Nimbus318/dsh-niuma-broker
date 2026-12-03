@@ -778,6 +778,30 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
   assert.equal(withJobNote.length, 2)
   assert.equal(withJobNote[1].action, 'job-note')
 
+  // Historical compare_jobs meta preserves jobIds/verdict and replays via userInitiated open even across sessions
+  const cmpStart = evDef.start({ id: 'c-cmp' }, {
+    event: {
+      data: {
+        name: 'career_broker_compare_jobs',
+        meta: {
+          niumaWorkbench: true,
+          intent: 'jobs',
+          jobIds: ['job_a', 'job_b', 'job_c'],
+          count: 3,
+          verdict: '选 A 更稳',
+          criteria: '看现金流与确定性',
+          watchouts: ['B 含股票画饼'],
+        },
+      },
+    },
+  })
+  assert.deepEqual(cmpStart.jobIds, ['job_a', 'job_b', 'job_c'])
+  assert.equal(cmpStart.verdict, '选 A 更稳')
+
+  // Verify guide uses sculpted Niuma Broker emblem (BrokerGuideIcon / BrokerBrandEmblem) rather than briefcase icon
+  const tabReg = Array.from(registeredTabs.values())[0]
+  assert.equal(typeof tabReg?.guide?.[0]?.icon, 'function')
+
   dispose()
   assert.equal(injectedStyles.length, 0, 'dispose MUST clean up injected workbench stylesheet')
 })

@@ -312,7 +312,7 @@ function WatchTransparencyBar({ state, busy, act, compact = false, activeCompany
         {boards.length === 0 ? (
           <Button variant="outline" size="sm" onClick={() => onManageBoards('curated')}>{t('jobs.subscribeCompanies')}</Button>
         ) : <>
-          <Button variant="outline" size="sm" disabled={scanning}
+          <Button variant="outline" size="sm" className="ca-watch-scan-btn" disabled={scanning}
             onClick={async () => {
               setPulling(true)
               try {
