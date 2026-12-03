@@ -70,20 +70,53 @@ const PATROL_CADENCE_OPTIONS = [60, 120, 360, 720, 1440, 4320, 10080]
 function PatrolCadencePicker({ value, options, disabled, labelFor, ariaLabel, onSelect }) {
   const [open, setOpen] = React.useState(false)
   const wrapRef = React.useRef(null)
+  const triggerRef = React.useRef(null)
+  const optionRefs = React.useRef([])
   useDismissOnOutsidePointer(wrapRef, open, setOpen)
 
+  const focusOptionAt = idx => {
+    if (!options.length) return
+    const clamped = ((idx % options.length) + options.length) % options.length
+    optionRefs.current[clamped]?.focus?.()
+  }
+
+  const closeAndRestoreFocus = () => {
+    setOpen(false)
+    triggerRef.current?.focus?.()
+  }
+
   React.useEffect(() => {
-    if (!open || typeof document === 'undefined') return undefined
-    const onKey = event => {
-      if (event.key === 'Escape') setOpen(false)
+    if (!open || typeof requestAnimationFrame !== 'function') return undefined
+    const selectedIdx = Math.max(0, options.indexOf(value))
+    const raf = requestAnimationFrame(() => optionRefs.current[selectedIdx]?.focus?.())
+    return () => cancelAnimationFrame(raf)
+  }, [open, value, options])
+
+  const handleMenuKeyDown = (event, idx) => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      closeAndRestoreFocus()
+      return
     }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [open])
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      focusOptionAt(idx + 1)
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      focusOptionAt(idx - 1)
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      focusOptionAt(0)
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      focusOptionAt(options.length - 1)
+    }
+  }
 
   return (
     <span className="ca-watch-freq-wrap" ref={wrapRef}>
       <button
+        ref={triggerRef}
         type="button"
         className="ca-watch-freq-trigger"
         aria-label={ariaLabel}
@@ -91,6 +124,15 @@ function PatrolCadencePicker({ value, options, disabled, labelFor, ariaLabel, on
         aria-expanded={open ? 'true' : 'false'}
         disabled={disabled}
         onClick={() => setOpen(cur => !cur)}
+        onKeyDown={event => {
+          if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !open) {
+            event.preventDefault()
+            setOpen(true)
+          } else if (event.key === 'Escape' && open) {
+            event.preventDefault()
+            closeAndRestoreFocus()
+          }
+        }}
       >
         <span>{labelFor(value)}</span>
         <svg className="ca-watch-freq-caret" width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -99,17 +141,20 @@ function PatrolCadencePicker({ value, options, disabled, labelFor, ariaLabel, on
       </button>
       {open && (
         <div className="ca-watch-freq-menu" role="listbox" aria-label={ariaLabel}>
-          {options.map(minutes => {
+          {options.map((minutes, idx) => {
             const active = minutes === value
             return (
               <button
                 key={minutes}
+                ref={el => { optionRefs.current[idx] = el }}
                 type="button"
                 role="option"
+                tabIndex={active ? 0 : -1}
                 aria-selected={active ? 'true' : 'false'}
                 className={`ca-watch-freq-option${active ? ' is-selected' : ''}`}
+                onKeyDown={event => handleMenuKeyDown(event, idx)}
                 onClick={() => {
-                  setOpen(false)
+                  closeAndRestoreFocus()
                   onSelect?.(minutes)
                 }}
               >

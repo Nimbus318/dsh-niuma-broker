@@ -245,8 +245,8 @@ export default function MarketInsights({
         <section className="ca-ins-v3-focus is-warm" aria-label={t('insights.nextActionAria')}>
           <div className="ca-ins-v3-focus-copy">
             <span className="ca-ins-v3-focus-kicker">{t('insights.nextActionLabel')}</span>
-            <h3>{t('insights.nextWorkGemTitle', { skill: nextAction.skillLabel })}</h3>
-            <p>{t('insights.nextWorkGemDesc', { count: nextAction.jobCount, evidence: nextAction.evidenceTitle })}</p>
+            <h3>{t('insights.nextWorkGemTitle', { evidence: nextAction.evidenceTitle })}</h3>
+            <p>{t('insights.nextWorkGemDesc', { count: nextAction.jobCount, skill: nextAction.skillLabel })}</p>
           </div>
           <div className="ca-ins-v3-focus-actions">
             <Button variant="primary" size="sm" onClick={weaveWorkGem}>
@@ -267,8 +267,8 @@ export default function MarketInsights({
         <section className="ca-ins-v3-focus is-warm" aria-label={t('insights.nextActionAria')}>
           <div className="ca-ins-v3-focus-copy">
             <span className="ca-ins-v3-focus-kicker">{t('insights.nextActionLabel')}</span>
-            <h3>{t('insights.nextMissingTitle', { count: nextAction.jobCount })}</h3>
-            <p>{t('insights.nextMissingDesc', { quote: nextAction.quoteText, companies: nextAction.companyCount })}</p>
+            <h3>{t('insights.nextMissingTitle', { count: nextAction.jobCount, quote: nextAction.quoteText })}</h3>
+            <p>{t('insights.nextMissingDesc', { companies: nextAction.companyCount })}</p>
           </div>
           <div className="ca-ins-v3-focus-actions">
             {typeof onStartSession === 'function' && (

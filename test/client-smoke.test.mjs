@@ -837,6 +837,8 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.equal(serializedIns.includes('api/career-agent/logo?domain=acme.example'), true, 'CompanyAvatar must resolve Acme domain via company prop')
     assert.equal(serializedIns.includes('Hiring more') || serializedIns.includes('近期扩招'), true)
     assert.equal(serializedIns.includes('日常周报排版模板整理'), true)
+    assert.equal(serializedIns.includes('{quote}'), false, 'nextMissingTitle must interpolate {quote}')
+    assert.equal(serializedIns.includes('独立负责核心业务增长与转化复盘'), true)
     assert.equal(serializedIns.includes('career_broker_record_work_win'), false)
   } finally {
     for (const key of globalKeys) {

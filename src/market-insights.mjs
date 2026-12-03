@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { uiLanguageDirective } from './i18n/prompt.mjs'
 import { CN_PROVIDERS } from './host-provenance.mjs'
+import { isNonExperienceResumeLine } from './resume-apply.mjs'
 import { RESUME_SNAPSHOT_MAX_CHARS, segmentTextForRubric } from './triage-rubric.mjs'
 
 const DAY_MS = 86_400_000
@@ -1046,7 +1047,7 @@ export function computeInsightsV3({
     .slice(0, 3)
 
   const substantiveSegments = resumeSegmentsObj.segments.filter(
-    s => s?.text && s.text.trim().length >= 14 && !/^#+\s/u.test(s.text.trim()),
+    s => s?.text && s.text.trim().length >= 14 && !isNonExperienceResumeLine(s.text),
   )
   const unusedSegs = matchedResumeEvalCount >= 5
     ? substantiveSegments.filter(s => !segHits.has(s.id))

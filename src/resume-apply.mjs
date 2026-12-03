@@ -3,6 +3,12 @@ const sectionHeading = /^(?:#{1,6}\s+|(?:个人简介|个人概述|工作经历|
 const protectedLine = /(?:https?:\/\/|[\w.%+-]+@[\w.-]+\.[a-z]{2,}|(?:^|[\s:：])\+?\d[\d\s().-]{6,}\d(?:$|\s))|^(?:邮件|邮箱|电话|地址|微信|LinkedIn|Email|Phone)\s*[:：]/iu
 const structuralLine = /^(?:#{1,6}\s|\s*(?:[-*_]\s*){3,}$|[|<>]|\[!|!\[|\x60{3,}|~{3,}|\uFEFF)/u
 
+export function isNonExperienceResumeLine(raw = '') {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) return true
+  return sectionHeading.test(trimmed) || structuralLine.test(trimmed) || protectedLine.test(trimmed)
+}
+
 export function candidateLines(lines) {
   const first = lines.findIndex(line => line.trim())
   const records = []
