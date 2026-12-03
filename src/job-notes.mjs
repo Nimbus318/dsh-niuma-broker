@@ -315,6 +315,7 @@ function normalizeJobNoteEntry(raw) {
     .map(item => (item.slot === 'body' ? {
       id: String(item.id || nextId()),
       ...(item.txId ? { txId: String(item.txId) } : {}),
+      ...(Number.isInteger(item.txSize) && item.txSize > 1 ? { txSize: item.txSize } : {}),
       slot: 'body',
       prevBody: cleanBody(item.prevBody),
       nextBody: cleanBody(item.nextBody),
@@ -323,6 +324,7 @@ function normalizeJobNoteEntry(raw) {
     } : {
       id: String(item.id || nextId()),
       ...(item.txId ? { txId: String(item.txId) } : {}),
+      ...(Number.isInteger(item.txSize) && item.txSize > 1 ? { txSize: item.txSize } : {}),
       slot: item.slot,
       prev: item.prev ? normalizeSlotEntry(item.prev) : null,
       next: item.next ? normalizeSlotEntry(item.next) : null,
@@ -490,6 +492,12 @@ export function applyChatJobFacts(
     applied.push({ slot, text, status: nextSlot.status || '', logId })
   }
 
+  if (applied.length > 1) {
+    for (const item of entry.log) {
+      if (item.txId === txId) item.txSize = applied.length
+    }
+  }
+
   const normalized = normalizeJobNoteEntry(entry)
   if (normalized) nextMap[id] = normalized
   else delete nextMap[id]
@@ -585,7 +593,7 @@ export function resolvePendingSuggestion(
   const entry = cloneEntry(nextMap[id])
   const pending = entry.pendingSuggestions[slot]
   if (!pending) return { nextMap, note: nextMap[id] ?? null, resolved: false }
-  if (accept && ((expectedAt && pending.at !== expectedAt) || (expectedText && pending.text !== expectedText))) {
+  if ((expectedAt && pending.at !== expectedAt) || (expectedText && pending.text !== expectedText)) {
     return { nextMap, note: nextMap[id] ?? null, resolved: false, stale: true }
   }
 
@@ -641,6 +649,12 @@ export function undoJobNote(notesMap, jobId, { txId = '', logId = '', slot = '' 
     indices = [entry.log.length - 1]
   }
   if (indices.length === 0) return { nextMap, undone: false, note: existing }
+  if (txId) {
+    const expectedSize = Math.max(1, Number(entry.log[indices[0]]?.txSize || 1))
+    if (indices.length < expectedSize) {
+      return { nextMap, undone: false, stale: true, note: existing }
+    }
+  }
 
   const targetSet = new Set(indices)
   if (explicitTarget) {

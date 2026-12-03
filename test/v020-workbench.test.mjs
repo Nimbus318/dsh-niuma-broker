@@ -936,7 +936,7 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   ]) {
     assert.ok(bridgeSrc.includes(tname), `Missing workbench intent mapping for ${tname}`)
   }
-  assert.match(bridgeSrc, /dsh:floating-chat-expand/)
+  assert.doesNotMatch(bridgeSrc, /dsh:floating-chat-expand/)
   assert.match(bridgeSrc, /requestDraftInitialization/)
   assert.match(bridgeSrc, /navBySession/)
   assert.match(bridgeSrc, /else if \(!refsAdded\) return false/)

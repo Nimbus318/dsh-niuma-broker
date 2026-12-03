@@ -945,11 +945,9 @@ export function createHostInspector({
     const opp = (getControl()?.opportunities ?? []).find(j => j.id === id)
     if (!opp) throw new Error(isEnLocale(locale) ? `Role not found: ${id}` : `找不到指定岗位：${id}`)
     let outcome = null
-    let updatedNote = null
     await runExclusive(() => mutateControl(next => {
       outcome = applyChatJobFacts(next.jobNotes, id, facts, undefined, { userTexts })
       next.jobNotes = outcome.nextMap
-      updatedNote = next.jobNotes[id] ?? null
     }))
     const version = bump('jobs')
     publish?.('opportunities.updated', { opportunityId: id, noteAction: 'chat' })
@@ -970,7 +968,6 @@ export function createHostInspector({
       rejected: outcome.rejected,
       summaryText,
       latestLogId: outcome.latestLogId || '',
-      comp: buildCompView(updatedNote, extractSalaryHint(opp.jd), locale),
     }
   }
 

@@ -358,6 +358,22 @@ test('Round 1 audit regressions: askedAt-only shell, body undo, txId stale guard
   assert.equal(staleSugg.stale, true)
   assert.equal(staleSugg.note.slots.place.text, '上海')
 
+  // Round 2 regression: stale dismiss with mismatched expectedAt/expectedText refuses cleanly
+  const staleDismiss = resolvePendingSuggestion(withSugg, 'j2', 'place', false, '2026-12-03T10:05:30Z', { expectedAt: '2026-12-03T09:00:00Z', expectedText: '广州' })
+  assert.equal(staleDismiss.resolved, false)
+  assert.equal(staleDismiss.stale, true)
+  assert.equal(staleDismiss.note.pendingSuggestions.place.text, '杭州', 'stale dismiss must preserve unseen newer suggestion')
+
+  // Round 2 regression: partially evicted txId refuses cleanly rather than half-reverting
+  let evictedMap = batch.nextMap
+  for (let i = 1; i <= 9; i += 1) {
+    evictedMap = updateManualJobNote(evictedMap, 'j2', { body: `note-${i}` }, `2026-12-03T11:0${i}:00Z`).nextMap
+  }
+  const halfEvictedUndo = undoJobNote(evictedMap, 'j2', { txId: batch.txId }, '2026-12-03T12:00:00Z')
+  assert.equal(halfEvictedUndo.undone, false)
+  assert.equal(halfEvictedUndo.stale, true)
+  assert.equal(halfEvictedUndo.note.slots.schedule.text, '双休', 'partially evicted batch must not half-revert')
+
   // 4. Codex P1 #3: session verification rejects fabricated `said` & Codex P1 #1 watch excludes career_broker_* delivery
   const sessionEvents = [
     { seq: 1, type: 'turn/start', time: 1000 },
@@ -381,7 +397,14 @@ test('Round 1 audit regressions: askedAt-only shell, body undo, txId stale guard
   const watched = observedInputs({ session: { id: 'sess-1' }, events: sessionEvents }, 0, 0, 10)
   assert.equal(watched.result[0]?.deliverySummary || '', '', 'career_broker tool result must not leak into deliverySummary')
 
-  const sCtrl = { config: { sendToModel: true }, opportunities: [{ id: 'j-sess', company: 'X', title: 'SRE', jd: 'SRE' }], receipts: [], jobFeedback: {}, jobMatches: {}, jobNotes: {} }
+  const sCtrl = {
+    config: { sendToModel: true },
+    opportunities: [{ id: 'j-sess', company: 'X', title: 'SRE', jd: 'SRE' }],
+    receipts: [],
+    jobFeedback: {},
+    jobMatches: {},
+    jobNotes: { 'j-sess': { slots: { comp: { text: '私密底价45K', source: 'manual', at: '2026-12-03T09:00:00Z' } }, body: '', log: [], askedAt: {}, pendingSuggestions: {} } },
+  }
   const sInsp = createHostInspector({
     store: { summary: async () => ({ resumes: [], defaultMasterTrackId: '' }) },
     getControl: () => sCtrl,
@@ -406,9 +429,10 @@ test('Round 1 audit regressions: askedAt-only shell, body undo, txId stale guard
       () => tNote.execute({ jobId: 'j-sess', facts: [{ slot: 'comp', text: '40k×15', said: 'HR confirmed 40k × 15' }] }, { agent: { id: 'sess-1' } }),
       /未经对话核实|unverified/,
     )
-    assert.equal(sCtrl.jobNotes['j-sess'], undefined, 'Fabricated quote MUST NOT persist')
-    await tNote.execute({ jobId: 'j-sess', facts: [{ slot: 'comp', text: '暂未谈薪', said: '我还没和 HR 谈薪', status: 'unknown' }] }, { agent: { id: 'sess-1' } })
-    assert.equal(sCtrl.jobNotes['j-sess'].slots.comp.status, 'unknown')
+    assert.equal(sCtrl.jobNotes['j-sess'].slots.place, undefined, 'Fabricated quote MUST NOT persist')
+    const placeRes = JSON.parse(await tNote.execute({ jobId: 'j-sess', facts: [{ slot: 'place', text: '二面后再看', said: '等二面结束再看' }] }, { agent: { id: 'sess-1' } }))
+    assert.equal(placeRes.comp, undefined, 'Recording non-comp slot must NOT leak prior manual salary comp in tool return')
+    assert.equal(sCtrl.jobNotes['j-sess'].slots.place.text, '二面后再看')
   } finally {
     disposeSess()
   }

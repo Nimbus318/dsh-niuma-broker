@@ -305,10 +305,6 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     }
   }
 
-  const notifyFloatingChatExpand = () => {
-    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('dsh:floating-chat-expand'))
-  }
-
   const normDraft = s => String(s || '').replace(/\s+/gu, ' ').trim()
   const stripDraftPunct = s => normDraft(s).replace(/[\p{P}\p{S}\s]+/gu, '')
   const lastSeededPromptBySession = new Map()
@@ -369,7 +365,6 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
 
     const finishSuccess = () => {
       if (typeof input.focus === 'function') input.focus()
-      notifyFloatingChatExpand()
       if (openFilePicker) {
         try {
           if (typeof input.pickFiles === 'function' && (typeof input.canPickFiles !== 'function' || input.canPickFiles())) {
@@ -546,7 +541,6 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     const fallbackPrompt = `${ref} 「${text}」${cleanPrompt ? ` ${cleanPrompt}` : ''}`.trim()
     if (typeof ws?.startSession === 'function') {
       ws.startSession(undefined, { prompt: fallbackPrompt, whenDraftExists: 'keep' })
-      notifyFloatingChatExpand()
       return true
     }
     return false
@@ -637,7 +631,6 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
             if (clean && sourceIds.length > 0) {
               trackSeededDraft(getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || '', clean, sourceIds)
             }
-            notifyFloatingChatExpand()
             return true
           }
           return false
@@ -660,7 +653,6 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
           const ws = getService(ctx, 'uiWorkspace')
           if (typeof ws?.startSession === 'function') {
             ws.startSession(undefined, { prompt: `${ref} ${prompt}`.trim(), whenDraftExists: 'keep' })
-            notifyFloatingChatExpand()
             return true
           }
           return false
