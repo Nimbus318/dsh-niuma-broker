@@ -986,6 +986,9 @@ test('computeInsightsV3 computes non-tech blockerBreakdown, complete vs sampled 
     '主导电商会员体系与积分商城从 0 到 1 改版，上线 3 个月核心复购用户次月留存提升 12 个百分点。',
     '搭建大型跨部门季度大促联合复盘机制，沉淀 4 套标准化用户分层经营看板并推广至 3 个业务线。',
     '曾负责团队内部周报排版模板整理与日常例会纪要同步工作。',
+    'www.linkedin.com/in/linxiaoman-ops',
+    'github.com/linxiaoman',
+    '- 微信：linxiaoman_2026',
     'Email: linxiaoman@example.com | https://portfolio.example.com | +86-13800138000',
   ].join('\n')
   const segs = segmentTextForRubric(resumeText.slice(0, RESUME_SNAPSHOT_MAX_CHARS), 'R')

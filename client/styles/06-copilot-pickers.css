@@ -415,12 +415,12 @@
   cursor: pointer;
   transition: background 120ms var(--ca-out), color 120ms var(--ca-out);
 }
-.ca-watch-freq-trigger:hover:not(:disabled),
+.ca-watch-freq-trigger:hover:not([aria-disabled='true']),
 .ca-watch-freq-trigger[aria-expanded='true'] {
   background: var(--ca-layer);
   color: var(--ca-ink);
 }
-.ca-watch-freq-trigger:disabled {
+.ca-watch-freq-trigger[aria-disabled='true'] {
   opacity: 0.55;
   cursor: default;
 }

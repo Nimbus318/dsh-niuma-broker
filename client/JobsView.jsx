@@ -122,9 +122,13 @@ function PatrolCadencePicker({ value, options, disabled, labelFor, ariaLabel, on
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open ? 'true' : 'false'}
-        disabled={disabled}
-        onClick={() => setOpen(cur => !cur)}
+        aria-disabled={disabled ? 'true' : 'false'}
+        onClick={() => {
+          if (disabled) return
+          setOpen(cur => !cur)
+        }}
         onKeyDown={event => {
+          if (disabled) return
           if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !open) {
             event.preventDefault()
             setOpen(true)
