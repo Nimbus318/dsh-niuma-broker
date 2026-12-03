@@ -670,12 +670,13 @@
   background: color-mix(in srgb, var(--ca-success) 10%, transparent);
   color: var(--ca-success);
 }
-.ca-ins-trend-arrow {
-  font-size: 10px;
-  line-height: 1;
+.ca-ins-trend-label {
+  font-size: 11px;
+  font-weight: 560;
+  line-height: 1.2;
 }
-.ca-ins-trend-arrow.is-up { color: var(--ca-success); }
-.ca-ins-trend-arrow.is-down { color: var(--ca-muted); }
+.ca-ins-trend-label.is-up { color: var(--ca-success); }
+.ca-ins-trend-label.is-down { color: var(--ca-muted); }
 
 /* Strongest Resume Lines Card */
 .ca-ins-resume-lines {

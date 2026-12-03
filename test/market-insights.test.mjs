@@ -860,6 +860,98 @@ test('host rejects manual market-insight synthesis when active pool only contain
   assert.equal(llmCalled, 0, 'model must not be called with sampleJds=0')
 })
 
+test('host market-insight generation preserves zone=rubric_v2 and populates blockerSummary.totalD2 + resumeHighlights', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'career-insights-zone-'))
+  const harness = createFetchHarness()
+  const captured = []
+  let dispose
+  await apply({
+    profileContext: { dir },
+    connection: harness.connection,
+    sessionQuery: { listSessions: async () => [], readSession: async () => ({ events: [] }) },
+    llm: {
+      listProviders: () => [{ id: 'mock', name: 'Mock' }],
+      listModels: async () => [{ id: 'audit', name: 'Audit' }],
+      resolveModelInfo: async () => ({ provider: 'mock', id: 'audit', name: 'Audit' }),
+      prepareCall: async () => ({
+        stream: async function* (request) {
+          const textPrompt = String(request?.messages?.[0]?.content?.[0]?.text || '')
+          const systemStr = String(request?.system || '')
+          if (systemStr.includes('D') && systemStr.includes('E') && systemStr.includes('L')) {
+            const matches = [...textPrompt.matchAll(/"id"\s*:\s*"([^"]+)"/g)].map(m => m[1])
+            yield {
+              type: 'text-delta',
+              text: JSON.stringify({
+                items: matches.map(id => ({
+                  id,
+                  D: 3,
+                  E: 2,
+                  L: 3,
+                  jdIds: ['J1_1'],
+                  resumeIds: ['R1'],
+                  uncertain: false,
+                  reason: '核心经历直接对口岗位要求。',
+                  caution: '',
+                  employmentType: 'direct_hire',
+                  employmentQuote: 'Direct Hire',
+                })),
+              }),
+            }
+          } else {
+            const payload = JSON.parse(textPrompt)
+            captured.push(payload)
+            yield {
+              type: 'text-delta',
+              text: JSON.stringify({
+                headline: '周报生成成功',
+                hotTrends: [{ title: '平台工程', heat: 'surging', signal: 'Kubernetes' }],
+                personalAlignment: { verdict: 'ok' },
+              }),
+            }
+          }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }),
+    },
+    get: () => undefined,
+    on() {},
+    emit() {},
+    provide() {},
+    effect(fn) { dispose = fn() },
+  })
+  t.after(async () => {
+    await dispose()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  const act = body => harness.call('POST', '/api/career-agent/action', body)
+  await act({ action: 'configure', config: { mode: 'search', model: 'mock:audit', sendToModel: true, locale: 'zh' } })
+  const imp = await act({
+    action: 'resume-import',
+    title: '主简历',
+    text: '主导分布式训练与 Kubernetes 多集群调度平台重构，支撑日均千万级任务稳定运行。',
+  })
+  await act({ action: 'resume-review', id: imp.data.result.id, decision: 'approve' })
+  await act({
+    action: 'job-add',
+    job: {
+      company: 'AcmeCloud',
+      title: '高级平台研发工程师',
+      jd: '负责 Kubernetes 多集群调度与高可用平台建设，要求具备三年以上大型分布式系统实战经验。',
+    },
+  })
+  await act({ action: 'triage-jobs', force: true, maxItems: 5 })
+  const insightRes = await act({ action: 'market-insight', scope: 'all', force: true })
+  assert.equal(insightRes.status, 200)
+  for (let i = 0; i < 40 && captured.length === 0; i += 1) {
+    await new Promise(r => setTimeout(r, 25))
+  }
+  assert.ok(captured.length >= 1, 'market-insight must invoke LLM')
+  assert.equal(captured[0]?.stats?.blockerSummary?.totalD2, 1)
+  assert.equal(captured[0]?.stats?.blockerSummary?.readyCount, 1)
+  assert.ok((captured[0]?.stats?.resumeHighlights?.length ?? 0) >= 1)
+})
+
 test('H5 privacy: pending and shareable=false evidence never enters in_work_only or work_gem nextAction', () => {
   const fullJd = '负责大规模 Kubernetes 调度、MicroVM 沙箱隔离与分布式系统稳定性建设。'
   const jobs = [
@@ -1000,9 +1092,11 @@ test('computeInsightsV3 computes non-tech blockerBreakdown, complete vs sampled 
   })
 
   const v3 = res.v3
-  assert.equal(v3.blockerBreakdown.totalD2, 9)
+  assert.equal(v3.meta.evaluatedD2, 9)
+  assert.equal(v3.blockerBreakdown.totalD2, 8)
   assert.equal(v3.blockerBreakdown.sufficient, true)
-  assert.equal(v3.blockerBreakdown.readyCount, 6)
+  assert.equal(v3.blockerBreakdown.readyCount, 5)
+  assert.equal(v3.blockerBreakdown.readyIds.includes('v3-stale'), false, 'stale snapshot job must not enter readyIds')
   assert.equal(v3.blockerBreakdown.missingProofCount, 2)
   assert.equal(v3.blockerBreakdown.levelGapCount, 1)
   assert.equal(v3.blockerBreakdown.staleResumeEvalCount, 1)
@@ -1015,6 +1109,7 @@ test('computeInsightsV3 computes non-tech blockerBreakdown, complete vs sampled 
   assert.equal(acme?.closed28d, 1)
   assert.equal(acme?.fitOpened28d, 1)
   assert.equal(byte?.closed28d, null)
+  assert.equal(byte?.openNow, 1)
 
   // Resume highlights ignore stale snapshot (R4 must NOT be credited) & count R4 as unused
   assert.equal(v3.resumeHighlights.topLines[0]?.id, 'R2')
@@ -1023,7 +1118,113 @@ test('computeInsightsV3 computes non-tech blockerBreakdown, complete vs sampled 
   assert.equal(v3.resumeHighlights.unusedCount, 1)
   assert.equal(v3.resumeHighlights.staleEvalCount, 1)
 
-  // Next action picks missing_proof across 2 jobs & 2 companies
+  // Next action picks missing_proof across 2 jobs & 2 companies when totalD2 >= 8
   assert.equal(v3.nextAction.kind, 'missing_proof')
   assert.equal(v3.nextAction.jobCount, 2)
+})
+
+test('V3 gate regressions: baseline scrape suppression, small-sample guard, L=unknown/target rubric_v2, empty board filter', async () => {
+  const { createHash } = await import('node:crypto')
+  const { RESUME_SNAPSHOT_MAX_CHARS, segmentTextForRubric } = await import('../src/triage-rubric.mjs')
+  const nowMs = Date.parse('2026-12-03T12:00:00.000Z')
+  const resumeText = '# Test Candidate\nLed distributed infrastructure and platform reliability initiatives across three product lines.'
+  const segs = segmentTextForRubric(resumeText.slice(0, RESUME_SNAPSHOT_MAX_CHARS), 'R')
+  const snapshotHash = createHash('sha256').update(segs.numberedText).digest('hex').slice(0, 12)
+  const fullJd = 'Own production infrastructure, Kubernetes cluster scheduling, and reliability governance across services.'
+
+  // 1. Newly subscribed board dumping 20 stock roles at identical firstSeenAt -> opened28d=0, no fake new_fit_roles
+  const bulkJobs = Array.from({ length: 20 }, (_, i) => ({
+    id: `bulk-${i}`,
+    company: 'FreshCo',
+    sourceId: 'feishu:fresh',
+    title: `Infra Engineer ${i}`,
+    url: `https://jobs.fresh.example/${i}`,
+    firstSeenAt: '2026-12-02T10:00:00Z',
+    jd: fullJd,
+    match: {
+      zone: 'rubric_v2', tier: 'top', evaluatedAt: '2026-12-02T11:00:00Z',
+      rubric: { D: 3, E: 2, L: 2, resumeId: 'r1', snapshotHash, jdEvidence: [{ id: 'J1', text: 'Own production infrastructure' }], resumeEvidence: [] },
+    },
+  }))
+  const bulkRes = analyzeMarketCorpus({
+    opportunities: bulkJobs,
+    allRawOpportunities: bulkJobs,
+    activeBoardIds: new Set(['feishu:fresh']),
+    resumeText,
+    basisResume: { id: 'r1', title: 'Main' },
+    scope: 'target',
+    nowMs,
+  })
+  const freshPulse = bulkRes.v3.companyPulse.items.find(c => c.company === 'FreshCo')
+  assert.equal(freshPulse?.openNow, 20)
+  assert.equal(freshPulse?.opened28d, 0, 'initial board stock dump must not count as opened28d')
+  assert.equal(freshPulse?.sampleUrl, 'https://jobs.fresh.example/0')
+  assert.notEqual(bulkRes.v3.nextAction.kind, 'new_fit_roles')
+
+  // 2. Small sample (totalD2 < 8) with 2-job missing quote falls through to need_eval, not missing_proof;
+  //    single-occurrence quote excluded from recurringMissingProofs; empty activeBoardIds hides old board jobs
+  const smallJobs = [
+    {
+      id: 'sm-1', company: 'CoOne', sourceId: 'greenhouse:one', title: 'Role A', firstSeenAt: '2026-11-01T00:00:00Z', jd: fullJd,
+      match: { zone: 'rubric_v2', tier: 'stretch', rubric: { D: 3, E: 1, L: 2, resumeId: 'r1', snapshotHash, jdEvidence: [{ id: 'J1', text: '跨区域供应链调度与履约系统搭建' }], resumeEvidence: [] } },
+    },
+    {
+      id: 'sm-2', company: 'CoTwo', sourceId: 'greenhouse:two', title: 'Role B', firstSeenAt: '2026-11-01T00:00:00Z', jd: fullJd,
+      match: { zone: 'rubric_v2', tier: 'stretch', rubric: { D: 2, E: 1, L: 2, resumeId: 'r1', snapshotHash, jdEvidence: [{ id: 'J1', text: '跨区域供应链调度与履约系统搭建' }, { id: 'J2', text: '一次性独有要求不会被当成反复在看' }], resumeEvidence: [] } },
+    },
+  ]
+  const smallRes = analyzeMarketCorpus({
+    opportunities: smallJobs,
+    allRawOpportunities: [...smallJobs, { id: 'old-board', company: 'UnsubCo', sourceId: 'greenhouse:unsub', title: 'Old Role', jd: fullJd }],
+    activeBoardIds: new Set(['greenhouse:one', 'greenhouse:two']),
+    resumeText,
+    basisResume: { id: 'r1', title: 'Main' },
+    scope: 'all',
+    nowMs,
+  })
+  assert.equal(smallRes.v3.nextAction.kind, 'need_eval', 'small sample (<8) must not emit statistical missing_proof')
+  assert.equal(smallRes.v3.blockerBreakdown.recurringMissingProofs.length, 1, 'single-occurrence quote filtered out')
+  assert.equal(smallRes.v3.companyPulse.items.some(c => c.company === 'UnsubCo'), false, 'unsubscribed board excluded')
+
+  // Unsubscribing ALL boards (empty activeBoardIds Set) still excludes historical board jobs
+  const unsubAllRes = analyzeMarketCorpus({
+    opportunities: [{ id: 'man-1', provider: 'manual', sourceId: 'manual', company: 'ManualCo', title: 'Custom Role', jd: fullJd }],
+    allRawOpportunities: [...smallJobs, { id: 'man-1', provider: 'manual', sourceId: 'manual', company: 'ManualCo', title: 'Custom Role', jd: fullJd }],
+    activeBoardIds: new Set(),
+    resumeText,
+    basisResume: { id: 'r1', title: 'Main' },
+    scope: 'all',
+    nowMs,
+  })
+  assert.deepEqual(unsubAllRes.v3.companyPulse.items.map(c => c.company), ['ManualCo'])
+
+  // 3. Target scope keeps D>=2 stretch jobs (E=1 or L='unknown'), classifies L='unknown' under levelGapIds, and picks level_gap_focus
+  const targetJobs = [
+    ...Array.from({ length: 4 }, (_, i) => ({
+      id: `t-good-${i}`, company: 'TargetCo', sourceId: 'greenhouse:t', title: 'Ready Role', jd: fullJd,
+      match: { zone: 'rubric_v2', tier: 'good', rubric: { D: 3, E: 2, L: 'unknown', resumeId: 'r1', snapshotHash, jdEvidence: [{ id: 'J1', text: 'Senior license required' }], resumeEvidence: [] } },
+    })),
+    ...Array.from({ length: 4 }, (_, i) => ({
+      id: `t-gap-${i}`, company: 'GapCo', sourceId: 'greenhouse:g', title: 'Gap Role', jd: fullJd,
+      match: { zone: 'rubric_v2', tier: 'stretch', rubric: { D: 2, E: 2, L: 1, resumeId: 'r1', snapshotHash, jdEvidence: [{ id: 'J1', text: '8+ years experience' }], resumeEvidence: [] } },
+    })),
+    {
+      id: 't-thin', company: 'ThinCo', sourceId: 'greenhouse:thin', title: 'Thin Role', jd: fullJd,
+      match: { zone: 'rubric_v2', tier: 'stretch', rubric: { D: 3, E: 1, L: 2, resumeId: 'r1', snapshotHash, jdEvidence: [{ id: 'J1', text: 'Multi-region edge routing' }], resumeEvidence: [] } },
+    },
+  ]
+  const targetRes = analyzeMarketCorpus({
+    opportunities: targetJobs,
+    allRawOpportunities: targetJobs,
+    activeBoardIds: new Set(['greenhouse:t', 'greenhouse:g', 'greenhouse:thin']),
+    goal: 'Platform Engineer',
+    resumeText,
+    basisResume: { id: 'r1', title: 'Main' },
+    scope: 'target',
+    nowMs,
+  })
+  assert.equal(targetRes.v3.blockerBreakdown.missingProofCount, 1, 'target scope must include D>=2 E=1 stretch job')
+  assert.equal(targetRes.v3.blockerBreakdown.readyCount, 0, 'L=unknown must NOT be counted as ready_to_apply')
+  assert.equal(targetRes.v3.blockerBreakdown.levelGapCount, 8, 'L=unknown and L=1 counted in levelGapCount')
+  assert.equal(targetRes.v3.nextAction.kind, 'level_gap_focus')
 })

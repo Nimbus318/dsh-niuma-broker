@@ -695,6 +695,9 @@ export function extractPersonalSkillCoverage({ resumeText = '', evidence = [] } 
 
 function isTargetRelevantJob(job, hasGoal) {
   if (!hasGoal) return true
+  if (job?.match?.zone === 'rubric_v2' && job?.match?.rubric && job.match.rubric.incomplete !== true) {
+    return Number(job.match.rubric.D ?? 0) >= 2
+  }
   const score = Number(job?.match?.score ?? 0)
   const tier = job?.match?.tier
   const keywordHits = Array.isArray(job?.matches) ? job.matches.length : 0
@@ -743,6 +746,8 @@ function normalizeMatchText(rawText = '') {
 
 export function computeInsightsV3({
   cohort = [],
+  openVisibleJobs = null,
+  dismissedIds = null,
   allRawOpportunities = [],
   activeBoardIds = null,
   watchResults = [],
@@ -768,33 +773,68 @@ export function computeInsightsV3({
     ? activeBoardIds
     : (Array.isArray(activeBoardIds) ? new Set(activeBoardIds) : null)
   const completeSourceIds = resolveCompleteSourceIds(watchResults)
+  const dismissedSet = dismissedIds instanceof Set
+    ? dismissedIds
+    : (Array.isArray(dismissedIds) ? new Set(dismissedIds) : new Set())
 
   const cutoff7d = nowMs - 7 * DAY_MS
   const cutoff14d = nowMs - 14 * DAY_MS
   const cutoff28d = nowMs - 28 * DAY_MS
 
   // Module 1: Target Company Hiring Pulse (last 28 days, honest completeness on closed counts)
+  const visibleList = Array.isArray(openVisibleJobs) ? openVisibleJobs : cohort
+  const visibleById = new Map()
+  for (const job of Array.isArray(visibleList) ? visibleList : []) {
+    if (job?.id) visibleById.set(job.id, job)
+  }
   const cohortById = new Map()
   for (const job of Array.isArray(cohort) ? cohort : []) {
     if (job?.id) cohortById.set(job.id, job)
   }
+  const isBoardJob = job => Boolean(
+    job?.sourceId
+    && job.sourceId !== 'manual'
+    && job.provider !== 'manual'
+    && job.oneOff !== true,
+  )
+  const isAllowedBoardJob = job => (
+    !activeBoardSet
+    || !isBoardJob(job)
+    || activeBoardSet.has(job.sourceId)
+  )
+
+  const rawList = Array.isArray(allRawOpportunities) && allRawOpportunities.length > 0
+    ? allRawOpportunities
+    : visibleList
+  const sourceBaselineMs = new Map()
+  for (const rawJob of Array.isArray(rawList) ? rawList : []) {
+    if (!rawJob || !isBoardJob(rawJob) || !isAllowedBoardJob(rawJob)) continue
+    const enriched = visibleById.get(rawJob.id) ?? cohortById.get(rawJob.id) ?? rawJob
+    if (dismissedSet.has(rawJob.id) || enriched.feedback?.status === 'dismissed') continue
+    const openedMs = parseIsoMs(rawJob.firstSeenAt || rawJob.createdAt || rawJob.verifiedAt)
+    if (!Number.isFinite(openedMs)) continue
+    const prev = sourceBaselineMs.get(rawJob.sourceId)
+    if (prev === undefined || openedMs < prev) {
+      sourceBaselineMs.set(rawJob.sourceId, openedMs)
+    }
+  }
+
   const companyMap = new Map()
   const newFit7dIds = []
   const newFit7dCompanies = new Set()
 
-  for (const rawJob of Array.isArray(allRawOpportunities) ? allRawOpportunities : []) {
-    if (!rawJob || rawJob.feedback?.status === 'dismissed') continue
-    if (activeBoardSet && activeBoardSet.size > 0 && rawJob.sourceId && rawJob.oneOff !== true && !activeBoardSet.has(rawJob.sourceId)) {
-      continue
-    }
-    const job = cohortById.get(rawJob.id) ?? rawJob
+  for (const rawJob of Array.isArray(rawList) ? rawList : []) {
+    if (!rawJob) continue
+    const job = visibleById.get(rawJob.id) ?? cohortById.get(rawJob.id) ?? rawJob
+    if (dismissedSet.has(rawJob.id) || job.feedback?.status === 'dismissed') continue
+    if (!isAllowedBoardJob(job)) continue
     const compName = String(job.company || '').trim() || (isEn ? 'Unknown' : '未知公司')
     const compKey = compName.toLowerCase()
     let entry = companyMap.get(compKey)
     if (!entry) {
       entry = {
         company: compName,
-        sourceId: job.sourceId || '',
+        sampleUrl: String(job.url || ''),
         sources: new Set(),
         openNow: 0,
         opened28d: 0,
@@ -802,31 +842,34 @@ export function computeInsightsV3({
         openedPrev14d: 0,
         closed28d: 0,
         fitOpened28d: 0,
-        fitOpened7d: 0,
-        fitJobIds: [],
-        openJobIds: [],
       }
       companyMap.set(compKey, entry)
     }
+    if (!entry.sampleUrl && job.url) entry.sampleUrl = String(job.url)
     if (job.sourceId) entry.sources.add(job.sourceId)
 
     const openedMs = parseIsoMs(job.firstSeenAt || job.createdAt || job.verifiedAt)
     const closedMs = parseIsoMs(job.closedAt)
     const tier = job.match?.tier
     const isFit = tier === 'top' || tier === 'good'
-    if (!job.closedAt) {
+    const isCurrentlyOpen = !job.closedAt && (openVisibleJobs === null || visibleById.has(rawJob.id))
+    if (isCurrentlyOpen) {
       entry.openNow += 1
-      if (job.id && entry.openJobIds.length < 100) entry.openJobIds.push(job.id)
     }
-    if (Number.isFinite(openedMs) && openedMs >= cutoff28d) {
+    const boardBaseline = isBoardJob(job) ? sourceBaselineMs.get(job.sourceId) : undefined
+    const isInitialScrapeStock = Boolean(
+      isBoardJob(job)
+      && Number.isFinite(boardBaseline)
+      && Number.isFinite(openedMs)
+      && (openedMs - boardBaseline) <= 3600_000,
+    )
+    if (!isInitialScrapeStock && Number.isFinite(openedMs) && openedMs >= cutoff28d) {
       entry.opened28d += 1
       if (openedMs >= cutoff14d) entry.openedRecent14d += 1
       else entry.openedPrev14d += 1
       if (isFit) {
         entry.fitOpened28d += 1
-        if (job.id && entry.fitJobIds.length < 100) entry.fitJobIds.push(job.id)
-        if (openedMs >= cutoff7d && !job.closedAt) {
-          entry.fitOpened7d += 1
+        if (openedMs >= cutoff7d && isCurrentlyOpen) {
           newFit7dCompanies.add(compName)
           if (job.id && newFit7dIds.length < 100) newFit7dIds.push(job.id)
         }
@@ -842,19 +885,22 @@ export function computeInsightsV3({
     .map(c => {
       const canReportClosed = c.sources.size > 0 && [...c.sources].every(sid => completeSourceIds.has(sid))
       const delta14 = c.openedRecent14d - c.openedPrev14d
-      const trend = canReportClosed
-        ? (delta14 >= 3 ? 'up' : (delta14 <= -3 ? 'down' : 'steady'))
-        : 'steady'
+      let earliestSourceMs = Infinity
+      for (const sid of c.sources) {
+        const b = sourceBaselineMs.get(sid)
+        if (Number.isFinite(b) && b < earliestSourceMs) earliestSourceMs = b
+      }
+      const hasFull28dHistory = Number.isFinite(earliestSourceMs) && earliestSourceMs <= cutoff28d
+      const trend = delta14 >= 3
+        ? 'up'
+        : (delta14 <= -3 && hasFull28dHistory ? 'down' : 'steady')
       return {
         company: c.company,
-        sourceId: c.sourceId,
+        sampleUrl: c.sampleUrl,
         openNow: c.openNow,
         opened28d: c.opened28d,
         closed28d: canReportClosed ? c.closed28d : null,
         fitOpened28d: c.fitOpened28d,
-        fitOpened7d: c.fitOpened7d,
-        fitJobIds: c.fitJobIds,
-        openJobIds: c.openJobIds,
         trend,
       }
     })
@@ -913,38 +959,46 @@ export function computeInsightsV3({
     )
     if (hasResume && !isCurrentResumeMatch && rubric.snapshotHash) {
       staleResumeEvalCount += 1
+      continue
     }
 
-    if (E === 0 || E === 1) {
+    if (E === 0 || E === 1 || E === 'unknown') {
       missingProofIds.push(job.id)
-      const compName = String(job.company || '').trim() || (isEn ? 'Unknown' : '未知公司')
-      const seenKeys = new Set()
-      for (const ev of Array.isArray(rubric.jdEvidence) ? rubric.jdEvidence : []) {
-        const rawQuote = String(ev?.text || '').replace(/\s+/gu, ' ').trim()
-        if (rawQuote.length < 6) continue
-        const key = normalizeJdQuoteKey(rawQuote)
-        if (!key || key.length < 4 || seenKeys.has(key)) continue
-        seenKeys.add(key)
-        let grp = quoteGroups.get(key)
-        if (!grp) {
-          grp = {
-            key,
-            text: rawQuote.slice(0, 88),
-            jobIds: [],
-            companies: new Set(),
+      if (E === 0 || E === 1) {
+        const compName = String(job.company || '').trim() || (isEn ? 'Unknown' : '未知公司')
+        const seenKeys = new Set()
+        for (const ev of Array.isArray(rubric.jdEvidence) ? rubric.jdEvidence : []) {
+          const rawQuote = String(ev?.text || '').replace(/\s+/gu, ' ').trim()
+          if (rawQuote.length < 6) continue
+          const key = normalizeJdQuoteKey(rawQuote)
+          if (!key || key.length < 4 || seenKeys.has(key)) continue
+          seenKeys.add(key)
+          let grp = quoteGroups.get(key)
+          if (!grp) {
+            grp = {
+              key,
+              text: rawQuote.slice(0, 88),
+              jobIds: [],
+              companies: new Set(),
+            }
+            quoteGroups.set(key, grp)
+          } else if (rawQuote.length <= 72 && rawQuote.length > grp.text.length) {
+            grp.text = rawQuote
           }
-          quoteGroups.set(key, grp)
-        } else if (rawQuote.length <= 72 && rawQuote.length > grp.text.length) {
-          grp.text = rawQuote
+          grp.jobIds.push(job.id)
+          grp.companies.add(compName)
         }
-        grp.jobIds.push(job.id)
-        grp.companies.add(compName)
       }
     } else if (E === 2 || E === 3) {
-      if (L === 0 || L === 1) {
-        levelGapIds.push(job.id)
-      } else {
+      const tier = job.match?.tier
+      const hasKnownPassLevel = L === null || L === 2 || L === 3
+      const canApplyReady = hasKnownPassLevel
+        && (tier === 'top' || tier === 'good')
+        && (!hasResume || isCurrentResumeMatch)
+      if (canApplyReady) {
         readyIds.push(job.id)
+      } else {
+        levelGapIds.push(job.id)
       }
     }
 
@@ -972,12 +1026,12 @@ export function computeInsightsV3({
   }
 
   const recurringMissingProofs = [...quoteGroups.values()]
+    .filter(g => g.jobIds.length >= 2 && g.companies.size >= 2)
     .map(g => ({
       key: g.key,
       text: g.text,
       jobCount: g.jobIds.length,
       companyCount: g.companies.size,
-      companies: [...g.companies].slice(0, 3),
       jobIds: g.jobIds.slice(0, 100),
     }))
     .sort((a, b) => (b.jobCount - a.jobCount) || (b.companyCount - a.companyCount) || a.key.localeCompare(b.key))
@@ -998,22 +1052,23 @@ export function computeInsightsV3({
 
   // Single Next Action Priority Cascade
   const workGem = coverageSummary?.hiddenGemSkills?.[0] || null
-  const topMissingQuote = recurringMissingProofs.find(q => q.jobCount >= 2 && q.companyCount >= 2) || null
+  const topMissingQuote = recurringMissingProofs[0] || null
+  const totalOpenCount = Array.isArray(cohort) ? cohort.length : 0
   let nextAction = { kind: 'need_boards' }
-  if (workGem) {
+  if (totalOpenCount === 0) {
+    nextAction = { kind: 'need_boards' }
+  } else if (workGem) {
     nextAction = {
       kind: 'work_gem',
-      skillId: workGem.id,
       skillLabel: workGem.label,
-      pct: workGem.pct,
       jobCount: workGem.count,
       evidenceTitle: workGem.matchedEvidence?.[0]?.title || workGem.label,
-      evidenceId: workGem.matchedEvidence?.[0]?.id || '',
       jobIds: (workGem.jobIds ?? []).slice(0, 100),
     }
-  } else if (topMissingQuote) {
+  } else if (topMissingQuote && totalD2 >= 8) {
     nextAction = {
       kind: 'missing_proof',
+      quoteKey: topMissingQuote.key,
       quoteText: topMissingQuote.text,
       jobCount: topMissingQuote.jobCount,
       companyCount: topMissingQuote.companyCount,
@@ -1029,17 +1084,23 @@ export function computeInsightsV3({
     }
   } else if (!hasResume) {
     nextAction = { kind: 'need_resume', resumeTooShort }
-  } else if (evaluatedD2 < 8 && jdCount > 0) {
-    nextAction = { kind: 'need_eval', evaluatedCount, jdCount }
+  } else if ((totalD2 === 0 && staleResumeEvalCount > 0) || (evaluatedD2 < 8 && jdCount > 0)) {
+    nextAction = { kind: 'need_eval', evaluatedCount, jdCount, staleOnly: totalD2 === 0 && staleResumeEvalCount > 0 }
   } else if (readyIds.length > 0) {
     nextAction = { kind: 'ready_to_apply', readyCount: readyIds.length, jobIds: readyIds.slice(0, 100) }
+  } else if (levelGapIds.length > 0 && levelGapIds.length >= missingProofIds.length) {
+    nextAction = { kind: 'level_gap_focus', jobCount: levelGapIds.length, jobIds: levelGapIds.slice(0, 100) }
+  } else if (missingProofIds.length > 0) {
+    nextAction = { kind: 'thin_proof_focus', jobCount: missingProofIds.length, jobIds: missingProofIds.slice(0, 100) }
+  } else if (jdCount > 0) {
+    nextAction = { kind: 'need_eval', evaluatedCount, jdCount, staleOnly: false }
   }
 
   return {
     meta: {
       evaluatedCount,
       evaluatedD2,
-      totalOpenCount: Array.isArray(cohort) ? cohort.length : 0,
+      totalOpenCount,
       jdCount,
       titleOnlyCount,
       jdCompanyCount,
@@ -1051,9 +1112,6 @@ export function computeInsightsV3({
     companyPulse: {
       items: companyPulseItems,
       totalCompanies: companyMap.size,
-      newFit7dCount: newFit7dIds.length,
-      newFit7dCompanies: [...newFit7dCompanies].slice(0, 3),
-      newFit7dJobIds: newFit7dIds,
     },
     blockerBreakdown: {
       totalD2,
@@ -1253,7 +1311,7 @@ export function analyzeMarketCorpus({
   let closed7d = 0
   for (const job of rawPool) {
     if (!job?.closedAt) continue
-    if (activeBoardSet && activeBoardSet.size > 0 && job.sourceId && job.oneOff !== true && !activeBoardSet.has(job.sourceId)) continue
+    if (activeBoardSet && job.sourceId && job.provider !== 'manual' && job.sourceId !== 'manual' && job.oneOff !== true && !activeBoardSet.has(job.sourceId)) continue
     const closedMs = parseIsoMs(job.closedAt)
     if (!Number.isFinite(closedMs) || closedMs < cutoff14d) continue
     if (scope === 'target' && !fallbackToAll && hasGoal) {
@@ -1526,6 +1584,8 @@ export function analyzeMarketCorpus({
     fingerprint,
     v3: computeInsightsV3({
       cohort,
+      openVisibleJobs: activeJobs,
+      dismissedIds: new Set((Array.isArray(opportunities) ? opportunities : []).filter(j => j?.feedback?.status === 'dismissed').map(j => j.id)),
       allRawOpportunities: rawPool,
       activeBoardIds,
       watchResults,

@@ -1051,7 +1051,8 @@ export async function apply(ctx) {
       .filter(job => job && !job.closedAt && (job.provider === 'manual' || job.oneOff === true || activeBoards.has(job.sourceId)))
       .map(job => {
         const cached = cachedMatches[job.id]
-        const match = resolveCachedJobMatch(cached, job, patrolProfile, loc).match
+        const resolved = resolveCachedJobMatch(cached, job, patrolProfile, loc)
+        const match = { ...resolved.match, zone: resolved.zone }
         return {
           ...job,
           matches: matchTerms(job),

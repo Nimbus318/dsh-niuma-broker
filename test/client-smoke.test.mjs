@@ -796,10 +796,10 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
                   jdCount: 9,
                   v3: {
                     meta: { evaluatedCount: 9, evaluatedD2: 8, totalOpenCount: 10, jdCount: 9, hasResume: true, resumeTooShort: false, pendingEvidenceCount: 0 },
-                    companyPulse: { items: [{ company: 'Acme', openNow: 3, opened28d: 3, closed28d: null, fitOpened28d: 1, trend: 'steady' }], totalCompanies: 1, newFit7dCount: 1, newFit7dCompanies: ['Acme'], newFit7dJobIds: ['1'] },
+                    companyPulse: { items: [{ company: 'Acme', sampleUrl: 'https://acme.example/jobs/1', openNow: 3, opened28d: 3, closed28d: null, fitOpened28d: 1, trend: 'up' }], totalCompanies: 1 },
                     blockerBreakdown: { totalD2: 8, sufficient: true, readyCount: 4, missingProofCount: 3, levelGapCount: 1, readyIds: ['1'], missingProofIds: ['2'], levelGapIds: ['3'], staleResumeEvalCount: 0, recurringMissingProofs: [{ key: 'k1', text: '独立负责核心业务增长与转化复盘', jobCount: 2, companyCount: 2, jobIds: ['2', '4'] }] },
                     resumeHighlights: { hasResume: true, topLines: [{ id: 'R1', text: '主导会员体系改版，次月留存提升 12%', jobCount: 4, jobIds: ['1'] }], unusedCount: 2 },
-                    nextAction: { kind: 'missing_proof', quoteText: '独立负责核心业务增长与转化复盘', jobCount: 2, companyCount: 2, jobIds: ['2', '4'] },
+                    nextAction: { kind: 'missing_proof', quoteKey: 'k1', quoteText: '独立负责核心业务增长与转化复盘', jobCount: 2, companyCount: 2, jobIds: ['2', '4'] },
                   },
                 },
                 all: { activeCount: 10, jdCount: 9 },
@@ -819,6 +819,11 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     })
     assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-v3-grid').length, 1)
     assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-split-bar').length, 1)
+    const serializedIns = JSON.stringify(insTree)
+    assert.equal(serializedIns.includes('api/career-agent/logo?domain=acme.example'), true, 'CompanyAvatar must resolve Acme domain via company prop')
+    assert.equal(serializedIns.includes('Hiring more') || serializedIns.includes('最近在多招'), true)
+    assert.equal(serializedIns.includes('Some employer pages only sample open listings') || serializedIns.includes('只展示在招清单'), true)
+    assert.equal(serializedIns.includes('career_broker_record_work_win'), false)
   } finally {
     for (const key of globalKeys) {
       if (savedDescriptors[key]) Object.defineProperty(globalThis, key, savedDescriptors[key])
