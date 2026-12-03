@@ -132,7 +132,7 @@ export default function JobsSpotlightDeck({
 
   return (
     <div className="ca-spotlight-deck" data-surface="jobs-spotlight">
-      <div className="ca-spotlight-list">
+      <div className="ca-job-list">
         {items.map(item => (
           <JobCard
             key={item.id}

@@ -402,6 +402,7 @@ test('Scheme B staging drawer, duplicate in-place updates, DSH native tools, and
     'career_broker_record_work_win',
     'career_broker_register_ats_board',
     'career_broker_save_resume_draft',
+    'career_broker_set_patrol_cadence',
   ])
   assert.equal(registeredSkillProvider, null)
 })

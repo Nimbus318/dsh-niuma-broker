@@ -1456,7 +1456,7 @@ export async function apply(ctx) {
       && Object.keys(preferences).length === 0
       && patchKeys.length > 0
       && patchKeys.every(key => key === 'locale' || key === 'autoJobIntel' || key === 'tabAutocomplete' || key === 'reasoningEffort' || key === 'tabReasoningEffort' || key === 'boards'
-        || key === 'goal' || key === 'hiringScope' || key === 'searchTerms' || key === 'dismissedTerms' || key === 'discoverFromWeb' || key === 'personalSchedule' || key === 'careerLevel' || key === 'evidenceExclusions')
+        || key === 'goal' || key === 'hiringScope' || key === 'searchTerms' || key === 'dismissedTerms' || key === 'discoverFromWeb' || key === 'personalSchedule' || key === 'careerLevel' || key === 'evidenceExclusions' || key === 'intervalMinutes')
     const shouldRefreshWatch = refreshWatch && !preserveWatchSchedule
     const current = await store.summary()
     if (!preserveWatchSchedule) invalidate()
@@ -3623,6 +3623,18 @@ ${uiLanguageDirective(loc)}`, {
       exclusive,
       stageOpportunities,
       registerAtsBoard: registerAtsBoardFromAgent,
+      setPatrolCadence: async intervalMinutes => exclusive(async () => {
+        await configure({ intervalMinutes }, undefined, { refreshWatch: false })
+        const cadence = intervalMinutes % 1440 === 0
+          ? `每 ${intervalMinutes / 1440} 天一次`
+          : intervalMinutes % 60 === 0
+            ? `每 ${intervalMinutes / 60} 小时一次`
+            : `每 ${intervalMinutes} 分钟一次`
+        return {
+          intervalMinutes,
+          message: `已将官网定时巡检频次调整为${cadence}（${intervalMinutes} 分钟），未改动授权或送模开关。`,
+        }
+      }),
       store,
       ensureManualAuthorized,
       publish,

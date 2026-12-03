@@ -586,14 +586,6 @@ html:not([data-platform='darwin']) .ca-header-inner {
   border: 0;
 }
 
-.ca-pop-tip {
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--ca-subtle);
-  padding-top: 2px;
-  border-top: 0.5px solid var(--ca-line-subtle);
-}
-
 /* ==========================================================================
    INBOX (HOME) — LINEAR + THINGS BORDERLESS CALM STREAM
    ========================================================================== */

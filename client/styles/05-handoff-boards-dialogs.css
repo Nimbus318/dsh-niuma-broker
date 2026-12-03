@@ -2357,8 +2357,7 @@
 }
 
 @container ca-page (min-width: 780px) {
-  .ca-jobs-cockpit.is-single-col .ca-job-list,
-  .ca-spotlight-list {
+  .ca-jobs-cockpit.is-single-col .ca-job-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

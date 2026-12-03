@@ -180,8 +180,6 @@ function AppearancePopover({ anchorRef, effectiveStyle, hasCustomStyle, onStyleC
       <SegmentedControl id={`${uid}-density`} label={t('template.density')} value={effectiveStyle.density}
         options={densityOptions} onChange={density => onStyleChange({ density })} />
     </div>
-
-    <p className="ca-pop-tip">{t('template.appearanceTip')}</p>
   </div>
 }
 

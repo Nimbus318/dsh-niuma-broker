@@ -36,7 +36,6 @@ export function buildBoardsTogglePatch(state, nextOn) {
     return {
       mode: 'search',
       watchSessions: sessionsOn,
-      sendToModel: true,
     }
   }
   const stayActive = sessionsOn || autoIntelOn || hasInterviewRecording

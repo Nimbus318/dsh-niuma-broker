@@ -482,8 +482,12 @@ export function createHostWatch(deps) {
     if (manual && runScope === 'sessions' && modeNow === 'off') return { paused: true }
     if (manual && runScope === 'boards' && !hasBoards) return { paused: true, results: [] }
     if (manual && runScope === 'all' && modeNow === 'off' && !hasBoards) return { paused: true }
-    const due = Math.min(Date.parse(control.watch.nextRun ?? new Date().toISOString()), getWakeAt() ?? Infinity)
-    if (!manual && due > Date.now()) return { due: false }
+    const now = Date.now()
+    const boardNextRunMs = Date.parse(control.watch.nextRun ?? '')
+    const boardDue = !Number.isFinite(boardNextRunMs) || boardNextRunMs <= now
+    const wakeAtMs = getWakeAt()
+    const wakeDue = wakeAtMs != null && wakeAtMs <= now
+    if (!manual && !boardDue && !wakeDue) return { due: false }
     const pass = await exclusive(async () => {
       if (isClosed() || getRun()) return { running: getRun() !== null }
       const core = await store.summary()
@@ -494,16 +498,24 @@ export function createHostWatch(deps) {
       if (manual && runScope === 'sessions' && core.mode === 'off') return { paused: true }
       if (manual && runScope === 'boards' && !boardsNow) return { paused: true, results: [] }
       if (manual && runScope === 'all' && core.mode === 'off' && !boardsNow) return { paused: true }
+      const nowExclusive = Date.now()
+      const ctrlBoardNextMs = Date.parse(ctrl.watch.nextRun ?? '')
+      const boardDueNow = manual || !Number.isFinite(ctrlBoardNextMs) || ctrlBoardNextMs <= nowExclusive
+      const wakeAtExclusive = getWakeAt()
+      const wakeDueNow = wakeAtExclusive != null && wakeAtExclusive <= nowExclusive
+      if (!manual && !boardDueNow && !wakeDueNow) return { due: false }
       const job = { abort: new AbortController(), revision: getRevision(), startedAt: Date.now(), scope: runScope }
       setRun(job)
       if (wantSessions) setWakeAt(null)
-      return { core, job, current: structuredClone(ctrl), pending: new Map(pendingTurns) }
+      return { core, job, boardDue: boardDueNow, current: structuredClone(ctrl), pending: new Map(pendingTurns) }
     })
     if (!pass.job) return pass
-    const { core, job, current, pending } = pass
+    const { core, job, boardDue: boardDueNow, current, pending } = pass
     const signal = job.abort.signal
     const runSessionScan = wantSessions && core.mode !== 'off'
-    const runBoardScan = wantBoards && (core.mode === 'search' || (manual && (current.config.boards.length > 0 || (current.config.discoverFromWeb === true && (current.config.searchTerms?.length ?? 0) > 0))))
+    const runBoardScan = wantBoards && (manual
+      ? (core.mode === 'search' || current.config.boards.length > 0 || (current.config.discoverFromWeb === true && (current.config.searchTerms?.length ?? 0) > 0))
+      : (core.mode === 'search' && boardDueNow))
     const runRecordingScan = wantRecordings && core.mode !== 'off'
     try {
       const allowExplicitDistill = manual && explicitManual === true && runScope === 'sessions'
@@ -582,18 +594,18 @@ export function createHostWatch(deps) {
           freshResults = [...sessionResults, ...boardResults, ...recordingResults]
           const isSessionRow = row => row?.sourceId === SESSION_SOURCE || String(row?.sourceId || '').startsWith(RECORDING_PREFIX)
           const prevResults = Array.isArray(next.watch?.results) ? next.watch.results : []
+          const preserveBoardRows = !boardConfigFresh || (runScope === 'all' && !runBoardScan && core.mode === 'search')
           const mergedResults = runScope === 'boards'
-            ? (!boardConfigFresh ? prevResults : [...prevResults.filter(isSessionRow), ...boardResults])
+            ? (!runBoardScan || !boardConfigFresh ? prevResults : [...prevResults.filter(isSessionRow), ...boardResults])
             : runScope === 'sessions'
               ? [...sessionResults, ...recordingResults, ...prevResults.filter(row => !isSessionRow(row))]
-              : (!boardConfigFresh ? [...sessionResults, ...recordingResults, ...prevResults.filter(row => !isSessionRow(row))] : freshResults)
+              : (preserveBoardRows ? [...sessionResults, ...recordingResults, ...prevResults.filter(row => !isSessionRow(row))] : freshResults)
+          const advanceBoardSchedule = runScope === 'all' && (manual || boardDueNow)
           const nextRunValue = core.mode === 'off'
             ? null
-            : runScope === 'all'
-              ? new Date(Date.now() + (session.value?.backlog ? 1 : next.config.intervalMinutes) * MINUTE).toISOString()
-              : (runSessionScan && session.value?.backlog)
-                ? new Date(Math.min(Date.parse(next.watch?.nextRun || '') || Infinity, Date.now() + MINUTE)).toISOString()
-                : (next.watch?.nextRun ?? new Date(Date.now() + next.config.intervalMinutes * MINUTE).toISOString())
+            : advanceBoardSchedule
+              ? new Date(Date.now() + next.config.intervalMinutes * MINUTE).toISOString()
+              : (next.watch?.nextRun ?? new Date(Date.now() + next.config.intervalMinutes * MINUTE).toISOString())
           next.watch = {
             lastRun: new Date(job.startedAt).toISOString(),
             nextRun: nextRunValue,
@@ -605,6 +617,9 @@ export function createHostWatch(deps) {
         if (runSessionScan) {
           for (const id of session.value?.finished ?? []) {
             if (pendingTurns.get(id) === pending.get(id)) pendingTurns.delete(id)
+          }
+          if (session.status === 'fulfilled' && session.value?.backlog) {
+            setWakeAt(Math.min(getWakeAt() ?? Infinity, Date.now() + MINUTE))
           }
         }
         const postCommitControl = getControl()
@@ -680,7 +695,7 @@ export function createHostWatch(deps) {
       await exclusive(() => commit(next => {
         next.watch.nextRun = getCurrentMode() === 'off'
           ? null
-          : (runScope === 'all' || !next.watch.nextRun)
+          : ((runScope === 'all' && (manual || boardDueNow)) || !next.watch.nextRun)
             ? new Date(Date.now() + next.config.intervalMinutes * MINUTE).toISOString()
             : next.watch.nextRun
         next.watch.lastError = error.message

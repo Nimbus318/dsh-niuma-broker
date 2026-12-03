@@ -824,3 +824,93 @@ test('0.30.1 Blocker 2: sequential evidence previews from distinct sources prese
   assert.equal((await host3.action('export', { id: revOnlyBId })).status, 400, 'resume bound to Source B must be blocked after forgetting B')
   assert.equal((await host3.action('export', { id: baseId })).status, 200)
 })
+
+test('session wakeAt trigger does NOT run scanBoards or shorten future board watch.nextRun', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-wake-sep-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+
+  let fakeNow = Date.now() + 1000
+  const origNow = Date.now
+  Date.now = () => fakeNow
+  t.after(() => { Date.now = origNow })
+
+  let boardFetchCalls = 0
+  const origFetch = globalThis.fetch
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).includes('boards-api.greenhouse.io/v1/boards/sep-board')) {
+      boardFetchCalls += 1
+      return new Response(JSON.stringify({
+        jobs: [{
+          id: 9301,
+          title: 'Systems Engineer',
+          location: { name: 'Remote' },
+          absolute_url: 'https://job-boards.greenhouse.io/sep-board/jobs/9301',
+          updated_at: '2026-12-01T00:00:00Z',
+          content: '<p>Distributed systems role.</p>',
+        }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    return origFetch(url, opts)
+  }
+  t.after(() => { globalThis.fetch = origFetch })
+
+  const distillCalls = []
+  let sessionList = ['sess-1']
+  const sessionQuery = {
+    async listSessions() {
+      return sessionList.map(id => ({ header: { id, origin: null } }))
+    },
+    async readTitleSnapshots() { return [] },
+    async readSession(id) {
+      return {
+        session: { id, origin: null },
+        events: [
+          { seq: 1, type: 'user/message', time: fakeNow - 10_000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: `completed ${id}` }] } },
+          { seq: 2, type: 'turn/end', time: fakeNow - 5_000, data: {} },
+        ],
+      }
+    },
+  }
+  const llm = {
+    listProviders: () => [{ id: 'fixture' }],
+    async *stream({ messages = [] }) {
+      const txt = JSON.stringify(messages)
+      distillCalls.push(txt)
+      yield { type: 'text-delta', text: '{}' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+
+  const host = await createHost({ dir, llm, sessionQuery, captureTimer: true })
+  t.after(() => host.close())
+
+  await host.action('session-scope', { projects: ['*'], mode: 'search', watchSessions: true, sendToModel: true, model: 'fixture:mock' })
+  await host.action('configure', {
+    config: {
+      mode: 'search',
+      watchSessions: true,
+      sendToModel: true,
+      model: 'fixture:mock',
+      intervalMinutes: 360,
+      boards: [{ provider: 'greenhouse', slug: 'sep-board', company: 'Sep Board' }],
+    },
+  })
+
+  await host.fireBackgroundTimer()
+  assert.equal(boardFetchCalls, 1)
+  const expectedBoardNextRun = new Date(fakeNow + 360 * 60_000).toISOString()
+  const afterInitial = await host.state()
+  assert.equal(afterInitial.watch.nextRun, expectedBoardNextRun)
+
+  // Session turn arrives 2 minutes later -> wakeAt triggers 15m later (far before 6h board patrol)
+  fakeNow += 2 * 60_000
+  sessionList = ['sess-1', 'sess-2']
+  host.emitSessionEvent({ id: 'sess-2', header: { id: 'sess-2', origin: null } }, { type: 'turn/end', seq: 2 })
+
+  fakeNow += 16 * 60_000
+  await host.fireBackgroundTimer()
+  assert.equal(boardFetchCalls, 1, 'session wakeAt trigger must NOT fetch boards before board nextRun is due')
+  assert.ok(distillCalls.length >= 2, 'session wakeAt trigger still processes queued session')
+  const afterWake = await host.state()
+  assert.equal(afterWake.watch.nextRun, expectedBoardNextRun, 'board watch.nextRun must remain 6h ahead')
+})

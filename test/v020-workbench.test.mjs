@@ -1162,12 +1162,17 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   const { registerBrokerDshTools } = await import('../src/dsh-tools.mjs')
   const registered = new Map()
   const bumpCalls = []
+  const cadenceChanges = []
   const disposeBroker = registerBrokerDshTools({
     ctx: {},
     optionalService: name => (name === 'tools' ? { register: def => { registered.set(def.name, def); return () => registered.delete(def.name) } } : null),
     exclusive: fn => fn(),
     stageOpportunities: async items => ({ count: items.length, staged: items }),
     registerAtsBoard: async () => ({ stagedCount: 2, nextAction: 'stop', message: '已成功切换为 feishu 原生高速直连，已将 2 个岗位写入「待确认」抽屉。' }),
+    setPatrolCadence: async intervalMinutes => {
+      cadenceChanges.push(intervalMinutes)
+      return { intervalMinutes, message: `已将官网定时巡检频次调整为每 ${intervalMinutes} 分钟一次（${intervalMinutes} 分钟），未改动授权或送模开关。` }
+    },
     store: {
       ingestEvents: async evs => ({ accepted: true, evidence: evs }),
       importResume: async ({ title, text }) => ({ id: 'res-draft-1', title, text, status: 'pending' }),
@@ -1204,6 +1209,17 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
     assert.deepEqual(draftMeta, {
       niumaWorkbench: true, intent: 'resume', action: 'resume-draft', resumeId: 'res-draft-1', title: '基础简历', count: 1,
     })
+
+    const cadenceTool = registered.get('career_broker_set_patrol_cadence')
+    assert.ok(cadenceTool, 'career_broker_set_patrol_cadence should be registered')
+    const cadenceReply = await cadenceTool.execute({ intervalMinutes: 1440 })
+    assert.match(cadenceReply, /1440/)
+    assert.deepEqual(cadenceChanges, [1440])
+    assert.deepEqual(cadenceTool.output.presentationMeta({ intervalMinutes: 1440 }, cadenceReply), {
+      niumaWorkbench: true, intent: 'jobs', action: 'patrol-cadence', intervalMinutes: 1440, ok: true,
+    })
+    await assert.rejects(() => cadenceTool.execute({ intervalMinutes: 0 }), /1 至 10080/)
+    await assert.rejects(() => cadenceTool.execute({ intervalMinutes: 10081 }), /1 至 10080/)
 
     assert.deepEqual(bumpCalls, ['jobs', 'jobs', 'resume', 'resume'])
   } finally {

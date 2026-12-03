@@ -27,11 +27,10 @@ test('board patrol, sessions, and auto-intel toggle patches keep sendToModel and
     },
   }
 
-  // Enabling board patrol (from Jobs card or Settings drawer) sets mode='search' + sendToModel=true
+  // Enabling board patrol (from Jobs card or Settings drawer) sets mode='search' WITHOUT implicitly enabling sendToModel
   assert.deepEqual(buildBoardsTogglePatch(idleState, true), {
     mode: 'search',
     watchSessions: false,
-    sendToModel: true,
   })
 
   // Disabling board patrol when nothing else is active resets mode='off' AND sendToModel=false
@@ -227,9 +226,20 @@ test('host run(scope:boards) reports accurate newJobsCount and insightStatus acr
   await new Promise(r => setTimeout(r, 80))
   assert.equal(marketCalls, 0)
 
-  // 2. Enable patrol using unified helper (same patch for Jobs card & Settings) -> pull triggers initial AI insight
+  // 2. Enable patrol using unified helper -> does NOT implicitly enable sendToModel
   const st1 = (await req('/api/career-agent/state', null, 'GET')).data
-  await act({ action: 'configure', config: buildBoardsTogglePatch(st1, true) })
+  const boardsPatch = buildBoardsTogglePatch(st1, true)
+  assert.equal(Object.hasOwn(boardsPatch, 'sendToModel'), false)
+  await act({ action: 'configure', config: boardsPatch })
+
+  const pullNoModel = await act({ action: 'run', scope: 'boards' })
+  assert.equal(pullNoModel.status, 200)
+  assert.equal(pullNoModel.data.result.insightStatus, 'disabled')
+  await new Promise(r => setTimeout(r, 80))
+  assert.equal(marketCalls, 0)
+
+  // Explicit opt-in to sendToModel triggers initial AI insight on next pull
+  await act({ action: 'configure', config: { sendToModel: true } })
 
   const pull2 = await act({ action: 'run', scope: 'boards' })
   assert.equal(pull2.status, 200)

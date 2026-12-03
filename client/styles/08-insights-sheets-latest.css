@@ -2599,12 +2599,6 @@
   display: grid;
   gap: 12px;
 }
-.ca-spotlight-list {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  align-items: stretch;
-}
 @media (prefers-reduced-motion: reduce) {
   .ca-pin-btn.is-bursting .ca-pin-glyph > svg,
   .ca-pin-btn.is-unpinning .ca-pin-glyph > svg,

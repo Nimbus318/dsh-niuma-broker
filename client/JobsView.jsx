@@ -66,6 +66,8 @@ function formatIntervalLabel(minutes, t) {
   return t('composer.everyNMinutes', { count: m })
 }
 
+const PATROL_CADENCE_OPTIONS = [60, 120, 360, 720, 1440, 4320, 10080]
+
 function shortClock(iso, zone, locale = 'zh') {
   if (!iso) return ''
   const date = new Date(iso)
@@ -83,7 +85,7 @@ function shortClock(iso, zone, locale = 'zh') {
   }
 }
 
-function WatchTransparencyBar({ state, busy, act, compact = false, activeCompanyKey = '', activeKeyword = '', onToggleCompany, onToggleKeyword, onManageBoards, onEditGoal, onSources, onSeedPrompt }) {
+function WatchTransparencyBar({ state, busy, act, compact = false, activeCompanyKey = '', activeKeyword = '', onToggleCompany, onToggleKeyword, onManageBoards, onEditGoal, onSources }) {
   const { t, locale } = useI18n()
   const [expanded, setExpanded] = React.useState(false)
   const [filtersOpen, setFiltersOpen] = React.useState(false)
@@ -138,10 +140,10 @@ function WatchTransparencyBar({ state, busy, act, compact = false, activeCompany
     : t('jobs.watchPaused')
 
   const lastTime = shortClock(watch?.lastRun, config.timezone, locale)
-  const scheduleMeta = [
-    autoWatching ? formatIntervalLabel(config.intervalMinutes, t) : null,
-    lastTime ? t('jobs.watchLast', { time: lastTime }) : null,
-  ].filter(Boolean).join(' · ')
+  const currentInterval = Number(config.intervalMinutes) || 360
+  const cadenceOptions = PATROL_CADENCE_OPTIONS.includes(currentInterval)
+    ? PATROL_CADENCE_OPTIONS
+    : [currentInterval, ...PATROL_CADENCE_OPTIONS].sort((a, b) => a - b)
 
   const toggleAutoWatch = nextOn => {
     const nextConfig = buildBoardsTogglePatch(state, nextOn)
@@ -162,21 +164,32 @@ function WatchTransparencyBar({ state, busy, act, compact = false, activeCompany
             <span className="ca-watch-status">{statusTitle}</span>
             {errorCount > 0 && <span className="ca-watch-err-pill">{t('jobs.watchErrCount', { count: errorCount })}</span>}
           </span>
-          {(scheduleMeta || (compact && !showDetails)) && (
+          {(autoWatching || lastTime || (compact && !showDetails)) && (
             <span className="ca-watch-time-row">
-              {scheduleMeta && <span className="ca-watch-time">{scheduleMeta}</span>}
-              {scheduleMeta && (
-                <span className="ca-tip-anchor">
-                  <button
-                    type="button"
-                    className="ca-inline-help"
-                    aria-label={t('jobs.watchFreqHelpAria')}
-                    onClick={() => onSeedPrompt?.(t('jobs.watchFreqSeed'))}
-                  >?</button>
-                  <span className="ca-tip-pop is-left" role="tooltip">
-                    <strong>{t('jobs.watchFreqTitle')}</strong>
-                    <span>{t('jobs.watchFreqDesc')}</span>
-                  </span>
+              {autoWatching && (
+                <select
+                  className="ca-watch-freq-select"
+                  aria-label={t('jobs.watchFreqSelectAria')}
+                  value={String(currentInterval)}
+                  disabled={!!busy}
+                  onChange={e => {
+                    const minutes = Number(e.target.value)
+                    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 10080 || minutes === currentInterval) return
+                    void act(
+                      'configure',
+                      { config: { intervalMinutes: minutes } },
+                      t('jobs.watchFreqToast', { cadence: formatIntervalLabel(minutes, t) }),
+                    )
+                  }}
+                >
+                  {cadenceOptions.map(m => (
+                    <option key={m} value={String(m)}>{formatIntervalLabel(m, t)}</option>
+                  ))}
+                </select>
+              )}
+              {lastTime && (
+                <span className="ca-watch-time">
+                  {autoWatching ? `· ${t('jobs.watchLast', { time: lastTime })}` : t('jobs.watchLast', { time: lastTime })}
                 </span>
               )}
               {compact && !showDetails && boards.length > 0 && (
@@ -1198,9 +1211,6 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
       onManageBoards={openBoards}
       onEditGoal={openGoalEditor}
       onSources={onSources}
-      onSeedPrompt={prompt => (inSidebar && typeof onStartSession === 'function'
-        ? onStartSession(prompt)
-        : setSeedPrompt(cur => ({ text: prompt, nonce: cur.nonce + 1 })))}
     />
   )
   const showRail = !inSidebar || list(state.recordings?.interviews).length > 0 || notices.length > 0

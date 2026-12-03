@@ -180,6 +180,7 @@ export function registerBrokerDshTools({
   exclusive,
   stageOpportunities,
   registerAtsBoard,
+  setPatrolCadence = null,
   store,
   ensureManualAuthorized,
   publish,
@@ -396,7 +397,42 @@ export function registerBrokerDshTools({
       }),
     }
 
-    for (const tool of [importTool, workWinTool, registerBoardTool, saveResumeDraftTool]) {
+    const patrolCadenceTool = {
+      name: 'career_broker_set_patrol_cadence',
+      description: 'Update ONLY Niuma Broker background board-patrol cadence (`intervalMinutes`, 1..10080 minutes, e.g. 60=1h, 360=6h, 1440=1d) when the user explicitly asks to change patrol frequency. Does NOT touch sendToModel or authorized sources.',
+      parameters: {
+        type: 'object',
+        properties: {
+          intervalMinutes: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 10080,
+            description: 'Patrol interval in minutes (1..10080, e.g. 60, 120, 360, 720, 1440, 10080)',
+          },
+        },
+        required: ['intervalMinutes'],
+      },
+      output: makeStringOutput((args, value) => ({
+        niumaWorkbench: true,
+        intent: 'jobs',
+        action: 'patrol-cadence',
+        intervalMinutes: Number(args?.intervalMinutes) || 0,
+        ok: !String(value || '').includes('不支持'),
+      })),
+      execute: async (rawArgs = {}) => {
+        if (typeof setPatrolCadence !== 'function') {
+          return '当前环境不支持直接调整定时巡检频次。'
+        }
+        const minutes = Number(rawArgs?.intervalMinutes)
+        if (!Number.isInteger(minutes) || minutes < 1 || minutes > 10080) {
+          throw new Error('巡检间隔（分钟）须为 1 至 10080 之间的整数（例如 60、360、1440）。')
+        }
+        const res = await setPatrolCadence(minutes)
+        return res?.message || `已将官网定时巡检频次调整为每 ${minutes} 分钟一次。`
+      },
+    }
+
+    for (const tool of [importTool, workWinTool, registerBoardTool, saveResumeDraftTool, patrolCadenceTool]) {
       try {
         const off = toolsSvc.register(tool)
         if (typeof off === 'function') disposers.push(off)

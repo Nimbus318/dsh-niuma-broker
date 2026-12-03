@@ -657,7 +657,9 @@ test('privacy: auto market insight never sends unapproved autosaved draft (still
       },
     })
     const st0 = await getState()
-    const togglePatch = enableBoard ? buildBoardsTogglePatch(st0, true) : buildAutoIntelTogglePatch(st0, true)
+    const togglePatch = enableBoard
+      ? { ...buildBoardsTogglePatch(st0, true), sendToModel: true }
+      : buildAutoIntelTogglePatch(st0, true)
     await act({ action: 'configure', config: togglePatch })
 
     const pulled = await act({ action: 'run', scope: 'boards' })
