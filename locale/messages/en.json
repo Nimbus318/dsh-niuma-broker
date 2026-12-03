@@ -1425,6 +1425,7 @@
     "cuaGuideTryAnyway": "Try starting anyway"
   },
   "jobDetail": {
+    "jdQuoteLabel": "Job JD",
     "titleFallback": "Role Details",
     "round1": "Round 1",
     "round2": "Round 2",
@@ -1952,5 +1953,49 @@
     "addResumeToChatTitle": "Attach this resume to the left chat (chat stays synced with your open version)",
     "addJobToChatTitle": "Attach this job to the left chat — click multiple cards to compare",
     "quoteSelectionBtn": "Quote to chat"
+  },
+  "jobNotes": {
+    "sectionTitle": "My Notes",
+    "undo": "Undo",
+    "undone": "Undone",
+    "editBtn": "Edit",
+    "saveFailed": "Could not save note. Please try again.",
+    "sourceChat": "Chat",
+    "sourceManual": "Manual",
+    "sourceChatTag": "(from chat)",
+    "sourceManualTag": "(manual)",
+    "jdPrefix": "JD: ",
+    "unknownStatus": "Salary TBD",
+    "unknownChatCta": "Unknown · Mention in chat",
+    "chatSalaryDraft": "Salary for {company} is ",
+    "editSalaryAria": "Enter or edit salary",
+    "clickToEdit": "Click to edit",
+    "cashFormulaNote": "Monthly base × months only; excludes equity, bonuses, and allowances",
+    "clearSlot": "Clear field",
+    "pendingSuggest": "Mentioned in chat: {text} · Replace?",
+    "replaceAction": "Replace",
+    "addPrefix": "+ Add",
+    "bodyToggle": "Freeform note",
+    "bodyToggleHas": "Freeform note (saved)",
+    "bodyPlaceholder": "Add personal context or concerns (private only — never sent to resumes or outreach)",
+    "turnCardSaved": "Saved to {job}: {summary}",
+    "turnCardUndone": "Undid note update for {job}",
+    "turnCardConflict": "New chat details for {job} — click Edit to review",
+    "slot": {
+      "comp": "Comp",
+      "place": "Place",
+      "schedule": "Hours",
+      "team": "Team",
+      "level": "Level",
+      "concern": "Risk"
+    },
+    "placeholder": {
+      "comp": "e.g. 35-40k×15 or $180k base",
+      "place": "e.g. Seattle · 25m commute",
+      "schedule": "e.g. Flexible hybrid · light on-call",
+      "team": "e.g. Core infra · reports to VP",
+      "level": "e.g. L5 / Senior",
+      "concern": "e.g. Team roadmap unclear"
+    }
   }
 }

@@ -1425,6 +1425,7 @@
     "cuaGuideTryAnyway": "仍然尝试启动"
   },
   "jobDetail": {
+    "jdQuoteLabel": "岗位描述",
     "titleFallback": "岗位详情",
     "round1": "一面",
     "round2": "二面",
@@ -1952,5 +1953,49 @@
     "addResumeToChatTitle": "将当前简历引用加入左侧对话框（左侧实时感知当前打开的版本）",
     "addJobToChatTitle": "将该岗位引用加入左侧对话框，可连续添加多个岗位一起对比",
     "quoteSelectionBtn": "引用到对话"
+  },
+  "jobNotes": {
+    "sectionTitle": "我的备注",
+    "undo": "撤销",
+    "undone": "已撤销",
+    "editBtn": "修改",
+    "saveFailed": "备注保存失败，请稍后重试。",
+    "sourceChat": "对话",
+    "sourceManual": "手填",
+    "sourceChatTag": "（你说的）",
+    "sourceManualTag": "（手填）",
+    "jdPrefix": "JD：",
+    "unknownStatus": "暂未谈薪",
+    "unknownChatCta": "未知 · 在对话里说一声",
+    "chatSalaryDraft": "{company} 这个岗的薪资是 ",
+    "editSalaryAria": "手动填写或修改薪资",
+    "clickToEdit": "点击修改",
+    "cashFormulaNote": "按月薪×月数估算，不含股票、奖金、补贴",
+    "clearSlot": "清空此项",
+    "pendingSuggest": "对话里提到 {text} · 替换？",
+    "replaceAction": "替换",
+    "addPrefix": "+ 添加",
+    "bodyToggle": "自由备注",
+    "bodyToggleHas": "自由备注（已有）",
+    "bodyPlaceholder": "写下任何想补充的判断或顾虑（仅自己可见，不会带入简历或外发文案）",
+    "turnCardSaved": "已记到 {job} 的备注：{summary}",
+    "turnCardUndone": "已撤销对 {job} 的这条备注",
+    "turnCardConflict": "对话里提到 {job} 的新信息，点修改查看",
+    "slot": {
+      "comp": "薪资",
+      "place": "地点",
+      "schedule": "作息",
+      "team": "团队",
+      "level": "职级",
+      "concern": "顾虑"
+    },
+    "placeholder": {
+      "comp": "例如 35-40k×15 或 含签字费 5w",
+      "place": "例如 杭州 · 通勤 45min",
+      "schedule": "例如 双休 · 较少加班",
+      "team": "例如 核心引擎组 · 汇报给负责人",
+      "level": "例如 3-1 / P7",
+      "concern": "例如 期权兑现节奏不明确"
+    }
   }
 }

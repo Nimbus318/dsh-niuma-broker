@@ -10,7 +10,7 @@ import { annotateJd, buildDiligencePrompt, buildStudyPrompt, buildUserJdSignals,
 
 export const AUTO_INTEL_ATTEMPTED = new Set()
 
-export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, inSidebar = false, onStartSession, onSources = null }) {
+export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, inSidebar = false, onStartSession, onQuoteJd = null, onSources = null }) {
   const { t, locale } = useI18n()
   const catalog = useModels()
   // Editorial highlight filter: 'all' | 'match' | 'learn' | 'risk' | 'off'
@@ -20,6 +20,9 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, i
   const [pinnedTerm, setPinnedTerm] = React.useState('')
   const [pinPulse, setPinPulse] = React.useState(0)
   const [activeProbeTerm, setActiveProbeTerm] = React.useState('')
+  const [selectionQuote, setSelectionQuote] = React.useState(null)
+  const onQuoteJdRef = React.useRef(onQuoteJd)
+  onQuoteJdRef.current = onQuoteJd
   const intelOp = useTrackedOperation(act, {
     scopeKey: job?.id ? `job-intel:${job.id}` : '',
     nonBlocking: true,
@@ -41,7 +44,65 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, i
     setActiveLens('')
     setPinnedTerm('')
     setActiveProbeTerm('')
+    setSelectionQuote(null)
   }, [job?.id])
+
+  React.useEffect(() => {
+    const dom = bodyRef.current
+    if (!dom || typeof document === 'undefined' || typeof window === 'undefined') return undefined
+    const syncSelectionQuote = () => {
+      if (typeof onQuoteJdRef.current !== 'function') {
+        setSelectionQuote(null)
+        return
+      }
+      const sel = window.getSelection?.()
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        setSelectionQuote(null)
+        return
+      }
+      if (!dom.contains(sel.anchorNode) || !dom.contains(sel.focusNode)) {
+        setSelectionQuote(null)
+        return
+      }
+      const raw = String(sel.toString() || '').replace(/\s+/gu, ' ').trim()
+      if (raw.length < 2) {
+        setSelectionQuote(null)
+        return
+      }
+      const range = sel.getRangeAt(0)
+      const rect = range.getBoundingClientRect()
+      const host = dom.getBoundingClientRect()
+      if (!rect || !host || (!rect.width && !rect.height)) {
+        setSelectionQuote(null)
+        return
+      }
+      const x = Math.max(64, Math.min(Math.max(64, host.width - 64), (rect.left - host.left) + rect.width / 2))
+      const relTop = rect.top - host.top
+      const y = relTop < 42 ? Math.max(6, (rect.bottom - host.top) + 6) : Math.max(6, relTop - 36)
+      setSelectionQuote({ text: raw.slice(0, 600), left: x, top: y })
+    }
+    const scheduleSync = () => window.requestAnimationFrame(syncSelectionQuote)
+    const onSelectionChange = () => {
+      const sel = window.getSelection?.()
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !dom.contains(sel.anchorNode) || !dom.contains(sel.focusNode)) {
+        setSelectionQuote(null)
+      }
+    }
+    const onPointerDown = event => {
+      if (event.target instanceof Element && event.target.closest?.('.ca-jd-quote-pill')) return
+      setSelectionQuote(null)
+    }
+    dom.addEventListener('mouseup', scheduleSync)
+    dom.addEventListener('keyup', scheduleSync)
+    dom.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('selectionchange', onSelectionChange)
+    return () => {
+      dom.removeEventListener('mouseup', scheduleSync)
+      dom.removeEventListener('keyup', scheduleSync)
+      dom.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('selectionchange', onSelectionChange)
+    }
+  }, [job?.id, job?.jd])
 
   const autoIntelEnabled = state.config?.autoJobIntel === true
     && state.config?.sendToModel === true
@@ -215,6 +276,8 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, i
         ? t('jobDetail.jdMatchTooltip', { reason: seg.reason, term: seg.term })
         : t('jobDetail.jdTermTooltip', { reason: seg.reason, term: seg.term })
     const handleClick = () => {
+      const selected = typeof window !== 'undefined' ? String(window.getSelection?.()?.toString() || '').trim() : ''
+      if (selected.length >= 2) return
       if (bucket === 'risk') {
         setActiveLens('risk')
         setPinnedTerm(key)
@@ -741,6 +804,25 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, i
           }
           return <p key={idx} className="ca-jd-p">{renderSegments(block.segments)}</p>
         })}
+        {selectionQuote && onQuoteJd && (
+          <button
+            type="button"
+            className="ca-jd-quote-pill"
+            style={{ left: selectionQuote.left, top: selectionQuote.top, transform: 'translateX(-50%)' }}
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => {
+              const quoteText = selectionQuote.text
+              setSelectionQuote(null)
+              try { window.getSelection()?.removeAllRanges?.() } catch {}
+              onQuoteJd(quoteText)
+            }}
+          >
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3.5 6.5h3.2v3.2H4.2c-.4 0-.7-.3-.7-.7V6.5Zm0 0c0-1.9 1-3.1 2.8-3.6M9.3 6.5h3.2v3.2H10c-.4 0-.7-.3-.7-.7V6.5Zm0 0c0-1.9 1-3.1 2.8-3.6" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>{t('workbench.quoteSelectionBtn')}</span>
+          </button>
+        )}
       </div>
     </section>
   </div>

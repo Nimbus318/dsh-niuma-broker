@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build as esbuild } from 'esbuild'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -402,12 +402,14 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       import { apply } from ${JSON.stringify(join(ROOT, 'client', 'index.jsx'))};
       import { Evidence, LibrarySheet } from ${JSON.stringify(join(ROOT, 'client', 'ResumeLibrary.jsx'))};
       import Jobs from ${JSON.stringify(join(ROOT, 'client', 'JobsView.jsx'))};
+      import { JobCard } from ${JSON.stringify(join(ROOT, 'client', 'JobCard.jsx'))};
+      import JobNotesSection from ${JSON.stringify(join(ROOT, 'client', 'JobNotesSection.jsx'))};
       import JobsSpotlightDeck from ${JSON.stringify(join(ROOT, 'client', 'JobsSpotlightDeck.jsx'))};
       import { AnnotatedJd } from ${JSON.stringify(join(ROOT, 'client', 'JobJdWorkbench.jsx'))};
       import MarketInsights from ${JSON.stringify(join(ROOT, 'client', 'MarketInsights.jsx'))};
       import { I18nProvider } from ${JSON.stringify(join(ROOT, 'client', 'i18n.jsx'))};
       import * as ReactShim from 'react';
-      export { apply, Evidence, LibrarySheet, Jobs, JobsSpotlightDeck, AnnotatedJd, MarketInsights, I18nProvider, ReactShim };
+      export { apply, Evidence, LibrarySheet, Jobs, JobCard, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, I18nProvider, ReactShim };
     `
 
     await esbuild({
@@ -452,7 +454,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     setGlobal('sessionStorage', { getItem: () => null, setItem() {}, removeItem() {} })
     setGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} })
 
-    const { apply, Evidence, LibrarySheet, Jobs, JobsSpotlightDeck, AnnotatedJd, MarketInsights, I18nProvider, ReactShim } = await import(tempOut)
+    const { apply, Evidence, LibrarySheet, Jobs, JobCard, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, I18nProvider, ReactShim } = await import(tempOut)
 
     const renderTree = (el, keyPath = '0') => {
       if (!el || typeof el !== 'object') return el
@@ -840,6 +842,98 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.equal(serializedIns.includes('{quote}'), false, 'nextMissingTitle must interpolate {quote}')
     assert.equal(serializedIns.includes('独立负责核心业务增长与转化复盘'), true)
     assert.equal(serializedIns.includes('career_broker_record_work_win'), false)
+
+    // 10. JobCard salary pill + JobNotesSection + FollowUps-at-top render cleanly
+    ReactShim.__reset()
+    const jcTree = renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: JobCard,
+          props: {
+            item: {
+              id: 'jc-1',
+              company: 'ByteDance',
+              title: 'Infra',
+              stage: 'interview_confirmed',
+              receipts: [],
+              jobNote: { slots: { comp: { text: '35k×15', source: 'chat' }, place: { text: '杭州', source: 'chat' } }, body: '' },
+            },
+            config: {},
+            personalSync: {},
+            act: noopAct,
+            onSelect: () => {},
+          },
+        },
+      },
+    })
+    const jcJson = JSON.stringify(jcTree)
+    assert.equal(jcJson.includes('35k×15'), true)
+    assert.equal(jcJson.includes('ca-jc-note-dot'), true)
+
+    ReactShim.__reset()
+    const jnTree = renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: JobNotesSection,
+          props: {
+            job: {
+              id: 'jc-1',
+              jobNote: {
+                slots: { comp: { text: '35k×15', source: 'chat', at: '2026-12-03T10:00:00Z', parsed: { currency: 'CNY', monthlyMin: 35000, months: 15 } } },
+                body: '',
+                log: [{ id: 'l1', slot: 'comp', prev: null, next: { text: '35k×15' } }],
+                pendingSuggestions: {},
+              },
+            },
+          },
+        },
+      },
+    })
+    const jnJson = JSON.stringify(jnTree)
+    assert.equal(jnJson.includes('35k×15'), true)
+    assert.equal(jnJson.includes('52.5') || jnJson.includes('525k'), true)
+    assert.equal(jnJson.includes('ca-jd-notes-chip'), true)
+
+    ReactShim.__reset()
+    const futureIso = new Date(Date.now() + 86_400_000).toISOString()
+    const jobsTopTree = renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: Jobs,
+          props: {
+            state: {
+              config: { goal: 'AI Infra', boards: [], searchTerms: [] },
+              opportunities: [{
+                id: 'opp-sched',
+                company: 'ByteDance',
+                title: 'AI Infra',
+                stage: 'interview_confirmed',
+                receipts: [{ id: 'rc-1', type: 'interview_confirmed', round: '一面', occurredAt: new Date().toISOString(), startsAt: futureIso, endsAt: futureIso, source: 'manual', confirmed: true }],
+              }],
+              evidence: [],
+              resumes: [],
+              notifications: [],
+              recordings: { interviews: [] },
+              personalSync: { items: {} },
+              intakes: [],
+              activeOperations: [],
+            },
+            act: noopAct,
+            busy: '',
+            onOpenJob: () => {},
+            onResume: () => {},
+            onSources: () => {},
+          },
+        },
+      },
+    })
+    const jobsTopJson = JSON.stringify(jobsTopTree)
+    const followPos = jobsTopJson.indexOf('ca-followups')
+    const modePos = jobsTopJson.indexOf('ca-jobs-mode-bar')
+    assert.ok(followPos > 0 && modePos > followPos, 'FollowUps schedule must render above jobs-mode-bar at top')
   } finally {
     for (const key of globalKeys) {
       if (savedDescriptors[key]) Object.defineProperty(globalThis, key, savedDescriptors[key])

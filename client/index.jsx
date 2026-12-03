@@ -321,7 +321,9 @@ function PanelBody({
     }
     if (Array.isArray(navState.jobIds) && navState.jobIds.length > 0) {
       setTabState('jobs')
-      setFocusedJob(navState.jobIds.length === 1 ? { id: navState.jobIds[0], section: 'jd' } : null)
+      setFocusedJob(navState.jobIds.length === 1
+        ? { id: navState.jobIds[0], section: 'jd', focusNotes: Boolean(navState.focusNotes) }
+        : null)
     } else if (navState.resetSelection && (!navState.tab || navState.tab === 'jobs')) {
       setFocusedJob(null)
     }

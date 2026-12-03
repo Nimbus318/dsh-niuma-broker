@@ -62,6 +62,7 @@ import { createHostWatch, indexByOpportunity, mergeBoards, RUN_SCOPES } from './
 import { createHostPostRouteHandler, jsonResponse, readJsonRequestBody, requestHeader } from './host-routes.mjs'
 import { createHostInspector } from './host-inspector.mjs'
 import { registerWorkbenchDshTools } from './dsh-workbench-tools.mjs'
+import { normalizeJobNotesMap } from './job-notes.mjs'
 
 export { attributeChatResumeProvenance, personalScheduleItems }
 
@@ -104,7 +105,7 @@ function normalizeControlState(raw) {
   if (!raw) {
     return {
       version: 1, config: structuredClone(DEFAULT_CONFIG), cursors: {}, opportunities: [], pendingOpportunities: [], receipts: [],
-      drafts: [], watch: { lastRun: null, lastBoardRun: null, nextRun: null, sessionNextRun: null, pendingSessionIds: [], lastError: null, results: [] },
+      drafts: [], jobNotes: {}, watch: { lastRun: null, lastBoardRun: null, nextRun: null, sessionNextRun: null, pendingSessionIds: [], lastError: null, results: [] },
     }
   }
   const state = structuredClone(raw)
@@ -120,6 +121,7 @@ function normalizeControlState(raw) {
   state.pendingOpportunities = Array.isArray(state.pendingOpportunities)
     ? state.pendingOpportunities.filter(item => item && typeof item === 'object').slice(-30)
     : []
+  state.jobNotes = normalizeJobNotesMap(state.jobNotes)
   const hasExplicitTabAuto = Boolean(rawConfig && Object.hasOwn(rawConfig, 'tabAutocomplete'))
   state.config = { ...structuredClone(DEFAULT_CONFIG), ...(rawConfig || {}) }
   delete state.config.evidenceExclusions
@@ -808,6 +810,7 @@ export async function apply(ctx) {
           intel: intelByOpp.get(job.id) ?? null,
           probes: probesByOpp.get(job.id) ?? [],
           interviewNotes: notesByOpp.get(job.id) ?? [],
+          jobNote: control.jobNotes?.[job.id] ?? null,
         }
       }).filter(job => isTrackedJob(job) || isOpenListing(job) || job.interviewNotes.length)
 

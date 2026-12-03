@@ -5,6 +5,16 @@ import { annotateJd } from './jd-highlight.mjs'
 import { localResumeTemplates } from './local-templates.mjs'
 import { projectOpportunityStage } from './opportunities.mjs'
 import { validateResumeEditLine } from './resume-fact-guard.mjs'
+import {
+  applyChatJobFacts,
+  buildCompView,
+  computeAskableForJobs,
+  listFilledNoteSlots,
+  recordAskedSlots,
+  resolvePendingSuggestion,
+  undoJobNote,
+  updateManualJobNote,
+} from './job-notes.mjs'
 
 const MAX_COMPARE_JOBS = 5
 const MAX_PICKER_JOBS = 80
@@ -191,6 +201,9 @@ export function createHostInspector({
       const hasProgress = Boolean(rInfo?.count > 0 || (stage && stage !== 'discovered'))
       const match = matchesMap[job.id]
       const tierMeta = matchTierMeta(match, locale)
+      const noteEntry = control?.jobNotes?.[job.id] || null
+      const comp = buildCompView(noteEntry, extractSalaryHint(job.jd), locale)
+      const noteSlots = listFilledNoteSlots(noteEntry).map(s => ({ slot: s.slot, text: s.text, status: s.status }))
       rows.push({
         id: job.id,
         company: job.company || '',
@@ -208,6 +221,8 @@ export function createHostInspector({
         closed: Boolean(job.closedAt),
         updatedAt: rInfo?.latestAt || job.verifiedAt || job.firstSeenAt || '',
         url: job.url || '',
+        comp,
+        noteSlots,
       })
     }
     rows.sort((a, b) =>
@@ -279,9 +294,20 @@ export function createHostInspector({
     }
   }
 
-  function setJobsComparison({ jobIds = [], criteria = '', verdict = '', watchouts = [], rows = [] } = {}) {
+  const runExclusive = fn => (typeof exclusive === 'function' ? exclusive(fn) : fn())
+  const mutateControl = async change => {
+    if (typeof commitControl === 'function') {
+      await commitControl(change)
+      return
+    }
+    const ctrl = getControl?.()
+    if (ctrl) await change(ctrl)
+  }
+
+  function setJobsComparison({ jobIds = [], criteria = '', verdict = '', watchouts = [], rows = [], locale = 'zh' } = {}) {
     const control = getControl()
     const byId = new Map((control?.opportunities ?? []).map(job => [job.id, job]))
+    const receipts = Array.isArray(control?.receipts) ? control.receipts : []
     const validIds = []
     for (const rawId of Array.isArray(jobIds) ? jobIds : []) {
       const id = String(rawId || '').trim()
@@ -303,19 +329,44 @@ export function createHostInspector({
         quote: String(row.quote || '').trim().slice(0, 60),
       }
     }
+    const cleanCriteria = String(criteria || '').trim().slice(0, 40)
+    const cleanWatchouts = (Array.isArray(watchouts) ? watchouts : [])
+      .map(w => String(w || '').trim().slice(0, 60))
+      .filter(Boolean)
+      .slice(0, 3)
+    const askInputs = validIds.map(id => {
+      const job = byId.get(id)
+      return {
+        id,
+        stage: projectOpportunityStage(receipts, id)?.stage || 'discovered',
+        location: job?.location || '',
+        salaryHint: extractSalaryHint(job?.jd),
+      }
+    })
+    const { askableByJobId, preInterviewSalaryHint } = computeAskableForJobs(askInputs, control?.jobNotes ?? {}, {
+      criteria: cleanCriteria,
+    })
+    if (
+      preInterviewSalaryHint
+      && cleanWatchouts.length < 3
+      && !cleanWatchouts.some(w => /薪资|salary|comp|范围/iu.test(w))
+    ) {
+      cleanWatchouts.push(
+        isEnLocale(locale)
+          ? 'Ask HR for the salary band during your first-round chat'
+          : '一面时可以顺便问下 HR 薪资范围',
+      )
+    }
     state.jobs = {
       jobIds: validIds,
-      criteria: String(criteria || '').trim().slice(0, 40),
+      criteria: cleanCriteria,
       verdict: String(verdict || '').trim().slice(0, 160),
-      watchouts: (Array.isArray(watchouts) ? watchouts : [])
-        .map(w => String(w || '').trim().slice(0, 60))
-        .filter(Boolean)
-        .slice(0, 3),
+      watchouts: cleanWatchouts,
       rowsById,
       updatedAt: new Date().toISOString(),
     }
     const version = bump('jobs')
-    return { version, jobIds: validIds }
+    return { version, jobIds: validIds, askableByJobId, preInterviewSalaryHint }
   }
 
   function buildJobsSnapshot(locale = 'zh', explicitJobIds = null, filterParam = '') {
@@ -445,6 +496,9 @@ export function createHostInspector({
           .map(s => s.slice(0, 110))
           .filter(Boolean),
       } : null
+      const noteEntry = control?.jobNotes?.[id] || null
+      const comp = buildCompView(noteEntry, salaryHint, locale)
+      const noteSlots = listFilledNoteSlots(noteEntry)
       return {
         id: job.id,
         company: job.company || '',
@@ -457,6 +511,16 @@ export function createHostInspector({
         matchReason: String(match?.reason || '').trim().slice(0, 180),
         matchCaution: String(match?.caution || '').trim().slice(0, 140),
         salaryHint,
+        comp,
+        noteSlots,
+        jobNote: noteEntry ? {
+          slots: noteEntry.slots || {},
+          body: noteEntry.body || '',
+          updatedAt: noteEntry.updatedAt || '',
+          pendingSuggestions: noteEntry.pendingSuggestions || {},
+          hasUndo: Boolean(noteEntry.log?.length),
+          latestLogId: noteEntry.log?.at(-1)?.id || '',
+        } : null,
         sourceSite: job.sourceSite || job.provider || urlHostname(job.url),
         firstSeenAt: job.firstSeenAt || '',
         verifiedAt: job.verifiedAt || '',
@@ -470,11 +534,19 @@ export function createHostInspector({
       }
     })
 
+    const { askableByJobId, preInterviewSalaryHint } = computeAskableForJobs(items, control?.jobNotes ?? {}, {
+      criteria: state.jobs.criteria,
+    })
+    for (const item of items) {
+      item.askable = askableByJobId[item.id] || []
+    }
+
     return {
       version: state.version,
       criteria: state.jobs.criteria,
       verdict: state.jobs.verdict,
       watchouts: state.jobs.watchouts,
+      preInterviewSalaryHint,
       updatedAt: state.jobs.updatedAt,
       activeFilter,
       counts: {
@@ -848,6 +920,65 @@ export function createHostInspector({
     })
   }
 
+  function formatSlotSummary(items = [], locale = 'zh') {
+    const loc = isEnLocale(locale) ? 'en' : 'zh'
+    return items
+      .map(item => {
+        const label = translate(loc, `jobNotes.slot.${item.slot}`)
+        return label && label !== `jobNotes.slot.${item.slot}` ? `${label} ${item.text}` : item.text
+      })
+      .filter(Boolean)
+      .join(' · ')
+  }
+
+  async function recordComparisonAsked(askableByJobId = {}) {
+    const hasAny = Object.values(askableByJobId || {}).some(list => Array.isArray(list) && list.length > 0)
+    if (!hasAny) return false
+    await runExclusive(() => mutateControl(next => {
+      next.jobNotes = recordAskedSlots(next.jobNotes, askableByJobId)
+    }))
+    return true
+  }
+
+  async function noteJobFacts({ jobId = '', facts = [] } = {}, locale = 'zh') {
+    const id = String(jobId || '').trim()
+    const opp = (getControl()?.opportunities ?? []).find(j => j.id === id)
+    if (!opp) throw new Error(isEnLocale(locale) ? `Role not found: ${id}` : `找不到指定岗位：${id}`)
+    let outcome = null
+    let updatedNote = null
+    await runExclusive(() => mutateControl(next => {
+      outcome = applyChatJobFacts(next.jobNotes, id, facts)
+      next.jobNotes = outcome.nextMap
+      updatedNote = next.jobNotes[id] ?? null
+    }))
+    const version = bump('jobs')
+    publish?.('opportunities.updated', { opportunityId: id, noteAction: 'chat' })
+    const jobLabel = [opp.company, opp.title].filter(Boolean).join(' · ') || id
+    const summaryText = outcome.applied.length > 0
+      ? formatSlotSummary(outcome.applied, locale)
+      : formatSlotSummary(outcome.pendingConfirmations, locale)
+    return {
+      version,
+      jobId: id,
+      company: opp.company || '',
+      title: opp.title || '',
+      jobLabel,
+      applied: outcome.applied,
+      pendingConfirmations: outcome.pendingConfirmations,
+      rejected: outcome.rejected,
+      summaryText,
+      latestLogId: outcome.latestLogId || '',
+      comp: buildCompView(updatedNote, extractSalaryHint(opp.jd), locale),
+    }
+  }
+
+  function ensureJobExists(jobId) {
+    const id = String(jobId || '').trim()
+    const opp = (getControl()?.opportunities ?? []).find(j => j.id === id)
+    if (!opp) throw new Error(`找不到指定岗位：${id}`)
+    return id
+  }
+
   function reset() {
     state.jobs = { jobIds: [], criteria: '', verdict: '', watchouts: [], rowsById: {}, updatedAt: null }
     state.resume = { resumeId: '', pendingProposal: null, lastUndo: null }
@@ -900,6 +1031,46 @@ export function createHostInspector({
         if (typeof recordJobFeedback !== 'function') throw new Error('不支持收藏操作。')
         const outcome = await recordJobFeedback({ id: body.jobId, status: body.pinned ? 'pinned' : 'clear' })
         return { version: bump('jobs'), ...outcome }
+      }
+      case 'update-job-note': {
+        const jobId = ensureJobExists(body.jobId)
+        let outcome = null
+        await runExclusive(() => mutateControl(next => {
+          outcome = updateManualJobNote(next.jobNotes, jobId, {
+            slot: body.slot ? String(body.slot).trim() : '',
+            text: body.text ?? '',
+            clear: body.clear === true,
+            ...(typeof body.body === 'string' ? { body: body.body } : {}),
+          })
+          next.jobNotes = outcome.nextMap
+        }))
+        publish?.('opportunities.updated', { opportunityId: jobId, noteAction: 'manual' })
+        return { version: bump('jobs'), jobId, note: outcome.note, logId: outcome.logId }
+      }
+      case 'undo-job-note': {
+        const jobId = ensureJobExists(body.jobId)
+        let outcome = null
+        await runExclusive(() => mutateControl(next => {
+          outcome = undoJobNote(next.jobNotes, jobId, {
+            logId: String(body.logId || '').trim(),
+            slot: String(body.slot || '').trim(),
+          })
+          next.jobNotes = outcome.nextMap
+        }))
+        if (outcome?.undone) publish?.('opportunities.updated', { opportunityId: jobId, noteAction: 'undo' })
+        return { version: outcome?.undone ? bump('jobs') : state.version, jobId, ...outcome }
+      }
+      case 'accept-job-note-suggestion':
+      case 'dismiss-job-note-suggestion': {
+        const jobId = ensureJobExists(body.jobId)
+        const accept = type === 'accept-job-note-suggestion'
+        let outcome = null
+        await runExclusive(() => mutateControl(next => {
+          outcome = resolvePendingSuggestion(next.jobNotes, jobId, String(body.slot || '').trim(), accept)
+          next.jobNotes = outcome.nextMap
+        }))
+        if (outcome?.resolved) publish?.('opportunities.updated', { opportunityId: jobId, noteAction: accept ? 'accept' : 'dismiss' })
+        return { version: outcome?.resolved ? bump('jobs') : state.version, jobId, ...outcome }
       }
       default:
         throw new Error('不支持的检查器操作类型。')
@@ -963,6 +1134,8 @@ export function createHostInspector({
     touch: () => bump(),
     buildPickerData,
     setJobsComparison,
+    recordComparisonAsked,
+    noteJobFacts,
     buildJobsSnapshot,
     selectResumeInView,
     syncUiContext,

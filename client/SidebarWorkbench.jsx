@@ -98,6 +98,8 @@ function InspectorBridgeStrip({
   error,
   onFocusJob,
   onQuoteJob,
+  onSendPrompt,
+  postAction,
   onClearCompare,
 }) {
   const { t } = useI18n()
@@ -106,14 +108,68 @@ function InspectorBridgeStrip({
   const [watchOpen, setWatchOpen] = React.useState(false)
   const [expandedQuotesByJob, setExpandedQuotesByJob] = React.useState({})
   const [quotedKey, setQuotedKey] = React.useState('')
+  const [flashedJobId, setFlashedJobId] = React.useState('')
+  const [editingSalaryJobId, setEditingSalaryJobId] = React.useState('')
+  const [salaryDraft, setSalaryDraft] = React.useState('')
+  const [savingSalaryJobId, setSavingSalaryJobId] = React.useState('')
   const quoteTimerRef = React.useRef(null)
-  React.useEffect(() => () => { if (quoteTimerRef.current) window.clearTimeout(quoteTimerRef.current) }, [])
+  const flashTimerRef = React.useRef(null)
+  React.useEffect(() => () => {
+    if (quoteTimerRef.current) window.clearTimeout(quoteTimerRef.current)
+    if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current)
+  }, [])
 
-  const compareKey = JSON.stringify([jobsState.criteria || '', jobsState.verdict || '', watchouts, compareItems])
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    const onFlash = event => {
+      const id = String(event?.detail?.jobId || '').trim()
+      if (!id) return
+      setFlashedJobId(id)
+      if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current)
+      flashTimerRef.current = window.setTimeout(() => setFlashedJobId(''), 600)
+    }
+    window.addEventListener('niuma:job-note-flash', onFlash)
+    return () => window.removeEventListener('niuma:job-note-flash', onFlash)
+  }, [])
+
+  const openSalaryEdit = (jobId, initialText = '') => {
+    setEditingSalaryJobId(jobId)
+    setSalaryDraft(initialText)
+  }
+
+  const saveSalaryEdit = async jobId => {
+    if (!postAction || savingSalaryJobId === jobId) return
+    const cleaned = String(salaryDraft || '').trim()
+    setSavingSalaryJobId(jobId)
+    try {
+      await postAction({ type: 'update-job-note', jobId, slot: 'comp', text: cleaned, clear: !cleaned })
+      setEditingSalaryJobId('')
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:workspace-reload', { detail: {} }))
+    } catch {
+      // Error surfaced via hook
+    } finally {
+      setSavingSalaryJobId('')
+    }
+  }
+
+  const handleSuggestion = async (jobId, mode) => {
+    if (!postAction) return
+    try {
+      await postAction({
+        type: mode === 'accept' ? 'accept-job-note-suggestion' : 'dismiss-job-note-suggestion',
+        jobId,
+        slot: 'comp',
+      })
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('niuma:workspace-reload', { detail: {} }))
+    } catch {}
+  }
+
+  const compareKey = JSON.stringify([jobsState.criteria || '', jobsState.verdict || '', watchouts, compareItems.map(j => j.id)])
   React.useEffect(() => {
     setCollapsed(false)
     setWatchOpen(false)
     setExpandedQuotesByJob({})
+    setEditingSalaryJobId('')
   }, [compareKey])
 
   const triggerQuote = (job, quote) => {
@@ -171,30 +227,141 @@ function InspectorBridgeStrip({
             </div>
           )}
           {jobsState.verdict && <p className="ca-sb-bridge-summary is-verdict">{jobsState.verdict}</p>}
-          {compareItems.length > 0 && (
-            <div className="ca-sb-cmp-grid" data-cols={Math.min(3, compareItems.length)}>
-              {compareItems.map(job => {
-                const company = job.company || job.id
-                const fit = job.aiRow?.fit || job.matchTierLabel || ''
-                const highlight = job.aiRow?.highlight || job.matchReason || ''
-                const gap = job.aiRow?.gap || job.matchCaution || ''
-                const allQuotes = Array.isArray(job.quotes) ? job.quotes.filter(q => q?.text) : []
-                const showAllQuotes = Boolean(expandedQuotesByJob[job.id])
-                const visibleQuotes = showAllQuotes ? allQuotes.slice(0, 3) : allQuotes.slice(0, 1)
-                const extraQuoteCount = Math.max(0, Math.min(3, allQuotes.length) - 1)
-                return (
-                  <div key={job.id} className="ca-sb-cmp-item">
-                    <button type="button" className="ca-sb-cmp-job-btn" onClick={() => onFocusJob(job.id)}>
-                      <span className="ca-sb-cmp-company">
-                        <CompanyAvatar company={company} url={job.url} size={16} />
-                        <span className="ca-sb-cmp-company-name">{[company, job.location].filter(Boolean).join(' · ')}</span>
-                        {fit && <Tag tone="neutral">{fit}</Tag>}
-                        <svg className="ca-sb-cmp-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                          <path d="M4.5 2.75 7.75 6 4.5 9.25" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
-                        </svg>
-                      </span>
-                      <span className="ca-sb-cmp-job-title">{job.title || job.id}</span>
-                    </button>
+          {compareItems.length > 0 && (() => {
+            const anyHasNotes = compareItems.some(j => (j.noteSlots || []).some(s => s.slot !== 'comp' && s.text))
+            return (
+              <div className="ca-sb-cmp-grid" data-cols={Math.min(3, compareItems.length)} data-has-notes={anyHasNotes ? '1' : undefined}>
+                {compareItems.map(job => {
+                  const company = job.company || job.id
+                  const fit = job.aiRow?.fit || job.matchTierLabel || ''
+                  const comp = job.comp || {}
+                  const annualCash = comp.mineCash || comp.jdCash || ''
+                  const nonCompNotes = (job.noteSlots || []).filter(s => s.slot !== 'comp' && s.text)
+                  const highlight = job.aiRow?.highlight || job.matchReason || ''
+                  const gap = job.aiRow?.gap || job.matchCaution || ''
+                  const allQuotes = Array.isArray(job.quotes) ? job.quotes.filter(q => q?.text) : []
+                  const showAllQuotes = Boolean(expandedQuotesByJob[job.id])
+                  const visibleQuotes = showAllQuotes ? allQuotes.slice(0, 3) : allQuotes.slice(0, 1)
+                  const extraQuoteCount = Math.max(0, Math.min(3, allQuotes.length) - 1)
+                  return (
+                    <div key={job.id} className="ca-sb-cmp-item">
+                      <button type="button" className="ca-sb-cmp-job-btn" onClick={() => onFocusJob(job.id)}>
+                        <span className="ca-sb-cmp-company">
+                          <CompanyAvatar company={company} url={job.url} size={16} />
+                          <span className="ca-sb-cmp-company-name">{[company, job.location].filter(Boolean).join(' · ')}</span>
+                          {fit && <Tag tone="neutral">{fit}</Tag>}
+                          <svg className="ca-sb-cmp-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                            <path d="M4.5 2.75 7.75 6 4.5 9.25" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+                          </svg>
+                        </span>
+                        <span className="ca-sb-cmp-job-title">{job.title || job.id}</span>
+                      </button>
+
+                      <div className={`ca-sb-cmp-salary${flashedJobId === job.id ? ' is-note-flash' : ''}`}>
+                        <span className="ca-sb-cmp-row-label">{t('jobNotes.slot.comp')}</span>
+                        {editingSalaryJobId === job.id ? (
+                          <div className="ca-sb-cmp-salary-edit">
+                            <input
+                              type="text"
+                              className="ca-sb-cmp-salary-input"
+                              maxLength={60}
+                              autoFocus
+                              value={salaryDraft}
+                              placeholder={t('jobNotes.placeholder.comp')}
+                              onChange={e => setSalaryDraft(e.target.value)}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') { e.preventDefault(); void saveSalaryEdit(job.id) }
+                                if (e.key === 'Escape') { e.preventDefault(); setEditingSalaryJobId('') }
+                              }}
+                            />
+                            <button type="button" className="ca-sb-cmp-mini-btn is-primary" disabled={savingSalaryJobId === job.id} onClick={() => void saveSalaryEdit(job.id)}>
+                              {t('common.save')}
+                            </button>
+                            <button type="button" className="ca-sb-cmp-mini-btn" aria-label={t('common.cancel')} onClick={() => setEditingSalaryJobId('')}>×</button>
+                          </div>
+                        ) : (
+                          <div className="ca-sb-cmp-salary-body">
+                            {comp.mine ? (
+                              <button
+                                type="button"
+                                className={`ca-sb-cmp-salary-btn${comp.rumor ? ' is-rumor' : ''}`}
+                                title={t('jobNotes.clickToEdit')}
+                                onClick={() => openSalaryEdit(job.id, comp.mine)}
+                              >
+                                <span>{comp.mine}</span>
+                                <span className="ca-sb-cmp-salary-src">
+                                  {comp.mineSource === 'manual' ? t('jobNotes.sourceManualTag') : t('jobNotes.sourceChatTag')}
+                                </span>
+                              </button>
+                            ) : comp.jd ? (
+                              <button
+                                type="button"
+                                className="ca-sb-cmp-salary-btn"
+                                title={t('jobNotes.clickToEdit')}
+                                onClick={() => openSalaryEdit(job.id, '')}
+                              >
+                                <span>{t('jobNotes.jdPrefix')}{comp.jd}</span>
+                              </button>
+                            ) : comp.status === 'unknown' ? (
+                              <button
+                                type="button"
+                                className="ca-sb-cmp-salary-btn is-muted"
+                                title={t('jobNotes.clickToEdit')}
+                                onClick={() => openSalaryEdit(job.id, '')}
+                              >
+                                <span>{t('jobNotes.unknownStatus')}</span>
+                              </button>
+                            ) : (
+                              <div className="ca-sb-cmp-salary-unknown-row">
+                                <button
+                                  type="button"
+                                  className="ca-sb-cmp-salary-ask-btn"
+                                  onClick={() => onSendPrompt?.({ job, prompt: t('jobNotes.chatSalaryDraft', { company }) })}
+                                >
+                                  {t('jobNotes.unknownChatCta')}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ca-sb-cmp-salary-pen-btn"
+                                  aria-label={t('jobNotes.editSalaryAria')}
+                                  title={t('jobNotes.clickToEdit')}
+                                  onClick={() => openSalaryEdit(job.id, '')}
+                                >✎</button>
+                              </div>
+                            )}
+                            {annualCash && (
+                              <span className="ca-sb-cmp-salary-cash">
+                                <span>≈ {annualCash}</span>
+                                <span className="ca-tip-anchor">
+                                  <button type="button" className="ca-sb-cmp-cash-info" aria-label={t('jobNotes.cashFormulaNote')}>ⓘ</button>
+                                  <span className="ca-tip-pop" role="tooltip">{t('jobNotes.cashFormulaNote')}</span>
+                                </span>
+                              </span>
+                            )}
+                            {comp.pendingSuggestion && (
+                              <div className="ca-sb-cmp-salary-suggest">
+                                <span>{t('jobNotes.pendingSuggest', { text: comp.pendingSuggestion.text })}</span>
+                                <button type="button" className="ca-sb-cmp-mini-btn is-primary" onClick={() => void handleSuggestion(job.id, 'accept')}>
+                                  {t('jobNotes.replaceAction')}
+                                </button>
+                                <button type="button" className="ca-sb-cmp-mini-btn" aria-label={t('common.dismiss')} onClick={() => void handleSuggestion(job.id, 'dismiss')}>×</button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {anyHasNotes && (
+                        nonCompNotes.length > 0 ? (
+                          <div className={`ca-sb-cmp-notes${flashedJobId === job.id ? ' is-note-flash' : ''}`}>
+                            {nonCompNotes.slice(0, 3).map((s, idx) => (
+                              <span key={s.slot} className={`ca-sb-cmp-note-item${s.rumor ? ' is-rumor' : ''}`}>
+                                {idx > 0 ? ' · ' : ''}{s.text}
+                              </span>
+                            ))}
+                          </div>
+                        ) : <span className="ca-sb-cmp-notes is-empty">—</span>
+                      )}
                     {highlight ? (
                       <div className="ca-sb-cmp-point" data-kind="pro">
                         <svg className="ca-sb-cmp-pt-icon" width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -249,7 +416,8 @@ function InspectorBridgeStrip({
                 )
               })}
             </div>
-          )}
+            )
+          })()}
           {watchouts.length > 0 && (
             <div className="ca-sb-cmp-disclosure">
               <button
@@ -424,6 +592,7 @@ export function SidebarWorkbench({
       jobIds: patch.jobIds ?? null,
       resumeId: patch.resumeId ?? '',
       resetSelection: Boolean(patch.resetSelection),
+      focusNotes: Boolean(patch.focusNotes),
     }))
   }
 
@@ -437,6 +606,8 @@ export function SidebarWorkbench({
       error={error}
       onFocusJob={jobId => bumpLocalNav({ tab: 'jobs', jobIds: [jobId] })}
       onQuoteJob={(job, quoteText) => onQuoteJob?.(job, quoteText)}
+      onSendPrompt={onSendPrompt}
+      postAction={postAction}
       onClearCompare={() => {
         setExplicitJobIds(null)
         void postAction({ type: 'clear-compare' }).catch(() => {})

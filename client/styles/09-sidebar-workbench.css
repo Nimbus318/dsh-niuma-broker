@@ -449,9 +449,13 @@
   @supports (grid-template-rows: subgrid) {
     .ca-sb-cmp-grid[data-cols="2"] .ca-sb-cmp-item,
     .ca-sb-cmp-grid[data-cols="3"] .ca-sb-cmp-item {
-      grid-row: span 4;
+      grid-row: span 5;
       grid-template-rows: subgrid;
       row-gap: 7px;
+    }
+    .ca-sb-cmp-grid[data-cols="2"][data-has-notes="1"] .ca-sb-cmp-item,
+    .ca-sb-cmp-grid[data-cols="3"][data-has-notes="1"] .ca-sb-cmp-item {
+      grid-row: span 6;
     }
   }
 }
@@ -957,4 +961,212 @@
   --sb-muted: var(--dsw-alias-label-secondary, #a6adbb);
   --sb-subtle: var(--dsw-alias-label-tertiary, #747c8c);
   --sb-line: var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.12));
+}
+
+/* Aligned Salary & Notes Comparison Rows + Turn-Card Inline Undo/Edit */
+.ca-sb-cmp-salary {
+  display: grid;
+  gap: 3px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: var(--sb-layer);
+  border: 1px solid transparent;
+  align-content: start;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+.ca-sb-cmp-salary.is-note-flash,
+.ca-sb-cmp-notes.is-note-flash {
+  border-color: var(--sb-blue);
+  background: color-mix(in srgb, var(--sb-blue) 9%, var(--sb-layer));
+}
+.ca-sb-cmp-row-label {
+  font-size: 10.5px;
+  font-weight: 560;
+  color: var(--sb-subtle);
+}
+.ca-sb-cmp-salary-body {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.ca-sb-cmp-salary-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: 12.2px;
+  font-weight: 580;
+  color: var(--sb-ink);
+  text-align: start;
+  cursor: pointer;
+}
+.ca-sb-cmp-salary-btn:hover {
+  color: var(--sb-blue);
+}
+.ca-sb-cmp-salary-btn.is-rumor {
+  font-style: italic;
+  font-weight: 450;
+  color: var(--sb-muted);
+}
+.ca-sb-cmp-salary-btn.is-muted {
+  color: var(--sb-subtle);
+  font-weight: 450;
+}
+.ca-sb-cmp-salary-src {
+  font-size: 10.5px;
+  font-weight: 450;
+  color: var(--sb-subtle);
+}
+.ca-sb-cmp-salary-unknown-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+.ca-sb-cmp-salary-ask-btn {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: 11.5px;
+  color: var(--sb-blue);
+  text-align: start;
+  cursor: pointer;
+}
+.ca-sb-cmp-salary-ask-btn:hover {
+  text-decoration: underline;
+}
+.ca-sb-cmp-salary-pen-btn {
+  appearance: none;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--sb-subtle);
+  font-size: 11px;
+  cursor: pointer;
+}
+.ca-sb-cmp-salary-pen-btn:hover {
+  background: var(--ca-hover);
+  color: var(--sb-ink);
+}
+.ca-sb-cmp-salary-cash {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--sb-muted);
+}
+.ca-sb-cmp-cash-info {
+  appearance: none;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--sb-subtle);
+  font-size: 11px;
+  line-height: 1;
+  cursor: help;
+}
+.ca-sb-cmp-salary-edit {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.ca-sb-cmp-salary-input {
+  min-width: 0;
+  flex: 1;
+  padding: 3px 6px;
+  border: 1px solid var(--sb-line);
+  border-radius: 6px;
+  background: var(--sb-bg);
+  color: var(--sb-ink);
+  font-family: inherit;
+  font-size: 11.8px;
+}
+.ca-sb-cmp-mini-btn {
+  appearance: none;
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid var(--sb-line);
+  border-radius: 5px;
+  background: var(--sb-bg);
+  color: var(--sb-muted);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.ca-sb-cmp-mini-btn.is-primary {
+  border-color: var(--sb-blue);
+  color: var(--sb-blue);
+  font-weight: 560;
+}
+.ca-sb-cmp-salary-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  padding-top: 3px;
+  border-top: 0.5px solid var(--sb-line);
+  font-size: 11px;
+  color: var(--sb-warn);
+}
+.ca-sb-cmp-notes {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--sb-muted);
+  border-radius: 6px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  overflow-wrap: anywhere;
+}
+.ca-sb-cmp-notes.is-empty {
+  color: var(--sb-subtle);
+}
+.ca-sb-cmp-note-item.is-rumor {
+  font-style: italic;
+  color: var(--sb-subtle);
+}
+.ca-sb-turn-card.is-job-note {
+  cursor: default;
+  justify-content: space-between;
+  padding-right: 7px;
+}
+.ca-sb-turn-note-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-left: 4px;
+}
+.ca-sb-turn-inline-btn {
+  appearance: none;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--sb-line);
+  background: var(--sb-layer);
+  color: var(--sb-muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.ca-sb-turn-inline-btn.is-primary {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--sb-blue) 12%, transparent);
+  color: var(--sb-blue);
+  font-weight: 560;
+}
+.ca-sb-turn-inline-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
 }

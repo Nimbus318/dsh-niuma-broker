@@ -90,6 +90,15 @@ export function registerWorkbenchDshTools({
         stage: j.stageLabel,
         pinned: j.pinned,
         closed: j.closed,
+        ...(j.comp ? {
+          comp: {
+            jd: j.comp.jd,
+            mine: j.comp.mine,
+            status: j.comp.status,
+            ...(j.comp.mineCash || j.comp.jdCash ? { annualCash: j.comp.mineCash || j.comp.jdCash } : {}),
+          },
+        } : {}),
+        ...(Array.isArray(j.noteSlots) && j.noteSlots.length > 0 ? { notes: j.noteSlots } : {}),
       }))
       const activeJob = uiCtx.jobId ? picked.find(j => j.id === uiCtx.jobId) || jobs.find(j => j.id === uiCtx.jobId) || null : null
       return JSON.stringify({
@@ -165,16 +174,21 @@ export function registerWorkbenchDshTools({
       }
     },
     execute: async (args = {}) => {
-      assertModelAllowed()
+      const gateEpoch = captureGate()
+      const locale = currentLocale()
       const res = inspector.setJobsComparison({
         jobIds: args?.jobIds,
         criteria: args?.criteria,
         verdict: args?.verdict,
         watchouts: args?.watchouts,
         rows: args?.rows,
+        locale,
       })
-      const snap = inspector.buildJobsSnapshot(currentLocale(), res.jobIds)
-      assertModelAllowed()
+      const snap = inspector.buildJobsSnapshot(locale, res.jobIds)
+      if (typeof inspector.recordComparisonAsked === 'function' && res.askableByJobId) {
+        await inspector.recordComparisonAsked(res.askableByJobId)
+      }
+      assertGateUnchanged(gateEpoch)
       return JSON.stringify({
         version: res.version,
         jobIds: res.jobIds,
@@ -185,11 +199,98 @@ export function registerWorkbenchDshTools({
           location: item.location,
           stage: item.stageLabel,
           salaryHint: item.salaryHint,
+          comp: {
+            jd: item.comp?.jd || '',
+            mine: item.comp?.mine || '',
+            status: item.comp?.status || '',
+            ...(item.comp?.mineCash || item.comp?.jdCash ? { annualCash: item.comp.mineCash || item.comp.jdCash } : {}),
+          },
+          notes: (item.noteSlots || []).reduce((acc, s) => {
+            if (s.slot !== 'comp' && s.text) acc[s.slot] = s.text
+            return acc
+          }, {}),
+          askable: item.askable || [],
           missingFlags: item.missingFlags,
           topQuotes: item.quotes.slice(0, 3).map(q => q.text),
         })),
-        instruction: '右侧对照工作台已同步刷新，请在左侧对话仅用 <=200 字给出关键取舍与结论，不要复读完整清单。',
+        instruction: '右侧对照工作台已同步刷新，请先在左侧对话仅用 <=200 字给出结论与取舍。若某岗位 askable 非空且该缺失项会改变结论，可在回复末尾顺带自然问 1 句（用户回答或说还没谈/不知道后，调用 career_broker_note_job_fact 记下）；切勿列清单或问卷式追问。',
       })
+    },
+  }
+
+  const noteJobFactTool = {
+    name: 'career_broker_note_job_fact',
+    description: 'Record 1..3 user-stated facts (comp, place, schedule, team, level, concern) into a Niuma Broker job note. ONLY record what the user actually said in this conversation; copy a verbatim snippet into `said` (<=80 chars). NEVER invent market estimates or numbers absent from `said`. Prefix rumors with "听说：" / "Heard:". If user says they have not talked comp or do not know, record status="unknown". Never overwrites manual notes (surfaces as inline suggestion instead).',
+    parameters: {
+      type: 'object',
+      properties: {
+        jobId: { type: 'string', description: 'Exact existing job opportunity ID' },
+        facts: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 3,
+          items: {
+            type: 'object',
+            properties: {
+              slot: {
+                type: 'string',
+                enum: ['comp', 'place', 'schedule', 'team', 'level', 'concern'],
+                description: 'Note slot key',
+              },
+              text: { type: 'string', description: 'Concise user-grounded note text (<= 60 chars)' },
+              said: { type: 'string', description: 'Verbatim quote fragment from the user message grounding any numbers (<= 80 chars)' },
+              status: { type: 'string', enum: ['unknown'], description: 'Set to "unknown" when user says not yet discussed or unknown' },
+              parsed: {
+                type: 'object',
+                description: 'Optional comp structure (ONLY numbers explicitly stated in `said`, never pre-multiplied guesses)',
+                properties: {
+                  currency: { type: 'string', description: 'CNY, USD, HKD, SGD, EUR, or GBP' },
+                  monthlyMin: { type: 'number' },
+                  monthlyMax: { type: 'number' },
+                  months: { type: 'number' },
+                  annualMin: { type: 'number' },
+                  annualMax: { type: 'number' },
+                },
+              },
+            },
+            required: ['slot', 'text', 'said'],
+          },
+        },
+      },
+      required: ['jobId', 'facts'],
+    },
+    output: makeOutput((args, value) => {
+      try {
+        const parsed = JSON.parse(String(value || '{}'))
+        return {
+          niumaWorkbench: true,
+          intent: 'jobs',
+          action: 'job-note',
+          version: parsed.version,
+          jobId: parsed.jobId,
+          jobLabel: parsed.jobLabel || '',
+          summaryText: parsed.summaryText || '',
+          logId: parsed.latestLogId || '',
+          count: Array.isArray(parsed.applied) ? parsed.applied.length : 0,
+          pendingCount: Array.isArray(parsed.pendingConfirmations) ? parsed.pendingConfirmations.length : 0,
+        }
+      } catch {
+        return { niumaWorkbench: true, intent: 'jobs', action: 'job-note', jobId: args?.jobId || '' }
+      }
+    }),
+    presentCall: () => ({
+      card: 'generic',
+      kind: 'edit',
+      title: currentLocale().startsWith('en') ? 'Save job note from chat' : '记录岗位备注',
+    }),
+    execute: async (args = {}) => {
+      const gateEpoch = captureGate()
+      if (typeof inspector.noteJobFacts !== 'function') {
+        throw new Error('Job notes recording is unavailable in this host session.')
+      }
+      const res = await inspector.noteJobFacts({ jobId: args?.jobId, facts: args?.facts }, currentLocale())
+      assertGateUnchanged(gateEpoch)
+      return JSON.stringify(res)
     },
   }
 
@@ -442,7 +543,7 @@ export function registerWorkbenchDshTools({
   }
 
   const disposers = []
-  for (const tool of [listFocusJobsTool, compareJobsTool, readJdSpanTool, inspectResumeTool, proposeResumeEditsTool, proposeProgressTool]) {
+  for (const tool of [listFocusJobsTool, compareJobsTool, noteJobFactTool, readJdSpanTool, inspectResumeTool, proposeResumeEditsTool, proposeProgressTool]) {
     try {
       const off = toolsSvc.register(tool)
       if (typeof off === 'function') disposers.push(off)

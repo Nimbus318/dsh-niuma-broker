@@ -12,6 +12,7 @@ import {
   normalizeTranscript, RECORDING_PREFIX, RECORDING_PROJECT, workRecordingInputs,
 } from './recordings.mjs'
 import { CN_PROVIDERS, isShareableEvidence } from './host-provenance.mjs'
+import { pruneJobNotes } from './job-notes.mjs'
 
 const MINUTE = 60_000
 export const RUN_SCOPES = new Set(['all', 'boards', 'sessions'])
@@ -775,6 +776,7 @@ export function mergeBoards(next, board) {
     || job.oneOff === true
     || linked.has(job.id)
     || Boolean(next.jobFeedback?.[job.id])
+    || Boolean(next.jobNotes?.[job.id])
     || (next.jobMatches?.[job.id]?.mode === 'llm'
       && next.jobMatches[job.id]?.tier !== 'skip'
       && next.jobMatches[job.id]?.rubric?.D !== 0)
@@ -852,5 +854,8 @@ export function mergeBoards(next, board) {
   next.opportunities = [...seen.values()].sort((a, b) =>
     score(b) - score(a) || (b.verifiedAt ?? '').localeCompare(a.verifiedAt ?? '')
   ).slice(0, 2000)
+  if (next.jobNotes) {
+    next.jobNotes = pruneJobNotes(next.jobNotes, new Set(next.opportunities.map(o => o.id)))
+  }
   return { newCount, jdChanged }
 }

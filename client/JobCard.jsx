@@ -9,6 +9,7 @@ import { useActiveJobOps } from './AiActivity.jsx'
 import { SAVED_STAGE_SET } from '../src/jobs-deck.mjs'
 import { resolveDefaultHiringScope } from '../src/job-view-scope.mjs'
 import { boardForSourceId, contextualBoardChannelLabel, list, opportunityOriginLabel, readableDate, stageLabel } from './shared.js'
+import { listFilledNoteSlots } from '../src/job-notes.mjs'
 import { useI18n } from './i18n.jsx'
 
 const PIN_SPARKS = Object.freeze([
@@ -248,6 +249,13 @@ export function JobCard({
   const stageText = stageLabel(stage, t) || t('stage.discovered')
   const cardAriaLabel = [item.title || t('common.role'), companyName, stageText].filter(Boolean).join(' · ')
   const liveProgressText = latestNote || nextStepNote
+  const compSlot = item.jobNote?.slots?.comp
+  const cardCompText = compSlot && compSlot.status !== 'unknown' ? String(compSlot.text || '').trim() : ''
+  const extraNoteSlots = listFilledNoteSlots(item.jobNote).filter(s => s.slot !== 'comp' && s.text)
+  const noteDotPreview = extraNoteSlots
+    .slice(0, 2)
+    .map(s => `${t(`jobNotes.slot.${s.slot}`)}：${s.text}`)
+    .join('\n') || (item.jobNote?.body ? String(item.jobNote.body).trim().slice(0, 80) : '')
 
   return (
     <article
@@ -271,6 +279,8 @@ export function JobCard({
           />
           <span className="ca-jc-company-text" title={companyMetaText}>{companyMetaText}</span>
           {originLabel && <span className="ca-job-origin-tag">{originLabel}</span>}
+          {cardCompText && <span className="ca-jc-comp-pill" title={cardCompText}>{cardCompText}</span>}
+          {noteDotPreview && <span className="ca-jc-note-dot" title={noteDotPreview} aria-label={noteDotPreview} />}
           {liveOps.anyRunning && (
             <span className="ca-live-op-pill">
               <StateDot state="ongoing" size={8} />

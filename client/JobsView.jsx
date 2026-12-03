@@ -1394,6 +1394,17 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
 
     {inSidebar && watchBar}
 
+    <FollowUps
+      opportunities={state.opportunities}
+      timezone={config.timezone}
+      personalSync={state.personalSync}
+      personalSchedule={config.personalSchedule}
+      busy={busy}
+      act={act}
+      onOpenJob={onOpenJob}
+      onSources={onSources}
+    />
+
     {/* Unified Single-Layer Switcher + Pinned Collection Toolbar (0px jump across tabs) */}
     <div className="ca-jobs-mode-bar">
       {opportunities.length > 0 ? (
@@ -1526,19 +1537,6 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
         counts={bucketCounts}
         activeStage={stageFilter}
         onSelect={setStageFilter}
-      />
-    )}
-
-    {inSidebar && (
-      <FollowUps
-        opportunities={state.opportunities}
-        timezone={config.timezone}
-        personalSync={state.personalSync}
-        personalSchedule={config.personalSchedule}
-        busy={busy}
-        act={act}
-        onOpenJob={onOpenJob}
-        onSources={onSources}
       />
     )}
 
@@ -1740,20 +1738,6 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
       </div>
 
       {showRail && <aside className="ca-jobs-rail" aria-label={t('jobs.railAria')}>
-        {/* Things-style upcoming schedule with live macOS Calendar/Things/Reminders readback badges */}
-        {!inSidebar && (
-          <FollowUps
-            opportunities={state.opportunities}
-            timezone={config.timezone}
-            personalSync={state.personalSync}
-            personalSchedule={config.personalSchedule}
-            busy={busy}
-            act={act}
-            onOpenJob={onOpenJob}
-            onSources={onSources}
-          />
-        )}
-
         {/* Transparent Background Watchdog Status Bar (shown on right rail in standalone view) */}
         {!inSidebar && watchBar}
 
@@ -1781,6 +1765,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     {activeJob && <JobDetailSheet
       job={activeJob}
       initialSection={focusedJobSection}
+      focusNotes={Boolean(focusedJob?.focusNotes)}
       inSidebar={inSidebar}
       state={state}
       busy={busy}

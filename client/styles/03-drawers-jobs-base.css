@@ -2027,3 +2027,26 @@
 .ca-page input.ca-jobs-search {
   corner-shape: round;
 }
+
+.ca-jc-comp-pill {
+  flex: none;
+  max-width: 116px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ca-blue) 10%, var(--ca-layer));
+  color: var(--ca-blue);
+  font-size: 11px;
+  font-weight: 560;
+  line-height: 1.4;
+}
+.ca-jc-note-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ca-blue);
+  opacity: 0.72;
+}

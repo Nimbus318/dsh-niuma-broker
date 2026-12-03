@@ -107,6 +107,7 @@ test('v0.2.0 workbench tools enforce sendToModel=false strictly while local insp
   for (const name of [
     'career_broker_list_focus_jobs',
     'career_broker_compare_jobs',
+    'career_broker_note_job_fact',
     'career_broker_read_jd_span',
     'career_broker_inspect_resume',
     'career_broker_propose_resume_edits',
@@ -769,6 +770,14 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
     [{ callId: 'c2', intent: 'jobs', action: 'staged-jobs', count: 7 }],
   )
 
+  // Job-note turn card survives alongside compare_jobs in the same turn
+  const withJobNote = summarizeTurnArtifacts([
+    { callId: 'c1', intent: 'jobs', count: 2, hasWorkbenchMeta: true },
+    { callId: 'c2', intent: 'jobs', action: 'job-note', jobId: 'j1', summaryText: '薪资 35k×15', count: 1, hasWorkbenchMeta: true },
+  ])
+  assert.equal(withJobNote.length, 2)
+  assert.equal(withJobNote[1].action, 'job-note')
+
   dispose()
   assert.equal(injectedStyles.length, 0, 'dispose MUST clean up injected workbench stylesheet')
 })
@@ -916,6 +925,7 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   for (const tname of [
     'career_broker_list_focus_jobs',
     'career_broker_compare_jobs',
+    'career_broker_note_job_fact',
     'career_broker_read_jd_span',
     'career_broker_inspect_resume',
     'career_broker_propose_resume_edits',

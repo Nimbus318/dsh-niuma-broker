@@ -15,7 +15,9 @@ import { canonicalInterviewRoundKey, interviewGroupKey } from '../src/interview-
 import { usePersistedDraft } from './draft-hooks.jsx'
 import { readProfileLocal } from './profile-storage.js'
 import { AnnotatedJd } from './JobJdWorkbench.jsx'
+import JobNotesSection from './JobNotesSection.jsx'
 import { ResumeMiniPaper, ResumeQuickLookModal, ResumeSelectMenu } from './ResumePreviewCards.jsx'
+import { triggerWorkbenchJobQuote } from './dsh-native-bridge.jsx'
 
 const ROUND_PRESET_KEYS = ['jobDetail.round1', 'jobDetail.round2', 'jobDetail.round3', 'jobDetail.roundFinal', 'jobDetail.roundHr']
 const DURATION_OPTIONS = [
@@ -712,7 +714,7 @@ function JobLinkedRecordings({ recordings, job, config, defaultRound, busy, act 
 }
 
 export default function JobDetailSheet({
-  job, initialSection = '', inSidebar = false, state, busy, act, onClose, onResume, onTailorJob, onResumeWithPrompt, onSources, onStartSession,
+  job, initialSection = '', focusNotes = false, inSidebar = false, state, busy, act, onClose, onResume, onTailorJob, onResumeWithPrompt, onSources, onStartSession,
 }) {
   const { t, locale } = useI18n()
   const [section, setSection] = React.useState(() => resolveInitialSection(job, initialSection))
@@ -1040,6 +1042,8 @@ export default function JobDetailSheet({
           })}
         </div>
       </div>
+
+      <JobNotesSection job={job} busy={busy} focusNotes={focusNotes} />
 
       <div className="ca-detail-tabs-sticky">
         <SegmentedControl id={`${uid}-sec`} label={t('jobDetail.workspaceTabsAria')} value={section} options={sectionOptions} onChange={setSection} />
@@ -1632,7 +1636,28 @@ export default function JobDetailSheet({
           {!jdHydrating && <Button variant="outline" size="sm" onClick={() => void hydrateJobJd(true)}>{t('jobDetail.retryFetchJd')}</Button>}
         </div>}
         {job.jdPreview && job.jd ? <p style={{ whiteSpace: 'pre-line' }}>{job.jd}</p> : job.jd
-          ? <AnnotatedJd job={job} state={state} tailoredResumes={tailoredResumes} busy={busy} act={act} dismiss={dismiss} inSidebar={inSidebar} onStartSession={onStartSession} onSources={onSources} />
+          ? <AnnotatedJd
+              job={job}
+              state={state}
+              tailoredResumes={tailoredResumes}
+              busy={busy}
+              act={act}
+              dismiss={dismiss}
+              inSidebar={inSidebar}
+              onStartSession={onStartSession}
+              onQuoteJd={quoteText => {
+                const title = [job.company, job.title].filter(Boolean).join(' · ') || job.title || job.id
+                const quote = { label: t('jobDetail.jdQuoteLabel'), title, text: quoteText }
+                if (inSidebar && typeof onStartSession === 'function') {
+                  onStartSession({ job, quote })
+                  return
+                }
+                if (!triggerWorkbenchJobQuote(job, quoteText)) {
+                  onStartSession?.({ job, quote })
+                }
+              }}
+              onSources={onSources}
+            />
           : jdHydrating
             ? <div className="ca-jd-hydrating-box" role="status" aria-live="polite">
                 <StateDot state="ongoing" size={10} />
