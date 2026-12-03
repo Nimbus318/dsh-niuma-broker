@@ -1359,29 +1359,46 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
 
     {compareBanner}
 
-    {inSidebar && pendingIntakes.map(item => {
-      const targetJob = item.opportunityId ? oppById.get(item.opportunityId) : null
-      const roleLabel = targetJob ? [targetJob.company, targetJob.title].filter(Boolean).join(' · ') : ''
-      const acceptLabel = item.kind === 'receipt' ? t('composer.acceptReceipt') : t('common.confirm')
-      const badgeLabel = item.kind === 'receipt' ? t('composer.titleReceipt') : t('composer.titleSuggestion')
-      return (
-        <section key={item.id} className="ca-sb-bridge-card">
+    {inSidebar && pendingIntakes.length > 0 && (
+      <section className="ca-sb-bridge-card ca-sb-intake-card">
+        {pendingIntakes.length > 1 && (
           <div className="ca-sb-bridge-head">
             <div className="ca-sb-bridge-title">
-              <strong>{badgeLabel}</strong>
-              {roleLabel && <span className="ca-sb-bridge-badge">{roleLabel}</span>}
-            </div>
-            <div className="ca-sb-bridge-actions">
-              <Button variant="ghost" size="sm" disabled={!!busy}
-                onClick={() => act('dismiss-intake', { id: item.id }, t('composer.toastDismissed'))}>{t('common.dismiss')}</Button>
-              <Button variant="primary" size="sm" disabled={!!busy}
-                onClick={() => act('accept-intake', { id: item.id }, t('composer.toastSaved'))}>{acceptLabel}</Button>
+              <strong>{t('workbench.pendingIntakesCount', { count: pendingIntakes.length })}</strong>
             </div>
           </div>
-          <p className="ca-sb-bridge-summary">{item.question || item.summary}</p>
-        </section>
-      )
-    })}
+        )}
+        <div className="ca-sb-intake-list">
+          {pendingIntakes.slice(0, 3).map(item => {
+            const targetJob = item.opportunityId ? oppById.get(item.opportunityId) : null
+            const roleLabel = targetJob ? [targetJob.company, targetJob.title].filter(Boolean).join(' · ') : ''
+            const acceptLabel = item.kind === 'receipt' ? t('composer.acceptReceipt') : t('common.confirm')
+            const badgeLabel = item.kind === 'receipt' ? t('composer.titleReceipt') : t('composer.titleSuggestion')
+            return (
+              <div key={item.id} className="ca-sb-intake-row">
+                <div className="ca-sb-intake-title">
+                  <i className="ca-sb-strip-dot is-blue" aria-hidden="true" />
+                  <strong>{badgeLabel}</strong>
+                  {roleLabel && <span className="ca-sb-intake-role" title={roleLabel}>{roleLabel}</span>}
+                </div>
+                <p className="ca-sb-bridge-summary">{item.question || item.summary}</p>
+                <div className="ca-sb-intake-foot">
+                  <Button variant="ghost" size="sm" disabled={!!busy}
+                    onClick={() => act('dismiss-intake', { id: item.id }, t('composer.toastDismissed'))}>{t('common.dismiss')}</Button>
+                  <Button variant="primary" size="sm" disabled={!!busy}
+                    onClick={() => act('accept-intake', { id: item.id }, t('composer.toastSaved'))}>{acceptLabel}</Button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+        {pendingIntakes.length > 3 && (
+          <div className="ca-sb-intake-more">
+            {t('workbench.pendingIntakesMore', { count: pendingIntakes.length - 3 })}
+          </div>
+        )}
+      </section>
+    )}
 
     {pendingDrawerOpen && pendingOpportunities.length > 0 && (
       <PendingImportsDrawer

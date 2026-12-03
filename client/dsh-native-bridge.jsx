@@ -824,21 +824,27 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
 
       const TurnArtifacts = ({ turn, sessionId }) => {
         const [items, setItems] = React.useState([])
+        const [sidebarForeground, setSidebarForeground] = React.useState(() => (
+          Boolean(sessionId && getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() === sessionId)
+        ))
         React.useEffect(() => {
-          if (!sessionId || !turn?.turn) return
+          const sr = getService(ctx, 'sidebarRight')
+          const syncMounted = () => setSidebarForeground(Boolean(sessionId && sr?.mounted?.getSnapshot?.() === sessionId))
+          syncMounted()
+          const unsubMounted = typeof sr?.mounted?.subscribe === 'function' ? sr.mounted.subscribe(syncMounted) : null
+          if (!sessionId || !turn?.turn) return () => { try { unsubMounted?.() } catch {} }
           try {
             const binding = scope.sessions.binding(sessionId)
             const chat = binding ? scope.uiConversation.binding(binding).target('chat') : null
             const src = chat?.getSnapshot?.()?.nodes?.turnDataSource?.(Number(turn.turn), 'niuma-workbench-artifact')
-            if (!src) return undefined
+            if (!src) return () => { try { unsubMounted?.() } catch {} }
             const sync = () => {
               const list = src.getSnapshot?.() || []
               setItems(list)
               const latest = list[list.length - 1]
               if (latest && !autoOpenedCalls.has(latest.callId)) {
                 autoOpenedCalls.add(latest.callId)
-                const sr = getService(ctx, 'sidebarRight')
-                const mountedId = sr?.mounted?.getSnapshot?.()
+                const mountedId = getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.()
                 const isForeground = Boolean(mountedId && mountedId === sessionId)
                 const sheetOpen = typeof document?.querySelector === 'function' && Boolean(document.querySelector('.ca-in-sidebar .ca-source-sheet'))
                 if (typeof window !== 'undefined') {
@@ -864,13 +870,20 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
               }
             }
             sync()
-            return src.subscribe?.(sync)
+            const unsubSrc = src.subscribe?.(sync)
+            return () => {
+              try { unsubSrc?.() } catch {}
+              try { unsubMounted?.() } catch {}
+            }
           } catch {
-            return undefined
+            return () => { try { unsubMounted?.() } catch {} }
           }
         }, [turn?.turn, sessionId])
 
-        const summaryCards = React.useMemo(() => summarizeTurnArtifacts(items), [items])
+        const summaryCards = React.useMemo(
+          () => summarizeTurnArtifacts(items).filter(card => !(card.syncOnly && sidebarForeground)),
+          [items, sidebarForeground],
+        )
         if (!summaryCards.length) return null
         return (
           <div className="ca-sb-turn-cards">

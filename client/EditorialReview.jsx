@@ -255,23 +255,27 @@ export function NativeProposalReview({
 }) {
   const { t } = useI18n()
   const [open, setOpen] = React.useState(true)
+  const [rejectedOpen, setRejectedOpen] = React.useState(false)
   const proposal = bridge?.proposal?.items?.length ? bridge.proposal : null
   const matchesCurrent = Boolean(proposal && (!proposal.resumeId || proposal.resumeId === currentResumeId))
 
   React.useEffect(() => {
-    if (proposal?.id) setOpen(true)
+    if (proposal?.id) {
+      setOpen(true)
+      setRejectedOpen(false)
+    }
   }, [proposal?.id])
 
   if (proposal && !matchesCurrent) {
     const targetResume = resumes.find(r => r.id === proposal.resumeId)
     return (
-      <div className="ca-rebase-banner" role="region" aria-label={t('workbench.proposalTitle', { count: proposal.items.length })}>
-        <div className="ca-rebase-copy">
-          <i className="ca-rebase-dot" aria-hidden="true" />
+      <div className="ca-sb-bridge-strip" role="region" aria-label={t('workbench.proposalTitle', { count: proposal.items.length })}>
+        <div className="ca-sb-strip-copy">
+          <i className="ca-sb-strip-dot is-blue" aria-hidden="true" />
           <strong>{t('workbench.proposalTitle', { count: proposal.items.length })}</strong>
-          {targetResume?.title && <span>{targetResume.title}</span>}
+          {targetResume?.title && <span className="ca-sb-strip-sub">{targetResume.title}</span>}
         </div>
-        <div className="ca-inline" style={{ flexWrap: 'nowrap', flexShrink: 0 }}>
+        <div className="ca-sb-strip-actions">
           {proposal.resumeId && (
             <Button variant="outline" size="sm" onClick={() => onSelectVersion?.(proposal.resumeId)}>
               {t('common.open')}
@@ -308,13 +312,18 @@ export function NativeProposalReview({
         ariaLabel={t('workbench.proposalTitle', { count: totalCount })}
         title={t('workbench.proposalTitle', { count: totalCount })}
         headerTags={
-          <>
-            <Tag tone="info">{t('resume.selectedEdits', { selected: selectedCount, total: totalCount })}</Tag>
-            <Tag tone="success">{t('workbench.guardBadge')}</Tag>
-          </>
+          <span className="ca-sb-guard-meta">
+            <span>{t('resume.selectedEdits', { selected: selectedCount, total: totalCount })}</span>
+            <span className="ca-sb-guard-shield" title={t('workbench.guardIconTitle')} aria-label={t('workbench.guardBadge')}>
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M8 1.6 3 3.7v3.6c0 3.2 2.1 5.9 5 7.1 2.9-1.2 5-3.9 5-7.1V3.7L8 1.6Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+                <path d="m5.7 8 1.5 1.5 3.1-3.1" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </span>
+          </span>
         }
         headerRight={!isSingle && (
-          <div className="ca-inline" style={{ flexWrap: 'nowrap', flexShrink: 0 }}>
+          <div className="ca-sb-strip-actions">
             <button type="button" className="ca-text-button" disabled={proposalBusy || hasStaged} onClick={() => bridge?.onToggleAll?.()}>
               {allSelected ? t('resume.skipAllEdits') : t('resume.includeAllEdits')}
             </button>
@@ -333,10 +342,9 @@ export function NativeProposalReview({
           </>
         }
       >
-        {(proposal.summary || rejectedList.length > 0 || blockedByLocal) && (
-          <div className="ca-change-summary" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 8px' }}>
+        {(proposal.summary || blockedByLocal) && (
+          <div className="ca-change-summary ca-sb-guard-summary">
             {proposal.summary && <span>{proposal.summary}</span>}
-            {rejectedList.length > 0 && <Tag tone="warning">{t('workbench.rejectedByGuard', { count: rejectedList.length })}</Tag>}
             {blockedByLocal && <span className="ca-dirty-pill" role="status">{t('workbench.saveDraftFirst')}</span>}
           </div>
         )}
@@ -362,6 +370,29 @@ export function NativeProposalReview({
             )
           })}
         </div>
+        {rejectedList.length > 0 && (
+          <div className="ca-sb-guard-rejected">
+            <button
+              type="button"
+              className="ca-sb-disclosure-btn"
+              aria-expanded={rejectedOpen}
+              onClick={() => setRejectedOpen(v => !v)}
+            >
+              <i className="ca-sb-strip-dot is-warn" aria-hidden="true" />
+              <span>{t('workbench.rejectedDetailsToggle', { count: rejectedList.length })}</span>
+              <svg className="ca-sb-disclosure-chevron" width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path d={rejectedOpen ? 'M3 7.5 6 4.5l3 3' : 'M4.5 2.75 7.75 6 4.5 9.25'} stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+            {rejectedOpen && (
+              <ul className="ca-sb-cmp-watch-list">
+                {rejectedList.map((rej, i) => (
+                  <li key={i}>{typeof rej === 'string' ? rej : [rej.reason, rej.originalLine].filter(Boolean).join(' · ')}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
       </EditorialReviewCard>
     )
   }
@@ -369,14 +400,17 @@ export function NativeProposalReview({
   const undoResumeId = bridge?.lastUndo?.resumeId || ''
   if (!proposal && bridge?.lastUndo && !hasStagedOrUndo && (!undoResumeId || undoResumeId === currentResumeId)) {
     return (
-      <div className="ca-rebase-banner" role="status">
-        <div className="ca-rebase-copy">
+      <div className="ca-sb-bridge-strip" role="status">
+        <div className="ca-sb-strip-copy">
+          <i className="ca-sb-strip-dot is-ok" aria-hidden="true" />
           <strong>{t('workbench.appliedProposalToast')}</strong>
         </div>
-        <Button variant="outline" size="sm" disabled={!!busy || !!bridge.busy || !!bridge.editorDirty}
-          onClick={() => bridge.onUndoApply?.()}>
-          {t('workbench.undoLastApply')}
-        </Button>
+        <div className="ca-sb-strip-actions">
+          <Button variant="outline" size="sm" disabled={!!busy || !!bridge.busy || !!bridge.editorDirty}
+            onClick={() => bridge.onUndoApply?.()}>
+            {t('workbench.undoLastApply')}
+          </Button>
+        </div>
       </div>
     )
   }

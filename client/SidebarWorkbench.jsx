@@ -1,5 +1,6 @@
 import React from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import CompanyAvatar from './CompanyAvatar.jsx'
 import { useI18n } from './i18n.jsx'
 import { isSidebarGuideAutoSeenHeld, request, SIDEBAR_ENTRY_GUIDE_KEY } from './shared.js'
 import { getActiveProfileKey, subscribeProfileChange, writeProfileLocal } from './profile-storage.js'
@@ -102,69 +103,172 @@ function InspectorBridgeStrip({
   const { t } = useI18n()
   const { jobsState, compareItems, watchouts, hasBanner: hasCompareBanner } = compareState
   const [collapsed, setCollapsed] = React.useState(false)
+  const [watchOpen, setWatchOpen] = React.useState(false)
+  const [expandedQuotesByJob, setExpandedQuotesByJob] = React.useState({})
+  const [quotedKey, setQuotedKey] = React.useState('')
+  const quoteTimerRef = React.useRef(null)
+  React.useEffect(() => () => { if (quoteTimerRef.current) window.clearTimeout(quoteTimerRef.current) }, [])
+
   const compareKey = JSON.stringify([jobsState.criteria || '', jobsState.verdict || '', watchouts, compareItems])
   React.useEffect(() => {
     setCollapsed(false)
+    setWatchOpen(false)
+    setExpandedQuotesByJob({})
   }, [compareKey])
 
+  const triggerQuote = (job, quote) => {
+    onQuoteJob?.(job, quote.text)
+    const key = `${job.id}:${quote.id}`
+    setQuotedKey(key)
+    if (quoteTimerRef.current) window.clearTimeout(quoteTimerRef.current)
+    quoteTimerRef.current = window.setTimeout(() => setQuotedKey(''), 1500)
+  }
+
   if (activeTab === 'jobs' && hasCompareBanner) {
+    const headingText = compareItems.length > 0
+      ? t('workbench.compareHeaderCount', { count: compareItems.length })
+      : t('workbench.jobsHeading')
+    const verdictSnippet = String(jobsState.verdict || '').replace(/\s+/gu, ' ').trim()
     return (
       <section className={`ca-sb-bridge-card${collapsed ? ' is-collapsed' : ''}`}>
         <div className="ca-sb-bridge-head">
           <div className="ca-sb-bridge-title">
-            <strong>{t('workbench.jobsHeading')}</strong>
-            {jobsState.criteria && <span className="ca-sb-bridge-badge">{jobsState.criteria}</span>}
+            <strong>{headingText}</strong>
+            {collapsed && verdictSnippet && (
+              <span className="ca-sb-cmp-collapsed-snippet">{verdictSnippet}</span>
+            )}
           </div>
           <div className="ca-sb-bridge-actions">
-            <Button variant="ghost" size="sm" aria-expanded={!collapsed} onClick={() => setCollapsed(v => !v)}>
-              {collapsed ? t('common.expand') : t('common.collapse')}
-            </Button>
-            <Button variant="ghost" size="sm" onClick={onClearCompare}>
-              {t('common.close')}
-            </Button>
+            <button
+              type="button"
+              className="ca-sb-icon-btn"
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? t('common.expand') : t('common.collapse')}
+              title={collapsed ? t('common.expand') : t('common.collapse')}
+              onClick={() => setCollapsed(v => !v)}
+            >
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d={collapsed ? 'M4.5 9.8 8 6.2l3.5 3.6' : 'M4.5 6.2 8 9.8l3.5-3.6'} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="ca-sb-icon-btn"
+              aria-label={t('common.close')}
+              title={t('common.close')}
+              onClick={onClearCompare}
+            >
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </button>
           </div>
         </div>
         {!collapsed && <>
-          {jobsState.verdict && <p className="ca-sb-bridge-summary">{jobsState.verdict}</p>}
-          {watchouts.length > 0 && (
-            <div className="ca-sb-bridge-warn">{watchouts.join(' · ')}</div>
+          {jobsState.criteria && (
+            <div className="ca-sb-cmp-criteria" title={jobsState.criteria}>
+              {t('workbench.criteriaMetaPrefix')}{jobsState.criteria}
+            </div>
           )}
+          {jobsState.verdict && <p className="ca-sb-bridge-summary is-verdict">{jobsState.verdict}</p>}
           {compareItems.length > 0 && (
-            <div className="ca-sb-bridge-compare-list">
+            <div className="ca-sb-cmp-grid" data-cols={Math.min(3, compareItems.length)}>
               {compareItems.map(job => {
-                const title = [job.company, job.title].filter(Boolean).join(' · ') || job.id
+                const company = job.company || job.id
                 const fit = job.aiRow?.fit || job.matchTierLabel || ''
                 const highlight = job.aiRow?.highlight || job.matchReason || ''
                 const gap = job.aiRow?.gap || job.matchCaution || ''
-                const citeList = (Array.isArray(job.quotes) ? job.quotes.filter(q => q?.text) : []).slice(0, 2)
+                const allQuotes = Array.isArray(job.quotes) ? job.quotes.filter(q => q?.text) : []
+                const showAllQuotes = Boolean(expandedQuotesByJob[job.id])
+                const visibleQuotes = showAllQuotes ? allQuotes.slice(0, 3) : allQuotes.slice(0, 1)
+                const extraQuoteCount = Math.max(0, Math.min(3, allQuotes.length) - 1)
                 return (
-                  <div key={job.id} className="ca-sb-bridge-compare-item">
-                    <div className="ca-sb-bridge-chips">
-                      <button type="button" className="ca-sb-bridge-chip" onClick={() => onFocusJob(job.id)}>
-                        {title}{fit ? ` (${fit})` : ''}
-                      </button>
-                    </div>
-                    {highlight && <div className="ca-sb-bridge-compare-meta">+ {highlight}</div>}
-                    {gap && <div className="ca-sb-bridge-warn">- {gap}</div>}
-                    {citeList.length > 0 && (
-                      <div className="ca-sb-bridge-quotes">
-                        {citeList.map(q => (
-                          <button
-                            key={q.id}
-                            type="button"
-                            className="ca-sb-quote-btn"
-                            onClick={() => onQuoteJob?.(job, q.text)}
-                            title={t('workbench.askQuoteBtn')}
-                          >
-                            <span className="ca-sb-quote-text">“{String(q.text || '').replace(/^[、,，.。;；:：\s]+/u, '')}”</span>
-                            <strong>· {t('workbench.askQuoteBtn')}</strong>
-                          </button>
-                        ))}
+                  <div key={job.id} className="ca-sb-cmp-item">
+                    <button type="button" className="ca-sb-cmp-job-btn" onClick={() => onFocusJob(job.id)}>
+                      <span className="ca-sb-cmp-company">
+                        <CompanyAvatar company={company} url={job.url} size={16} />
+                        <span className="ca-sb-cmp-company-name">{[company, job.location].filter(Boolean).join(' · ')}</span>
+                        {fit && <Tag tone="neutral">{fit}</Tag>}
+                        <svg className="ca-sb-cmp-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                          <path d="M4.5 2.75 7.75 6 4.5 9.25" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      </span>
+                      <span className="ca-sb-cmp-job-title">{job.title || job.id}</span>
+                    </button>
+                    {highlight ? (
+                      <div className="ca-sb-cmp-point" data-kind="pro">
+                        <svg className="ca-sb-cmp-pt-icon" width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                          <path d="M2.5 6.2 5 8.7 9.5 3.5" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                        <span>{highlight}</span>
                       </div>
-                    )}
+                    ) : <span className="ca-sb-cmp-slot-empty" aria-hidden="true" />}
+                    {gap ? (
+                      <div className="ca-sb-cmp-point" data-kind="con">
+                        <svg className="ca-sb-cmp-pt-icon" width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                          <circle cx="6" cy="6" r="4.5" stroke="currentColor" strokeWidth="1.3" />
+                          <path d="M6 4v2.4M6 8.3h.01" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+                        </svg>
+                        <span>{gap}</span>
+                      </div>
+                    ) : <span className="ca-sb-cmp-slot-empty" aria-hidden="true" />}
+                    {allQuotes.length > 0 ? (
+                      <div className="ca-sb-cmp-quotes">
+                        {visibleQuotes.map(q => {
+                          const key = `${job.id}:${q.id}`
+                          const isQuoted = quotedKey === key
+                          const cleanQuote = String(q.text || '').replace(/^[、,，.。;；:：\s]+/u, '')
+                          return (
+                            <button
+                              key={q.id}
+                              type="button"
+                              className={`ca-sb-cmp-quote${isQuoted ? ' is-done' : ''}`}
+                              onClick={() => triggerQuote(job, q)}
+                              title={t('workbench.askQuoteBtn')}
+                            >
+                              <span className="ca-sb-cmp-quote-text">{cleanQuote}</span>
+                              <span className="ca-sb-cmp-quote-cta">
+                                {isQuoted ? `${t('workbench.addedToChatShort')} ✓` : `${t('workbench.askQuoteShort')} ↗`}
+                              </span>
+                            </button>
+                          )
+                        })}
+                        {extraQuoteCount > 0 && (
+                          <button
+                            type="button"
+                            className="ca-sb-cmp-more-btn"
+                            aria-expanded={showAllQuotes}
+                            onClick={() => setExpandedQuotesByJob(cur => ({ ...cur, [job.id]: !cur[job.id] }))}
+                          >
+                            {showAllQuotes ? t('common.collapse') : t('workbench.moreQuotesToggle', { count: extraQuoteCount })}
+                          </button>
+                        )}
+                      </div>
+                    ) : <span className="ca-sb-cmp-slot-empty" aria-hidden="true" />}
                   </div>
                 )
               })}
+            </div>
+          )}
+          {watchouts.length > 0 && (
+            <div className="ca-sb-cmp-disclosure">
+              <button
+                type="button"
+                className="ca-sb-disclosure-btn"
+                aria-expanded={watchOpen}
+                onClick={() => setWatchOpen(v => !v)}
+              >
+                <i className="ca-sb-strip-dot is-warn" aria-hidden="true" />
+                <span>{t('workbench.watchoutsToggle', { count: watchouts.length })}</span>
+                <svg className="ca-sb-disclosure-chevron" width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d={watchOpen ? 'M3 7.5 6 4.5l3 3' : 'M4.5 2.75 7.75 6 4.5 9.25'} stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+              {watchOpen && (
+                <ul className="ca-sb-cmp-watch-list">
+                  {watchouts.map((w, idx) => <li key={idx}>{w}</li>)}
+                </ul>
+              )}
             </div>
           )}
         </>}
@@ -173,7 +277,14 @@ function InspectorBridgeStrip({
   }
 
   if (error) {
-    return <div className="ca-sb-bridge-strip is-err">{error}</div>
+    return (
+      <div className="ca-sb-bridge-strip is-err">
+        <span className="ca-sb-strip-copy">
+          <i className="ca-sb-strip-dot is-err" aria-hidden="true" />
+          <span>{error}</span>
+        </span>
+      </div>
+    )
   }
   return null
 }

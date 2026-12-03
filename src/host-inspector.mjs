@@ -297,20 +297,20 @@ export function createHostInspector({
       if (!id || !validSet.has(id)) continue
       rowsById[id] = {
         jobId: id,
-        fit: String(row.fit || '').trim().slice(0, 60),
-        highlight: String(row.highlight || '').trim().slice(0, 180),
-        gap: String(row.gap || '').trim().slice(0, 180),
-        quote: String(row.quote || '').trim().slice(0, 180),
+        fit: String(row.fit || '').trim().slice(0, 24),
+        highlight: String(row.highlight || '').trim().slice(0, 80),
+        gap: String(row.gap || '').trim().slice(0, 80),
+        quote: String(row.quote || '').trim().slice(0, 60),
       }
     }
     state.jobs = {
       jobIds: validIds,
-      criteria: String(criteria || '').trim().slice(0, 120),
-      verdict: String(verdict || '').trim().slice(0, 420),
+      criteria: String(criteria || '').trim().slice(0, 40),
+      verdict: String(verdict || '').trim().slice(0, 160),
       watchouts: (Array.isArray(watchouts) ? watchouts : [])
-        .map(w => String(w || '').trim().slice(0, 160))
+        .map(w => String(w || '').trim().slice(0, 60))
         .filter(Boolean)
-        .slice(0, 4),
+        .slice(0, 3),
       rowsById,
       updatedAt: new Date().toISOString(),
     }
