@@ -17,7 +17,7 @@
   gap: 8px 10px;
   flex-wrap: wrap;
 }
-.ca-insights-head-left .ca-tip-anchor.ca-ins-help-anchor {
+.ca-page .ca-insights-head-left .ca-tip-anchor.ca-ins-help-anchor {
   position: relative;
 }
 .ca-ins-help-trigger {
@@ -34,24 +34,33 @@
   justify-content: center;
   cursor: help;
   flex: none;
-  transition: background-color 140ms var(--ca-out), color 140ms var(--ca-out);
+  transition: background-color 140ms var(--ca-out), color 140ms var(--ca-out), box-shadow 140ms var(--ca-out);
 }
-.ca-ins-help-trigger:hover,
+.ca-ins-help-trigger:hover {
+  background: var(--ca-layer);
+  color: var(--ca-ink);
+}
 .ca-ins-help-trigger:focus-visible {
   background: var(--ca-layer);
   color: var(--ca-ink);
   outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ca-blue) 42%, transparent);
 }
-.ca-ins-help-pop {
-  width: 292px;
-  left: -6px;
+.ca-page .ca-ins-help-anchor .ca-tip-pop.ca-ins-help-pop {
+  left: -4px;
+  right: auto;
+  width: 282px;
+  max-width: min(282px, calc(100cqi - 32px));
 }
-.ca-ins-tip-meta {
-  margin-top: 3px;
-  padding-top: 5px;
-  border-top: 0.5px solid var(--ca-line-subtle);
-  font-size: 11px;
-  color: var(--ca-subtle);
+.ca-dsh-page-head .ca-ins-basis-anchor {
+  position: relative;
+}
+.ca-page .ca-ins-basis-anchor .ca-tip-pop.ca-ins-basis-pop {
+  right: 0;
+  left: auto;
+  width: max-content;
+  min-width: 168px;
+  max-width: min(282px, calc(100cqi - 32px));
 }
 .ca-dsh-page-head .ca-sb-inline-chip.ca-ins-basis-chip {
   height: 28px;
@@ -67,13 +76,19 @@
   opacity: 0.86;
 }
 @container ca-page (max-width: 560px) {
-  .ca-insights-head-left .ca-tip-anchor.ca-ins-help-anchor {
+  .ca-page .ca-insights-head-left .ca-tip-anchor.ca-ins-help-anchor,
+  .ca-dsh-page-head .ca-tip-anchor.ca-ins-basis-anchor {
     position: static;
   }
-  .ca-ins-help-pop {
+  .ca-page .ca-ins-help-anchor .ca-tip-pop.ca-ins-help-pop {
     left: 0;
     right: 0;
     width: auto;
+    max-width: 100%;
+  }
+  .ca-page .ca-ins-basis-anchor .ca-tip-pop.ca-ins-basis-pop {
+    right: 0;
+    left: auto;
     max-width: 100%;
   }
 }

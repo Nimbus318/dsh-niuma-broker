@@ -1781,7 +1781,6 @@
     "generating": "生成中…",
     "generatingTraceTitle": "正在结合在招岗位变化与你的简历生成总结",
     "generateFailed": "总结生成失败",
-    "basisResume": "基于「{title}」",
     "basisResumeJumpTitle": "点击跳转到「{title}」",
     "noBasisResumeShort": "尚未选定主简历",
     "resumeTooShortLink": "这份简历内容太少，暂无法逐句对照 → 去补充",

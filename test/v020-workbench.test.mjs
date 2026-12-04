@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { createFetchHarness } from './_fetch-harness.mjs'
 import { registerWorkbenchDshTools } from '../src/dsh-workbench-tools.mjs'
+import { organizeResumeVersions } from '../src/resume-versions.mjs'
 import { apply } from '../src/host.mjs'
 
 async function mountHostFixture(t, { sendToModel = false } = {}) {
@@ -1303,4 +1304,40 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   } finally {
     disposeBroker()
   }
+})
+
+test('resolveBasisResume pairs primaryResume ID with its own track title even when a pending draft track is default', async t => {
+  const { callGet, callPost } = await mountHostFixture(t, { sendToModel: false })
+
+  const impA = await callPost('action', {
+    action: 'resume-import',
+    title: '主简历 A',
+    text: '# 张三\n\n## 工作经历\n- 构建企业级风控与实时报表系统。\n',
+  })
+  assert.equal(impA.status, 200)
+  const stA = await callGet('state')
+  const resumeAId = stA.data.resumes[0].id
+  const revA = await callPost('action', { action: 'resume-review', id: resumeAId, decision: 'approve' })
+  assert.equal(revA.status, 200)
+
+  // Save a second master resume B as pending draft and promote track B to default
+  const impB = await callPost('action', {
+    action: 'resume-import',
+    title: '待审草稿 B',
+    text: '# 张三\n\n## 工作经历\n- 新增草稿版本尚未批准。\n',
+  })
+  assert.equal(impB.status, 200)
+  const stateBefore = await callGet('state')
+  const tree = organizeResumeVersions(stateBefore.data.resumes)
+  const trackB = tree.masters.find(m => m.title === '待审草稿 B')
+  assert.ok(trackB?.trackId, 'pending master track B exists')
+  assert.equal(trackB.latestApproved, null, 'track B has no approved version yet')
+
+  const setDef = await callPost('action', { action: 'resume-set-default', trackId: trackB.trackId })
+  assert.equal(setDef.status, 200)
+
+  const afterState = await callGet('state')
+  const basis = afterState.data.marketRadar?.basisResume
+  assert.equal(basis?.id, resumeAId, 'basisResume.id must stay bound to approved resume A')
+  assert.equal(basis?.title, '主简历 A', 'basisResume.title must match resume A track, never pending track B')
 })

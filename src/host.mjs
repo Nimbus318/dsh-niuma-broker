@@ -407,6 +407,26 @@ function resumeFor(resumes, opportunityId, defaultMasterTrackId = '') {
   return active.findLast(row => row.status === 'approved' && isGeneralResume(row))
 }
 
+function resolveBasisResume(core, isEn) {
+  const tree = organizeResumeVersions(core.resumes, { defaultMasterTrackId: core.defaultMasterTrackId })
+  // Strict privacy boundary: NEVER expose unapproved/pending drafts as primaryResume.
+  const primaryResume = resumeFor(core.resumes, undefined, core.defaultMasterTrackId)
+  const basisTrack = primaryResume
+    ? (tree.masters.find(m => m.revisions?.some(v => v.id === primaryResume.id))
+      ?? tree.masters.find(m => m.trackId === primaryResume.trackId)
+      ?? null)
+    : null
+  const basisResume = primaryResume
+    ? {
+      id: primaryResume.id,
+      title: basisTrack?.title || primaryResume.trackTitle || primaryResume.title || (isEn ? 'Master Resume' : '通用简历'),
+      versionTag: basisTrack?.latestApproved?.versionTag || '',
+      isDefault: Boolean(basisTrack?.isDefault),
+    }
+    : null
+  return { primaryResume, basisResume }
+}
+
 function release(record) {
   return { ...record, status: record.state ?? record.status }
 }
@@ -710,17 +730,7 @@ export async function apply(ctx) {
     const recordings = recordingSummary(core)
     const recordingNames = new Map(recordings.sources.map(source => [RECORDING_PREFIX + source.id, source.name]))
     const activeBoards = new Set(control.config.boards.map(boardSourceId))
-    const resumeTree = organizeResumeVersions(core.resumes, { defaultMasterTrackId: core.defaultMasterTrackId })
-    const defaultMasterTrack = resumeTree.masters.find(m => m.isDefault) ?? resumeTree.masters[0] ?? null
-    const primaryResume = resumeFor(core.resumes, undefined, core.defaultMasterTrackId)
-    const basisResume = primaryResume
-      ? {
-        id: primaryResume.id,
-        title: defaultMasterTrack?.title || primaryResume.trackTitle || primaryResume.title || (isEn ? 'Master Resume' : '通用简历'),
-        versionTag: defaultMasterTrack?.latestApproved?.versionTag || '',
-        isDefault: Boolean(defaultMasterTrack?.isDefault),
-      }
-      : null
+    const { primaryResume, basisResume } = resolveBasisResume(core, isEn)
     const primaryResumeText = primaryResume?.status === 'approved' && typeof primaryResume.text === 'string'
       ? primaryResume.text.slice(0, 4000)
       : ''
@@ -1018,22 +1028,11 @@ export async function apply(ctx) {
   async function buildMarketSnapshotContext(core, loc) {
     const isEn = loc === 'en'
     const activeBoards = new Set(control.config.boards.map(boardSourceId))
-    const resumeTree = organizeResumeVersions(core.resumes, { defaultMasterTrackId: core.defaultMasterTrackId })
-    const defaultMasterTrack = resumeTree.masters.find(m => m.isDefault) ?? resumeTree.masters[0] ?? null
-    // Strict privacy boundary: NEVER read unapproved/autosaved pending drafts for market insights.
-    const primaryResume = resumeFor(core.resumes, undefined, core.defaultMasterTrackId)
+    const { primaryResume, basisResume } = resolveBasisResume(core, isEn)
     const resumeDoc = primaryResume ?? null
     const resumeText = primaryResume
       ? (await store.exportResume(primaryResume.id).catch(() => '')).slice(0, 4500)
       : ''
-    const basisResume = resumeDoc
-      ? {
-        id: resumeDoc.id,
-        title: defaultMasterTrack?.title || resumeDoc.trackTitle || resumeDoc.title || (isEn ? 'Master Resume' : '通用简历'),
-        versionTag: defaultMasterTrack?.latestApproved?.versionTag || '',
-        isDefault: Boolean(defaultMasterTrack?.isDefault),
-      }
-      : null
     const patrolProfile = buildPatrolSearchProfile({
       resumeText,
       goal: control.config.goal,

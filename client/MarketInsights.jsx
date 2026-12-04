@@ -489,32 +489,36 @@ export default function MarketInsights({
             <span className="ca-tip-pop is-left ca-ins-help-pop" role="tooltip">
               <strong>{t('insights.scopeHelpTitle')}</strong>
               <span>{t('insights.scopeHelpBody')}</span>
-              {meta.lastEvaluatedAt && (
-                <span className="ca-ins-tip-meta">
-                  {t('insights.updatedAt', { time: readableDate(meta.lastEvaluatedAt, config.timezone, locale) })}
-                </span>
-              )}
             </span>
           </span>
         </div>
         <div className="ca-inline">
-          <button
-            type="button"
-            className={`ca-sb-inline-chip ca-ins-basis-chip${radar?.basisResume?.title ? '' : ' is-empty'}`}
-            data-kind="niuma-resume"
-            title={radar?.basisResume?.title
-              ? [
-                  t('insights.basisResumeJumpTitle', { title: radar.basisResume.title }),
-                  meta.lastEvaluatedAt ? t('insights.updatedAt', { time: readableDate(meta.lastEvaluatedAt, config.timezone, locale) }) : '',
-                ].filter(Boolean).join(' · ')
-              : t('insights.noBasisResumeShort')}
-            onClick={() => onOpenResume?.(radar?.basisResume?.id || undefined)}
-          >
-            <ResumeChipBadge size={14} />
-            <span className="ca-sb-inline-chip-text">
-              {radar?.basisResume?.title || t('insights.noBasisResumeShort')}
+          <span className="ca-tip-anchor ca-ins-basis-anchor">
+            <button
+              type="button"
+              className={`ca-sb-inline-chip ca-ins-basis-chip${radar?.basisResume?.title ? '' : ' is-empty'}`}
+              data-kind="niuma-resume"
+              aria-label={radar?.basisResume?.title
+                ? t('insights.basisResumeJumpTitle', { title: radar.basisResume.title })
+                : t('insights.noBasisResumeShort')}
+              onClick={() => onOpenResume?.(radar?.basisResume?.id || undefined)}
+            >
+              <ResumeChipBadge size={14} />
+              <span className="ca-sb-inline-chip-text">
+                {radar?.basisResume?.title || t('insights.noBasisResumeShort')}
+              </span>
+            </button>
+            <span className="ca-tip-pop is-right ca-ins-basis-pop" role="tooltip">
+              <strong>
+                {radar?.basisResume?.title
+                  ? t('insights.basisResumeJumpTitle', { title: radar.basisResume.title })
+                  : t('insights.noBasisResumeShort')}
+              </strong>
+              {meta.lastEvaluatedAt && (
+                <span>{t('insights.updatedAt', { time: readableDate(meta.lastEvaluatedAt, config.timezone, locale) })}</span>
+              )}
             </span>
-          </button>
+          </span>
           <Button
             variant={hasReportBody ? 'outline' : 'primary'}
             size="sm"

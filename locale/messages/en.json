@@ -1781,7 +1781,6 @@
     "generating": "Writing…",
     "generatingTraceTitle": "Summarizing open roles and your resume fit",
     "generateFailed": "Failed to generate summary",
-    "basisResume": "Using \"{title}\"",
     "basisResumeJumpTitle": "Jump to \"{title}\"",
     "noBasisResumeShort": "No main resume chosen yet",
     "resumeTooShortLink": "This resume is too brief to match line by line → Edit",
