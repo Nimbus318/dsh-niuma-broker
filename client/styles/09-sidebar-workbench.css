@@ -503,13 +503,13 @@
   @supports (grid-template-rows: subgrid) {
     .ca-sb-cmp-grid[data-cols="2"] .ca-sb-cmp-item,
     .ca-sb-cmp-grid[data-cols="3"] .ca-sb-cmp-item {
-      grid-row: span 5;
+      grid-row: span 4;
       grid-template-rows: subgrid;
       row-gap: 7px;
     }
     .ca-sb-cmp-grid[data-cols="2"][data-has-notes="1"] .ca-sb-cmp-item,
     .ca-sb-cmp-grid[data-cols="3"][data-has-notes="1"] .ca-sb-cmp-item {
-      grid-row: span 6;
+      grid-row: span 5;
     }
   }
 }
@@ -603,75 +603,6 @@
   }
 }
 
-.ca-sb-cmp-quotes {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
-  margin-top: 2px;
-  min-width: 0;
-  max-width: 100%;
-  align-self: start;
-}
-.ca-sb-cmp-quote {
-  appearance: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  box-sizing: border-box;
-  padding: 3px 6px 3px 8px;
-  border: 0;
-  border-left: 2px solid var(--ca-line-strong);
-  border-radius: 0 6px 6px 0;
-  background: transparent;
-  font-family: inherit;
-  font-size: 11.8px;
-  line-height: 1.4;
-  color: var(--sb-muted);
-  text-align: start;
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
-}
-.ca-sb-cmp-quote:hover,
-.ca-sb-cmp-quote:focus-visible {
-  background: var(--ca-hover);
-  border-left-color: var(--sb-blue);
-  color: var(--sb-ink);
-}
-.ca-sb-cmp-quote-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ca-sb-cmp-quote-cta {
-  flex: none;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--sb-blue);
-  transition: opacity 120ms ease;
-}
-.ca-sb-cmp-quote.is-done .ca-sb-cmp-quote-cta {
-  color: var(--sb-ok);
-  opacity: 1;
-}
-@media (hover: hover) {
-  .ca-sb-cmp-quote-cta {
-    opacity: 0;
-  }
-  .ca-sb-cmp-quote:hover .ca-sb-cmp-quote-cta,
-  .ca-sb-cmp-quote:focus-visible .ca-sb-cmp-quote-cta,
-  .ca-sb-cmp-quote.is-done .ca-sb-cmp-quote-cta {
-    opacity: 1;
-  }
-}
-
-.ca-sb-cmp-more-btn,
 .ca-sb-disclosure-btn {
   appearance: none;
   display: inline-flex;
@@ -689,7 +620,6 @@
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
-.ca-sb-cmp-more-btn:hover,
 .ca-sb-disclosure-btn:hover {
   background: var(--ca-hover);
   color: var(--sb-ink);

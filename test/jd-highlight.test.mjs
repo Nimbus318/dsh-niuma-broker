@@ -225,3 +225,39 @@ test('normalizeJobIntelOutput preserves >=33-char exact JD spans and downgrades 
   assert.equal(res.insights[1].basis, 'inferred', 'unverified quote must downgrade stated to inferred')
   assert.deepEqual(res.lookupTerms, [exactLong])
 })
+
+test('JD highlighter works dynamically across Finance, Legal, Medical & Supply Chain without CURATED_TERMS', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const jdHighlightSrc = await readFile(new URL('../src/jd-highlight.mjs', import.meta.url), 'utf8')
+  assert.doesNotMatch(jdHighlightSrc, /CURATED_TERMS/)
+
+  const nonTechJd = [
+    '任职要求：',
+    '1. 持有 CPA 证书，精通 IFRS 国际准则、合并报表与税务筹划，熟练使用 SAP 系统；',
+    '2. 熟悉合同审核、知识产权合规及制造行业 IATF16949、S&OP 流程；',
+    '3. 有医疗院感防控或护士执业资格背景者加分。',
+  ].join('\n')
+
+  const signals = buildUserJdSignals({
+    resumes: [{ status: 'approved', text: '# 李四\n8年财务主管，持有 CPA，精通 IFRS、合并报表与 SAP。' }],
+    evidence: [{ status: 'approved', title: '跨国税务筹划', text: '主导海外子公司税务筹划与合同审核。' }],
+    config: { goal: '上海 合规财务与知识产权管理', searchTerms: ['S&OP'] },
+    job: { company: 'MedGroup', title: '合规财务专家', jd: nonTechJd },
+    tailoredGaps: '简历暂缺「IATF16949」与 院感防控 经验。',
+  })
+
+  const annotated = annotateJd(nonTechJd, signals)
+  const matched = annotated.summary.matched.map(m => m.term)
+  const focused = annotated.summary.focused.map(m => m.term)
+  const gaps = annotated.summary.gaps.map(m => m.term)
+
+  for (const term of ['CPA', 'IFRS', 'SAP', '合并报表', '税务筹划', '合同审核']) {
+    assert.ok(matched.includes(term), `expected matched "${term}", got ${matched}`)
+  }
+  for (const term of ['S&OP', '知识产权']) {
+    assert.ok(focused.includes(term), `expected focused "${term}", got ${focused}`)
+  }
+  for (const term of ['IATF16949', '院感防控']) {
+    assert.ok(gaps.includes(term), `expected gap "${term}", got ${gaps}`)
+  }
+})

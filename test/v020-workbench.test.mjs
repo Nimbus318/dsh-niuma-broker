@@ -1032,7 +1032,7 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.match(wbSrc, /both:\s*'1'/)
   assert.match(wbSrc, /clear-compare/)
   assert.match(wbSrc, /niuma:cancel-resume-autosave/)
-  assert.match(wbSrc, /onQuoteJob/)
+  assert.doesNotMatch(wbSrc, /ca-sb-cmp-quotes|askQuoteBtn|onQuoteJob/)
   const rwSrc = readFileSync(new URL('../client/ResumeWorkbench.jsx', import.meta.url), 'utf8')
   const erSrc = readFileSync(new URL('../client/EditorialReview.jsx', import.meta.url), 'utf8')
   assert.match(wbSrc, /resumeProposalBridge/)

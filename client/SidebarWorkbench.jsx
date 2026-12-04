@@ -119,7 +119,6 @@ function InspectorBridgeStrip({
   compareState,
   error,
   onFocusJob,
-  onQuoteJob,
   onSendPrompt,
   postAction,
   onClearCompare,
@@ -128,17 +127,13 @@ function InspectorBridgeStrip({
   const { jobsState, compareItems, watchouts, hasBanner: hasCompareBanner } = compareState
   const [collapsed, setCollapsed] = React.useState(false)
   const [watchOpen, setWatchOpen] = React.useState(false)
-  const [expandedQuotesByJob, setExpandedQuotesByJob] = React.useState({})
-  const [quotedKey, setQuotedKey] = React.useState('')
   const [flashedJobId, setFlashedJobId] = React.useState('')
   const [editingSalaryJobId, setEditingSalaryJobId] = React.useState('')
   const [salaryDraft, setSalaryDraft] = React.useState('')
   const [savingSalaryJobId, setSavingSalaryJobId] = React.useState('')
-  const quoteTimerRef = React.useRef(null)
   const flashTimerRef = React.useRef(null)
   const cardRef = React.useRef(null)
   React.useEffect(() => () => {
-    if (quoteTimerRef.current) window.clearTimeout(quoteTimerRef.current)
     if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current)
   }, [])
 
@@ -205,17 +200,8 @@ function InspectorBridgeStrip({
   React.useEffect(() => {
     setCollapsed(false)
     setWatchOpen(false)
-    setExpandedQuotesByJob({})
     setEditingSalaryJobId('')
   }, [compareKey])
-
-  const triggerQuote = (job, quote) => {
-    onQuoteJob?.(job, quote.text)
-    const key = `${job.id}:${quote.id}`
-    setQuotedKey(key)
-    if (quoteTimerRef.current) window.clearTimeout(quoteTimerRef.current)
-    quoteTimerRef.current = window.setTimeout(() => setQuotedKey(''), 1500)
-  }
 
   if (activeTab === 'jobs' && hasCompareBanner) {
     const headingText = compareItems.length > 0
@@ -276,10 +262,6 @@ function InspectorBridgeStrip({
                   const nonCompNotes = (job.noteSlots || []).filter(s => s.slot !== 'comp' && s.text)
                   const highlight = job.aiRow?.highlight || job.matchReason || ''
                   const gap = job.aiRow?.gap || job.matchCaution || ''
-                  const allQuotes = Array.isArray(job.quotes) ? job.quotes.filter(q => q?.text) : []
-                  const showAllQuotes = Boolean(expandedQuotesByJob[job.id])
-                  const visibleQuotes = showAllQuotes ? allQuotes.slice(0, 3) : allQuotes.slice(0, 1)
-                  const extraQuoteCount = Math.max(0, Math.min(3, allQuotes.length) - 1)
                   return (
                     <div key={job.id} className="ca-sb-cmp-item">
                       <button type="button" className="ca-sb-cmp-job-btn" onClick={() => onFocusJob(job.id)}>
@@ -463,39 +445,6 @@ function InspectorBridgeStrip({
                         <span>{gap}</span>
                       </div>
                     ) : <span className="ca-sb-cmp-slot-empty" aria-hidden="true" />}
-                    {allQuotes.length > 0 ? (
-                      <div className="ca-sb-cmp-quotes">
-                        {visibleQuotes.map(q => {
-                          const key = `${job.id}:${q.id}`
-                          const isQuoted = quotedKey === key
-                          const cleanQuote = String(q.text || '').replace(/^[、,，.。;；:：\s]+/u, '')
-                          return (
-                            <button
-                              key={q.id}
-                              type="button"
-                              className={`ca-sb-cmp-quote${isQuoted ? ' is-done' : ''}`}
-                              onClick={() => triggerQuote(job, q)}
-                              title={t('workbench.askQuoteBtn')}
-                            >
-                              <span className="ca-sb-cmp-quote-text">{cleanQuote}</span>
-                              <span className="ca-sb-cmp-quote-cta">
-                                {isQuoted ? `${t('workbench.addedToChatShort')} ✓` : `${t('workbench.askQuoteShort')} ↗`}
-                              </span>
-                            </button>
-                          )
-                        })}
-                        {extraQuoteCount > 0 && (
-                          <button
-                            type="button"
-                            className="ca-sb-cmp-more-btn"
-                            aria-expanded={showAllQuotes}
-                            onClick={() => setExpandedQuotesByJob(cur => ({ ...cur, [job.id]: !cur[job.id] }))}
-                          >
-                            {showAllQuotes ? t('common.collapse') : t('workbench.moreQuotesToggle', { count: extraQuoteCount })}
-                          </button>
-                        )}
-                      </div>
-                    ) : <span className="ca-sb-cmp-slot-empty" aria-hidden="true" />}
                   </div>
                 )
               })}
@@ -546,7 +495,6 @@ export function SidebarWorkbench({
   navState = null,
   renderFullPanel,
   onSendPrompt,
-  onQuoteJob,
 }) {
   const [activeTab, setActiveTab] = React.useState(navState?.tab === 'jobs' || navState?.tab === 'insights' ? navState.tab : 'resume')
   const [explicitJobIds, setExplicitJobIds] = React.useState(() => (Array.isArray(navState?.jobIds) ? navState.jobIds : null))
@@ -689,7 +637,6 @@ export function SidebarWorkbench({
       compareState={compareState}
       error={error}
       onFocusJob={jobId => bumpLocalNav({ tab: 'jobs', jobIds: [jobId] })}
-      onQuoteJob={(job, quoteText) => onQuoteJob?.(job, quoteText)}
       onSendPrompt={onSendPrompt}
       postAction={postAction}
       onClearCompare={() => {

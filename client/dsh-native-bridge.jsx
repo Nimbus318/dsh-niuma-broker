@@ -648,27 +648,6 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
           return false
         }
 
-        const handleQuoteJob = (job, quoteText) => {
-          const text = String(quoteText || '').trim()
-          if (!job?.id || !text) return false
-          const ref = formatJobMention(job)
-          const label = [job.company, job.title].filter(Boolean).join(' · ') || job.id
-          const targetSid = sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
-          if (targetSid && insertIntoSession(targetSid, {
-            references: [{ ref, label }],
-            quote: { label: job.company || 'JD', title: label, text },
-          })) {
-            return true
-          }
-          const prompt = translate(getActiveLocale(), 'workbench.askJobQuotePrompt', { quote: text })
-          const ws = getService(ctx, 'uiWorkspace')
-          if (typeof ws?.startSession === 'function') {
-            ws.startSession(undefined, { prompt: `${ref} ${prompt}`.trim(), whenDraftExists: 'keep' })
-            return true
-          }
-          return false
-        }
-
         return (
           <I18nProvider>
             <SidebarWorkbench
@@ -676,7 +655,6 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
               navState={localNav}
               renderFullPanel={renderFullWorkbench}
               onSendPrompt={handleSendPrompt}
-              onQuoteJob={handleQuoteJob}
             />
           </I18nProvider>
         )
