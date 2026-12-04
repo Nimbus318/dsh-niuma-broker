@@ -163,6 +163,7 @@ export function createHostInspector({
   commitControl,
   publish,
   canExportPdf = () => false,
+  resolveJobMatch = null,
 }) {
   const state = {
     version: 1,
@@ -214,7 +215,9 @@ export function createHostInspector({
       const pinned = fb?.status === 'pinned'
       const stage = projectOpportunityStage(receipts, job.id)?.stage || 'discovered'
       const hasProgress = Boolean(rInfo?.count > 0 || (stage && stage !== 'discovered'))
-      const match = matchesMap[job.id]
+      const match = typeof resolveJobMatch === 'function'
+        ? resolveJobMatch(job, control, locale)
+        : matchesMap[job.id]
       const tierMeta = matchTierMeta(match, locale)
       const noteEntry = control?.jobNotes?.[job.id] || null
       const { listedSalary, salaryHint, salarySource } = resolveJobSalary(job)
@@ -412,7 +415,9 @@ export function createHostInspector({
       const rInfo = rMap.get(job.id)
       const stage = projectOpportunityStage(receipts, job.id)?.stage || 'discovered'
       const hasProgress = Boolean(rInfo?.count > 0 || (stage && stage !== 'discovered'))
-      const match = matchesMap[job.id]
+      const match = typeof resolveJobMatch === 'function'
+        ? resolveJobMatch(job, control, locale)
+        : matchesMap[job.id]
       const tierMeta = matchTierMeta(match, locale)
       const sortKey = {
         id: job.id,
@@ -461,7 +466,9 @@ export function createHostInspector({
     const items = activeIds.map(id => {
       const job = byId.get(id)
       const intel = intels.get(id) || null
-      const match = matchesMap[id] || null
+      const match = typeof resolveJobMatch === 'function'
+        ? resolveJobMatch(job, control, locale)
+        : (matchesMap[id] || null)
       const tierMeta = matchTierMeta(match, locale)
       const stage = projectOpportunityStage(receipts, id)?.stage || 'discovered'
       const { listedSalary, salaryHint, salarySource } = resolveJobSalary(job)

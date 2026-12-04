@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { PLACE_RULES, resolveCityTokenToId, PLACE_RULE_BY_ID } from './location-normalize.mjs'
-import { CITY_ALIAS_GROUPS, containsCityToken, intentTargetCitiesForConfig, normalizeSearchIntent } from './search-intent.mjs'
+import { CITY_ALIAS_GROUPS, containsCityToken, intentTargetCitiesForConfig, normalizeSearchIntent, stripCityTokensFromRoleGoal } from './search-intent.mjs'
 export { CITY_ALIAS_GROUPS }
 import { modelJson } from './watch.mjs'
 import { uiLanguageDirective } from './i18n/prompt.mjs'
@@ -553,7 +553,6 @@ export function planTriageBatches({
       id: job.id,
       company: cleanStr(job.company || '', 60),
       title: cleanStr(job.title || '', 120),
-      location: cleanStr(job.location || '', 60),
       jdSegments: jobSegments.numberedText,
       ...(truncated
         ? {
@@ -877,10 +876,11 @@ export function localizeCachedMatch(cached, job, profile, locale = 'zh') {
   const hiddenCaution = hiddenCompany ? cleanTriageNarrative(hiddenCompany.detail || '', 110) : ''
   const cachedCaution = cleanTriageNarrative(cached.caution || '', 110)
   const cachedReason = cleanTriageNarrative(cached.reason || '', 160)
-  const bakedHiddenCaution = /^(?:你曾标记暂不看该公司|Company previously hidden)$/i.test(cachedCaution)
-  const outsideCountryRe = /^(?:官网所列地点在目标国家以外|Listed location is outside your target country)$/i
-  const bakedOutsideCaution = outsideCountryRe.test(cachedCaution)
-  const bakedOutsideReason = outsideCountryRe.test(cachedReason)
+  const hadHiddenMark = Boolean(cachedCaution && /^(?:你曾标记暂不看该公司|Company previously hidden)$/i.test(cachedCaution))
+  const hadCountryMark = Boolean(
+    (cachedCaution && /^(?:官网所列地点在目标国家以外|Listed location is outside your target country)$/i.test(cachedCaution))
+    || (cachedReason && /^(?:官网所列地点在目标国家以外|Listed location is outside your target country)$/i.test(cachedReason)),
+  )
 
   let resolvedCaution = cachedCaution
   let resolvedTier = cached.tier
@@ -888,9 +888,10 @@ export function localizeCachedMatch(cached, job, profile, locale = 'zh') {
     resolvedTier = 'skip'
     resolvedCaution = cleanTriageNarrative(explicitExcludeFactor.detail || '', 110) || resolvedCaution
   } else {
-    if (!mismatchFactor && bakedOutsideCaution) resolvedCaution = ''
-    if (!hiddenCompany && bakedHiddenCaution) resolvedCaution = ''
-    if (isRubricV2Record && cached.rubric && ((!hiddenCompany && bakedHiddenCaution) || (!mismatchFactor && (bakedOutsideCaution || bakedOutsideReason)))) {
+    if (!mismatchFactor && hadCountryMark) resolvedCaution = ''
+    if (!hiddenCompany && hadHiddenMark) resolvedCaution = ''
+    // Derive canonical tier directly from Rubric v2 dimensions rather than prose regexes.
+    if (isRubricV2Record && cached.rubric) {
       resolvedTier = classifyRubricTierOptionA({
         D: normalizeRubricDimension(cached.rubric.D),
         E: normalizeRubricDimension(cached.rubric.E, { allowUnknown: true }),
@@ -910,8 +911,8 @@ export function localizeCachedMatch(cached, job, profile, locale = 'zh') {
   }
   const finalReason = explicitExcludeFactor
     ? cleanTriageNarrative(localized.reason || explicitExcludeFactor.detail || cached.reason || '', 160)
-    : ((!mismatchFactor && bakedOutsideReason) ? cleanTriageNarrative(localized.reason || '', 160) : cachedReason)
-  const mismatchCaution = (!explicitExcludeFactor && mismatchFactor && (!resolvedCaution || bakedHiddenCaution))
+    : ((!mismatchFactor && hadCountryMark) ? cleanTriageNarrative(localized.reason || '', 160) : cachedReason)
+  const mismatchCaution = (!explicitExcludeFactor && mismatchFactor && (!resolvedCaution || hadHiddenMark))
     ? cleanTriageNarrative(mismatchFactor.detail || '', 110)
     : ''
   const finalCaution = (hiddenCompany && hiddenCaution && !resolvedCaution.includes(hiddenCaution))
@@ -2055,10 +2056,11 @@ export function buildTriageResumeSnapshot(resumeText = '') {
 
 export function buildTriageSharedPayload(profile = {}, resumeText = '') {
   const { resumeSegments } = buildTriageResumeSnapshot(resumeText)
+  // Keep location preferences strictly outside LLM role/JD evaluation so changing targetCities never invalidates role fit.
+  const roleOnlyGoal = cleanStr(stripCityTokensFromRoleGoal(profile.goal || ''), 600)
   return {
-    candidateGoal: cleanStr(profile.goal || '', 600),
+    candidateGoal: roleOnlyGoal,
     candidateKeywords: (profile.searchTerms || []).slice(0, 16),
-    targetCities: profile.targetCities || [],
     avoidHints: profile.avoidHints || [],
     ...(resumeSegments.numberedText ? { candidateResumeSegments: resumeSegments.numberedText } : {}),
     negativeFeedback: profile.feedbackSummary || [],

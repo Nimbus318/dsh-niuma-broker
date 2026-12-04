@@ -396,3 +396,36 @@ export function intentTargetCitiesForConfig(intent) {
   }
   return out
 }
+
+export function stripCityTokensFromRoleGoal(goal = '') {
+  const raw = String(goal || '').trim()
+  if (!raw) return ''
+  const clauses = raw
+    .split(/([,，。；;!\n]+)/u)
+    .filter(Boolean)
+  const out = []
+  for (let i = 0; i < clauses.length; i += 1) {
+    const part = clauses[i]
+    if (/^[,，。；;!\n]+$/u.test(part)) continue
+    if (NEGATION_OR_QUALIFIER_RE.test(part) && ALL_CITY_ALIASES.some(a => containsCityToken(part.toLowerCase(), a))) {
+      continue
+    }
+    let cleaned = part.trim()
+    // Strip leading "上海 / 北京 / 远程的 " city prefixes while keeping the actual role phrase intact
+    const deIdx = cleaned.indexOf('的')
+    if (deIdx > 0 && deIdx <= 40) {
+      const head = cleaned.slice(0, deIdx).replace(POSITIVE_STAY_PREFIX_RE, '').trim()
+      const headTokens = head.split(TOKEN_SPLIT_RE).map(s => s.trim()).filter(Boolean)
+      if (headTokens.length > 0 && headTokens.every(tok => Boolean(resolveKnownCityOrRemote(tok)))) {
+        cleaned = cleaned.slice(deIdx + 1).trim()
+      }
+    }
+    // Also strip trailing " · 杭州" or leading standalone city tokens separated by whitespace
+    cleaned = cleaned.replace(/\s*[·|]\s*([^\s·|]+)$/u, (m, tail) => (resolveKnownCityOrRemote(tail) ? '' : m)).trim()
+    const words = cleaned.split(/\s+/u)
+    while (words.length > 1 && resolveKnownCityOrRemote(words[0])) words.shift()
+    cleaned = words.join(' ').trim()
+    if (cleaned) out.push(cleaned)
+  }
+  return out.join('，').slice(0, 600) || raw.slice(0, 600)
+}

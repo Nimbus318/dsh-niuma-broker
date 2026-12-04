@@ -9,6 +9,7 @@ import { createFetchHarness } from './_fetch-harness.mjs'
 import {
   INSIGHTS_METHOD_VERSION,
   analyzeMarketCorpus,
+  computeInsightsDefinitionKey,
   extractDynamicJdTerms,
   extractJobMarketFeatures,
   normalizeMarketInsightReport,
@@ -81,6 +82,11 @@ test('analyzeMarketCorpus computes 3-way coverage (covered / in_work_only / gap)
   const priorHistory = [
     {
       methodVersion: INSIGHTS_METHOD_VERSION,
+      definitionKey: computeInsightsDefinitionKey({
+        scope: 'target',
+        goal: '上海 / 北京 AI Infra 与 Agent 平台资深工程师',
+        searchTerms: ['AI Infra', 'Agent'],
+      }),
       dateKey: '2026-11-15',
       at: '2026-11-15T10:00:00.000Z',
       scope: 'target',
@@ -1744,9 +1750,10 @@ test('insights truthfulness: version=2, 40-skill history with dyn:* deltas, jdCo
   assert.equal(snap40[0].topSkills.length, 40)
   assert.equal(snap40[0].topSkills[39].id, 'dyn:term_39')
 
-  // Delta computed strictly when baselineSkillPct.has(id) && baseline.jdCount >= 8
+  // Delta computed strictly when baselineSkillPct.has(id) && baseline.jdCount >= 8 && definitionKey matches
   const validHistory = [{
     methodVersion: INSIGHTS_METHOD_VERSION,
+    definitionKey: computeInsightsDefinitionKey({ scope: 'all' }),
     dateKey: '2026-11-25',
     at: '2026-11-25T12:00:00.000Z',
     scope: 'all',

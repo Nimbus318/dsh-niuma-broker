@@ -660,6 +660,24 @@ export async function apply(ctx) {
     modelText,
   })
 
+  let inspectorCacheKey = ''
+  let inspectorCacheProfile = null
+  const resolveInspectorJobMatch = (job, ctrl, loc) => {
+    const key = `${ctrl?.revision ?? controlEpoch}:${ctrl?.config?.goal || ''}:${(ctrl?.config?.searchTerms || []).join(',')}`
+    if (key !== inspectorCacheKey || !inspectorCacheProfile) {
+      inspectorCacheKey = key
+      inspectorCacheProfile = buildPatrolSearchProfile({
+        intent: ctrl?.intent ?? ctrl?.config?.intent ?? null,
+        goal: ctrl?.config?.goal,
+        searchTerms: ctrl?.config?.searchTerms,
+        targetCities: ctrl?.config?.targetCities,
+        feedback: ctrl?.jobFeedback ?? {},
+      })
+    }
+    const cached = ctrl?.jobMatches?.[job?.id]
+    return resolveCachedJobMatch(cached, job, inspectorCacheProfile, loc)?.match ?? cached ?? null
+  }
+
   inspector = createHostInspector({
     store,
     getControl: () => control,
@@ -668,6 +686,7 @@ export async function apply(ctx) {
     commitControl: commit,
     publish,
     canExportPdf: () => Boolean(findLocalPdfBrowser()),
+    resolveJobMatch: resolveInspectorJobMatch,
   })
 
   async function summary(req = null, { deferMarket = false } = {}) {
@@ -1181,6 +1200,8 @@ export async function apply(ctx) {
           model: shortModelName(resolvedModel),
           trigger: auto ? 'auto' : 'manual',
           fingerprint: analysis.fingerprint,
+          intentKey: analysis.intentKey,
+          definitionKey: analysis.definitionKey,
           basisResume,
           sample: {
             activeCount: analysis.activeCount,

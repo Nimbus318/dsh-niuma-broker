@@ -192,7 +192,7 @@ test('Wave 0 baseline: negated goal extraction, trend cohort collision, and stal
   })
   assert.equal(negProfile.targetCities.includes('北京'), false, 'Wave 2: negated prose must not become positive target city')
 
-  // 4. Upgrading/changing city filter collides with legacy methodVersion=2 baseline to fabricate skill surge!
+  // 4. Upgrading/changing city filter must NOT collide with legacy methodVersion=2 baseline
   const jdK8s = '负责 Kubernetes 多集群 GPU 算力调度，要求 3 年以上云原生经验。'
   const jdSql = '负责 PostgreSQL 与 SQL 数据仓库及 BI 报表研发，要求 3 年以上经验。'
   const cohortMix = [
@@ -230,10 +230,10 @@ test('Wave 0 baseline: negated goal extraction, trend cohort collision, and stal
     history: legacyBaseline,
     nowMs: Date.parse('2026-11-25T10:00:00.000Z'),
   })
-  // WAVE 3 CONTRACT: incompatible filter definitions must reset trend baseline (deltaPct === null, trendReady === false)
-  assert.equal(trNow.topSkills.find(s => s.id === 'kubernetes')?.deltaPct, 50, 'Baseline bug reproduces: filter change misreported as +50pt market surge')
+  assert.equal(trNow.trendReady, false, 'Wave 3: incompatible baseline must reset trendReady')
+  assert.equal(trNow.topSkills.find(s => s.id === 'kubernetes')?.deltaPct, null, 'Wave 3: incompatible filter baseline must not fabricate delta')
 
-  // 5. Switching targetCities preserves identical fingerprint & tricks patrol refresh into returning fresh!
+  // 5. Switching targetCities produces distinct fingerprint & intentKey and invalidates fresh cache
   const shJobs = Array.from({ length: 8 }, (_, i) => ({
     id: `fp-sh-${i}`, company: `ShCo${i % 3}`, title: 'K8s Engineer', location: '上海', jd: jdK8s,
     match: { zone: 'rubric_v2', tier: 'top', rubric: { D: 3, E: 2, L: 2, incomplete: false } },
@@ -246,18 +246,22 @@ test('Wave 0 baseline: negated goal extraction, trend cohort collision, and stal
   const nowMs = Date.parse('2026-11-25T10:00:00.000Z')
   const shReportAnalysis = analyzeMarketCorpus({ opportunities: all16, goal: '工程师', targetCities: ['上海'], scope: 'target', nowMs })
   const hzReportAnalysis = analyzeMarketCorpus({ opportunities: all16, goal: '工程师', targetCities: ['杭州'], scope: 'target', nowMs })
-  // WAVE 3 CONTRACT: changing targetCities must produce distinct report fingerprints and reject fresh cache reuse
-  assert.equal(shReportAnalysis.fingerprint, hzReportAnalysis.fingerprint, 'Baseline bug reproduces: distinct city cohorts share identical fingerprint')
+  assert.notEqual(shReportAnalysis.fingerprint, hzReportAnalysis.fingerprint, 'Wave 3: distinct city cohorts must produce distinct fingerprints')
+  assert.notEqual(shReportAnalysis.intentKey, hzReportAnalysis.intentKey)
   const staleCheck = shouldAutoRefreshMarketInsight({
     analysis: hzReportAnalysis,
-    existingReport: { generatedAt: '2026-11-24T10:00:00.000Z', fingerprint: shReportAnalysis.fingerprint },
+    existingReport: {
+      generatedAt: '2026-11-24T10:00:00.000Z',
+      fingerprint: shReportAnalysis.fingerprint,
+      intentKey: shReportAnalysis.intentKey,
+    },
     mode: 'search',
     boardsOn: true,
     sendToModel: true,
     nowMs,
   })
-  assert.equal(staleCheck.should, false)
-  assert.equal(staleCheck.reason, 'fresh')
+  assert.equal(staleCheck.should, true)
+  assert.equal(staleCheck.reason, 'intent_changed')
 })
 
 test('Wave 0 baseline: two host instances interleaving partial configure patches clobber persisted settings', async t => {

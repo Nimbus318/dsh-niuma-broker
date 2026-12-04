@@ -1495,10 +1495,21 @@ export function computeInsightsV3({
         seenSegsInJob.add(segId)
         let hit = segHits.get(segId)
         if (!hit) {
-          hit = { id: segId, text: segText.trim().slice(0, 120), jobIds: [] }
+          hit = { id: segId, text: segText.trim().slice(0, 120), jobIds: [], sampleJobs: [] }
           segHits.set(segId, hit)
         }
         hit.jobIds.push(job.id)
+        if (hit.sampleJobs.length < 4) {
+          const firstJdQuote = Array.isArray(rubric.jdEvidence) && rubric.jdEvidence[0]?.text
+            ? String(rubric.jdEvidence[0].text).trim().slice(0, 110)
+            : ''
+          hit.sampleJobs.push({
+            id: job.id,
+            company: String(job.company || ''),
+            title: String(job.title || ''),
+            ...(firstJdQuote ? { jdQuote: firstJdQuote } : {}),
+          })
+        }
       }
     }
   }
@@ -1528,7 +1539,13 @@ export function computeInsightsV3({
     .map(h => {
       const cleanedText = cleanResumeHighlightText(h.text, 120)
       if (!cleanedText || cleanedText.length < 8) return null
-      return { id: h.id, text: cleanedText, jobCount: h.jobIds.length, jobIds: h.jobIds.slice(0, INSIGHTS_ID_CAP) }
+      return {
+        id: h.id,
+        text: cleanedText,
+        jobCount: h.jobIds.length,
+        jobIds: h.jobIds.slice(0, INSIGHTS_ID_CAP),
+        sampleJobs: Array.isArray(h.sampleJobs) ? h.sampleJobs.slice(0, 4) : [],
+      }
     })
     .filter(Boolean)
     .sort((a, b) => (b.jobCount - a.jobCount) || a.id.localeCompare(b.id))
@@ -2016,12 +2033,42 @@ export function computeInsightsV3({
   }
 }
 
-function findBaselineSnapshot(history, scope, nowMs) {
+export function computeInsightsIntentKey({ scope = 'target', intent = null, goal = '', searchTerms = [], targetCities = [] } = {}) {
+  const norm = normalizeSearchIntent(intent, { goal, searchTerms, targetCities })
+  return createHash('sha256')
+    .update(JSON.stringify({
+      scope: scope === 'all' ? 'all' : 'target',
+      roleSummary: String(norm.roleSummary || '').trim(),
+      searchTerms: [...norm.searchTerms].map(s => String(s || '').trim()).sort(),
+      includeCities: scope === 'target' ? [...norm.includeCities].sort() : [],
+      excludeCities: scope === 'target' ? [...norm.excludeCities].sort() : [],
+      remotePolicy: scope === 'target' ? norm.remotePolicy : 'unset',
+    }))
+    .digest('hex')
+    .slice(0, 16)
+}
+
+export function computeInsightsDefinitionKey({ scope = 'target', intent = null, goal = '', searchTerms = [], targetCities = [], resumeId = '' } = {}) {
+  const intentKey = computeInsightsIntentKey({ scope, intent, goal, searchTerms, targetCities })
+  return createHash('sha256')
+    .update(JSON.stringify({
+      v: 3,
+      methodVersion: INSIGHTS_METHOD_VERSION,
+      scope: scope === 'all' ? 'all' : 'target',
+      intentKey,
+      resumeId: String(resumeId || ''),
+    }))
+    .digest('hex')
+    .slice(0, 16)
+}
+
+function findBaselineSnapshot(history, scope, nowMs, definitionKey = '') {
   const scoped = (Array.isArray(history) ? history : [])
     .filter(item => (
       item
       && item.methodVersion === INSIGHTS_METHOD_VERSION
       && (item.scope || 'target') === scope
+      && Boolean(definitionKey && item.definitionKey === definitionKey)
       && Array.isArray(item.topSkills)
       && item.topSkills.length > 0
     ))
@@ -2233,8 +2280,17 @@ export function analyzeMarketCorpus({
   const titleOnlyCount = Math.max(0, cohort.length - jdCount)
   const jdCompanyCount = jdCompanies.size
   const totalCompanies = Math.max(1, jdCompanyCount)
+  const definitionKey = computeInsightsDefinitionKey({
+    scope,
+    intent: q.intent,
+    resumeId: basisResume?.id || '',
+  })
+  const intentKey = computeInsightsIntentKey({
+    scope,
+    intent: q.intent,
+  })
   const seniorSharePct = cohort.length > 0 ? Math.round((seniorCount / cohort.length) * 100) : 0
-  const { baseline, historyPoints } = findBaselineSnapshot(history, scope, nowMs)
+  const { baseline, historyPoints } = findBaselineSnapshot(history, scope, nowMs, definitionKey)
   const canComputeDelta = Boolean(baseline && Number(baseline.jdCount ?? 0) >= MIN_MARKET_INSIGHT_JDS)
   const baselineSkillPct = new Map(
     (baseline?.topSkills ?? []).map(item => [item.id, Number(item.pct ?? 0)]),
@@ -2507,22 +2563,34 @@ export function analyzeMarketCorpus({
     .sort((a, b) => b.count - a.count)
     .slice(0, 8)
 
-  const evidenceFingerprint = (Array.isArray(evidence) ? evidence : [])
-    .filter(e => e && e.status === 'approved' && e.shareable === true)
-    .map(e => `${e.id}:${e.status}`)
-    .sort()
-    .join(',')
+  const evidenceFingerprint = createHash('sha256')
+    .update(JSON.stringify(
+      (Array.isArray(evidence) ? evidence : [])
+        .filter(e => e && e.status === 'approved' && e.shareable === true)
+        .map(e => `${e.id}:${e.title || ''}:${e.impact || ''}:${e.text || ''}`)
+        .sort(),
+    ))
+    .digest('hex')
+    .slice(0, 16)
+  const resumeHash = createHash('sha256')
+    .update(String(resumeText || '').trim())
+    .digest('hex')
+    .slice(0, 16)
+  const cohortIdsHash = createHash('sha256')
+    .update(cohort.map(j => String(j?.id || '')).filter(Boolean).sort().join(','))
+    .digest('hex')
+    .slice(0, 16)
   const fingerprint = createHash('sha256')
     .update(JSON.stringify({
       methodVersion: INSIGHTS_METHOD_VERSION,
+      v: 3,
       scope,
-      goal: String(goal || '').trim(),
-      searchTerms: (Array.isArray(searchTerms) ? searchTerms : []).map(s => String(s || '').trim()).sort(),
+      intentKey,
+      definitionKey,
       resumeId: basisResume?.id || '',
-      resumeLen: String(resumeText || '').length,
+      resumeHash,
       evidenceFingerprint,
-      // Bucket cohort size in steps of 10 so minor 1-2 job fluctuations don't churn fingerprints.
-      cohortBucket: Math.floor(cohort.length / 10),
+      cohortIdsHash,
     }))
     .digest('hex')
     .slice(0, 16)
@@ -2530,6 +2598,8 @@ export function analyzeMarketCorpus({
   return {
     scope,
     intent: q.intent,
+    intentKey,
+    definitionKey,
     fallbackToAll,
     qualifyingCount,
     verifiedCount: q.verifiedIds.length,
@@ -2615,6 +2685,8 @@ export function recordMarketHistorySnapshot(existingHistory, analysis, nowIso = 
     : (analysis.topSkills ?? [])
   const entry = {
     methodVersion: INSIGHTS_METHOD_VERSION,
+    ...(analysis.definitionKey ? { definitionKey: analysis.definitionKey } : {}),
+    ...(analysis.intentKey ? { intentKey: analysis.intentKey } : {}),
     dateKey,
     at: nowIso,
     scope,
@@ -3008,6 +3080,11 @@ export function shouldAutoRefreshMarketInsight({
   const deltaJobs = analysis.activeCount - prevActive
   const significantDelta = deltaJobs >= 10 || (prevActive > 0 && Math.abs(deltaJobs) / prevActive >= 0.25 && Math.abs(deltaJobs) >= 5)
   if (significantDelta && ageMs >= 6 * 3_600_000) return { should: true, reason: 'significant_market_shift' }
+
+  // Refresh immediately if effective target filter / intent changed (e.g. switched targetCities).
+  if (existingReport.intentKey && analysis.intentKey && existingReport.intentKey !== analysis.intentKey) {
+    return { should: true, reason: 'intent_changed' }
+  }
 
   // Refresh if candidate profile (resume / evidence / goal) changed after a 12h cooldown.
   if (existingReport.fingerprint && analysis.fingerprint && existingReport.fingerprint !== analysis.fingerprint && ageMs >= 12 * 3_600_000) {
