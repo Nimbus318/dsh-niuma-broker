@@ -14,9 +14,9 @@
 - **Application tracking** brings New → Applied → Interview → Offer into one view, with sync to Calendar, Reminders or Things on macOS and `.ics` export.
 
 ### 2. Sense the market temperature and real hiring demand
-- The **capability radar and skill quadrant** compare active job listings with your resume and work achievements. Background insights use finalized resumes only.
-- **Actionable positioning plan**: Turn strengths and high-demand gaps into weekly, monthly, and quarterly moves—linked to weaving wins into your resume, filtering matching JDs, or starting a DSH study session.
-- **Company & geography pulse**: See hiring density across tracks, Senior/Staff share, city distribution, and posting velocity from live openings.
+- **AI Market Brief & Velocity Trend**: Combine live openings, daily post-seed additions, and finalized resumes into an actionable readiness breakdown and market trend view.
+- **Skill Demand × Readiness Quadrant**: Plot requirement frequency, senior weight, and proof coverage (merging interchangeable "pick one language" groups cleanly), with one-click jumps to JD quotes, resume weaving, or DSH study sessions.
+- **Company Track Heatmap & City Expansion**: Compare employer hiring focus across tracks at a glance and preview net-new roles before expanding target cities.
 
 ### 3. Shape your daily work and capture high-value wins
 - **Work achievement capture** uses your own messages and verified delivery outcomes in authorized DSH workspaces to extract achievements with supporting excerpts. Review the details and metrics in the pending queue before marking them shareable.

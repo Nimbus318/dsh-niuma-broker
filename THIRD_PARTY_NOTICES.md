@@ -1567,3 +1567,19 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
+
+---
+
+## 5. Tree-shaken Charting Dependencies (`vendor/echarts/echarts.bundle.mjs`)
+
+- `echarts@6.1.0` (Apache-2.0 License)
+- `zrender@6.1.0` (BSD-3-Clause License)
+- `tslib@2.3.0` (0BSD / Microsoft License)
+
+```text
+Apache License
+Version 2.0, January 2004
+https://www.apache.org/licenses/LICENSE-2.0
+
+Full bundled dependency license texts are archived in `vendor/echarts/LICENSE` and `vendor/echarts/THIRD_PARTY_LICENSES.txt`.
+```

@@ -246,12 +246,32 @@ export function normalizeSearchIntent(raw, fallbackConfig = {}) {
   const remotePolicy = ['unset', 'allowed', 'only', 'excluded'].includes(raw.remotePolicy)
     ? raw.remotePolicy
     : 'unset'
+  const includeCities = normalizeCitySet(raw.includeCities).filter(c => c !== '远程')
+  const excludeCities = normalizeCitySet(raw.excludeCities).filter(c => c !== '远程')
+  const migrationPendingReview = Boolean(raw.migrationPendingReview)
+  let roleSummary = typeof raw.roleSummary === 'string' ? raw.roleSummary.trim().slice(0, 2000) : ''
+  if (!migrationPendingReview && roleSummary && (includeCities.length > 0 || remotePolicy === 'allowed' || remotePolicy === 'only')) {
+    const parsedRole = analyzeGoalClauses(roleSummary)
+    const includeSet = new Set(includeCities.map(c => c.toLowerCase()))
+    const allMentionedCitiesSynced = parsedRole.cities.every(c => (
+      c === '远程'
+        ? (remotePolicy === 'allowed' || remotePolicy === 'only')
+        : includeSet.has(c.toLowerCase())
+    ))
+    if (
+      parsedRole.reviewNotes.length === 0
+      && (parsedRole.cities.length > 0 || parsedRole.remoteAllowed)
+      && allMentionedCitiesSynced
+    ) {
+      roleSummary = stripCityTokensFromRoleGoal(roleSummary, { allowEmpty: true })
+    }
+  }
   return {
     ...base,
-    roleSummary: typeof raw.roleSummary === 'string' ? raw.roleSummary.trim().slice(0, 2000) : '',
+    roleSummary,
     searchTerms: normalizeSearchTerms(raw.searchTerms),
-    includeCities: normalizeCitySet(raw.includeCities).filter(c => c !== '远程'),
-    excludeCities: normalizeCitySet(raw.excludeCities).filter(c => c !== '远程'),
+    includeCities,
+    excludeCities,
     remotePolicy,
     workModes: Array.isArray(raw.workModes)
       ? [...new Set(raw.workModes.map(m => String(m || '').trim().toLowerCase()).filter(m => ['onsite', 'hybrid', 'remote'].includes(m)))]
@@ -259,7 +279,7 @@ export function normalizeSearchIntent(raw, fallbackConfig = {}) {
     targetSeniority: typeof raw.targetSeniority === 'string' && raw.targetSeniority.trim()
       ? raw.targetSeniority.trim().slice(0, 40)
       : null,
-    migrationPendingReview: Boolean(raw.migrationPendingReview),
+    migrationPendingReview,
     migrationNotes: Array.isArray(raw.migrationNotes)
       ? raw.migrationNotes.filter(n => n && typeof n === 'object').slice(0, 12)
       : [],

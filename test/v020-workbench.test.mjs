@@ -1122,8 +1122,10 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.doesNotMatch(detailSrc, /<Composer\b/)
   assert.doesNotMatch(jdSrc, /jd-study-chat/)
   assert.match(jdSrc, /handleTermEscalate|onStartSession/)
-  assert.doesNotMatch(insightsSrc, /CapabilityRadarChart|SkillQuadrantChart|CompanyTrackHeatmap|MarketCompositionCard|PatrolActivityChart|ca-ins-table|actionPlanTitle|ca-ins-funnel|ca-ins-strategy-card/)
+  assert.doesNotMatch(insightsSrc, /CapabilityRadarChart|MarketCompositionCard|PatrolActivityChart|ca-ins-table|actionPlanTitle|ca-ins-funnel|ca-ins-strategy-card/)
+  assert.match(insightsSrc, /__dshAsyncRequire.*client\.market-charts\.js|client\.market-charts\.js/)
   assert.match(insightsSrc, /ca-ins-pulse-band/)
+  assert.match(insightsSrc, /ca-ins-quadrant-card/)
   assert.match(insightsSrc, /ca-ins-charts-grid/)
 
   // Smooth left<->right linkage checks: non-modal inline SideSheet, broker tool meta & inspector bumps, debrief & multi-select compare

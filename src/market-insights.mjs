@@ -1177,24 +1177,68 @@ function classifyCompanyTrend({
   return 'steady'
 }
 
-function extractQuoteClusterKeys(rawQuote = '', dynamicPatterns = []) {
+const INTERCHANGEABLE_LANG_IDS = new Set(['python', 'golang', 'cpp', 'java', 'rust'])
+const OR_LANGUAGE_CLAUSE_RE = /(?:(?:Python|Go|Golang|C\+\+|CPP|Rust|Java|TypeScript|JS|Scala|Kotlin|C#)\s*[\/／、或|]\s*)+(?:Python|Go|Golang|C\+\+|CPP|Rust|Java|TypeScript|JS|Scala|Kotlin|C#)[^。\n]{0,20}(?:等)?(?:至少|任意?)[一1][门种项个]|(?:at\s+least\s+one|any\s+one)\s+of\s+[^.;\n]{0,50}\b(?:or|\/)\b|(?:精通|熟练掌握|熟悉)[^。\n]{0,40}(?:等)?至少[一1][门种]编程语言/iu
+const DEGREE_LANG_BOILERPLATE_RE = /(?:计算机|软件|人工智能|电子|数学|理工|CS|related)[^。\n]{0,20}(?:专业)?(?:本科|硕士|博士|学历|Degree)[^。\n]{0,45}(?:编程语言|Python|C\+\+|Rust|Go|Java)|^[^。\n]{0,20}(?:至少[一1][门种]编程语言|one\s+of\s+(?:Python|Go|C\+\+|Rust|Java))/iu
+const GENERIC_BOILERPLATE_DYN_RE = /^(?:系统架构设计|架构设计|系统设计|软件开发|程序设计|计算机科学|计算机相关|人工智能|编程能力|编码能力)$/u
+
+function extractLangIdsFromText(text = '') {
+  const out = []
+  for (const langId of INTERCHANGEABLE_LANG_IDS) {
+    const spec = SKILL_BY_ID.get(langId)
+    if (spec && matchesAny(text, spec.compiled)) out.push(langId)
+  }
+  return out
+}
+
+function compactSkillShortLabel(label = '') {
+  const clean = String(label || '').trim()
+  if (!clean) return ''
+  const slashHead = clean.split(/\s*[\/／]\s*/u)[0].trim()
+  return slashHead.length >= 2 ? slashHead : clean
+}
+
+function pickSkillSampleQuote(jdText = '', patterns = [], fallbackTitle = '') {
+  const lines = String(jdText || '').split(/[\n。；;]+/u)
+  for (const raw of lines) {
+    const clean = raw.replace(/^\s*(?:[-•*·]|\d+[.、)])\s*/u, '').replace(/\s+/gu, ' ').trim()
+    if (clean.length < 10 || clean.length > 140) continue
+    if (matchesAny(clean, patterns)) return clean
+  }
+  return String(fallbackTitle || '').trim().slice(0, 100)
+}
+
+function extractQuoteClusterKeys(rawQuote = '', dynamicPatterns = [], { coveredLangIds = null } = {}) {
+  const isOrClause = OR_LANGUAGE_CLAUSE_RE.test(rawQuote)
+  const clauseLangIds = isOrClause ? extractLangIdsFromText(rawQuote) : []
+  const orClauseAlreadySatisfied = Boolean(
+    isOrClause
+    && clauseLangIds.length >= 2
+    && coveredLangIds instanceof Set
+    && clauseLangIds.some(id => coveredLangIds.has(id)),
+  )
+  const isSatisfiedBoilerplate = orClauseAlreadySatisfied && DEGREE_LANG_BOILERPLATE_RE.test(rawQuote)
+
   const clusters = []
   const matchedSkillIds = new Set()
   for (const spec of MARKET_SKILLS) {
     if (matchesAny(rawQuote, spec.compiled)) {
+      if (orClauseAlreadySatisfied && INTERCHANGEABLE_LANG_IDS.has(spec.id)) continue
       matchedSkillIds.add(spec.id)
       clusters.push({ key: `skill:${spec.id}`, skillId: spec.id, priority: 1 })
     }
   }
   for (const dyn of dynamicPatterns) {
     if (matchesAny(rawQuote, dyn.patterns)) {
+      const dynTerm = String(dyn.id || '').replace(/^dyn:/u, '')
+      if (isSatisfiedBoilerplate && GENERIC_BOILERPLATE_DYN_RE.test(dynTerm)) continue
       matchedSkillIds.add(dyn.id)
       if (clusters.length === 0) {
         clusters.push({ key: dyn.id, skillId: dyn.id, priority: 2 })
       }
     }
   }
-  if (clusters.length === 0) {
+  if (clusters.length === 0 && !isSatisfiedBoilerplate) {
     const dynTerms = extractDynamicTermsFromLines([rawQuote], { usingExplicitReq: false, allowUncuedZh: true })
     for (const [lowKey] of dynTerms.entries()) {
       const skillId = `dyn:${lowKey}`
@@ -1203,6 +1247,9 @@ function extractQuoteClusterKeys(rawQuote = '', dynamicPatterns = []) {
     }
   }
   if (clusters.length === 0) {
+    if (isSatisfiedBoilerplate) {
+      return { clusters: [], matchedSkillIds }
+    }
     const normKey = normalizeJdQuoteKey(rawQuote)
     if (normKey && normKey.length >= 4) {
       clusters.push({ key: normKey, skillId: '', priority: 3 })
@@ -1236,6 +1283,10 @@ export function computeInsightsV3({
   locale = 'zh',
   nowMs = Date.now(),
   sourceBaselineMs: externalBaselineMs = null,
+  orSatisfiedLangIds = null,
+  skillQuotes = null,
+  trendSeries = [],
+  trendMeta = null,
 } = {}) {
   const isEn = locale === 'en'
   const cleanResume = String(resumeText || '').trim()
@@ -1380,6 +1431,12 @@ export function computeInsightsV3({
   const dynamicPatterns = (Array.isArray(topSkills) ? topSkills : [])
     .filter(s => s?.dynamic === true && s?.label)
     .map(s => ({ id: s.id, patterns: compilePatterns([s.label]) }))
+  const personalForClusters = extractPersonalSkillCoverage({ resumeText, evidence })
+  const coveredLangIds = new Set([
+    ...personalForClusters.resumeSkills,
+    ...personalForClusters.evidenceSkillMap.keys(),
+  ].filter(id => INTERCHANGEABLE_LANG_IDS.has(id)))
+  const orSatisfiedLangSet = orSatisfiedLangIds instanceof Set ? orSatisfiedLangIds : new Set()
 
   // Module 2 & 3: Blocker Breakdown + Recurring JD Quotes + Resume Highlights
   let evaluatedCount = 0
@@ -1433,8 +1490,9 @@ export function computeInsightsV3({
         for (const ev of Array.isArray(rubric.jdEvidence) ? rubric.jdEvidence : []) {
           const rawQuote = String(ev?.text || '').replace(/\s+/gu, ' ').trim()
           if (rawQuote.length < 6) continue
-          const { clusters, matchedSkillIds } = extractQuoteClusterKeys(rawQuote, dynamicPatterns)
+          const { clusters, matchedSkillIds } = extractQuoteClusterKeys(rawQuote, dynamicPatterns, { coveredLangIds })
           for (const skillId of matchedSkillIds) {
+            if (INTERCHANGEABLE_LANG_IDS.has(skillId) && (orSatisfiedLangSet.has(skillId) || coveredLangIds.size >= 2)) continue
             let jobSet = missingProofSkillJobs.get(skillId)
             if (!jobSet) {
               jobSet = new Set()
@@ -1443,6 +1501,9 @@ export function computeInsightsV3({
             jobSet.add(job.id)
           }
           for (const cluster of clusters) {
+            if (cluster.skillId && INTERCHANGEABLE_LANG_IDS.has(cluster.skillId) && (orSatisfiedLangSet.has(cluster.skillId) || coveredLangIds.size >= 2)) {
+              continue
+            }
             if (!cluster.key || seenKeys.has(cluster.key)) continue
             seenKeys.add(cluster.key)
             let grp = quoteGroups.get(cluster.key)
@@ -1864,6 +1925,39 @@ export function computeInsightsV3({
     }))
   const skillMaxCount = Math.max(1, ...skillBarItems.map(s => s.count))
 
+  const quoteMap = skillQuotes instanceof Map ? skillQuotes : new Map()
+  const skillQuadrantItems = (Array.isArray(topSkills) ? topSkills : [])
+    .filter(s => (s?.count ?? 0) > 0)
+    .slice(0, 14)
+    .map(s => {
+      const isOrSatisfied = s.coverage === 'gap' && (
+        Boolean(s.isOrSatisfied)
+        || orSatisfiedLangSet.has(s.id)
+        || (INTERCHANGEABLE_LANG_IDS.has(s.id) && coveredLangIds.size >= 2)
+      )
+      const effectiveCoverage = isOrSatisfied ? 'covered' : (s.coverage || 'gap')
+      return {
+        id: s.id,
+        label: s.label,
+        shortLabel: compactSkillShortLabel(s.label),
+        count: s.count,
+        pct: s.pct,
+        seniorPct: s.seniorPct ?? 0,
+        highSeniorPull: Boolean(s.highSeniorPull),
+        companyCount: s.companyCount ?? 1,
+        coverage: effectiveCoverage,
+        isOrGroup: isOrSatisfied,
+        missingProofJobCount: isOrSatisfied ? 0 : (missingProofSkillJobs.get(s.id)?.size ?? 0),
+        evidenceTitle: s.matchedEvidence?.[0]?.title || '',
+        sampleQuotes: (quoteMap.get(s.id) ?? []).slice(0, 3),
+        jobIds: Array.isArray(s.jobIds) ? s.jobIds.slice(0, INSIGHTS_ID_CAP) : [],
+      }
+    })
+  const skillQuadrant = {
+    sufficient: jdCount >= MIN_MARKET_INSIGHT_JDS,
+    items: skillQuadrantItems,
+  }
+
   const postSeed7dSeries = []
   for (let i = 6; i >= 0; i -= 1) {
     const dk = dayKeyInUtc(nowMs - i * DAY_MS)
@@ -2032,6 +2126,9 @@ export function computeInsightsV3({
       items: skillBarItems,
       maxCount: skillMaxCount,
     },
+    skillQuadrant,
+    trendSeries: Array.isArray(trendSeries) ? trendSeries : [],
+    trendMeta: trendMeta || null,
     nextAction,
   }
 }
@@ -2136,6 +2233,12 @@ export function analyzeMarketCorpus({
   const skillSeniorCounts = new Map()
   const skillJobIds = new Map()
   const skillCompanies = new Map()
+  const skillQuotes = new Map()
+  const orAltCoveredCounts = new Map()
+  const coveredLangIds = new Set([
+    ...personal.resumeSkills,
+    ...personal.evidenceSkillMap.keys(),
+  ].filter(id => INTERCHANGEABLE_LANG_IDS.has(id)))
   const dynTermsAgg = new Map()
   const categoryJobHits = new Map(MARKET_SKILL_CATEGORIES.map(c => [c.id, 0]))
   const clusterCounts = new Map()
@@ -2181,6 +2284,22 @@ export function analyzeMarketCorpus({
     if (feats.hasJd) {
       jdCompanies.add(compKey)
       const jobCategories = new Set()
+      if (coveredLangIds.size >= 1 && job.jd) {
+        const jdLines = String(job.jd).split(/[\n。；;]+/u)
+        const orHitLangs = new Set()
+        for (const line of jdLines) {
+          if (!OR_LANGUAGE_CLAUSE_RE.test(line)) continue
+          const langs = extractLangIdsFromText(line)
+          if (langs.length >= 2 && langs.some(id => coveredLangIds.has(id))) {
+            for (const lid of langs) {
+              if (!coveredLangIds.has(lid)) orHitLangs.add(lid)
+            }
+          }
+        }
+        for (const lid of orHitLangs) {
+          orAltCoveredCounts.set(lid, (orAltCoveredCounts.get(lid) || 0) + 1)
+        }
+      }
       for (const sid of feats.skillIds) {
         skillCounts.set(sid, (skillCounts.get(sid) || 0) + 1)
         if (feats.isSenior) skillSeniorCounts.set(sid, (skillSeniorCounts.get(sid) || 0) + 1)
@@ -2197,7 +2316,17 @@ export function analyzeMarketCorpus({
         }
         cset.add(compKey)
         const spec = SKILL_BY_ID.get(sid)
-        if (spec) jobCategories.add(spec.category)
+        if (spec) {
+          jobCategories.add(spec.category)
+          const qBucket = skillQuotes.get(sid) ?? []
+          if (qBucket.length < 3) {
+            const sample = pickSkillSampleQuote(job.jd, spec.compiled, job.title)
+            if (sample && !qBucket.some(x => x.quote === sample)) {
+              qBucket.push({ company: compName, title: String(job.title || ''), quote: sample, jobId: job.id })
+              skillQuotes.set(sid, qBucket)
+            }
+          }
+        }
       }
       for (const catId of jobCategories) {
         categoryJobHits.set(catId, (categoryJobHits.get(catId) || 0) + 1)
@@ -2241,6 +2370,7 @@ export function analyzeMarketCorpus({
         count: 0,
         new7d: 0,
         clusterHits: new Map(),
+        clusterNew7d: new Map(),
         clusterJobIds: new Map(),
       }
       companyStats.set(compKey, comp)
@@ -2249,6 +2379,7 @@ export function analyzeMarketCorpus({
     if (isNew7d) comp.new7d += 1
     for (const cid of feats.clusterIds) {
       comp.clusterHits.set(cid, (comp.clusterHits.get(cid) || 0) + 1)
+      if (isNew7d) comp.clusterNew7d.set(cid, (comp.clusterNew7d.get(cid) || 0) + 1)
       let cids = comp.clusterJobIds.get(cid)
       if (!cids) {
         cids = []
@@ -2520,6 +2651,7 @@ export function analyzeMarketCorpus({
     if (count > maxMatrixCell) maxMatrixCell = count
     return {
       count,
+      new7d: comp.clusterNew7d.get(track.id) || 0,
       jobIds: comp.clusterJobIds.get(track.id) ?? [],
     }
   }))
@@ -2533,6 +2665,15 @@ export function analyzeMarketCorpus({
   // Daily Activity Series (last 7-14 days combining discovered/closed dates + saved history)
   const historyByDate = new Map(historyPoints.map(h => [h.dateKey, h]))
   const allDates = new Set([...dailyAdded.keys(), ...dailyClosed.keys(), ...historyByDate.keys()])
+  const seedDateKeys = new Set(
+    [...sourceBaselineMs.values()]
+      .filter(Number.isFinite)
+      .map(ms => dayKeyInUtc(ms)),
+  )
+  const completeSources = resolveCompleteSourceIds(watchResults)
+  const cohortBoardIds = new Set(cohort.filter(isBoardJob).map(j => j.sourceId))
+  const canShowClosed = cohortBoardIds.size > 0 && [...cohortBoardIds].every(sid => completeSources.has(sid))
+  const todayKey = dayKeyInUtc(nowMs)
   const activitySeries = [...allDates]
     .sort()
     .slice(-14)
@@ -2542,6 +2683,38 @@ export function analyzeMarketCorpus({
       closed: dailyClosed.get(dateKey) || 0,
       activeSnapshot: historyByDate.get(dateKey)?.activeCount ?? null,
     }))
+  const trendSeries = activitySeries.map(pt => ({
+    dateKey: pt.dateKey,
+    label: pt.dateKey.slice(5),
+    openCount: pt.activeSnapshot ?? (pt.dateKey === todayKey ? cohort.length : null),
+    newCount: pt.added,
+    closedCount: canShowClosed ? pt.closed : null,
+    isSeedDay: seedDateKeys.has(pt.dateKey) && pt.added === 0,
+  }))
+  if (trendSeries.length === 0 && cohort.length > 0) {
+    trendSeries.push({
+      dateKey: todayKey,
+      label: todayKey.slice(5),
+      openCount: cohort.length,
+      newCount: 0,
+      closedCount: canShowClosed ? 0 : null,
+      isSeedDay: true,
+    })
+  }
+  const trendMeta = {
+    observedDays: trendSeries.length,
+    hasTrend: trendSeries.length >= 3,
+    canShowClosed,
+    postSeedNew7d: new7d,
+    topCluster: roleClusters[0] ? { id: roleClusters[0].id, label: roleClusters[0].label, count: roleClusters[0].count } : null,
+  }
+  const orSatisfiedLangIds = new Set()
+  for (const [lid, orCount] of orAltCoveredCounts.entries()) {
+    const totalCount = skillCounts.get(lid) || 0
+    if (orCount > 0 && (orCount >= Math.ceil(totalCount * 0.4) || coveredLangIds.size >= 2)) {
+      orSatisfiedLangIds.add(lid)
+    }
+  }
 
   const locations = [...locationCounts.entries()]
     .map(([id, count]) => {
@@ -2674,6 +2847,10 @@ export function analyzeMarketCorpus({
       locale,
       nowMs,
       sourceBaselineMs,
+      orSatisfiedLangIds,
+      skillQuotes,
+      trendSeries,
+      trendMeta,
     }),
     cohort,
   }

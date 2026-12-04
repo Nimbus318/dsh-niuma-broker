@@ -296,23 +296,27 @@ export function findOrphanCaClasses(css, prodCode, dynamicPrefixes = DYNAMIC_CLA
 }
 
 async function readProdCode() {
-  // Scan the tree-shaken client bundle (CSS stubbed out) plus server modules so
-  // unreferenced dead components in client/*.jsx cannot hide orphaned CSS rules.
-  const bundleResult = await esbuild({
-    entryPoints: [join(ROOT, 'client', 'index.jsx')],
-    bundle: true,
-    write: false,
-    format: 'cjs',
-    platform: 'browser',
-    target: 'chrome120',
-    jsx: 'transform',
-    jsxFactory: 'React.createElement',
-    jsxFragment: 'React.Fragment',
-    external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/dsh-client-ui-primitives'],
-    loader: { '.svg': 'dataurl' },
-    define: { __CAREER_AGENT_CSS__: '""' },
-  })
-  const parts = [bundleResult.outputFiles[0].text]
+  // Scan both the main client bundle and the lazy ECharts chunk (CSS stubbed out) plus server modules
+  // so unreferenced dead components in client/*.jsx cannot hide orphaned CSS rules.
+  const bundleSpecs = [join(ROOT, 'client', 'index.jsx'), join(ROOT, 'client', 'market-charts.jsx')]
+  const parts = []
+  for (const entry of bundleSpecs) {
+    const bundleResult = await esbuild({
+      entryPoints: [entry],
+      bundle: true,
+      write: false,
+      format: 'cjs',
+      platform: 'browser',
+      target: 'chrome120',
+      jsx: 'transform',
+      jsxFactory: 'React.createElement',
+      jsxFragment: 'React.Fragment',
+      external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/dsh-client-ui-primitives'],
+      loader: { '.svg': 'dataurl' },
+      define: { __CAREER_AGENT_CSS__: '""' },
+    })
+    parts.push(bundleResult.outputFiles[0].text)
+  }
   const srcDir = join(ROOT, 'src')
   for (const entry of (await readdir(srcDir)).filter(name => name.endsWith('.mjs')).sort()) {
     parts.push(await readFile(join(srcDir, entry), 'utf8'))

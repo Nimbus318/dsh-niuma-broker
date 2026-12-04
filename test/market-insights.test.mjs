@@ -1,10 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../src/host.mjs'
-import { readProfileDiskState } from '../src/profile-store.mjs'
+import { ProfileStore, readProfileDiskState } from '../src/profile-store.mjs'
+import { segmentTextForRubric } from '../src/triage-rubric.mjs'
 import { createFetchHarness } from './_fetch-harness.mjs'
 import {
   INSIGHTS_METHOD_VERSION,
@@ -2454,4 +2456,100 @@ test('scope target filters Band 1 metrics by targetCities while keeping off-targ
   assert.equal(hzAfter?.fitCount, 4)
   assert.equal(hzAfter?.isTarget, true)
   assert.equal(hzAfter?.addedViaTargetCities, true)
+})
+
+test('OR-language clause (Python/C++/Rust 等至少一种) never emits false C++ missing_proof or red quadrant gap when Go/Python are proved', async () => {
+  const resumeText = [
+    '- 主导高并发 Go / Golang 微服务与 Kubernetes 调度平台研发，支持多租户隔离与云原生可观测性。',
+    '- 使用 Python 开发自动化评测与数据处理链路，保障大规模线上稳定性。',
+  ].join('\n')
+  const snapshotHash = createHash('sha256')
+    .update(segmentTextForRubric(resumeText, 'R').numberedText)
+    .digest('hex')
+    .slice(0, 12)
+  const orClause = '1. 计算机、人工智能相关专业硕士及以上学历，精通 Python/C++/Rust 等至少一种编程语言，具备扎实的系统架构设计能力。'
+  const jdBody = [
+    orClause,
+    '2. 熟悉 Kubernetes 容器编排、分布式系统与高并发架构优化。',
+    '3. 具备多智能体评测体系建设经验者优先。',
+  ].join('\n')
+  const jobs = ['AlphaCo', 'BetaCo', 'GammaCo', 'DeltaCo'].flatMap((company, ci) =>
+    [0, 1].map(idx => ({
+      id: `or-lang-${ci}-${idx}`,
+      company,
+      title: 'AI Infra 资深研发工程师',
+      location: '上海',
+      jd: jdBody,
+      firstSeenAt: `2026-12-0${ci + 1}T02:00:00Z`,
+      verifiedAt: '2026-12-04T00:00:00Z',
+      match: {
+        zone: 'rubric_v2',
+        tier: 'good',
+        evaluatedAt: '2026-12-04T06:00:00Z',
+        rubric: {
+          D: 3,
+          E: 1,
+          L: 2,
+          incomplete: false,
+          snapshotHash,
+          resumeId: 'r-or',
+          jdEvidence: [{ id: 'J1', text: orClause }],
+          resumeEvidence: [],
+        },
+      },
+    })),
+  )
+
+  const res = analyzeMarketCorpus({
+    opportunities: jobs,
+    resumeText,
+    goal: 'AI Infra 资深工程师',
+    searchTerms: ['AI Infra'],
+    targetCities: ['上海'],
+    scope: 'target',
+    locale: 'zh',
+    nowMs: Date.parse('2026-12-04T12:00:00Z'),
+    basisResume: { id: 'r-or', title: '基础简历' },
+  })
+
+  assert.equal(
+    res.v3.blockerBreakdown.recurringMissingProofs.some(q => q.skillId === 'cpp' || q.skillId === 'rust' || q.text.includes('Python/C++/Rust')),
+    false,
+    'Satisfied Python/C++/Rust OR clause must never surface as top recurring missing proof',
+  )
+  assert.notEqual(res.v3.nextAction.quoteKey, 'skill:cpp')
+  const cppQuadrant = res.v3.skillQuadrant.items.find(s => s.id === 'cpp')
+  if (cppQuadrant) {
+    assert.equal(cppQuadrant.coverage, 'covered')
+    assert.equal(cppQuadrant.isOrGroup, true)
+  }
+  assert.ok(Array.isArray(res.v3.trendSeries) && res.v3.trendSeries.length >= 2)
+  assert.ok(res.companyTrackMatrix.cells.flat().some(c => typeof c.new7d === 'number'))
+})
+
+test('normalizeSearchIntent and ProfileStore strip redundant leading cities from existing v2 profiles', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-stale-goal-'))
+  try {
+    const store = new ProfileStore(dir, { goal: '', searchTerms: [], targetCities: [] })
+    await store.init()
+    await store.transact(view => {
+      view.config.goal = '上海 / 北京 / 远程的 AI 基础设施与 Agent 平台资深工程师'
+      view.intent = {
+        version: 1,
+        roleSummary: '上海 / 北京 / 远程的 AI 基础设施与 Agent 平台资深工程师',
+        searchTerms: ['AI Infra', 'Agent'],
+        includeCities: ['上海', '北京', '杭州'],
+        excludeCities: [],
+        remotePolicy: 'allowed',
+        workModes: ['remote'],
+        targetSeniority: null,
+        migrationPendingReview: false,
+        migrationNotes: [],
+      }
+    })
+    const snap = await store.snapshot({ withJds: false })
+    assert.equal(snap.intent.roleSummary, 'AI 基础设施与 Agent 平台资深工程师')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

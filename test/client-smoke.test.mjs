@@ -271,9 +271,11 @@ async function bundleIifeForIdentifierScan(entryOptions) {
   return res.outputFiles[0].text
 }
 
-test('client production bundle has zero unbound global identifiers and catches split ReferenceError regressions', async () => {
+test('client production bundle and lazy charts chunk have zero unbound global identifiers and catch split ReferenceError regressions', async () => {
   const prodBundle = await bundleIifeForIdentifierScan({ entryPoints: [join(ROOT, 'client', 'index.jsx')] })
   assert.deepEqual(extractFreeIdentifiers(prodBundle), [])
+  const chartsBundle = await bundleIifeForIdentifierScan({ entryPoints: [join(ROOT, 'client', 'market-charts.jsx')] })
+  assert.deepEqual(extractFreeIdentifiers(chartsBundle), [])
 
   const brokenBundle = await bundleIifeForIdentifierScan({
     stdin: {
@@ -923,13 +925,40 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
         marketRadar: {
           loading: false,
           basisResume: { id: 'r1', title: '产品运营简历' },
+          reports: {
+            target: {
+              generatedAt: '2026-12-03T06:30:00Z',
+              headline: 'AI 市场研判：高匹配岗集中于增长与数据分析方向',
+              marketSummary: 'Acme 等 4 家关注公司近期连续释放岗位，资深岗位更看重实验与转化指标。',
+              personalAlignment: {
+                verdict: '你已覆盖用户增长基本盘，优先将工作里的留存分析项目补入简历。',
+                strengths: [],
+                hiddenGems: [],
+                gaps: [],
+              },
+              hotTrends: [],
+              requirementProfile: { baseline: [], differentiators: [], emerging: [] },
+            },
+          },
           target: {
             activeCount: 40,
             verifiedCount: 28,
             candidateCount: 12,
             jdCount: 36,
+            roleClusters: [{ id: 'growth', label: '增长运营', shortLabel: '增长', count: 14, jobIds: ['1'] }],
+            companyTrackMatrix: {
+              companies: [{ company: 'Acme', count: 6, new7d: 2 }, { company: 'SteadyCo', count: 5, new7d: 1 }],
+              tracks: [{ id: 'growth', label: '增长运营', shortLabel: '增长', count: 14 }, { id: 'biz', label: '商业化', shortLabel: '商业化', count: 8 }],
+              cells: [[{ count: 4, new7d: 2, jobIds: ['1'] }, { count: 2, new7d: 0, jobIds: ['1'] }], [{ count: 3, new7d: 1, jobIds: ['1'] }, { count: 2, new7d: 0, jobIds: ['1'] }]],
+              maxCell: 4,
+            },
             v3: {
               meta: { evaluatedCount: 28, evaluatedD2: 20, totalOpenCount: 40, jdCount: 36, hasResume: true, resumeTooShort: false, pendingEvidenceCount: 0, lastEvaluatedAt: '2026-12-03T06:29:00Z' },
+              trendSeries: [
+                { dateKey: '2026-12-02', label: '12-02', openCount: 38, newCount: 2, closedCount: null, isSeedDay: false },
+                { dateKey: '2026-12-03', label: '12-03', openCount: 40, newCount: 3, closedCount: null, isSeedDay: false },
+              ],
+              trendMeta: { observedDays: 2, hasTrend: false, canShowClosed: false, postSeedNew7d: 5, topCluster: { id: 'growth', label: '增长运营', count: 14, jobIds: ['1'] } },
               pulse: {
                 openCount: 40,
                 evaluatedCount: 28,
@@ -986,6 +1015,14 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
                   { id: 'funnel_ops', label: '漏斗转化', count: 8, pct: 22, coverage: 'gap', evidenceTitle: '', deltaPct: 0, trend: 'steady', highSeniorPull: false, jobIds: ['1'] },
                 ],
                 maxCount: 22,
+              },
+              skillQuadrant: {
+                sufficient: true,
+                items: [
+                  { id: 'user_growth', label: '用户增长', shortLabel: '用户增长', count: 22, pct: 61, seniorPct: 35, companyCount: 4, coverage: 'covered', isOrGroup: false, evidenceTitle: '', sampleQuotes: [{ company: 'Acme', title: '高级产品运营', quote: '负责核心业务用户增长策略落地', jobId: '1' }], highSeniorPull: false, jobIds: ['1'] },
+                  { id: 'sql_bi', label: 'SQL 数据分析', shortLabel: 'SQL', count: 18, pct: 50, seniorPct: 68, companyCount: 3, coverage: 'in_work_only', isOrGroup: false, evidenceTitle: '留存分析项目', sampleQuotes: [], highSeniorPull: true, jobIds: ['2'] },
+                  { id: 'ab_testing', label: 'A/B 实验', shortLabel: 'A/B 实验', count: 12, pct: 33, seniorPct: 40, companyCount: 3, coverage: 'gap', isOrGroup: false, evidenceTitle: '', sampleQuotes: [], highSeniorPull: false, jobIds: ['3'] },
+                ],
               },
               resumeHighlights: {
                 hasResume: true,
@@ -1073,34 +1110,40 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.equal(openedResumeId, 'r1')
 
     const serializedIns = JSON.stringify(insTree)
+    assert.equal(serializedIns.includes('已有AI研判') || serializedIns.includes('AI 市场研判') || serializedIns.includes('AI Market Brief'), true, 'AI Brief renders inside dock')
     assert.equal(serializedIns.includes('另有 12 岗待筛') || serializedIns.includes('12 unscreened'), true, 'Unscreened count explicitly displayed')
     assert.equal(serializedIns.includes('+5 新开') || serializedIns.includes('+5 new'), true)
     assert.equal(serializedIns.includes('7 岗两周未更新') || serializedIns.includes('7 unchanged 14d+'), true)
-    assert.equal(serializedIns.includes('↑变多 +8%') || serializedIns.includes('↑ Rising +8%'), true)
-    assert.equal(serializedIns.includes('↓变少 -5%') || serializedIns.includes('↓ Cooling -5%'), true)
-    assert.equal(findAll(insTree, n => String(n.props?.className || '').includes('ca-ins-skill-delta')).length, 2, 'Only non-null non-zero deltaPct skills show delta pills')
     assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-skill-senior-badge').length, 1, '资深岗更看重 gated strictly to highSeniorPull === true')
     assert.equal(serializedIns.includes('api/career-agent/logo?domain=acme.example'), true)
     assert.equal(serializedIns.includes('「杭州」不在你的目标城市里，加入后净新增 2 个对口岗位') || serializedIns.includes("杭州 isn't in your targets yet — adding it unlocks 2 net new matching roles"), true)
-    assert.equal(serializedIns.includes('6 岗适合'), false, 'Off-target city bar uses marginalAddCount (+2 净新增) instead of gross fitCount (6 岗适合)')
+    assert.equal(serializedIns.includes('6 岗适合'), false, 'Off-target city row uses marginalAddCount (+2 净新增) instead of gross fitCount (6 岗适合)')
     assert.equal(serializedIns.includes('加入目标') || serializedIns.includes('Add to target'), true)
     assert.equal(serializedIns.includes('聊聊值不值得扩目标') || serializedIns.includes('Worth expanding goal?'), true)
     assert.equal(serializedIns.includes('评估职级与方向') || serializedIns.includes('Review level & track'), true)
-    assert.equal(serializedIns.includes('14 岗看中') || serializedIns.includes('14 roles'), true)
+    assert.equal(serializedIns.includes('14 岗命中') || serializedIns.includes('14 matched roles'), true)
     assert.equal(serializedIns.includes('+2 净新增') || serializedIns.includes('+2 net new'), true)
     assert.equal(serializedIns.includes('已确认 28 · 本地候选 12') || serializedIns.includes('28 verified · 12 candidates'), true)
     assert.equal(serializedIns.includes('具备大型商业化产品核心指标留存优化经验'), true)
-    assert.equal(serializedIns.includes('暂无目标岗位引用') || serializedIns.includes('Not cited by target roles yet'), true)
+    assert.equal(serializedIns.includes('暂未在目标岗位里被引用') || serializedIns.includes('Not cited by target roles yet'), true)
     assert.equal(serializedIns.includes('{quote}') || serializedIns.includes('{city}') || serializedIns.includes('{count}'), false)
+
+    // Clicking '聊聊值不值得扩目标' passes clean marginal text with NO file-looking JD attachments
+    startedPayload = null
+    const cityChatBtn = findAll(insTree, n => n.type === 'button' && String(n.props?.className || '').includes('ca-ins-city-chat-btn'))[0]
+    assert.ok(cityChatBtn)
+    cityChatBtn.props.onClick()
+    assert.equal(startedPayload?.jobs, undefined, 'Macro city expansion prompt must not dump JD chips into composer')
+    assert.match(startedPayload?.prompt || '', /净新增 2 个|2 net new/)
 
     // Company CTAs appear ONLY on anomalous rows (StaleCo + ChurnCo + SurgeCo = 3 buttons, never on Acme/SteadyCo/PeerCo)
     const companyCtas = findAll(insTree, n => n.type === 'button' && String(n.props?.className || '').includes('ca-ins-company-cta'))
     assert.equal(companyCtas.length, 3, 'Company Chat CTAs gated strictly to anomalous rows')
     assert.equal(findAll(insTree, n => String(n.props?.className || '').split(/\s+/).includes('ca-ins-company-row')).length, 6, 'Top 6 companies shown before expand')
-    assert.equal(serializedIns.includes('近期上新活跃') || serializedIns.includes('Active new openings'), true, 'Server trend=expanding maps to active badge')
-    assert.equal(serializedIns.includes('久未更新·疑挂岗') || serializedIns.includes('Stale · possibly aged'), true)
+    assert.equal(serializedIns.includes('近 7 天新收录多') || serializedIns.includes('High recent additions'), true, 'Server trend=expanding maps to active badge')
+    assert.equal(serializedIns.includes('两周未见更新') || serializedIns.includes('Unchanged 14d+'), true)
     assert.equal(serializedIns.includes('查上新还是旧岗') || serializedIns.includes('New or stale roles?'), true)
-    assert.equal(serializedIns.includes('开得多关得快') || serializedIns.includes('High open & close churn'), true)
+    assert.equal(serializedIns.includes('近期调整频繁') || serializedIns.includes('Frequent turnover'), true)
     assert.equal(serializedIns.includes('查扩招还是换人') || serializedIns.includes('Growth or backfill?'), true)
     assert.equal(serializedIns.includes('排查为什么不匹配') || serializedIns.includes('Check why 0 fit'), true)
     companyCtas[2].props.onClick()
@@ -1156,8 +1199,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       ...c, openedPostSeed7d: 0, opened28d: 0,
     }))
     const noFreshTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: noFreshProps } } })
-    assert.equal(findAll(noFreshTree, n => n.props?.className === 'ca-ins-sort-pills').length, 0, 'Sort toggle hidden when fresh signal would be a no-op')
-    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-sort-pills').length, 1, 'Sort toggle shown when fresh order differs from fit order')
+    assert.equal(findAll(noFreshTree, n => n.props?.className === 'ca-ins-sort-pills').length, 1, 'Heatmap/List toggle remains available while fresh sort pill stays hidden')
 
     // Recalibrate prompt localizes careerLevel ('ic' -> '在职进阶') and avoids '可投 0 岗' when evaluatedCount===0
     ReactShim.__reset()
@@ -1183,12 +1225,11 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     tailorBtn.props.onClick()
     assert.equal(startedPayload.sourceIds, undefined, 'Independent resume tailor prompt must not tag unrelated shareableEvidence sources')
 
-    // Covered skill row has zero action buttons; in_work_only & prioritized gap have max 1 CTA
-    const skillRows = findAll(insTree, n => n.props?.className === 'ca-ins-skill-row')
-    assert.equal(skillRows.length, 4)
-    assert.equal(findAll(skillRows[0], n => String(n.props?.className || '').includes('ca-ins-skill-cta')).length, 0, 'Covered skill row has zero buttons')
-    const weaveSkillBtn = findAll(skillRows[1], n => String(n.props?.className || '').includes('ca-ins-skill-cta'))[0]
-    assert.ok(weaveSkillBtn, 'Shareable in_work_only skill row has [写进简历]')
+    // Skill Quadrant detail strip selects actionable in_work_only skill and enforces shareable sourceIds
+    const skillDetail = findAll(insTree, n => n.props?.className === 'ca-ins-skill-detail')[0]
+    assert.ok(skillDetail, 'Quadrant renders actionable detail panel for selected skill')
+    const weaveSkillBtn = findAll(skillDetail, n => String(n.props?.className || '').includes('ca-ins-skill-cta'))[0]
+    assert.ok(weaveSkillBtn, 'Shareable in_work_only skill detail renders [写进简历]')
     weaveSkillBtn.props.onClick()
     assert.ok(startedPayload && typeof startedPayload.prompt === 'string', 'Structured handoff dispatched')
     assert.equal(startedPayload.resume?.id, 'r1')

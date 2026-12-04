@@ -22,6 +22,14 @@ export const CLIENT_CSS_FILES = Object.freeze([
   'client/styles/09-sidebar-workbench.css',
 ])
 
+export const CLIENT_EXTERNALS = Object.freeze([
+  'react',
+  'react/jsx-runtime',
+  'react-dom',
+  'react-dom/client',
+  '@deepseek-ai/dsh-client-ui-primitives',
+])
+
 /** Read and concatenate the ordered client stylesheet manifest. */
 export async function readClientCss() {
   const parts = await Promise.all(
@@ -57,16 +65,40 @@ export async function buildClientBundle({
     write,
     loader: { '.svg': 'dataurl' },
     jsx: 'transform', jsxFactory: 'React.createElement', jsxFragment: 'React.Fragment',
-    external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/dsh-client-ui-primitives'],
+    external: [...CLIENT_EXTERNALS],
     define: { __CAREER_AGENT_CSS__: JSON.stringify(css) },
     legalComments: 'linked',
     banner: {
-      js: `/* ${name} — License: MIT. Third-party notices: THIRD_PARTY_NOTICES.md */\nwindow.__ModuleLoader__.load({id:${JSON.stringify(name)},factory(require){const module={exports:{}};const exports=module.exports;`,
+      js: `/* ${name} — License: MIT. Third-party notices: THIRD_PARTY_NOTICES.md */\nwindow.__ModuleLoader__.load({id:${JSON.stringify(name)},factory(require){const module={exports:{}};const exports=module.exports;const __dshAsyncRequire=typeof require==='function'&&typeof require.async==='function'?require.async:null;`,
+    },
+    footer: { js: 'return module.exports}})' },
+  })
+}
+
+/**
+ * Bundles the on-demand ECharts Market Insights visualization chunk (`client/market-charts.jsx` -> `dist/client.market-charts.js`).
+ */
+export async function buildMarketChartsBundle({
+  outfile = fileURLToPath(new URL('dist/client.market-charts.js', here)),
+  write = true,
+} = {}) {
+  const { name } = JSON.parse(await readFile(new URL('package.json', here), 'utf8'))
+  return build({
+    entryPoints: [fileURLToPath(new URL('client/market-charts.jsx', here))],
+    outfile,
+    bundle: true, format: 'cjs', platform: 'browser', target: 'chrome120',
+    minify: true,
+    write,
+    jsx: 'transform', jsxFactory: 'React.createElement', jsxFragment: 'React.Fragment',
+    external: [...CLIENT_EXTERNALS],
+    legalComments: 'linked',
+    banner: {
+      js: `/* ${name} (market-charts) — License: MIT. Third-party notices: THIRD_PARTY_NOTICES.md */\nwindow.__ModuleLoader__.load({id:${JSON.stringify(name)},chunk:"client.market-charts.js",factory(require){const module={exports:{}};const exports=module.exports;`,
     },
     footer: { js: 'return module.exports}})' },
   })
 }
 
 if (isCliEntry(import.meta.url)) {
-  await buildClientBundle()
+  await Promise.all([buildClientBundle(), buildMarketChartsBundle()])
 }
