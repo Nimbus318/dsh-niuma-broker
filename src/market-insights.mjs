@@ -656,7 +656,7 @@ const LOCATION_RULES = [
   { id: 'xiamen', zh: '厦门', en: 'Xiamen', addToken: '厦门', patterns: compilePatterns(['厦门', 'Xiamen']) },
   { id: 'hefei', zh: '合肥', en: 'Hefei', addToken: '合肥', patterns: compilePatterns(['合肥', 'Hefei']) },
   { id: 'changsha', zh: '长沙', en: 'Changsha', addToken: '长沙', patterns: compilePatterns(['长沙', 'Changsha']) },
-  { id: 'hongkong', zh: '香港', en: 'Hong Kong', addToken: '香港', patterns: compilePatterns(['香港', 'Hong Kong', '新界', '九龙', '港岛', '香港岛', 'New Territories', 'Kowloon', 'Hong Kong Island']) },
+  { id: 'hongkong', zh: '香港', en: 'Hong Kong', addToken: '香港', patterns: compilePatterns(['香港', 'Hong Kong', '新界', /九龙(?!(?:坡|湖|山|镇|村|关))/iu, '港岛', '香港岛', 'New Territories', 'Kowloon', 'Hong Kong Island']) },
   { id: 'remote', zh: '远程 / 混合', en: 'Remote / Hybrid', addToken: '远程', patterns: compilePatterns(['远程', '居家办公', 'Remote', 'Hybrid', '混合办公', 'Distributed']) },
   { id: 'overseas', zh: '海外', en: 'Overseas', addToken: '', patterns: compilePatterns(['新加坡', 'Singapore', 'San Francisco', 'New York', 'Seattle', 'London', 'Tokyo', '硅谷', '美国', '日本', '台湾', '台北', '澳门']) },
 ]
@@ -2240,7 +2240,7 @@ export function analyzeMarketCorpus({
           ids = []
           skillJobIds.set(sid, ids)
         }
-        if (ids.length < 100) ids.push(job.id)
+        if (ids.length < INSIGHTS_ID_CAP) ids.push(job.id)
         let cset = skillCompanies.get(sid)
         if (!cset) {
           cset = new Set()
@@ -2264,7 +2264,7 @@ export function analyzeMarketCorpus({
           }
           agg.count += 1
           if (feats.isSenior) agg.seniorCount += 1
-          if (agg.jobIds.length < 100) agg.jobIds.push(job.id)
+          if (agg.jobIds.length < INSIGHTS_ID_CAP) agg.jobIds.push(job.id)
           agg.companies.add(compKey)
         }
       }
@@ -2277,7 +2277,7 @@ export function analyzeMarketCorpus({
         ids = []
         clusterJobIds.set(cid, ids)
       }
-      if (ids.length < 100) ids.push(job.id)
+      if (ids.length < INSIGHTS_ID_CAP) ids.push(job.id)
     }
 
     for (const lid of feats.locations) {

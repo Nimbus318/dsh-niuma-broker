@@ -1363,6 +1363,9 @@ test('v3 countable charts compute funnel, companyFit, normalized cityFit off-tar
   assert.equal(resolvePrimaryCity('新界', 'zh')?.label, '香港')
   assert.equal(resolvePrimaryCity('九龙', 'zh')?.label, '香港')
   assert.equal(resolvePrimaryCity('New Territories', 'en')?.label, 'Hong Kong')
+  assert.equal(resolvePrimaryCity('重庆市九龙坡区', 'zh')?.id, 'chongqing')
+  assert.notEqual(resolvePrimaryCity('九龙坡区', 'zh')?.id, 'hongkong')
+  assert.notEqual(resolvePrimaryCity('南昌市九龙湖', 'zh')?.id, 'hongkong')
 })
 
 test('dynamic JD extraction makes skillBars industry-agnostic for Finance, Legal & Supply Chain roles', () => {
@@ -2234,8 +2237,86 @@ test('readyIds >100 stay uncapped (137 === 137) and targetCities updates cities 
   assert.equal(res.v3.nextAction.kind, 'ready_to_apply')
   assert.equal(res.v3.nextAction.readyCount, 137)
   assert.equal(res.v3.nextAction.jobIds.length, 137)
+  assert.equal(res.v3.skillBars.items.find(s => s.id === 'kubernetes')?.jobIds.length, 137, 'skillBars jobIds must NOT be truncated at 100')
 
   const hzCity = res.v3.cityFit.items.find(c => c.id === 'hangzhou')
   assert.equal(hzCity?.isTarget, true)
   assert.equal(hzCity?.addedViaTargetCities, true)
+})
+
+test('Round 1 review regressions:九龙坡/九龙湖 separation, New Territories HK parity, outsideTargetCountry recovery, and atomic targetCityAdd/Remove', async () => {
+  const { buildPatrolSearchProfile, resolveCachedJobMatch } = await import('../src/job-triage.mjs')
+  const { applyTargetCitiesConfigPatch } = await import('../src/jobs-deck.mjs')
+
+  const jlCorpus = [
+    { id: 'cq-1', company: 'ChongCo', title: 'Rust 工程师', location: '重庆市九龙坡区', jd: 'Rust 后端研发，熟悉 Kubernetes。' },
+    { id: 'hk-1', company: 'HarborAI', title: 'ML Infra', location: 'New Territories', jd: 'Distributed training on Kubernetes.' },
+  ]
+  const jlInsights = analyzeMarketCorpus({
+    opportunities: jlCorpus,
+    goal: '香港 ML Infra',
+    searchTerms: ['Kubernetes'],
+    scope: 'all',
+    locale: 'zh',
+  })
+  const hkCity = jlInsights.v3.cityFit.items.find(c => c.id === 'hongkong')
+  const cqCity = jlInsights.v3.cityFit.items.find(c => c.id === 'chongqing')
+  assert.equal(hkCity?.openNow, 1, '重庆市九龙坡区 must NOT be counted as Hong Kong')
+  assert.equal(cqCity?.openNow, 1)
+
+  const hkProfile = buildPatrolSearchProfile({
+    resumeText: '- 5 年 Kubernetes 分布式系统研发经验',
+    goal: 'ML Infra',
+    searchTerms: ['Kubernetes'],
+    targetCities: ['香港'],
+  })
+  const cqMatch = resolveCachedJobMatch(null, jlCorpus[0], hkProfile, 'zh')
+  assert.doesNotMatch(cqMatch.match?.reason || '', /香港/, '重庆市九龙坡区 must not match HK target')
+  const ntMatch = resolveCachedJobMatch(null, jlCorpus[1], hkProfile, 'zh')
+  assert.match((ntMatch.match?.factSignals || []).map(f => f.detail).join(' '), /香港/, 'New Territories must match HK target in job-triage')
+
+  // Cached outsideTargetCountry stretch downgrade restores to top once Hangzhou is added via targetCities
+  const hzJob = {
+    id: 'hz-restore-1',
+    company: 'CloudHz',
+    title: 'AI Infra 资深工程师',
+    location: '杭州',
+    jd: '负责多集群 Kubernetes GPU 调度系统研发。',
+  }
+  const usShProfile = buildPatrolSearchProfile({
+    resumeText: '- 5 年 Kubernetes GPU 调度系统研发',
+    goal: '美国 / 上海 AI Infra 资深工程师',
+    searchTerms: ['AI Infra'],
+    targetCities: [],
+  })
+  const usShHzProfile = buildPatrolSearchProfile({
+    resumeText: '- 5 年 Kubernetes GPU 调度系统研发',
+    goal: '美国 / 上海 AI Infra 资深工程师',
+    searchTerms: ['AI Infra'],
+    targetCities: ['杭州'],
+  })
+  const staleCached = {
+    opportunityId: 'hz-restore-1',
+    mode: 'llm',
+    protocolVersion: 'rubric_v2',
+    tier: 'stretch',
+    reason: '官网所列地点在目标国家以外',
+    caution: '官网所列地点在目标国家以外',
+    fingerprint: usShProfile.fingerprint,
+    rubric: { version: 'rubric_v2', D: 3, E: 3, L: 2, incomplete: false, jdEvidence: [], resumeEvidence: [] },
+  }
+  const beforeRestore = resolveCachedJobMatch(staleCached, hzJob, usShProfile, 'zh')
+  assert.equal(beforeRestore.match.tier, 'stretch')
+  const afterRestore = resolveCachedJobMatch(staleCached, hzJob, usShHzProfile, 'zh')
+  assert.equal(afterRestore.match.tier, 'top', 'Adding Hangzhou must lift outsideTargetCountry downgrade')
+  assert.doesNotMatch(afterRestore.match.caution || '', /目标国家以外/)
+  assert.doesNotMatch(afterRestore.match.reason || '', /目标国家以外/)
+
+  // Atomic targetCityAdd/targetCityRemove against serialized server state preserves concurrent additions
+  let serverCities = []
+  serverCities = applyTargetCitiesConfigPatch(serverCities, { targetCityAdd: '杭州' })
+  serverCities = applyTargetCitiesConfigPatch(serverCities, { targetCityAdd: '深圳' })
+  assert.deepEqual(serverCities, ['杭州', '深圳'])
+  serverCities = applyTargetCitiesConfigPatch(serverCities, { targetCityRemove: '杭州' })
+  assert.deepEqual(serverCities, ['深圳'])
 })

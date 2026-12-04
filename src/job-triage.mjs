@@ -876,7 +876,11 @@ export function localizeCachedMatch(cached, job, profile, locale = 'zh') {
   const hiddenCompany = !explicitExcludeFactor ? (localized.breakdown.find(f => f.hiddenCompany === true) || null) : null
   const hiddenCaution = hiddenCompany ? cleanTriageNarrative(hiddenCompany.detail || '', 110) : ''
   const cachedCaution = cleanTriageNarrative(cached.caution || '', 110)
+  const cachedReason = cleanTriageNarrative(cached.reason || '', 160)
   const bakedHiddenCaution = /^(?:你曾标记暂不看该公司|Company previously hidden)$/i.test(cachedCaution)
+  const outsideCountryRe = /^(?:官网所列地点在目标国家以外|Listed location is outside your target country)$/i
+  const bakedOutsideCaution = outsideCountryRe.test(cachedCaution)
+  const bakedOutsideReason = outsideCountryRe.test(cachedReason)
 
   let resolvedCaution = cachedCaution
   let resolvedTier = cached.tier
@@ -884,16 +888,15 @@ export function localizeCachedMatch(cached, job, profile, locale = 'zh') {
     resolvedTier = 'skip'
     resolvedCaution = cleanTriageNarrative(explicitExcludeFactor.detail || '', 110) || resolvedCaution
   } else {
-    if (!hiddenCompany && bakedHiddenCaution) {
-      resolvedCaution = ''
-      if (isRubricV2Record && cached.rubric) {
-        resolvedTier = classifyRubricTierOptionA({
-          D: normalizeRubricDimension(cached.rubric.D),
-          E: normalizeRubricDimension(cached.rubric.E, { allowUnknown: true }),
-          L: normalizeRubricDimension(cached.rubric.L, { allowNull: true, allowUnknown: true }),
-          incomplete: cached.rubric.incomplete === true,
-        }) || cached.tier
-      }
+    if (!mismatchFactor && bakedOutsideCaution) resolvedCaution = ''
+    if (!hiddenCompany && bakedHiddenCaution) resolvedCaution = ''
+    if (isRubricV2Record && cached.rubric && ((!hiddenCompany && bakedHiddenCaution) || (!mismatchFactor && (bakedOutsideCaution || bakedOutsideReason)))) {
+      resolvedTier = classifyRubricTierOptionA({
+        D: normalizeRubricDimension(cached.rubric.D),
+        E: normalizeRubricDimension(cached.rubric.E, { allowUnknown: true }),
+        L: normalizeRubricDimension(cached.rubric.L, { allowNull: true, allowUnknown: true }),
+        incomplete: cached.rubric.incomplete === true,
+      }) || cached.tier
     }
     if (mismatchFactor && (resolvedTier === 'top' || resolvedTier === 'good')) {
       resolvedTier = 'stretch'
@@ -907,10 +910,13 @@ export function localizeCachedMatch(cached, job, profile, locale = 'zh') {
   }
   const finalReason = explicitExcludeFactor
     ? cleanTriageNarrative(localized.reason || explicitExcludeFactor.detail || cached.reason || '', 160)
-    : cleanTriageNarrative(cached.reason || '', 160)
+    : ((!mismatchFactor && bakedOutsideReason) ? cleanTriageNarrative(localized.reason || '', 160) : cachedReason)
+  const mismatchCaution = (!explicitExcludeFactor && mismatchFactor && (!resolvedCaution || bakedHiddenCaution))
+    ? cleanTriageNarrative(mismatchFactor.detail || '', 110)
+    : ''
   const finalCaution = (hiddenCompany && hiddenCaution && !resolvedCaution.includes(hiddenCaution))
     ? hiddenCaution
-    : (resolvedCaution || (uncertain ? cleanTriageNarrative(uncertaintyReason, 110) : ''))
+    : (mismatchCaution || resolvedCaution || (uncertain ? cleanTriageNarrative(uncertaintyReason, 110) : ''))
   return {
     opportunityId: cached.opportunityId || job?.id,
     reason: finalReason,
@@ -1168,6 +1174,7 @@ function escapeRegExp(str) {
 function hasTerm(haystackLower, term) {
   const needle = String(term || '').toLowerCase().trim()
   if (!needle) return false
+  if (needle === '九龙') return /九龙(?!(?:坡|湖|山|镇|村|关))/u.test(haystackLower)
   if (/^[a-z0-9.+#_-]+$/i.test(needle)) {
     const boundaryChars = /[+#]/.test(needle) ? 'a-z0-9_+#.-' : 'a-z0-9_.-'
     const re = new RegExp(`(?:^|[^${boundaryChars}])${escapeRegExp(needle)}(?:$|[^${boundaryChars}])`, 'i')

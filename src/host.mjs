@@ -51,7 +51,7 @@ import { createHostPostRouteHandler, jsonResponse, readJsonRequestBody, requestH
 import { createHostInspector } from './host-inspector.mjs'
 import { registerWorkbenchDshTools, sanitizeListedSalary, readMarketInsightsFromHost } from './dsh-workbench-tools.mjs'
 import { normalizeJobNotesMap } from './job-notes.mjs'
-import { normalizeTargetCitiesPatch } from './jobs-deck.mjs'
+import { applyTargetCitiesConfigPatch, normalizeTargetCitiesPatch } from './jobs-deck.mjs'
 
 export { attributeChatResumeProvenance, personalScheduleItems }
 
@@ -297,6 +297,8 @@ function validateConfig(patch, previous) {
   }
   if ('goal' in patch) next.goal = string(patch.goal, 2000, '目标', true)
   if ('targetCities' in patch) next.targetCities = normalizeTargetCitiesPatch(patch.targetCities)
+  if ('targetCityAdd' in patch) string(patch.targetCityAdd, 48, '目标城市')
+  if ('targetCityRemove' in patch) string(patch.targetCityRemove, 48, '目标城市')
   if ('hiringScope' in patch) {
     const raw = typeof patch.hiringScope === 'string' ? patch.hiringScope.trim().toLowerCase() : ''
     if (raw !== 'all' && !HIRING_SCOPES.has(raw)) throw new Error('招聘类型设置无效。')
@@ -1442,14 +1444,14 @@ export async function apply(ctx) {
       && !('mode' in patch)
       && Object.keys(preferences).length === 0
       && patchKeys.length > 0
-      && patchKeys.every(key => key === 'locale' || key === 'autoJobIntel' || key === 'tabAutocomplete' || key === 'reasoningEffort' || key === 'tabReasoningEffort' || key === 'dismissedTerms' || key === 'careerLevel' || key === 'evidenceExclusions' || key === 'targetCities')
+      && patchKeys.every(key => key === 'locale' || key === 'autoJobIntel' || key === 'tabAutocomplete' || key === 'reasoningEffort' || key === 'tabReasoningEffort' || key === 'dismissedTerms' || key === 'careerLevel' || key === 'evidenceExclusions' || key === 'targetCities' || key === 'targetCityAdd' || key === 'targetCityRemove')
     const preserveWatchSchedule = !sessionProjects
       && !('sources' in patch)
       && !('mode' in patch)
       && Object.keys(preferences).length === 0
       && patchKeys.length > 0
       && patchKeys.every(key => key === 'locale' || key === 'autoJobIntel' || key === 'tabAutocomplete' || key === 'reasoningEffort' || key === 'tabReasoningEffort' || key === 'boards'
-        || key === 'goal' || key === 'hiringScope' || key === 'searchTerms' || key === 'targetCities' || key === 'dismissedTerms' || key === 'discoverFromWeb' || key === 'personalSchedule' || key === 'careerLevel' || key === 'evidenceExclusions' || key === 'intervalMinutes')
+        || key === 'goal' || key === 'hiringScope' || key === 'searchTerms' || key === 'targetCities' || key === 'targetCityAdd' || key === 'targetCityRemove' || key === 'dismissedTerms' || key === 'discoverFromWeb' || key === 'personalSchedule' || key === 'careerLevel' || key === 'evidenceExclusions' || key === 'intervalMinutes')
     const shouldRefreshWatch = refreshWatch && !preserveWatchSchedule
     const current = await store.summary()
     if (!preserveWatchSchedule) invalidate()
@@ -1478,7 +1480,9 @@ export async function apply(ctx) {
     const nextGoalTrimmed = (next.goal || '').trim()
     const modelChanged = (next.model || '') !== (control.config.model || '') || (next.tabModel || '') !== (control.config.tabModel || '')
     await commit(nextState => {
-      nextState.config = next
+      nextState.config = ('targetCityAdd' in patch || 'targetCityRemove' in patch)
+        ? { ...(patchKeys.every(k => k === 'targetCityAdd' || k === 'targetCityRemove') ? nextState.config : next), targetCities: applyTargetCitiesConfigPatch(nextState.config?.targetCities, patch, 'targetCities' in patch ? next.targetCities : null) }
+        : next
       if (nextGoalTrimmed !== prevGoalTrimmed) {
         nextState.discoveryDirections = null
       }

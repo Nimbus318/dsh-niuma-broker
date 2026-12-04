@@ -19,7 +19,7 @@ export const CITY_ALIAS_GROUPS = [
   ['厦门', 'xiamen'],
   ['重庆', 'chongqing'],
   ['珠海', 'zhuhai'],
-  ['香港', 'hong kong', '新界', '九龙', '港岛', '香港岛'],
+  ['香港', 'hong kong', '新界', '九龙', '港岛', '香港岛', 'new territories', 'kowloon', 'hong kong island'],
   ['新加坡', 'singapore'],
   ['远程', 'remote', '居家办公'],
 ]
@@ -28,6 +28,7 @@ const REMOTE_CITY_ALIASES = new Set(['远程', 'remote', '居家办公'])
 const ALL_CITY_ALIASES = CITY_ALIAS_GROUPS.flat().sort((a, b) => b.length - a.length)
 
 function containsCityToken(textLower, alias) {
+  if (alias === '九龙') return /九龙(?!(?:坡|湖|山|镇|村|关))/u.test(textLower)
   const escaped = alias.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
   if (/^[a-z]/iu.test(alias)) {
     return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'iu').test(textLower)
@@ -54,6 +55,19 @@ export function normalizeTargetCitiesPatch(rawList) {
   return out
 }
 
+export function addCityToList(cities = [], cityToken = '') {
+  const clean = String(cityToken || '').trim().slice(0, 48).replace(/市$/u, '').trim()
+  if (!clean) return normalizeTargetCitiesPatch(Array.isArray(cities) ? cities : [])
+  return normalizeTargetCitiesPatch([...(Array.isArray(cities) ? cities : []), clean])
+}
+
+export function applyTargetCitiesConfigPatch(baseCities = [], patch = {}, nextCities = null) {
+  let out = Array.isArray(nextCities) ? nextCities : (Array.isArray(baseCities) ? baseCities : [])
+  if (typeof patch?.targetCityAdd === 'string') out = addCityToList(out, patch.targetCityAdd)
+  if (typeof patch?.targetCityRemove === 'string') out = removeCityFromList(out, patch.targetCityRemove)
+  return normalizeTargetCitiesPatch(out)
+}
+
 export function removeCityFromList(cities = [], cityToken = '') {
   const clean = String(cityToken || '').trim().replace(/市$/u, '').trim().toLowerCase()
   const targetGroup = CITY_ALIAS_GROUPS.find(g => g.includes(clean))
@@ -76,6 +90,7 @@ export function appendCityToGoal(goal = '', cityToken = '') {
 
   const tokenPattern = ALL_CITY_ALIASES
     .map(a => {
+      if (a === '九龙') return '九龙(?!(?:坡|湖|山|镇|村|关))'
       const esc = a.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
       return /^[a-z]/iu.test(a) ? `(?<![a-z0-9])${esc}(?![a-z0-9])` : esc
     })

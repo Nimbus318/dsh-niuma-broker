@@ -438,14 +438,17 @@
 .ca-ins-dock-cell.is-featured + .ca-ins-dock-cell::before {
   opacity: 0;
 }
+.ca-ins-dock-cell:disabled {
+  cursor: default;
+}
 @media (hover: hover) {
-  .ca-ins-dock-cell:hover {
+  .ca-ins-dock-cell:not(:disabled):hover {
     background: color-mix(in srgb, var(--ca-bg) 82%, transparent);
     box-shadow:
       0 2px 8px rgba(15, 23, 42, 0.05),
       inset 0 0 0 0.5px color-mix(in srgb, var(--ca-line) 90%, transparent);
   }
-  .ca-ins-dock-cell.is-featured:hover {
+  .ca-ins-dock-cell.is-featured:not(:disabled):hover {
     background: var(--ca-bg);
     box-shadow:
       0 4px 12px color-mix(in srgb, var(--ca-blue) 12%, transparent),

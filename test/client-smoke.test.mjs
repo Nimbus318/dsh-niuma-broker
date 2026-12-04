@@ -1105,12 +1105,29 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     longBulletBtn.props.onClick()
     assert.ok(exploredFilters.at(-1)?.label && exploredFilters.at(-1).label.length <= 20, 'Resume bullet jump label is truncated cleanly')
 
-    // Adding Hangzhou updates config.targetCities (NOT config.goal)
+    // Adding Hangzhou uses atomic targetCityAdd (NOT overwriting goal or full array)
     actCalls = []
     const addCityBtn = findAll(insTree, n => n.type === 'Button' && (n.props?.children === '加入目标' || n.props?.children === 'Add to target'))[0]
     assert.ok(addCityBtn)
     await addCityBtn.props.onClick()
-    assert.deepEqual(actCalls[0], { action: 'configure', args: { config: { targetCities: ['杭州'] } } }, 'City add must patch config.targetCities without mutating goal')
+    assert.deepEqual(actCalls[0], { action: 'configure', args: { config: { targetCityAdd: '杭州' } } }, 'City add must dispatch atomic targetCityAdd')
+
+    // Zero readyCount with non-empty fitIds disables Tile 2 jump and never falls back to fitIds
+    ReactShim.__reset()
+    exploredFilters = []
+    let zeroOpenedJobs = 0
+    const zeroReadyProps = buildMatureProps(true)
+    zeroReadyProps.onOpenJobs = () => { zeroOpenedJobs += 1 }
+    zeroReadyProps.state.marketRadar.target.v3.pulse.readyCount = 0
+    zeroReadyProps.state.marketRadar.target.v3.pulse.readyTopCount = 0
+    zeroReadyProps.state.marketRadar.target.v3.pulse.readyGoodCount = 0
+    zeroReadyProps.state.marketRadar.target.v3.pulse.readyIds = []
+    const zeroReadyTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: zeroReadyProps } } })
+    const zeroReadyTile = findAll(zeroReadyTree, n => n.type === 'button' && String(n.props?.className || '').includes('is-featured'))[0]
+    assert.equal(zeroReadyTile?.props?.disabled, true, 'Ready=0 featured tile must be disabled')
+    zeroReadyTile?.props?.onClick?.()
+    assert.equal(exploredFilters.length, 0, 'Clicking 0-ready tile must never open stretch/fit fallback IDs')
+    assert.equal(zeroOpenedJobs, 0)
 
     // Company sort toggle is hidden when all companies are initial seed / fresh order matches fit order
     ReactShim.__reset()

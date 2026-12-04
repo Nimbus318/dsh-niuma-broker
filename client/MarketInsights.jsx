@@ -4,7 +4,6 @@ import CompanyAvatar from './CompanyAvatar.jsx'
 import { EmptySearchEmblem, FitTargetEmblem, IntelEmblem, PatrolEmblem, ResumeChipBadge } from './Emblems.jsx'
 import { readableDate } from './shared.js'
 import { useI18n } from './i18n.jsx'
-import { CITY_ALIAS_GROUPS, removeCityFromList } from '../src/jobs-deck.mjs'
 
 const list = value => (Array.isArray(value) ? value : [])
 
@@ -12,17 +11,6 @@ function truncateChipLabel(text, max = 20) {
   const clean = String(text || '').replace(/\s+/gu, ' ').trim()
   if (clean.length <= max) return clean
   return `${clean.slice(0, max - 1)}…`
-}
-
-function addCityToList(cities = [], cityToken = '') {
-  const clean = String(cityToken || '').trim().replace(/市$/u, '').trim()
-  if (!clean) return list(cities)
-  const low = clean.toLowerCase()
-  const group = CITY_ALIAS_GROUPS.find(g => g.includes(low))
-  const aliases = new Set(group || [low])
-  const existing = list(cities).map(c => String(c || '').trim()).filter(Boolean)
-  if (existing.some(c => aliases.has(c.replace(/市$/u, '').trim().toLowerCase()))) return existing
-  return [...existing, clean]
 }
 
 function formatCareerLevelLabel(careerLevel, t) {
@@ -489,9 +477,7 @@ export default function MarketInsights({
   const displayReadyCount = hasReadyBreakdown ? rawPulse.readyCount : pulseFitCount
   const displayReadyTopCount = rawPulse.readyTopCount ?? pulseTopCount
   const displayReadyGoodCount = rawPulse.readyGoodCount ?? pulseGoodCount
-  const displayReadyIds = (hasReadyBreakdown && list(rawPulse.readyIds).length > 0)
-    ? list(rawPulse.readyIds)
-    : pulseFitIds
+  const displayReadyIds = hasReadyBreakdown ? list(rawPulse.readyIds) : pulseFitIds
   const missingProofIds = list(rawPulse.missingProofIds ?? rawBlockers.missingProofIds)
   const levelGapIds = list(rawPulse.levelGapIds ?? rawBlockers.levelGapIds)
   const nearFitIds = [...new Set([...missingProofIds, ...levelGapIds])]
@@ -628,12 +614,9 @@ export default function MarketInsights({
   const handleAddTargetCity = async city => {
     const token = city?.addToken || city?.label || ''
     if (!token || addingCityId) return
-    const current = list(config.targetCities)
-    const nextCities = addCityToList(current, token)
-    if (nextCities.length === current.length) return
     setAddingCityId(city.id)
     try {
-      await act('configure', { config: { targetCities: nextCities } }, t('insights.cityAddedToast', { city: city.label }))
+      await act('configure', { config: { targetCityAdd: token } }, t('insights.cityAddedToast', { city: city.label }))
     } finally {
       setAddingCityId('')
     }
@@ -642,12 +625,9 @@ export default function MarketInsights({
   const handleRemoveTargetCity = async city => {
     const token = city?.addToken || city?.label || ''
     if (!token || addingCityId) return
-    const current = list(config.targetCities)
-    const nextCities = removeCityFromList(current, token)
-    if (nextCities.length === current.length) return
     setAddingCityId(city.id)
     try {
-      await act('configure', { config: { targetCities: nextCities } }, t('insights.cityRemovedToast', { city: city.label }))
+      await act('configure', { config: { targetCityRemove: token } }, t('insights.cityRemovedToast', { city: city.label }))
     } finally {
       setAddingCityId('')
     }
@@ -1039,11 +1019,10 @@ export default function MarketInsights({
               <button
                 type="button"
                 className="ca-ins-dock-cell is-featured"
-                onClick={() => (
-                  displayReadyIds.length > 0
-                    ? jumpToTermJobs(t('insights.pulseReadyTitle'), displayReadyIds)
-                    : onOpenJobs?.()
-                )}
+                disabled={displayReadyIds.length === 0}
+                onClick={() => {
+                  if (displayReadyIds.length > 0) jumpToTermJobs(t('insights.pulseReadyTitle'), displayReadyIds)
+                }}
               >
                 <div className="ca-ins-dock-cell-head">
                   <FitTargetEmblem size={24} />
@@ -1058,11 +1037,10 @@ export default function MarketInsights({
               <button
                 type="button"
                 className="ca-ins-dock-cell"
-                onClick={() => (
-                  nearFitIds.length > 0
-                    ? jumpToTermJobs(t('insights.pulseNearFitTitle'), nearFitIds)
-                    : onOpenJobs?.()
-                )}
+                disabled={nearFitIds.length === 0}
+                onClick={() => {
+                  if (nearFitIds.length > 0) jumpToTermJobs(t('insights.pulseNearFitTitle'), nearFitIds)
+                }}
               >
                 <div className="ca-ins-dock-cell-head">
                   <IntelEmblem size={24} active />
