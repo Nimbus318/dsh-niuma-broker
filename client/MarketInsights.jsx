@@ -1410,6 +1410,9 @@ export default function MarketInsights({
                           {!city.isTarget && (
                             <span className="ca-ins-offtarget-tag">{t('insights.cityOffTargetTag')}</span>
                           )}
+                          {city.addedViaTargetCities && (
+                            <span className="ca-ins-added-city-tag">{t('insights.cityAddedTag')}</span>
+                          )}
                         </span>
                         <span className="ca-ins-bar-track" aria-hidden="true">
                           {val > 0 && (

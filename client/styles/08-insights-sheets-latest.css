@@ -850,7 +850,7 @@
 }
 .ca-ins-bar-row {
   display: grid;
-  grid-template-columns: minmax(86px, 114px) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(86px, 124px) minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   width: 100%;
@@ -890,6 +890,15 @@
   font-weight: 600;
   color: var(--ca-warn);
   background: color-mix(in srgb, var(--ca-warn) 10%, transparent);
+  flex: none;
+}
+.ca-ins-added-city-tag {
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ca-blue);
+  background: color-mix(in srgb, var(--ca-blue) 10%, transparent);
   flex: none;
 }
 .ca-ins-bar-track {

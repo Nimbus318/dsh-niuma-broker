@@ -675,7 +675,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
             inSidebar: true,
             externalFilter: { company: { key: 'greenhouse:acme', label: 'Acme' }, nonce: 1 },
             state: {
-              config: { goal: 'AI Infra', mode: 'search', boards: [{ provider: 'greenhouse', slug: 'acme', company: 'Acme' }], searchTerms: ['GPU'] },
+              config: { goal: 'AI Infra', targetCities: ['杭州'], mode: 'search', boards: [{ provider: 'greenhouse', slug: 'acme', company: 'Acme' }], searchTerms: ['GPU'] },
               opportunities: [{ id: 'o1', company: 'Acme', title: 'GPU Infra', stage: 'discovered', sourceId: 'greenhouse:acme' }],
               evidence: [],
               resumes: [],
@@ -695,6 +695,8 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       },
     })
     const compactJobsTree = renderCompactWatchJobs()
+    assert.equal(findAll(compactJobsTree, n => n.props?.className === 'ca-goal-city-badge').length, 1, 'Goal anchor pill surfaces added targetCities badge')
+    assert.equal(JSON.stringify(findAll(compactJobsTree, n => n.props?.className === 'ca-goal-city-badge')[0]).includes('杭州'), true)
     assert.equal(findAll(compactJobsTree, n => n.props?.className === 'ca-watch-strip').length, 0, 'Compact patrol strip starts folded even when a company filter is active')
     const expandWatchBtn = findAll(compactJobsTree, n => n.type === 'button' && n.props?.className === 'ca-watch-fold-btn')[0]
     assert.ok(expandWatchBtn)
@@ -1111,6 +1113,18 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.ok(addCityBtn)
     await addCityBtn.props.onClick()
     assert.deepEqual(actCalls[0], { action: 'configure', args: { config: { targetCityAdd: '杭州' } } }, 'City add must dispatch atomic targetCityAdd')
+
+    // City added via targetCities renders clear 已加目标 badge alongside 移出 action
+    ReactShim.__reset()
+    const addedCityProps = buildMatureProps(true)
+    addedCityProps.state.config.targetCities = ['杭州']
+    addedCityProps.state.marketRadar.target.v3.cityFit.items = [
+      { id: 'beijing', label: '北京', addToken: '北京', isTarget: true, addedViaTargetCities: false, openNow: 18, evaluatedCount: 14, topCount: 5, goodCount: 3, fitCount: 8, fitJobIds: ['1'], allJobIds: ['1'] },
+      { id: 'hangzhou', label: '杭州', addToken: '杭州', isTarget: true, addedViaTargetCities: true, openNow: 12, evaluatedCount: 10, topCount: 4, goodCount: 2, fitCount: 6, fitJobIds: ['2'], allJobIds: ['2'] },
+    ]
+    addedCityProps.state.marketRadar.target.v3.cityFit.offTargetHighlight = null
+    const addedCityTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: addedCityProps } } })
+    assert.equal(findAll(addedCityTree, n => n.props?.className === 'ca-ins-added-city-tag').length, 1, 'City added via targetCities shows clear badge')
 
     // Zero readyCount with non-empty fitIds disables Tile 2 jump and never falls back to fitIds
     ReactShim.__reset()

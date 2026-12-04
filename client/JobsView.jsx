@@ -1,6 +1,6 @@
 import React from 'react'
 import { DEFAULT_TRIAGE_BATCH_LIMIT, matchesJobFilter, migrateBoardsToHiringScope, reconcileJobSources, resolveDefaultHiringScope, TRIAGE_PROGRESS_CELLS } from '../src/job-view-scope.mjs'
-import { SAVED_STAGE_SET, exposureBucketOf, isSpotlightEligibleJob, localDayKey, recordBatchSkipExposure, selectSpotlightBatch } from '../src/jobs-deck.mjs'
+import { SAVED_STAGE_SET, addCityToList, exposureBucketOf, isSpotlightEligibleJob, localDayKey, recordBatchSkipExposure, removeCityFromList, selectSpotlightBatch } from '../src/jobs-deck.mjs'
 import { buildBoardsTogglePatch, formatBoardScanToast } from '../src/automation-toggles.mjs'
 import { Button, SegmentedControl, StateDot, Switch, Tag, TextShimmer, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives'
 import { buildCuaCollectPrompt } from '../src/cua-prompt.mjs'
@@ -450,11 +450,17 @@ function GoalEditorPanel({ config, patrolProfile, act, busy, isFirstTime, onDone
   const [hiringScope, setHiringScope] = React.useState(() => initialScope)
   const [syncBoards, setSyncBoards] = React.useState(true)
   const [terms, setTerms] = React.useState(() => list(config.searchTerms))
+  const [targetCities, setTargetCities] = React.useState(() => list(config.targetCities))
   const [dismissedTerms, setDismissedTerms] = React.useState(() => list(config.dismissedTerms))
   const [aiSuggestions, setAiSuggestions] = React.useState(() => list(patrolProfile?.suggestedTerms))
   const [suggestLoading, setSuggestLoading] = React.useState(false)
   const [termInput, setTermInput] = React.useState('')
+  const [cityInput, setCityInput] = React.useState('')
   const [saving, setSaving] = React.useState(false)
+
+  React.useEffect(() => {
+    setTargetCities(list(config.targetCities))
+  }, [JSON.stringify(list(config.targetCities))])
 
   const currentBoards = React.useMemo(() => list(config.boards), [config.boards])
   const migrationPreview = React.useMemo(
@@ -583,6 +589,8 @@ function GoalEditorPanel({ config, patrolProfile, act, busy, isFirstTime, onDone
   }
 
   const removeTerm = target => setTerms(cur => cur.filter(item => item !== target))
+  const addCity = raw => setTargetCities(cur => addCityToList(cur, raw))
+  const removeCity = target => setTargetCities(cur => removeCityFromList(cur, target))
 
   const submit = async event => {
     event.preventDefault()
@@ -591,6 +599,8 @@ function GoalEditorPanel({ config, patrolProfile, act, busy, isFirstTime, onDone
     const finalTerms = pendingTerm && !terms.some(item => item.toLowerCase() === pendingTerm.toLowerCase())
       ? [...terms, pendingTerm].slice(0, 24)
       : terms
+    const pendingCity = cityInput.trim()
+    const finalCities = pendingCity ? addCityToList(targetCities, pendingCity) : targetCities
     setSaving(true)
     try {
       const runner = typeof act?.background === 'function' ? act.background : act
@@ -598,6 +608,7 @@ function GoalEditorPanel({ config, patrolProfile, act, busy, isFirstTime, onDone
         goal: goal.trim(),
         hiringScope,
         searchTerms: finalTerms,
+        targetCities: finalCities,
         dismissedTerms,
         ...(showSyncOption && syncBoards ? { boards: migrationPreview.nextBoards } : {}),
       }
@@ -606,6 +617,7 @@ function GoalEditorPanel({ config, patrolProfile, act, busy, isFirstTime, onDone
       }, t('jobs.goalSavedToast'))
       if (reply?.ok) {
         setTermInput('')
+        setCityInput('')
         onDone?.()
       }
     } finally {
@@ -614,7 +626,8 @@ function GoalEditorPanel({ config, patrolProfile, act, busy, isFirstTime, onDone
   }
 
   const scopeChanged = hiringScope !== (config.hiringScope || '')
-  const canSave = Boolean(goal.trim() || terms.length > 0 || termInput.trim() || scopeChanged)
+  const citiesChanged = JSON.stringify(targetCities) !== JSON.stringify(list(config.targetCities))
+  const canSave = Boolean(goal.trim() || terms.length > 0 || termInput.trim() || targetCities.length > 0 || cityInput.trim() || citiesChanged || scopeChanged)
 
   return (
     <form className="ca-goal-editor-card" data-surface="goal-editor" onSubmit={submit}>
@@ -689,6 +702,33 @@ function GoalEditorPanel({ config, patrolProfile, act, busy, isFirstTime, onDone
           {saving ? t('common.saving') : t('common.save')}
         </Button>
       </div>
+
+      {(targetCities.length > 0 || goal.trim()) && (
+        <div className="ca-goal-editor-terms">
+          <span className="ca-goal-terms-label">{t('jobs.goalCitiesLabel')}</span>
+          <div className="ca-goal-terms-list">
+            {targetCities.map(city => (
+              <span key={city} className="ca-term-chip is-selected">
+                <span>{city}</span>
+                <button type="button" aria-label={t('jobs.goalRemoveCityAria', { city })} onClick={() => removeCity(city)}>×</button>
+              </span>
+            ))}
+            <input
+              className="ca-goal-term-input"
+              value={cityInput}
+              placeholder={t('jobs.goalAddCityPh')}
+              onChange={e => setCityInput(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ',') {
+                  e.preventDefault()
+                  addCity(cityInput)
+                  setCityInput('')
+                }
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       <div className="ca-goal-editor-terms">
         <span className="ca-goal-terms-label">{t('jobs.goalKeywordsLabel')}</span>
@@ -861,7 +901,8 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const userScope = resolveDefaultHiringScope(config)
   const trackTag = hiringScopeLabel(userScope, t)
   const goalTerms = list(config.searchTerms)
-  const hasGoal = Boolean((config.goal || '').trim() || goalTerms.length > 0 || config.hiringScope)
+  const extraTargetCities = list(config.targetCities)
+  const hasGoal = Boolean((config.goal || '').trim() || goalTerms.length > 0 || extraTargetCities.length > 0 || config.hiringScope)
   const showGoalEditor = goalEditing || (!hasGoal && !goalGuideDismissed)
   const triage = state.triageSummary ?? null
   const focusedJobId = typeof focusedJob === 'string' ? focusedJob : focusedJob?.id ?? null
@@ -1369,6 +1410,11 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
             <span className="ca-goal-anchor-text">
               {config.goal ? config.goal : goalTerms.length > 0 ? goalTerms.slice(0, 3).join(' · ') : t('jobs.goalSetPrompt')}
             </span>
+            {extraTargetCities.length > 0 && (
+              <span className="ca-goal-city-badge" title={t('jobs.goalCitiesTitle', { cities: extraTargetCities.join(' / ') })}>
+                + {extraTargetCities.join(' · ')}
+              </span>
+            )}
             {config.goal && goalTerms.length > 0 && (
               <span className="ca-goal-anchor-meta">{t('jobs.goalKeywordsCount', { count: goalTerms.length })}</span>
             )}
