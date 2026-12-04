@@ -1186,6 +1186,36 @@ function isEvaluatedJob(job) {
   return m.zone === 'legacy_v1' || m.mode === 'llm'
 }
 
+const EXEMPT_RESUME_SECTION_RE = /(?:教育|学历|毕业|获奖|荣誉|奖项|证书|资格|论文|专利|竞赛|基本信息|个人信息|联系方式|求职意向|语言能力|自我评价|education|academic|honors?|awards?|certifications?|publications?|contact|profile|objective|languages?)/iu
+const CREDENTIAL_RESUME_LINE_RE = /(?:\b(?:GPA|CGPA|SAT|GRE|TOEFL|IELTS|CET-?[46]|ACM[-–\s]?ICPC|ICPC)\b|绩点|前\s*\d+\s*%|奖学金|[一二三]等奖|金[奖牌]|银[奖牌]|铜[奖牌]|学位|本科|硕士|博士|双一流|985|211|\b(?:Bachelor|Master|Ph\.?D|B\.?S\.?|M\.?S\.?|Dean'?s\s+List|Scholarship)\b)/iu
+const PROFILE_META_LINE_RE = /^(?:姓名|性别|年龄|出生|籍贯|学历|政治面貌|工作年限|当前状态|期望薪资|期望城市|到岗时间|外语|语言)\s*[:：]/iu
+const DATE_HEADER_ONLY_RE = /^[^。！？!?]{0,30}(?:19|20)\d{2}[./年-]\d{1,2}\s*[-–~至到]\s*(?:(?:19|20)\d{2}[./年-]\d{1,2}|至今|Present|Now)[^。！？!?]{0,18}$/iu
+
+function isInExemptResumeSection(sourceText = '', offset = 0) {
+  if (!sourceText || !Number.isFinite(offset) || offset <= 0) return false
+  const lines = sourceText.slice(0, offset).split('\n')
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const t = lines[i].trim()
+    if (!t) continue
+    if (/^#{1,6}\s+/.test(t)) {
+      return EXEMPT_RESUME_SECTION_RE.test(t.replace(/^#{1,6}\s+/, '').trim())
+    }
+    if (/^(?:教育背景|教育经历|荣誉奖项|获奖情况|基本信息|联系方式|求职意向|Education|Honors?|Awards?)\s*[:：]?\s*$/iu.test(t)) {
+      return true
+    }
+  }
+  return false
+}
+
+function isSubstantiveWorkSegment(seg, sourceText = '') {
+  const cleaned = cleanResumeHighlightText(seg?.text || '', 120)
+  if (!cleaned || cleaned.length < 14) return false
+  if (CREDENTIAL_RESUME_LINE_RE.test(cleaned) || PROFILE_META_LINE_RE.test(cleaned) || DATE_HEADER_ONLY_RE.test(cleaned)) {
+    return false
+  }
+  return !isInExemptResumeSection(sourceText, seg?.start)
+}
+
 function cleanResumeHighlightText(raw = '', maxLen = 110) {
   const cleaned = String(raw || '')
     .replace(/\n+#+\s+[^\n]*/gu, '')
@@ -1623,7 +1653,7 @@ export function computeInsightsV3({
     .slice(0, 3)
 
   const substantiveSegments = resumeSegmentsObj.segments.filter(
-    s => s?.text && cleanResumeHighlightText(s.text, 120).length >= 14,
+    s => isSubstantiveWorkSegment(s, resumeSegmentsObj.text),
   )
   const unusedSegs = matchedResumeEvalCount >= 5
     ? substantiveSegments.filter(s => !segHits.has(s.id))

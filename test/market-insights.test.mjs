@@ -2339,3 +2339,48 @@ test('Round 1 review regressions:九龙坡/九龙湖 separation, New Territories
   serverCities = applyTargetCitiesConfigPatch(serverCities, { targetCityRemove: '杭州' })
   assert.deepEqual(serverCities, ['深圳'])
 })
+
+test('unusedLines excludes education, GPA, scholarships, and award segments', async () => {
+  const { createHash } = await import('node:crypto')
+  const { segmentTextForRubric } = await import('../src/triage-rubric.mjs')
+  const resumeText = [
+    '# 林予安',
+    '## 工作经历',
+    '- 主导千卡级 GPU 调度系统设计与混部治理，提升集群利用率至 69%。',
+    '- 负责日常周报汇总与团队行政排班协调工作。',
+    '## 教育背景',
+    '- 清华大学 计算机科学与技术 本科 (2016.09 - 2020.06)',
+    '- GPA 3.74 / 4.0（前 12%），一等奖学金，ACM-ICPC 区域赛银牌。',
+  ].join('\n')
+  const segs = segmentTextForRubric(resumeText, 'R')
+  const snapshotHash = createHash('sha256').update(segs.numberedText).digest('hex').slice(0, 12)
+  const citedSeg = segs.segments.find(s => s.text.includes('千卡级 GPU'))
+  const jobs = Array.from({ length: 6 }, (_, i) => ({
+    id: `eduj-${i + 1}`,
+    company: `Co${i + 1}`,
+    title: 'AI Infra 工程师',
+    location: '上海',
+    jd: '负责千卡级 GPU 调度与 Kubernetes 基础设施建设。',
+    match: {
+      zone: 'rubric_v2',
+      tier: 'top',
+      evaluatedAt: '2026-12-04T00:00:00Z',
+      rubric: {
+        D: 3, E: 3, L: 2, incomplete: false, snapshotHash, resumeId: 'r-edu',
+        jdEvidence: [], resumeEvidence: citedSeg ? [{ id: citedSeg.id, text: citedSeg.text }] : [],
+      },
+    },
+  }))
+  const res = analyzeMarketCorpus({
+    opportunities: jobs,
+    resumeText,
+    goal: '上海 AI Infra',
+    searchTerms: ['GPU调度'],
+    scope: 'all',
+    locale: 'zh',
+    basisResume: { id: 'r-edu', title: '基础简历' },
+  })
+  const unusedTexts = res.v3.resumeHighlights.unusedLines.map(l => l.text)
+  assert.equal(unusedTexts.some(t => /GPA|奖学金|ACM|清华|本科/.test(t)), false, `Education/GPA/award must NOT appear in unusedLines: ${unusedTexts.join(' | ')}`)
+  assert.equal(unusedTexts.some(t => t.includes('日常周报')), true, 'Uncited work bullet still appears in unusedLines')
+})
