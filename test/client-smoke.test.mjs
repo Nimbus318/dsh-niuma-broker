@@ -779,102 +779,58 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     const evalButtons = findAll(emptySpotTree, n => n.type === 'Button' && n.props?.variant === 'primary')
     assert.equal(evalButtons.length, 1, 'Empty spotlight deck must offer eval CTA when pending manual jobs exist')
 
-    // 9. Redesigned MarketInsights mounts cleanly with truthful funnel, companyFit, cityFit, and skillBars
-    let openedResumeId = ''
+    // 9. Insights v4: Day-1 honest banner, 4-band mature layout, gating, anomaly-only company CTAs, Band 4, and privacy gate
     ReactShim.__reset()
-    const insTree = renderTree({
+    let day1OpenedJobs = 0
+    const day1Tree = renderTree({
       type: I18nProvider,
       props: {
         children: {
           type: MarketInsights,
           props: {
             state: {
-              config: { goal: '上海 / 北京产品运营' },
+              config: { goal: '北京产品运营', sendToModel: false },
               evidence: [],
+              resumes: [],
+              opportunities: [],
               activeOperations: [],
               marketRadar: {
                 loading: false,
-                basisResume: { id: 'r1', title: '产品运营简历' },
-                reports: {
-                  target: {
-                    report: {
-                      headline: '增长岗需求稳定，策略复盘加分明显',
-                      hotTrends: [{ title: 'AI 增长运营', heat: 'surging', signal: '近期招聘增多', skills: ['用户增长'] }],
-                      personalAlignment: {
-                        verdict: '整体方向贴合',
-                        strengths: [{ point: '留存体系经验', detail: '与核心指标匹配' }],
-                        gaps: [{ skill: 'A/B 实验归因', priority: 'high', why: '高频被问到' }],
-                      },
-                      requirementProfile: { baseline: ['用户增长'], differentiators: [], emerging: [] },
-                    },
-                    sample: { jdCount: 36 },
-                  },
-                },
+                basisResume: null,
                 target: {
-                  activeCount: 40,
-                  jdCount: 36,
+                  activeCount: 18,
+                  jdCount: 18,
                   v3: {
-                    meta: { evaluatedCount: 28, evaluatedD2: 20, totalOpenCount: 40, jdCount: 36, hasResume: true, resumeTooShort: false, pendingEvidenceCount: 0, lastEvaluatedAt: '2026-12-03T06:29:00Z' },
-                    funnel: {
-                      openCount: 40,
-                      evaluatedCount: 28,
-                      topCount: 10,
-                      goodCount: 6,
-                      fitCount: 16,
-                      inProgressCount: 2,
-                      newFit7dCount: 3,
-                      evaluatedIds: ['1'],
-                      fitIds: ['1', '2'],
-                      inProgressIds: ['3'],
-                      newFit7dIds: ['1'],
-                    },
+                    meta: { evaluatedCount: 0, evaluatedD2: 0, totalOpenCount: 18, jdCount: 18, hasResume: false, resumeTooShort: false, pendingEvidenceCount: 0 },
+                    pulse: { openCount: 18, evaluatedCount: 0, unscreenedCount: 18, totalCompanies: 4, isDay1SeedOnly: true, postSeed7dSeries: [], postSeedNew7d: 0, stale14dCount: 0, topCount: 0, goodCount: 0, fitCount: 0, missingProofCount: 0, levelGapCount: 0 },
+                    hasShareableEvidence: false,
                     companyFit: {
-                      items: Array.from({ length: 8 }, (_, i) => ({
-                        company: i === 0 ? 'Acme' : `PeerCo${i}`,
-                        sampleUrl: i === 0 ? 'https://acme.example/jobs/1' : '',
-                        openNow: 6,
-                        evaluatedCount: 5,
-                        topCount: i === 0 ? 4 : 2,
-                        goodCount: 1,
-                        fitCount: i === 0 ? 5 : 3,
-                        lowSample: i > 0,
-                        fitJobIds: ['1'],
-                        allJobIds: ['1'],
-                      })),
-                      totalCompanies: 8,
-                      hasEvaluated: true,
-                      maxBarValue: 5,
-                    },
-                    cityFit: {
                       items: [
-                        { id: 'beijing', label: '北京', addToken: '北京', isTarget: true, openNow: 18, evaluatedCount: 14, topCount: 5, goodCount: 3, fitCount: 8, fitJobIds: ['1'], allJobIds: ['1'] },
-                        { id: 'hangzhou', label: '杭州', addToken: '杭州', isTarget: false, openNow: 12, evaluatedCount: 10, topCount: 4, goodCount: 2, fitCount: 6, fitJobIds: ['2'], allJobIds: ['2'] },
+                        { company: 'SeedCo', openNow: 6, evaluatedCount: 0, topCount: 0, goodCount: 0, fitCount: 0, openedPostSeed7d: 0, opened28d: 0, closed28d: null, stale14dCount: 0, trend: 'seed', fitJobIds: [], allJobIds: ['s1'] },
                       ],
-                      totalCities: 2,
-                      hasCityFilter: true,
-                      hasEvaluated: true,
-                      maxBarValue: 8,
-                      offTargetHighlight: { id: 'hangzhou', label: '杭州', addToken: '杭州', isTarget: false, openNow: 12, fitCount: 6, fitJobIds: ['2'], allJobIds: ['2'] },
+                      totalCompanies: 4,
+                      hasEvaluated: false,
+                      maxBarValue: 6,
                     },
+                    cityFit: { items: [], totalCities: 0, hasCityFilter: false, hasEvaluated: false, maxBarValue: 1, offTargetHighlight: null },
                     skillBars: {
                       items: [
-                        { id: 'user_growth', label: '用户增长', count: 22, pct: 61, coverage: 'covered', evidenceTitle: '', jobIds: ['1'] },
-                        { id: 'sql_bi', label: 'SQL 数据分析', count: 18, pct: 50, coverage: 'in_work_only', evidenceTitle: '留存分析项目', jobIds: ['2'] },
-                        { id: 'ab_testing', label: 'A/B 实验', count: 12, pct: 33, coverage: 'gap', evidenceTitle: '', jobIds: ['3'] },
+                        { id: 'user_growth', label: '用户增长', count: 10, pct: 56, coverage: 'gap', deltaPct: null, trend: 'steady', highSeniorPull: false, jobIds: ['s1'] },
                       ],
-                      maxCount: 22,
+                      maxCount: 10,
                     },
-                    nextAction: { kind: 'missing_proof', quoteKey: 'k1', quoteText: '独立负责核心业务增长与转化复盘', jobCount: 2, companyCount: 2, jobIds: ['2', '4'] },
+                    resumeHighlights: { hasResume: false, resumeTooShort: false, matchedEvalCount: 0, staleEvalCount: 0, topLines: [{ id: 'l1', text: '不应该显示', jobCount: 3, jobIds: [] }], unusedCount: 0, unusedLines: [] },
+                    nextAction: { kind: 'need_eval', evaluatedCount: 0, jdCount: 18, staleOnly: false },
                   },
                 },
-                all: { activeCount: 40, jdCount: 36 },
+                all: { activeCount: 18, jdCount: 18 },
               },
             },
             act: noopAct,
             busy: '',
             onExploreJobs: () => {},
-            onOpenJobs: () => {},
-            onOpenResume: id => { openedResumeId = id || '' },
+            onOpenJobs: () => { day1OpenedJobs += 1 },
+            onOpenResume: () => {},
             onResumeWithPrompt: () => {},
             onStartSession: () => {},
             onSources: () => {},
@@ -882,42 +838,205 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
         },
       },
     })
-    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-funnel').length, 1)
-    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-charts-grid').length, 1)
+    assert.equal(findAll(day1Tree, n => n.props?.className === 'ca-ins-day1-banner').length, 1, 'Day-1 renders honest 2-part banner')
+    assert.equal(findAll(day1Tree, n => n.props?.className === 'ca-ins-pulse-grid').length, 0, 'Day-1 hides 3-tile 0-trap strip')
+    assert.equal(findAll(day1Tree, n => n.props?.className === 'ca-ins-sparkline').length, 0, 'Day-1 hides sparkline')
+    assert.equal(findAll(day1Tree, n => String(n.props?.className || '').includes('ca-ins-resume-card')).length, 0, 'Band 4 hidden on Day 1')
+    const day1Json = JSON.stringify(day1Tree)
+    assert.equal(day1Json.includes('首批收录') || day1Json.includes('Initial batch'), true)
+    assert.equal(day1Json.includes('尚未评估匹配度') || day1Json.includes('Not screened yet'), true)
+    assert.equal(day1Json.includes('现在就能投') || day1Json.includes('Ready to Apply'), false)
+    assert.equal(day1Json.includes('你做过·未写入') || day1Json.includes('Done at work · Not on resume'), false, 'Work-only legend hidden when no shareable evidence')
+    const screenFirstBtn = findAll(day1Tree, n => n.type === 'Button' && (n.props?.children === '先帮你筛一遍' || n.props?.children === 'Screen roles first'))[0]
+    assert.ok(screenFirstBtn)
+    screenFirstBtn.props.onClick()
+    assert.equal(day1OpenedJobs, 1)
+
+    let openedResumeId = ''
+    let routedSourcesTarget = ''
+    let startedPayload = null
+    ReactShim.__reset()
+    const buildMatureProps = sendToModel => ({
+      state: {
+        config: { goal: '上海 / 北京产品运营', careerLevel: '资深', sendToModel },
+        resumes: [{ id: 'r1', title: '产品运营简历', status: 'approved', text: '负责核心业务留存体系建设' }],
+        evidence: [
+          { id: 'ev-approved', sourceId: 'src-shareable', title: '留存分析项目', text: 'SQL 数据分析留存体系', status: 'approved', shareable: true },
+          { id: 'ev-private', sourceId: 'src-private', title: '内部未公开记录', text: 'SQL 数据分析', status: 'approved', shareable: false },
+          { id: 'ev-pending', sourceId: 'src-pending', title: '待确认记录', text: '用户增长', status: 'pending', shareable: true },
+        ],
+        opportunities: [
+          { id: '1', company: 'Acme', title: '高级产品运营' },
+          { id: '2', company: 'StaleCo', title: '增长运营' },
+          { id: '3', company: 'ChurnCo', title: '商业化运营' },
+        ],
+        activeOperations: [],
+        marketRadar: {
+          loading: false,
+          basisResume: { id: 'r1', title: '产品运营简历' },
+          target: {
+            activeCount: 40,
+            jdCount: 36,
+            v3: {
+              meta: { evaluatedCount: 28, evaluatedD2: 20, totalOpenCount: 40, jdCount: 36, hasResume: true, resumeTooShort: false, pendingEvidenceCount: 0, lastEvaluatedAt: '2026-12-03T06:29:00Z' },
+              pulse: {
+                openCount: 40,
+                evaluatedCount: 28,
+                unscreenedCount: 12,
+                totalCompanies: 8,
+                isDay1SeedOnly: false,
+                postSeed7dSeries: [0, 1, 2, 1, 3, 2, 4],
+                postSeedNew7d: 5,
+                postSeedNew7dIds: ['1'],
+                stale14dCount: 7,
+                stale14dIds: ['2'],
+                topCount: 10,
+                goodCount: 6,
+                fitCount: 16,
+                fitIds: ['1', '2'],
+                missingProofCount: 5,
+                missingProofIds: ['2'],
+                levelGapCount: 6,
+                levelGapIds: ['3'],
+                levelGapRatio: 0.25,
+              },
+              hasShareableEvidence: true,
+              companyFit: {
+                items: [
+                  { company: 'Acme', sampleUrl: 'https://acme.example/jobs/1', openNow: 6, evaluatedCount: 5, topCount: 4, goodCount: 1, fitCount: 5, openedPostSeed7d: 2, opened28d: 3, closed28d: null, stale14dCount: 0, trend: 'active', lowSample: false, fitJobIds: ['1'], allJobIds: ['1'] },
+                  { company: 'SteadyCo', openNow: 5, evaluatedCount: 5, topCount: 2, goodCount: 2, fitCount: 4, openedPostSeed7d: 1, opened28d: 2, closed28d: null, stale14dCount: 0, trend: 'steady', lowSample: false, fitJobIds: ['1'], allJobIds: ['1'] },
+                  { company: 'StaleCo', openNow: 4, evaluatedCount: 4, topCount: 0, goodCount: 1, fitCount: 1, openedPostSeed7d: 0, opened28d: 0, closed28d: null, stale14dCount: 4, trend: 'stale', lowSample: false, fitJobIds: ['2'], allJobIds: ['2'] },
+                  { company: 'ChurnCo', openNow: 5, evaluatedCount: 5, topCount: 1, goodCount: 1, fitCount: 2, openedPostSeed7d: 3, opened28d: 6, closed28d: 4, stale14dCount: 0, trend: 'churning', lowSample: false, fitJobIds: ['3'], allJobIds: ['3'] },
+                  { company: 'PeerCo1', openNow: 3, evaluatedCount: 3, topCount: 1, goodCount: 1, fitCount: 2, openedPostSeed7d: 1, opened28d: 1, closed28d: null, stale14dCount: 0, trend: 'steady', lowSample: true, fitJobIds: ['1'], allJobIds: ['1'] },
+                  { company: 'PeerCo2', openNow: 3, evaluatedCount: 3, topCount: 1, goodCount: 0, fitCount: 1, openedPostSeed7d: 0, opened28d: 1, closed28d: null, stale14dCount: 0, trend: 'steady', lowSample: true, fitJobIds: ['1'], allJobIds: ['1'] },
+                  { company: 'PeerCo3', openNow: 2, evaluatedCount: 2, topCount: 0, goodCount: 1, fitCount: 1, openedPostSeed7d: 0, opened28d: 0, closed28d: null, stale14dCount: 0, trend: 'steady', lowSample: true, fitJobIds: ['1'], allJobIds: ['1'] },
+                ],
+                totalCompanies: 7,
+                hasEvaluated: true,
+                maxBarValue: 5,
+              },
+              cityFit: {
+                items: [
+                  { id: 'beijing', label: '北京', addToken: '北京', isTarget: true, openNow: 18, evaluatedCount: 14, topCount: 5, goodCount: 3, fitCount: 8, fitJobIds: ['1'], allJobIds: ['1'] },
+                  { id: 'hangzhou', label: '杭州', addToken: '杭州', isTarget: false, openNow: 12, evaluatedCount: 10, topCount: 4, goodCount: 2, fitCount: 6, fitJobIds: ['2'], allJobIds: ['2'] },
+                ],
+                totalCities: 2,
+                hasCityFilter: true,
+                hasEvaluated: true,
+                maxBarValue: 8,
+                offTargetHighlight: { id: 'hangzhou', label: '杭州', addToken: '杭州', isTarget: false, openNow: 12, fitCount: 6, fitJobIds: ['2'], allJobIds: ['2'] },
+              },
+              skillBars: {
+                items: [
+                  { id: 'user_growth', label: '用户增长', count: 22, pct: 61, coverage: 'covered', evidenceTitle: '', deltaPct: null, trend: 'steady', highSeniorPull: false, jobIds: ['1'] },
+                  { id: 'sql_bi', label: 'SQL 数据分析', count: 18, pct: 50, coverage: 'in_work_only', evidenceTitle: '留存分析项目', deltaPct: 8, trend: 'rising', highSeniorPull: true, jobIds: ['2'] },
+                  { id: 'ab_testing', label: 'A/B 实验', count: 12, pct: 33, coverage: 'gap', evidenceTitle: '', deltaPct: -5, trend: 'cooling', highSeniorPull: false, jobIds: ['3'] },
+                  { id: 'funnel_ops', label: '漏斗转化', count: 8, pct: 22, coverage: 'gap', evidenceTitle: '', deltaPct: 0, trend: 'steady', highSeniorPull: false, jobIds: ['1'] },
+                ],
+                maxCount: 22,
+              },
+              resumeHighlights: {
+                hasResume: true,
+                resumeTooShort: false,
+                matchedEvalCount: 20,
+                staleEvalCount: 0,
+                topLines: [{ id: 'rl1', text: '主导核心留存体系改版，次月留存提升 8%', jobCount: 14, jobIds: ['1'] }],
+                unusedCount: 1,
+                unusedLines: [{ id: 'rl2', text: '负责日常周报与部门行政协调' }],
+              },
+              nextAction: { kind: 'ready_to_apply', readyCount: 16, jobIds: ['1', '2'] },
+            },
+          },
+          all: { activeCount: 55, jdCount: 50 },
+        },
+      },
+      act: noopAct,
+      busy: '',
+      onExploreJobs: () => {},
+      onOpenJobs: () => {},
+      onOpenResume: id => { openedResumeId = id || '' },
+      onResumeWithPrompt: () => {},
+      onStartSession: payload => { startedPayload = payload },
+      onSources: target => { routedSourcesTarget = target },
+    })
+
+    const lockedTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: buildMatureProps(false) } } })
+    assert.equal(findAll(lockedTree, n => n.props?.className === 'ca-ins-funnel').length, 0, 'Retired funnel removed')
+    assert.equal(findAll(lockedTree, n => String(n.props?.className || '').includes('ca-ins-strategy-card')).length, 0, 'Retired 3-tab AI essay card removed')
+    assert.equal(findAll(lockedTree, n => n.props?.className === 'ca-ins-pulse-grid').length, 1, 'Band 1 3-tile pulse strip rendered')
+    assert.equal(findAll(lockedTree, n => n.props?.className === 'ca-ins-sparkline').length, 1, 'Day-30 sparkline rendered')
+    assert.equal(findAll(lockedTree, n => n.type === 'section' && String(n.props?.className || '').split(/\s+/).includes('ca-ins-v3-focus')).length, 1, 'ready_to_apply never returns null')
+    assert.equal(findAll(lockedTree, n => n.props?.className === 'ca-ins-charts-grid').length, 1, 'Band 3 grid rendered')
+    assert.equal(findAll(lockedTree, n => String(n.props?.className || '').includes('ca-ins-resume-card')).length, 1, 'Band 4 resume hits rendered')
+
+    const lockedCtas = findAll(lockedTree, n => n.props?.['data-locked'] === 'true')
+    assert.ok(lockedCtas.length >= 4, 'Insights->Chat CTAs render muted/locked when sendToModel=false')
+    lockedCtas[0].props.onClick()
+    assert.equal(routedSourcesTarget, 'model', 'Locked Chat CTA routes to onSources("model")')
+    assert.equal(startedPayload, null, 'Locked Chat CTA never calls onStartSession')
+
+    ReactShim.__reset()
+    const insTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: buildMatureProps(true) } } })
+    assert.equal(findAll(insTree, n => n.props?.['data-locked'] === 'true').length, 0)
     assert.equal(findAll(insTree, n => typeof n.props?.className === 'string' && n.props.className.includes('ca-ins-help-anchor')).length, 1, 'Scope help tooltip anchor rendered')
-    assert.equal(findAll(insTree, n => typeof n.props?.className === 'string' && n.props.className.startsWith('ca-ins-help-trigger')).length, 1, 'Scope help button rendered')
     const helpPops = findAll(insTree, n => n.props?.role === 'tooltip' && String(n.props?.className || '').includes('ca-ins-help-pop'))
-    assert.equal(helpPops.length, 1, 'Hover/focus scope tooltip rendered')
-    assert.equal(JSON.stringify(helpPops[0]).includes('更新于') || JSON.stringify(helpPops[0]).includes('Updated'), false, 'Scope help tooltip focuses solely on scope rules')
-    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-scope-help').length, 0, 'Click-to-expand scope help card removed')
-    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-v3-status-strip').length, 0, 'Idle plain status strip omitted')
+    assert.equal(helpPops.length, 1)
+    assert.equal(JSON.stringify(helpPops[0]).includes('更新于') || JSON.stringify(helpPops[0]).includes('Updated'), false)
     const basisAnchors = findAll(insTree, n => typeof n.props?.className === 'string' && n.props.className.includes('ca-ins-basis-anchor'))
-    assert.equal(basisAnchors.length, 1, 'Basis resume chip uses hover tooltip anchor')
+    assert.equal(basisAnchors.length, 1)
     const basisPops = findAll(basisAnchors[0], n => n.props?.role === 'tooltip' && String(n.props?.className || '').includes('ca-ins-basis-pop'))
-    assert.equal(basisPops.length, 1, 'Basis resume chip tucks jump label and updatedAt into tooltip')
     assert.equal(JSON.stringify(basisPops[0]).includes('更新于') || JSON.stringify(basisPops[0]).includes('Updated'), true)
     const basisChips = findAll(insTree, n => typeof n.props?.className === 'string' && n.props.className.includes('ca-ins-basis-chip'))
-    assert.equal(basisChips.length, 1, 'Header basis resume chip rendered')
     assert.equal(basisChips[0].props['data-kind'], 'niuma-resume')
-    assert.equal(basisChips[0].props.title, undefined, 'Uses native custom tooltip instead of OS title attribute')
+    assert.equal(basisChips[0].props.title, undefined)
     basisChips[0].props.onClick()
-    assert.equal(openedResumeId, 'r1', 'Clicking basis resume chip jumps directly to basisResume.id')
-    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-chart-sub').length, 0, 'Verbose chart subtitles removed')
-    assert.equal(findAll(insTree, n => typeof n.props?.className === 'string' && n.props.className.startsWith('ca-ins-bar-row') && !String(n.props.className).includes('is-off-target') && n.type === 'button').length >= 6, true, 'Company fit defaults to top 6 rows with expand toggle')
+    assert.equal(openedResumeId, 'r1')
+
     const serializedIns = JSON.stringify(insTree)
-    const funnelIdx = serializedIns.indexOf('ca-ins-funnel')
-    const aiCardIdx = serializedIns.indexOf('ca-ins-strategy-card')
-    const chartsIdx = serializedIns.indexOf('ca-ins-charts-grid')
-    assert.ok(funnelIdx > 0 && aiCardIdx > funnelIdx && aiCardIdx < chartsIdx, 'AI summary section sits near top right below funnel and above charts')
-    assert.equal(serializedIns.includes('本周总结') || serializedIns.includes('Weekly Summary'), false, 'Legacy weekly summary label removed')
-    assert.equal(serializedIns.includes('AI 总结') || serializedIns.includes('AI Summary'), true, 'Neutral AI summary label present')
-    assert.equal(serializedIns.includes('api/career-agent/logo?domain=acme.example'), true, 'CompanyAvatar must resolve Acme domain via company prop')
-    assert.equal(serializedIns.includes('「杭州」不在你的目标城市里，但有 6 个适合你的岗位') || serializedIns.includes("杭州 isn't in your target cities yet"), true)
-    assert.equal(serializedIns.includes('加入目标') || serializedIns.includes('Add city'), true)
-    assert.equal(serializedIns.includes('补进简历') || serializedIns.includes('Add to resume'), true)
-    assert.equal(serializedIns.includes('{quote}') || serializedIns.includes('{city}') || serializedIns.includes('{count}'), false, 'No unresolved template placeholders')
-    assert.equal(serializedIns.includes('独立负责核心业务增长与转化复盘'), true)
-    assert.equal(serializedIns.includes('career_broker_record_work_win'), false)
+    assert.equal(serializedIns.includes('另有 12 岗待筛') || serializedIns.includes('12 unscreened'), true, 'Unscreened count explicitly displayed')
+    assert.equal(serializedIns.includes('+5 新开') || serializedIns.includes('+5 new'), true)
+    assert.equal(serializedIns.includes('7 岗两周未更新') || serializedIns.includes('7 unchanged 14d+'), true)
+    assert.equal(serializedIns.includes('↑变多 +8%') || serializedIns.includes('↑ Rising +8%'), true)
+    assert.equal(serializedIns.includes('↓变少 -5%') || serializedIns.includes('↓ Cooling -5%'), true)
+    assert.equal(findAll(insTree, n => String(n.props?.className || '').includes('ca-ins-skill-delta')).length, 2, 'Only non-null non-zero deltaPct skills show delta pills')
+    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-skill-senior-badge').length, 1, '资深岗更看重 gated strictly to highSeniorPull === true')
+    assert.equal(serializedIns.includes('api/career-agent/logo?domain=acme.example'), true)
+    assert.equal(serializedIns.includes('「杭州」不在你的目标城市里，但有 6 个对口岗位') || serializedIns.includes("杭州 isn't in your target cities yet, but has 6 matching roles"), true)
+    assert.equal(serializedIns.includes('加入目标') || serializedIns.includes('Add to target'), true)
+    assert.equal(serializedIns.includes('聊聊值不值得扩目标') || serializedIns.includes('Worth expanding goal?'), true)
+    assert.equal(serializedIns.includes('评估职级与方向') || serializedIns.includes('Review level & track'), true)
+    assert.equal(serializedIns.includes('14 岗看中') || serializedIns.includes('14 roles'), true)
+    assert.equal(serializedIns.includes('暂无目标岗位引用') || serializedIns.includes('Not cited by target roles yet'), true)
+    assert.equal(serializedIns.includes('{quote}') || serializedIns.includes('{city}') || serializedIns.includes('{count}'), false)
+
+    // Company CTAs appear ONLY on anomalous rows (StaleCo + ChurnCo = 2 buttons, never on Acme/SteadyCo/PeerCo)
+    const companyCtas = findAll(insTree, n => n.type === 'button' && String(n.props?.className || '').includes('ca-ins-company-cta'))
+    assert.equal(companyCtas.length, 2, 'Company Chat CTAs gated strictly to anomalous rows')
+    assert.equal(findAll(insTree, n => String(n.props?.className || '').split(/\s+/).includes('ca-ins-company-row')).length, 6, 'Top 6 companies shown before expand')
+    assert.equal(serializedIns.includes('久未更新·疑挂岗') || serializedIns.includes('Stale · possibly aged'), true)
+    assert.equal(serializedIns.includes('查上新还是旧岗') || serializedIns.includes('New or stale roles?'), true)
+    assert.equal(serializedIns.includes('开得多关得快') || serializedIns.includes('High open & close churn'), true)
+    assert.equal(serializedIns.includes('查扩招还是换人') || serializedIns.includes('Growth or backfill?'), true)
+
+    // Covered skill row has zero action buttons; in_work_only & prioritized gap have max 1 CTA
+    const skillRows = findAll(insTree, n => n.props?.className === 'ca-ins-skill-row')
+    assert.equal(skillRows.length, 4)
+    assert.equal(findAll(skillRows[0], n => String(n.props?.className || '').includes('ca-ins-skill-cta')).length, 0, 'Covered skill row has zero buttons')
+    const weaveSkillBtn = findAll(skillRows[1], n => String(n.props?.className || '').includes('ca-ins-skill-cta'))[0]
+    assert.ok(weaveSkillBtn, 'Shareable in_work_only skill row has [写进简历]')
+    weaveSkillBtn.props.onClick()
+    assert.ok(startedPayload && typeof startedPayload.prompt === 'string', 'Structured handoff dispatched')
+    assert.equal(startedPayload.resume?.id, 'r1')
+    assert.deepEqual(startedPayload.jobs?.map(j => j.id), ['2'])
+    assert.deepEqual(startedPayload.sourceIds, ['src-shareable'], 'Only approved+shareable evidence sourceIds pass through')
+
+    // Band 4 hidden when staleEvalCount > 0 and matchedEvalCount < 5
+    ReactShim.__reset()
+    const staleBand4Props = buildMatureProps(true)
+    staleBand4Props.state.marketRadar.target.v3.resumeHighlights.staleEvalCount = 3
+    staleBand4Props.state.marketRadar.target.v3.resumeHighlights.matchedEvalCount = 2
+    const staleTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: staleBand4Props } } })
+    assert.equal(findAll(staleTree, n => String(n.props?.className || '').includes('ca-ins-resume-card')).length, 0, 'Band 4 hidden when evals are stale and <5 matched')
 
     // 10. JobCard renders exact 5-slot subgrid structure, salary pill, fact chips, and symmetrical footer action
     ReactShim.__reset()
