@@ -415,7 +415,9 @@ export function registerWorkbenchDshTools({
       const gateEpoch = captureGate()
       const limit = Math.min(12, Math.max(1, Number(args?.limit) || 8))
       const uiCtx = inspector.getUiContext?.() || {}
-      const { jobs } = await inspector.buildPickerData(args?.query || '', currentLocale())
+      const locale = currentLocale()
+      await inspector.prepareMatchContext?.(locale)
+      const { jobs } = await inspector.buildPickerData(args?.query || '', locale)
       assertGateUnchanged(gateEpoch)
       const picked = jobs.slice(0, limit).map(j => ({
         id: j.id,
@@ -520,6 +522,7 @@ export function registerWorkbenchDshTools({
     execute: async (args = {}) => {
       const gateEpoch = captureGate()
       const locale = currentLocale()
+      await inspector.prepareMatchContext?.(locale)
       const res = inspector.setJobsComparison({
         jobIds: args?.jobIds,
         criteria: args?.criteria,

@@ -734,4 +734,109 @@ test('Round 2 Gate regressions: concurrent resume delete, read-only backup retry
   await ttlStore2.init()
   const afterTtl = await readdir(join(ttlBroker, 'backups'))
   assert.equal(afterTtl.includes('legacy-interrupted'), false, '14-day-old manifest-less backup must be pruned by TTL')
+  await assert.rejects(
+    () => ttlStore2.transact(() => {}, { withCatalog: true, withJds: false }),
+    /requires withJds=true when withCatalog=true/,
+  )
+})
+
+test('Copilot Pre-Submit P1-1: cold & warm inspector preserves rubric_v2 tier & reason when resume and evidence exist', async t => {
+  const dirInsp = await mkdtemp(join(tmpdir(), 'niuma-insp-parity-'))
+  t.after(() => rm(dirInsp, { recursive: true, force: true }))
+  const inspBroker = join(dirInsp, 'career-broker')
+  await mkdir(inspBroker, { recursive: true })
+  const resumeText = '# Test Candidate\n- 主导大规模 GPU 与 Kubernetes 集群拓扑调度架构优化。'
+  const evItem = {
+    id: 'ev-insp-1',
+    sourceId: 'manual',
+    title: 'GPU 集群拓扑调度',
+    text: '负责分布式 GPU 训练调度平台建设',
+    status: 'approved',
+    shareable: true,
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-01T00:00:00Z',
+  }
+  const inspJob = {
+    id: 'j-insp-1',
+    company: 'AcmeCloud',
+    title: 'Kubernetes 调度研发工程师',
+    location: '上海',
+    jd: '负责云原生 Kubernetes 平台与 GPU 拓扑感知调度架构研发。',
+    fetchedAt: '2026-12-01T00:00:00Z',
+    sourceId: 'greenhouse:acme',
+  }
+  const expectedProfile = buildPatrolSearchProfile({
+    resumeText,
+    goal: 'Kubernetes 调度架构',
+    searchTerms: ['Kubernetes'],
+    targetCities: ['上海'],
+    evidence: [evItem],
+  })
+  await writeFile(join(inspBroker, 'career.json'), JSON.stringify({
+    schemaVersion: 1,
+    mode: 'search',
+    sources: [{ id: 'manual', label: 'Manual', authorizedAt: '2026-12-01T00:00:00Z' }],
+    preferences: { goal: 'Kubernetes 调度架构' },
+    events: [],
+    evidence: [evItem],
+    reflections: [],
+    suggestions: [],
+    resumes: [
+      { id: 'r-insp', title: 'Base Approved', status: 'approved', kind: 'imported', text: resumeText, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
+    ],
+  }))
+  await writeFile(join(inspBroker, 'watchdog.json'), JSON.stringify({
+    version: 1,
+    config: {
+      goal: 'Kubernetes 调度架构',
+      searchTerms: ['Kubernetes'],
+      targetCities: ['上海'],
+      boards: [{ provider: 'greenhouse', slug: 'acme', company: 'AcmeCloud' }],
+    },
+    opportunities: [inspJob],
+    jobMatches: {
+      'j-insp-1': {
+        tier: 'top',
+        mode: 'llm',
+        protocolVersion: 'rubric-v2',
+        evalBasis: 'patrol',
+        reason: 'RUBRIC_TOP_PARITY_REASON',
+        fingerprint: expectedProfile.fingerprint,
+        jobFingerprint: jobContentFingerprint(inspJob),
+        rubric: {
+          D: 3,
+          E: 3,
+          L: 3,
+          incomplete: false,
+          jdEvidence: [{ id: 'J1_1', text: '负责云原生 Kubernetes 平台与 GPU 拓扑感知调度架构研发' }],
+          resumeEvidence: [{ id: 'R1', text: '主导大规模 GPU 与 Kubernetes 集群拓扑调度架构优化' }],
+        },
+      },
+    },
+  }))
+
+  const hInsp = createFetchHarness()
+  const hostInsp = makeTestCtx(dirInsp, hInsp)
+  await apply(hostInsp.ctx)
+
+  // Cold check BEFORE calling /state: inspector picker & snapshot must NOT discard rubric_v2 match for pending_local!
+  const coldPicker = await hInsp.call('GET', '/api/career-agent/inspector?view=picker')
+  assert.equal(coldPicker.status, 200, coldPicker.raw)
+  const coldPickerRow = coldPicker.json.jobs?.find(j => j.id === 'j-insp-1')
+  assert.equal(coldPickerRow?.matchTier, 'top', 'Cold inspector picker retains stored rubric_v2 tier=top with resume+evidence present')
+
+  const coldSnap = await hInsp.call('GET', '/api/career-agent/inspector?view=snapshot&both=1')
+  assert.equal(coldSnap.status, 200, coldSnap.raw)
+  const coldRow = coldSnap.json.jobs?.items?.find(j => j.id === 'j-insp-1')
+  assert.equal(coldRow?.matchTier, 'top', 'Cold inspector compare snapshot retains stored rubric_v2 tier=top with resume+evidence present')
+  assert.equal(coldRow?.matchReason, 'RUBRIC_TOP_PARITY_REASON')
+
+  // Parity against Jobs view (/state)
+  const stateRes = await hInsp.call('GET', '/api/career-agent/state')
+  assert.equal(stateRes.status, 200)
+  const stateOpp = stateRes.json.opportunities.find(j => j.id === 'j-insp-1')
+  assert.equal(stateOpp?.match?.tier, coldRow?.matchTier)
+  assert.equal(stateOpp?.match?.reason, coldRow?.matchReason)
+  assert.equal(stateOpp?.match?.zone, 'rubric_v2')
+  await hostInsp.dispose()
 })

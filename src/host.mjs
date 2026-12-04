@@ -481,6 +481,7 @@ export async function apply(ctx) {
       controlEpoch += 1
       cachedView = null
       cachedMarket = null
+      inspectorMatchCtx = null
     }
   }
 
@@ -507,6 +508,7 @@ export async function apply(ctx) {
     controlEpoch += 1
     cachedView = null
     cachedMarket = null
+    inspectorMatchCtx = null
     if (touchInspector) inspector?.touch?.()
     return result
   }
@@ -660,22 +662,44 @@ export async function apply(ctx) {
     modelText,
   })
 
-  let inspectorCacheKey = ''
-  let inspectorCacheProfile = null
-  const resolveInspectorJobMatch = (job, ctrl, loc) => {
-    const key = `${ctrl?.revision ?? controlEpoch}:${ctrl?.config?.goal || ''}:${(ctrl?.config?.searchTerms || []).join(',')}`
-    if (key !== inspectorCacheKey || !inspectorCacheProfile) {
-      inspectorCacheKey = key
-      inspectorCacheProfile = buildPatrolSearchProfile({
-        intent: ctrl?.intent ?? ctrl?.config?.intent ?? null,
-        goal: ctrl?.config?.goal,
-        searchTerms: ctrl?.config?.searchTerms,
-        targetCities: ctrl?.config?.targetCities,
-        feedback: ctrl?.jobFeedback ?? {},
-      })
+  let inspectorMatchCtx = null
+  async function resolvePatrolProfileAndModel(loc = 'zh') {
+    const core = await store.summary()
+    const isEn = loc === 'en'
+    const { primaryResume, basisResume } = resolveBasisResume(core, isEn)
+    const primaryResumeText = primaryResume?.status === 'approved' && typeof primaryResume.text === 'string'
+      ? primaryResume.text.slice(0, 4000)
+      : ''
+    const stateCurrentModel = (typeof control.config.model === 'string' && control.config.model.trim())
+      || (typeof control.config.tabModel === 'string' && control.config.tabModel.trim())
+      || (await defaultModelRoute().catch(() => ''))
+    const patrolProfile = buildPatrolSearchProfile({
+      resumeText: primaryResumeText,
+      intent: control.intent ?? control.config.intent ?? null,
+      goal: control.config.goal,
+      searchTerms: control.config.searchTerms,
+      targetCities: control.config.targetCities,
+      evidence: core.evidence,
+      feedback: control.jobFeedback ?? {},
+    })
+    return { core, primaryResume, basisResume, primaryResumeText, stateCurrentModel, patrolProfile }
+  }
+  async function ensureInspectorMatchContext(req = null, loc = null) {
+    await syncControlIfRevisionChanged()
+    const locale = loc || activeLocale(req)
+    if (inspectorMatchCtx && inspectorMatchCtx.epoch === controlEpoch && inspectorMatchCtx.locale === locale) {
+      return inspectorMatchCtx
     }
+    const { patrolProfile, stateCurrentModel } = await resolvePatrolProfileAndModel(locale)
+    inspectorMatchCtx = { epoch: controlEpoch, locale, patrolProfile, currentModel: stateCurrentModel }
+    return inspectorMatchCtx
+  }
+  const resolveInspectorJobMatch = (job, ctrl, loc) => {
     const cached = ctrl?.jobMatches?.[job?.id]
-    return resolveCachedJobMatch(cached, job, inspectorCacheProfile, loc)?.match ?? cached ?? null
+    if (inspectorMatchCtx?.patrolProfile && inspectorMatchCtx.epoch === controlEpoch) {
+      return resolveCachedJobMatch(cached, job, inspectorMatchCtx.patrolProfile, loc, { currentModel: inspectorMatchCtx.currentModel })?.match ?? cached ?? null
+    }
+    return cached ?? null
   }
 
   inspector = createHostInspector({
@@ -688,22 +712,23 @@ export async function apply(ctx) {
     canExportPdf: () => Boolean(findLocalPdfBrowser()),
     resolveJobMatch: resolveInspectorJobMatch,
   })
+  inspector.prepareMatchContext = loc => ensureInspectorMatchContext(null, loc)
 
   async function summary(req = null, { deferMarket = false } = {}) {
     await syncControlIfRevisionChanged()
     const locale = activeLocale(req)
-    const isEn = locale === 'en'
-    const core = await store.summary()
+    const activeBoards = new Set(control.config.boards.map(boardSourceId))
+    const {
+      core,
+      primaryResume,
+      basisResume,
+      primaryResumeText,
+      stateCurrentModel,
+      patrolProfile,
+    } = await resolvePatrolProfileAndModel(locale)
+    inspectorMatchCtx = { epoch: controlEpoch, locale, patrolProfile, currentModel: stateCurrentModel }
     const recordings = recordingSummary(core)
     const recordingNames = new Map(recordings.sources.map(source => [RECORDING_PREFIX + source.id, source.name]))
-    const activeBoards = new Set(control.config.boards.map(boardSourceId))
-    const { primaryResume, basisResume } = resolveBasisResume(core, isEn)
-    const primaryResumeText = primaryResume?.status === 'approved' && typeof primaryResume.text === 'string'
-      ? primaryResume.text.slice(0, 4000)
-      : ''
-    const stateCurrentModel = (typeof control.config.model === 'string' && control.config.model.trim())
-      || (typeof control.config.tabModel === 'string' && control.config.tabModel.trim())
-      || (await defaultModelRoute().catch(() => ''))
 
     const derivedKey = [
       controlEpoch,
@@ -734,13 +759,6 @@ export async function apply(ctx) {
         evidence: core.evidence,
         timezone: core.preferences?.timezone || control.config.timezone,
         locale,
-      })
-      const patrolProfile = buildPatrolSearchProfile({
-        resumeText: primaryResumeText,
-        intent: control.intent ?? control.config.intent ?? null,
-        goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
-        evidence: core.evidence,
-        feedback: control.jobFeedback ?? {},
       })
       const cachedMatches = control.jobMatches ?? {}
       const feedbackMap = control.jobFeedback ?? {}
@@ -819,7 +837,7 @@ export async function apply(ctx) {
       cachedView = view
     }
 
-    const { marketProfile, patrolProfile, visibleFresh, visibleOpportunities } = view
+    const { marketProfile, visibleFresh, visibleOpportunities } = view
     const feedbackMap = control.jobFeedback ?? {}
     const boardsPatrolOn = core.mode === 'search' && activeBoards.size > 0
     const triageSummary = triage.buildTriageSummary({
@@ -1399,6 +1417,7 @@ export async function apply(ctx) {
     cuaProbeGen += 1
     cachedView = null
     cachedMarket = null
+    inspectorMatchCtx = null
     cachedCua = null
     triage.clearPreviews()
     inspector?.reset?.()
@@ -3398,6 +3417,7 @@ ${uiLanguageDirective(loc)}`, {
         return jsonResponse(200, id && activityIdPattern.test(id) ? resumeActivity(id) : null)
       }
       if (method === 'GET' && slug === 'inspector') {
+        await ensureInspectorMatchContext(request, reqLocale)
         return jsonResponse(200, await inspector.readView(url, reqLocale))
       }
       if (method === 'GET' && slug === 'models') {
@@ -3556,6 +3576,7 @@ ${uiLanguageDirective(loc)}`, {
           })
         }
         if (slug === 'inspector-action') {
+          await ensureInspectorMatchContext(request, reqLocale)
           return jsonResponse(200, { ok: true, result: await inspector.handleAction(body, { recordJobFeedback }) })
         }
         const handled = await handlePostRoute({ slug, request, body, reqLocale, isEn })

@@ -295,12 +295,16 @@ export class ProfileStore {
   async writeJdBlob(hash, text) {
     const file = join(this.blobsDir, `jd-${hash}.txt`)
     await writeAtomicText(file, text, { skipIfExists: true })
-    this.cachePut(this.jdCache, hash, text, 4096)
+    this.cachePut(this.jdCache, hash, text, 8192)
   }
 
   async readJdBlob(hash) {
     if (!hash) return ''
-    if (this.jdCache.has(hash)) return this.jdCache.get(hash)
+    if (this.jdCache.has(hash)) {
+      const hit = this.jdCache.get(hash)
+      this.cachePut(this.jdCache, hash, hit, 8192)
+      return hit
+    }
     const file = join(this.blobsDir, `jd-${hash}.txt`)
     const text = await readOptionalRaw(file)
     if (text === null) {
@@ -309,7 +313,7 @@ export class ProfileStore {
     if (sha256Hex(text) !== hash) {
       throw new ProfileRecoveryError(`Corrupted job description blob checksum mismatch: jd-${hash}.txt`)
     }
-    this.cachePut(this.jdCache, hash, text, 4096)
+    this.cachePut(this.jdCache, hash, text, 8192)
     return text
   }
 
@@ -523,7 +527,13 @@ export class ProfileStore {
     const keep = new Set()
     if (activeRoot?.catalogRef?.hash) {
       keep.add(`catalog-${activeRoot.catalogRef.hash}.json`)
-      const compact = await this.readCatalog(activeRoot.catalogRef, { withJds: false }).catch(() => [])
+      let compact
+      try {
+        compact = await this.readCatalog(activeRoot.catalogRef, { withJds: false })
+      } catch {
+        // Never wipe JD blobs when the active catalog cannot be verified safely.
+        return
+      }
       for (const job of compact) {
         if (job?.jdHash) keep.add(`jd-${job.jdHash}.txt`)
       }
@@ -801,6 +811,9 @@ export class ProfileStore {
   }
 
   async transact(mutator, { expectedRevision = null, bumpAuthEpoch = false, withCatalog = true, withEvals = true, withJds = true } = {}) {
+    if (withCatalog && !withJds) {
+      throw new Error('ProfileStore.transact requires withJds=true when withCatalog=true.')
+    }
     return withFileLock(this.lockTarget, async () => {
       const root = await this.readRootRaw()
       if (!root) throw new ProfileRecoveryError('Profile store is not initialized.')
