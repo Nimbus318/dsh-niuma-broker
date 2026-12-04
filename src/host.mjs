@@ -61,7 +61,7 @@ import { createHostDiscovery } from './host-discovery.mjs'
 import { createHostWatch, indexByOpportunity, mergeBoards, RUN_SCOPES } from './host-watch.mjs'
 import { createHostPostRouteHandler, jsonResponse, readJsonRequestBody, requestHeader } from './host-routes.mjs'
 import { createHostInspector } from './host-inspector.mjs'
-import { registerWorkbenchDshTools } from './dsh-workbench-tools.mjs'
+import { registerWorkbenchDshTools, sanitizeListedSalary, readMarketInsightsFromHost } from './dsh-workbench-tools.mjs'
 import { normalizeJobNotesMap } from './job-notes.mjs'
 
 export { attributeChatResumeProvenance, personalScheduleItems }
@@ -970,7 +970,8 @@ export async function apply(ctx) {
     const pendingOpportunities = (control.pendingOpportunities ?? []).map(row => {
       const manualId = `manual:${createStagingSeed(row)}`
       const dupId = (row.url && existingByUrl.get(row.url)) || (existingIds.has(manualId) ? manualId : '')
-      return { ...row, ...(dupId ? { duplicateOpportunityId: dupId } : {}) }
+      const listedSalary = sanitizeListedSalary(row.listedSalary ?? row.salary ?? '')
+      return { ...row, ...(listedSalary ? { listedSalary } : {}), ...(dupId ? { duplicateOpportunityId: dupId } : {}) }
     })
     const { workBricks: coreWorkBricks = [], exclusions: coreExclusions = [], notifications: coreNotifications = [], ...corePublic } = core
     const nowWeekCutoff = Date.now() - 7 * 86_400_000
@@ -1603,6 +1604,7 @@ export async function apply(ctx) {
     const captureMode = typeof raw?.captureMode === 'string' && raw.captureMode.trim()
       ? raw.captureMode.trim().slice(0, 32)
       : (prior?.captureMode || '')
+    const listedSalary = sanitizeListedSalary(raw?.listedSalary ?? raw?.salary ?? '') || sanitizeListedSalary(prior?.listedSalary ?? '')
     const rawDetail = extractDetailIdentity(raw)
     const detailIdentity = Object.keys(rawDetail).length ? rawDetail : extractDetailIdentity(prior)
     const incomingPreview = raw?.jdPreview === true
@@ -1618,14 +1620,15 @@ export async function apply(ctx) {
       location,
       jd: nextJd,
       url: href || (prior?.url ?? ''),
-      ...(sourceSite ? { sourceSite } : {}),
-      ...(captureMode ? { captureMode } : {}),
+      ...(sourceSite ? { sourceSite } : {}), ...(captureMode ? { captureMode } : {}),
+      ...(listedSalary ? { listedSalary } : {}),
       ...detailIdentity,
       firstSeenAt: prior?.firstSeenAt ?? new Date().toISOString(),
       verifiedAt: prior?.verifiedAt ?? null,
       trust: prior?.trust ?? 'user_provided',
     }
     delete job.closedAt
+    if (!listedSalary) delete job.listedSalary
     if (incomingPreview && !priorHasFullJd) {
       job.jdPreview = true
       delete job.jdPreviewHash
@@ -1712,20 +1715,13 @@ export async function apply(ctx) {
       const sourceSite = inferSourceSiteFromUrl(url, typeof raw?.sourceSite === 'string' ? raw.sourceSite : '')
       const seedKey = createStagingSeed({ company, title, location, url })
       const id = `staged:${randomUUID().slice(0, 16)}`
+      const listedSalary = sanitizeListedSalary(raw?.listedSalary ?? raw?.salary ?? '')
       const detailIdentity = extractDetailIdentity(raw)
       return {
-        id,
-        seedKey,
-        company,
-        title,
-        location,
-        url,
-        jd,
+        id, seedKey, company, title, location, url, jd,
         ...(raw?.jdPreview === true ? { jdPreview: true } : {}),
-        ...detailIdentity,
-        sourceSite,
-        capturedAt: nowIso,
-        captureMode,
+        ...(listedSalary ? { listedSalary } : {}),
+        ...detailIdentity, sourceSite, capturedAt: nowIso, captureMode,
       }
     })
     await commit(next => {
@@ -3172,9 +3168,14 @@ ${uiLanguageDirective(loc)}`, {
             const sourceSite = 'sourceSite' in changes
               ? inferSourceSiteFromUrl(url, string(changes.sourceSite ?? '', 60, '来源站点', true))
               : (cur.sourceSite || inferSourceSiteFromUrl(url, ''))
+            const listedSalary = ('listedSalary' in changes || 'salary' in changes)
+              ? sanitizeListedSalary(changes.listedSalary ?? changes.salary ?? '')
+              : sanitizeListedSalary(cur.listedSalary ?? '')
             const seedKey = createStagingSeed({ company, title, location, url })
             const nextId = `staged:${randomUUID().slice(0, 16)}`
             updatedItem = { ...cur, id: nextId, seedKey, company, title, location, url, jd, sourceSite }
+            if (listedSalary) updatedItem.listedSalary = listedSalary
+            else delete updatedItem.listedSalary
             listRows[idx] = updatedItem
             next.pendingOpportunities = listRows
           })
@@ -3653,14 +3654,11 @@ ${uiLanguageDirective(loc)}`, {
       inspector,
     })
     const disposeWorkbenchTools = registerWorkbenchDshTools({
-      ctx,
-      optionalService,
-      getControl: () => control,
+      ctx, optionalService, getControl: () => control,
       isSendToModelAllowed: () => !closed && control.config.sendToModel === true && pendingSendToModelOff === 0,
-      getGateEpoch: () => revision,
-      store,
-      inspector,
+      getGateEpoch: () => revision, store, inspector,
       proposeProgress: (args, loc) => proposeProgressIntake(args, loc),
+      readMarketInsights: async opts => readMarketInsightsFromHost({ ...opts, core: await store.summary(), control, buildMarketSnapshotContext, analyzeMarketCorpus }),
       getLocale: () => activeLocale(),
     })
     const runBackgroundLoop = () => {

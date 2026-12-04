@@ -22,6 +22,7 @@ const WORKBENCH_TOOL_INTENTS = new Map([
   ['career_broker_register_ats_board', 'jobs'],
   ['career_broker_record_work_win', 'resume'],
   ['career_broker_save_resume_draft', 'resume'],
+  ['career_broker_read_market_insights', 'insights'],
 ])
 
 let activeBridgeHandle = null
@@ -264,6 +265,10 @@ export function openWorkbenchFromBridge(opts = {}) {
   return activeBridgeHandle?.openWorkbench?.(opts) ?? false
 }
 
+export function sendPromptFromBridge(payload, opts = {}) {
+  return activeBridgeHandle?.sendPrompt?.(payload, opts) ?? false
+}
+
 export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob, onOpenMainResume } = {}) {
   const disposers = []
   disposers.push(mountWorkbenchStyles())
@@ -332,7 +337,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
         if (!sourceMatchesForgotten(entry.sourceIds, forgottenId)) continue
         const targetSids = entry.sessionId
           ? [entry.sessionId]
-          : [mountedSid, ...(typeof sessions?.list === 'function' ? (sessions.list() || []).map(s => s?.id || s) : [])].filter(Boolean)
+          : [mountedSid, ...(typeof sessions?.list === 'function' ? (sessions.list() || []).map(s => s?.id || s?.sessionId || s) : [])].filter(Boolean)
         let clearedAny = false
         for (const sid of new Set(targetSids)) {
           try {
@@ -545,7 +550,57 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     return false
   }
 
-  activeBridgeHandle = { sendJobsToChat, quoteJobToChat, openWorkbench }
+  const sendPrompt = (payload, { sessionId = '' } = {}) => {
+    const isObj = Boolean(payload && typeof payload === 'object')
+    const clean = String(isObj ? (payload.prompt ?? payload.text ?? '') : (payload || '')).trim()
+    const resume = isObj ? payload.resume : null
+    const quote = isObj ? payload.quote : null
+    const refs = []
+    if (resume?.id) {
+      refs.push({
+        ref: formatResumeMention(resume),
+        label: resume.title || resume.id,
+      })
+    }
+    const seenJobIds = new Set()
+    const jobInputs = [
+      ...(isObj && payload.job ? [payload.job] : []),
+      ...(isObj && Array.isArray(payload.jobs) ? payload.jobs : []),
+    ]
+    for (const item of jobInputs) {
+      if (!item?.id || seenJobIds.has(item.id)) continue
+      seenJobIds.add(item.id)
+      refs.push({
+        ref: formatJobMention(item),
+        label: [item.company, item.title].filter(Boolean).join(' · ') || item.id,
+      })
+      if (seenJobIds.size >= 5) break
+    }
+    const sourceIds = isObj && Array.isArray(payload.sourceIds)
+      ? payload.sourceIds.map(id => String(id || '').trim()).filter(Boolean)
+      : []
+    const replaceSeeded = Boolean(isObj && payload.replaceSeeded)
+    const openFilePicker = Boolean(isObj && payload.openFilePicker)
+    if (!clean && refs.length === 0 && !quote) return false
+    const targetSid = sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
+    if (targetSid && insertIntoSession(targetSid, { references: refs, quote, prompt: clean, sourceIds, replaceSeeded, openFilePicker })) {
+      return true
+    }
+    const ws = getService(ctx, 'uiWorkspace')
+    const fallbackPrompt = [refs.map(r => r.ref).join(' '), quote?.text ? `「${quote.text}」` : '', clean]
+      .filter(Boolean)
+      .join(' ')
+    if (typeof ws?.startSession === 'function') {
+      ws.startSession(undefined, { prompt: fallbackPrompt, whenDraftExists: 'keep' })
+      if (fallbackPrompt && sourceIds.length > 0) {
+        trackSeededDraft(getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || '', fallbackPrompt, sourceIds)
+      }
+      return true
+    }
+    return false
+  }
+
+  activeBridgeHandle = { sendJobsToChat, quoteJobToChat, openWorkbench, sendPrompt }
 
   // 1. Register single unified Right Sidebar Tab (`sidebarRightTabs` + `sidebar.right.pane.tab`)
   if (typeof ctx?.inject === 'function') {
@@ -594,46 +649,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
           return () => navListeners.delete(onNav)
         }, [sessionId])
 
-        const handleSendPrompt = payload => {
-          const isObj = payload && typeof payload === 'object'
-          const clean = String(isObj ? (payload.prompt || '') : (payload || '')).trim()
-          const job = isObj ? payload.job : null
-          const resume = isObj ? payload.resume : null
-          const quote = isObj ? payload.quote : null
-          const refs = []
-          if (resume?.id) {
-            refs.push({
-              ref: formatResumeMention(resume),
-              label: resume.title || resume.id,
-            })
-          }
-          if (job?.id) {
-            refs.push({
-              ref: formatJobMention(job),
-              label: [job.company, job.title].filter(Boolean).join(' · ') || job.id,
-            })
-          }
-          const sourceIds = isObj && Array.isArray(payload.sourceIds) ? payload.sourceIds : []
-          const replaceSeeded = Boolean(isObj && payload.replaceSeeded)
-          const openFilePicker = Boolean(isObj && payload.openFilePicker)
-          if (!clean && refs.length === 0 && !quote) return false
-          const targetSid = sessionId || getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || ''
-          if (targetSid && insertIntoSession(targetSid, { references: refs, quote, prompt: clean, sourceIds, replaceSeeded, openFilePicker })) {
-            return true
-          }
-          const ws = getService(ctx, 'uiWorkspace')
-          const fallbackPrompt = [refs.map(r => r.ref).join(' '), quote?.text ? `「${quote.text}」` : '', clean]
-            .filter(Boolean)
-            .join(' ')
-          if (typeof ws?.startSession === 'function') {
-            ws.startSession(undefined, { prompt: fallbackPrompt, whenDraftExists: 'keep' })
-            if (clean && sourceIds.length > 0) {
-              trackSeededDraft(getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || '', clean, sourceIds)
-            }
-            return true
-          }
-          return false
-        }
+        const handleSendPrompt = payload => sendPrompt(payload, { sessionId })
 
         return (
           <I18nProvider>
@@ -883,7 +899,7 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
                     }))
                   }
                 }
-                if (isForeground && !sheetOpen && latest.action !== 'job-note') {
+                if (isForeground && !sheetOpen && latest.action !== 'job-note' && latest.intent !== 'insights' && latest.action !== 'read-insights') {
                   const drawer = latest.action === 'staged-jobs' && Number(latest.count || 0) > 0
                     ? 'pending-imports'
                     : latest.action === 'work-win' ? 'library' : ''
@@ -995,12 +1011,12 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
                   </div>
                 )
               }
-              const targetTab = card.intent === 'resume' ? 'resume' : 'jobs'
+              const targetTab = card.intent === 'resume' ? 'resume' : (card.intent === 'insights' || card.action === 'read-insights') ? 'insights' : 'jobs'
               const targetDrawer = card.action === 'staged-jobs' && !card.syncOnly
                 ? 'pending-imports'
                 : card.action === 'work-win' && !card.syncOnly ? 'library' : ''
               const labelText = card.syncOnly
-                ? translate(getActiveLocale(), targetTab === 'resume' ? 'workbench.turnCardResumeSync' : 'workbench.turnCardJobsSync')
+                ? translate(getActiveLocale(), targetTab === 'resume' ? 'workbench.turnCardResumeSync' : targetTab === 'insights' ? 'nav.insights' : 'workbench.turnCardJobsSync')
                 : card.action === 'staged-jobs'
                   ? translate(getActiveLocale(), 'workbench.turnCardStagedJobs', { count: card.count || 0 })
                   : card.action === 'work-win'
@@ -1079,11 +1095,13 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     if (typeof stopIntentSync === 'function') disposers.push(stopIntentSync)
   }
 
-  return () => {
+  const dispose = () => {
     clearSidebarSpotlight()
     activeBridgeHandle = null
     for (const off of disposers.splice(0)) {
       try { off?.() } catch {}
     }
   }
+  dispose.sendPrompt = sendPrompt
+  return dispose
 }

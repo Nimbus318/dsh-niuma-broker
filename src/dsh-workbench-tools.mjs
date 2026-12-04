@@ -1,6 +1,323 @@
-import { isShareableEvidence } from './host-provenance.mjs'
+import { isShareableEvidence, isShareableReflection } from './host-provenance.mjs'
 
 const MAX_JD_EXCERPT = 1200
+const VALID_INSIGHTS_FOCUS = new Set(['overview', 'skill', 'company', 'city', 'gaps', 'recalibrate'])
+
+export function sanitizeListedSalary(raw) {
+  if (typeof raw !== 'string') return ''
+  return raw
+    .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .slice(0, 80)
+}
+
+function matchesInsightsTopic(text, topicLower) {
+  if (!topicLower) return true
+  return String(text || '').toLowerCase().includes(topicLower)
+}
+
+export function formatInsightsToolPayload(rawData, { scope = 'target', focus = 'overview', topic = '', locale = 'zh' } = {}) {
+  const normScope = scope === 'all' ? 'all' : 'target'
+  const normFocus = VALID_INSIGHTS_FOCUS.has(focus) ? focus : 'overview'
+  const cleanTopic = String(topic || '').trim().slice(0, 80)
+  const topicLower = cleanTopic.toLowerCase()
+
+  const rawEv = Array.isArray(rawData?.shareableEvidence)
+    ? rawData.shareableEvidence
+    : (Array.isArray(rawData?.evidence) ? rawData.evidence : [])
+  const safeEvidence = rawEv.filter(isShareableEvidence)
+  const safeEvIds = new Set(safeEvidence.map(e => e.id).filter(Boolean))
+  const safeEvTitles = new Set(safeEvidence.map(e => String(e.title || '').trim()).filter(Boolean))
+  const rawRefl = Array.isArray(rawData?.shareableReflections)
+    ? rawData.shareableReflections
+    : (Array.isArray(rawData?.reflections) ? rawData.reflections : [])
+  const safeReflections = rawRefl.filter(r => isShareableReflection(r, safeEvIds))
+
+  // If caller already passed a pre-shaped payload, strip any unsafe evidence/reflections and return.
+  if (rawData && typeof rawData === 'object' && rawData.marketPulse && rawData.goalContext && !rawData.v3 && !rawData.targetAnalysis && !rawData.allAnalysis) {
+    return {
+      ...rawData,
+      scope: rawData.scope || normScope,
+      focus: rawData.focus || normFocus,
+      ...(cleanTopic ? { topic: cleanTopic } : {}),
+      shareableEvidence: safeEvidence.slice(-12).map(ev => ({ id: ev.id, title: ev.title || '', impact: ev.impact || ev.summary || '' })),
+      shareableReflections: safeReflections.slice(-8).map(r => ({ id: r.id, title: r.title || '', summary: r.summary || r.text || '' })),
+    }
+  }
+
+  const targetAnalysis = rawData?.targetAnalysis ?? (normScope === 'target' ? (rawData?.analysis ?? rawData) : null)
+  const allAnalysis = rawData?.allAnalysis ?? (normScope === 'all' ? (rawData?.analysis ?? rawData) : null)
+  const primary = normScope === 'all' ? (allAnalysis || targetAnalysis || {}) : (targetAnalysis || allAnalysis || {})
+  const v3 = primary?.v3 || {}
+  const pulse = v3.pulse || {}
+  const funnel = v3.funnel || {}
+  const blocker = v3.blockerBreakdown || {}
+  const meta = v3.meta || {}
+  const config = rawData?.config || {}
+  const basisResume = rawData?.basisResume || null
+
+  const topSkillById = new Map((Array.isArray(primary?.topSkills) ? primary.topSkills : []).map(s => [s.id, s]))
+  const shapeSkill = s => {
+    const rawSkill = topSkillById.get(s.id)
+    const matchedEv = (Array.isArray(s.matchedEvidence) ? s.matchedEvidence : rawSkill?.matchedEvidence || [])
+      .filter(isShareableEvidence)
+    const candidateTitle = String(s.evidenceTitle || matchedEv[0]?.title || '').trim()
+    const hasShareableMatch = matchedEv.length > 0 || (candidateTitle && safeEvTitles.has(candidateTitle))
+    const coverage = s.coverage === 'in_work_only' && !hasShareableMatch ? 'gap' : (s.coverage || 'gap')
+    const evidenceTitle = coverage === 'in_work_only' ? candidateTitle : ''
+    return {
+      id: s.id,
+      label: s.label,
+      count: Number(s.count ?? 0),
+      pct: Number(s.pct ?? 0),
+      coverage,
+      ...(evidenceTitle ? { evidenceTitle } : {}),
+      deltaPct: s.deltaPct ?? rawSkill?.deltaPct ?? null,
+      trend: s.trend || rawSkill?.trend || 'steady',
+      seniorPct: s.seniorPct ?? rawSkill?.seniorPct ?? null,
+      highSeniorPull: Boolean(s.highSeniorPull),
+      ...(s.missingProofJobCount != null ? { missingProofJobCount: s.missingProofJobCount } : {}),
+      sampleJobIds: (Array.isArray(s.jobIds) ? s.jobIds : (rawSkill?.jobIds || [])).slice(0, 6),
+    }
+  }
+
+  const rawSkills = (Array.isArray(v3.skillBars?.items) && v3.skillBars.items.length > 0)
+    ? v3.skillBars.items
+    : (Array.isArray(primary?.topSkills) ? primary.topSkills : [])
+  const shapedSkills = rawSkills.map(shapeSkill)
+  const filteredSkills = topicLower
+    ? shapedSkills.filter(s => matchesInsightsTopic(s.label, topicLower) || matchesInsightsTopic(s.id, topicLower))
+    : shapedSkills
+
+  const pulseByCompany = new Map(
+    (Array.isArray(v3.companyPulse?.items) ? v3.companyPulse.items : [])
+      .map(c => [String(c.company || '').trim().toLowerCase(), c]),
+  )
+  const rawCompanies = Array.isArray(v3.companyFit?.items) ? v3.companyFit.items : []
+  const shapedCompanies = rawCompanies.map(c => {
+    const p = pulseByCompany.get(String(c.company || '').trim().toLowerCase()) || {}
+    return {
+      company: c.company,
+      ...(c.sourceId ? { sourceId: c.sourceId } : {}),
+      openNow: Number(c.openNow ?? p.openNow ?? 0),
+      opened28d: c.opened28d ?? p.opened28d ?? null,
+      closed28d: c.closed28d !== undefined ? c.closed28d : (p.closed28d ?? null),
+      ...(c.openedPostSeed7d !== undefined ? { openedPostSeed7d: c.openedPostSeed7d } : {}),
+      ...(c.stale14dCount !== undefined ? { stale14dCount: c.stale14dCount } : {}),
+      ...(c.stale14dRatio !== undefined ? { stale14dRatio: c.stale14dRatio } : {}),
+      ...(c.medianOpenAgeDays !== undefined ? { medianOpenAgeDays: c.medianOpenAgeDays } : {}),
+      ...(c.isDay1SeedOnly !== undefined ? { isDay1SeedOnly: c.isDay1SeedOnly } : {}),
+      trend: c.trend || p.trend || 'steady',
+      fitCount: Number(c.fitCount ?? 0),
+      topCount: Number(c.topCount ?? 0),
+      new7d: Number(c.new7d ?? 0),
+      sampleJobIds: (Array.isArray(c.fitJobIds) && c.fitJobIds.length > 0 ? c.fitJobIds : (c.allJobIds || [])).slice(0, 6),
+    }
+  })
+  const filteredCompanies = topicLower
+    ? shapedCompanies.filter(c => matchesInsightsTopic(c.company, topicLower))
+    : shapedCompanies
+
+  const rawCities = Array.isArray(v3.cityFit?.items) ? v3.cityFit.items : []
+  const shapedCities = rawCities.map(c => ({
+    id: c.id,
+    label: c.label,
+    isTarget: Boolean(c.isTarget),
+    openNow: Number(c.openNow ?? 0),
+    fitCount: Number(c.fitCount ?? 0),
+    topCount: Number(c.topCount ?? 0),
+    sampleJobIds: (Array.isArray(c.fitJobIds) && c.fitJobIds.length > 0 ? c.fitJobIds : (c.allJobIds || [])).slice(0, 6),
+  }))
+  const filteredCities = topicLower
+    ? shapedCities.filter(c => matchesInsightsTopic(c.label, topicLower) || matchesInsightsTopic(c.id, topicLower))
+    : shapedCities
+
+  const rawNextAction = v3.nextAction || null
+  const safeNextAction = rawNextAction?.kind === 'work_gem' && !safeEvTitles.has(String(rawNextAction.evidenceTitle || '').trim())
+    ? { ...rawNextAction, evidenceTitle: '' }
+    : rawNextAction
+
+  const evaluatedCount = Number(pulse.evaluatedCount ?? funnel.evaluatedCount ?? meta.evaluatedCount ?? 0)
+  const activeCount = Number(primary?.activeCount ?? pulse.openCount ?? funnel.openCount ?? 0)
+  const payload = {
+    scope: normScope,
+    focus: normFocus,
+    ...(cleanTopic ? { topic: cleanTopic } : {}),
+    locale: String(locale || 'zh').startsWith('en') ? 'en' : 'zh',
+    goalContext: {
+      goal: String(config.goal || ''),
+      searchTerms: Array.isArray(config.searchTerms) ? config.searchTerms.slice(0, 12) : [],
+      careerLevel: String(config.careerLevel || 'auto'),
+      hiringScope: String(config.hiringScope || 'both'),
+      hasGoal: Boolean(primary?.hasGoal),
+      fallbackToAll: Boolean(primary?.fallbackToAll),
+      basisResume: basisResume ? { id: basisResume.id, title: basisResume.title } : null,
+    },
+    marketPulse: {
+      activeCount,
+      totalActiveCount: Number(primary?.totalActiveCount ?? 0),
+      jdCount: Number(primary?.jdCount ?? meta.jdCount ?? 0),
+      titleOnlyCount: Number(primary?.titleOnlyCount ?? meta.titleOnlyCount ?? 0),
+      companyCount: Number(primary?.companyCount ?? meta.jdCompanyCount ?? 0),
+      seniorCount: Number(primary?.seniorCount ?? 0),
+      seniorSharePct: Number(primary?.seniorSharePct ?? 0),
+      evaluatedCount,
+      unscreenedCount: Number(pulse.unscreenedCount ?? Math.max(0, activeCount - evaluatedCount)),
+      topCount: Number(pulse.topCount ?? funnel.topCount ?? 0),
+      goodCount: Number(pulse.goodCount ?? funnel.goodCount ?? 0),
+      fitCount: Number(pulse.fitCount ?? funnel.fitCount ?? 0),
+      readyCount: Number(pulse.readyCount ?? blocker.readyCount ?? 0),
+      missingProofCount: Number(pulse.missingProofCount ?? blocker.missingProofCount ?? 0),
+      levelGapCount: Number(pulse.levelGapCount ?? blocker.levelGapCount ?? 0),
+      velocity: {
+        new7d: Number(primary?.velocity?.new7d ?? 0),
+        new14d: Number(primary?.velocity?.new14d ?? 0),
+        closed7d: Number(primary?.velocity?.closed7d ?? 0),
+        openedPostSeed7d: pulse.openedPostSeed7d ?? null,
+        newFit7dCount: pulse.newFit7dCount ?? funnel.newFit7dCount ?? 0,
+        stale14dCount: pulse.stale14dCount ?? null,
+        staleRatio: pulse.staleRatio ?? null,
+        isDay1SeedOnly: Boolean(pulse.isDay1SeedOnly),
+        trendReady: Boolean(primary?.trendReady),
+        baselineDateKey: primary?.baselineDateKey || null,
+      },
+      nextAction: safeNextAction,
+    },
+  }
+
+  const resumeGapSummary = {
+    coverageSummary: {
+      topCount: Number(primary?.coverageSummary?.topCount ?? 0),
+      coveredCount: Number(primary?.coverageSummary?.coveredCount ?? 0),
+      inWorkOnlyCount: shapedSkills.filter(s => s.coverage === 'in_work_only').length,
+      gapCount: shapedSkills.filter(s => s.coverage === 'gap').length,
+      readinessPct: Number(primary?.coverageSummary?.readinessPct ?? 0),
+      hasResume: Boolean(primary?.coverageSummary?.hasResume ?? meta.hasResume),
+      activeEvidenceCount: safeEvidence.length,
+    },
+    inWorkOnlySkills: shapedSkills.filter(s => s.coverage === 'in_work_only').slice(0, 6),
+    gapSkills: shapedSkills.filter(s => s.coverage === 'gap').slice(0, 8),
+    recurringMissingProofs: (Array.isArray(blocker.recurringMissingProofs) ? blocker.recurringMissingProofs : [])
+      .slice(0, 5)
+      .map(p => ({ key: p.key, text: p.text, jobCount: p.jobCount, companyCount: p.companyCount, jobIds: (p.jobIds || []).slice(0, 5) })),
+    missingProofIds: (Array.isArray(blocker.missingProofIds) ? blocker.missingProofIds : []).slice(0, 12),
+    levelGapIds: (Array.isArray(blocker.levelGapIds) ? blocker.levelGapIds : []).slice(0, 12),
+    topLines: (Array.isArray(v3.resumeHighlights?.topLines) ? v3.resumeHighlights.topLines : [])
+      .slice(0, 3)
+      .map(l => ({ id: l.id, text: l.text, jobCount: l.jobCount })),
+    unusedLines: (Array.isArray(v3.resumeHighlights?.unusedLines) ? v3.resumeHighlights.unusedLines : [])
+      .slice(0, 3)
+      .map(l => ({ id: l.id, text: l.text })),
+  }
+
+  const compactShareableEv = safeEvidence
+    .filter(ev => !topicLower || matchesInsightsTopic(`${ev.title || ''} ${ev.impact || ev.summary || ''}`, topicLower))
+    .slice(-12)
+    .map(ev => ({ id: ev.id, title: ev.title || '', impact: ev.impact || ev.summary || '' }))
+
+  const compactScopeSummary = a => (a ? {
+    activeCount: Number(a.activeCount ?? 0),
+    jdCount: Number(a.jdCount ?? 0),
+    fitCount: Number(a.v3?.pulse?.fitCount ?? a.v3?.funnel?.fitCount ?? 0),
+    topCount: Number(a.v3?.pulse?.topCount ?? a.v3?.funnel?.topCount ?? 0),
+    seniorSharePct: Number(a.seniorSharePct ?? 0),
+    levelGapCount: Number(a.v3?.blockerBreakdown?.levelGapCount ?? 0),
+    roleClusters: (Array.isArray(a.roleClusters) ? a.roleClusters : []).slice(0, 6).map(rc => ({
+      id: rc.id, label: rc.label, count: rc.count, pct: rc.pct, sampleJobIds: (rc.jobIds || []).slice(0, 4),
+    })),
+    offTargetHighlight: a.v3?.cityFit?.offTargetHighlight || null,
+  } : null)
+
+  if (normFocus === 'skill') {
+    payload.skillFocus = filteredSkills.slice(0, 12)
+    payload.recurringMissingProofs = resumeGapSummary.recurringMissingProofs
+    payload.shareableEvidence = compactShareableEv
+  } else if (normFocus === 'company') {
+    payload.companyFocus = filteredCompanies.slice(0, 12)
+  } else if (normFocus === 'city') {
+    payload.cityFocus = {
+      hasCityFilter: Boolean(v3.cityFit?.hasCityFilter),
+      offTargetHighlight: v3.cityFit?.offTargetHighlight || null,
+      items: filteredCities.slice(0, 10),
+    }
+  } else if (normFocus === 'gaps') {
+    payload.resumeGapSummary = resumeGapSummary
+    payload.shareableEvidence = compactShareableEv
+    payload.shareableReflections = safeReflections.slice(-8).map(r => ({
+      id: r.id, title: r.title || '', summary: r.summary || r.text || '',
+    }))
+  } else if (normFocus === 'recalibrate') {
+    payload.recalibration = {
+      target: compactScopeSummary(targetAnalysis),
+      all: compactScopeSummary(allAnalysis),
+      offTargetHighlight: (allAnalysis || primary)?.v3?.cityFit?.offTargetHighlight || null,
+      levelGapCount: Number(blocker.levelGapCount ?? 0),
+      seniorSharePct: Number(primary?.seniorSharePct ?? 0),
+      careerLevel: String(config.careerLevel || 'auto'),
+      cityFocus: filteredCities.slice(0, 8),
+    }
+  } else {
+    payload.skillFocus = filteredSkills.slice(0, 8)
+    payload.companyFocus = filteredCompanies.slice(0, 8)
+    payload.cityFocus = {
+      hasCityFilter: Boolean(v3.cityFit?.hasCityFilter),
+      offTargetHighlight: v3.cityFit?.offTargetHighlight || null,
+      items: filteredCities.slice(0, 6),
+    }
+    payload.resumeGapSummary = resumeGapSummary
+    payload.targetVsAll = {
+      target: compactScopeSummary(targetAnalysis),
+      all: compactScopeSummary(allAnalysis),
+    }
+    payload.shareableEvidence = compactShareableEv.slice(-8)
+  }
+
+  return payload
+}
+
+export async function readMarketInsightsFromHost({
+  core,
+  control,
+  buildMarketSnapshotContext,
+  analyzeMarketCorpus,
+  scope = 'target',
+  focus = 'overview',
+  locale = 'zh',
+} = {}) {
+  const loc = String(locale || '').toLowerCase().startsWith('en') ? 'en' : 'zh'
+  const normScope = scope === 'all' ? 'all' : 'target'
+  const normFocus = VALID_INSIGHTS_FOCUS.has(focus) ? focus : 'overview'
+  const { activeBoards, resumeText, basisResume, visibleJobs } = await buildMarketSnapshotContext(core, loc)
+  const shareableEvidence = (core?.evidence ?? []).filter(isShareableEvidence)
+  const shareableEvIds = new Set(shareableEvidence.map(e => e.id).filter(Boolean))
+  const shareableReflections = (core?.reflections ?? []).filter(r => isShareableReflection(r, shareableEvIds))
+  const runCorpus = targetScope => analyzeMarketCorpus({
+    opportunities: visibleJobs,
+    allRawOpportunities: control?.opportunities ?? [],
+    activeBoardIds: activeBoards,
+    watchResults: control?.watch?.results ?? [],
+    resumeText,
+    evidence: shareableEvidence,
+    goal: control?.config?.goal ?? '',
+    searchTerms: control?.config?.searchTerms ?? [],
+    history: control?.marketHistory ?? [],
+    scope: targetScope,
+    locale: loc,
+    basisResume,
+  })
+  const needBoth = normFocus === 'overview' || normFocus === 'recalibrate'
+  const targetAnalysis = (normScope === 'target' || needBoth) ? runCorpus('target') : null
+  const allAnalysis = (normScope === 'all' || needBoth) ? runCorpus('all') : null
+  return {
+    targetAnalysis,
+    allAnalysis,
+    basisResume,
+    shareableEvidence,
+    shareableReflections,
+    config: control?.config ?? {},
+  }
+}
 
 function makeOutput(projector = null) {
   return {
@@ -31,6 +348,7 @@ export function registerWorkbenchDshTools({
   store,
   inspector,
   proposeProgress,
+  readMarketInsights = null,
   getLocale = () => 'zh',
 }) {
   const toolsSvc = optionalService?.('tools')
@@ -585,8 +903,55 @@ export function registerWorkbenchDshTools({
     },
   }
 
+  const readMarketInsightsTool = {
+    name: 'career_broker_read_market_insights',
+    description: 'Read-only structured market insights for Niuma Broker (market temperature & deltas, skill demand vs resume/shareable-work coverage, company expansion/churn/staleness, city distribution, resume gaps, and target vs all scope recalibration). Strictly gated by sendToModel=true and never leaks pending/private evidence.',
+    parameters: {
+      type: 'object',
+      properties: {
+        scope: {
+          type: 'string',
+          enum: ['target', 'all'],
+          description: 'Cohort scope: "target" (matching goal/search terms, default) or "all" (all active patrolled roles).',
+        },
+        focus: {
+          type: 'string',
+          enum: ['overview', 'skill', 'company', 'city', 'gaps', 'recalibrate'],
+          description: 'Focus slice to return (default "overview"). Use "recalibrate" to compare target vs all scope and seniority/level gaps.',
+        },
+        topic: {
+          type: 'string',
+          description: 'Optional skill, company, or city keyword to filter or highlight within focus.',
+        },
+      },
+    },
+    output: makeOutput(() => ({
+      niumaWorkbench: true,
+      intent: 'insights',
+      action: 'read-insights',
+    })),
+    isConcurrencySafe: () => true,
+    execute: async (args = {}) => {
+      const gateEpoch = captureGate()
+      if (typeof readMarketInsights !== 'function') {
+        throw new Error(
+          currentLocale().startsWith('en')
+            ? 'Market insights reader is unavailable in this host session.'
+            : '当前宿主会话暂不支持读取市场洞察数据。',
+        )
+      }
+      const scope = args?.scope === 'all' ? 'all' : 'target'
+      const focus = VALID_INSIGHTS_FOCUS.has(args?.focus) ? args.focus : 'overview'
+      const topic = typeof args?.topic === 'string' ? args.topic.trim().slice(0, 80) : ''
+      const locale = currentLocale()
+      const data = await readMarketInsights({ scope, focus, topic, locale })
+      assertGateUnchanged(gateEpoch)
+      return JSON.stringify(formatInsightsToolPayload(data, { scope, focus, topic, locale }))
+    },
+  }
+
   const disposers = []
-  for (const tool of [listFocusJobsTool, compareJobsTool, noteJobFactTool, readJdSpanTool, inspectResumeTool, proposeResumeEditsTool, proposeProgressTool]) {
+  for (const tool of [listFocusJobsTool, compareJobsTool, noteJobFactTool, readJdSpanTool, inspectResumeTool, proposeResumeEditsTool, proposeProgressTool, readMarketInsightsTool]) {
     try {
       const off = toolsSvc.register(tool)
       if (typeof off === 'function') disposers.push(off)

@@ -748,13 +748,10 @@ function NiumaEntryRedirect({ ctx, workspaceCacheRef }) {
 }
 
 export function apply(ctx) {
-  const startDshSession = prompt => {
-    const text = prompt && typeof prompt === 'object' ? String(prompt.prompt || '').trim() : String(prompt || '').trim()
-    const ws = readCtxService(ctx, 'uiWorkspace')
-    if (ws && typeof ws.startSession === 'function') {
-      ws.startSession(undefined, { prompt: text, whenDraftExists: 'keep' })
-      return true
-    }
+  let bridge = null
+  const startDshSession = payload => {
+    if (bridge?.sendPrompt?.(payload)) return true
+    const text = payload && typeof payload === 'object' ? String(payload.prompt ?? payload.text ?? '').trim() : String(payload || '').trim()
     if (text) void writeClipboard(text)
     return false
   }
@@ -766,7 +763,7 @@ export function apply(ctx) {
   const renderSidebarPanel = extraProps => (
     <Panel onStartSession={startDshSession} workspaceCacheRef={workspaceCacheRef} {...extraProps} />
   )
-  const disposeNativeBridge = installDshNativeBridge(ctx, { renderFullWorkbench: renderSidebarPanel })
+  bridge = installDshNativeBridge(ctx, { renderFullWorkbench: renderSidebarPanel })
   const BoundMain = () => (
     <I18nProvider>
       {readCtxService(ctx, 'sidebarRight') && readCtxService(ctx, 'uiWorkspace')
@@ -791,7 +788,7 @@ export function apply(ctx) {
     })
     return () => {
       unsubscribe()
-      try { disposeNativeBridge?.() } catch {}
+      try { bridge?.() } catch {}
       try { releaseSlot(handle) } catch {}
     }
   })

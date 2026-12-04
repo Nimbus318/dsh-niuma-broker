@@ -113,6 +113,7 @@ test('v0.2.0 workbench tools enforce sendToModel=false strictly while local insp
     'career_broker_inspect_resume',
     'career_broker_propose_resume_edits',
     'career_broker_propose_progress',
+    'career_broker_read_market_insights',
   ]) {
     const tool = registeredTools.get(name)
     assert.ok(tool, `Expected tool ${name} to be registered`)
@@ -560,7 +561,7 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
             return { contents: 'export const createPortal = (node) => node', loader: 'js' }
           }
           return {
-            contents: 'export const Button = () => null; export const SegmentedControl = () => null; export const FishLogo = () => null; export const Tag = () => null; export const useDismissOnOutsidePointer = () => {}; export const useModalLayer = () => {}; export const DshModal = () => null; export const DshBadge = () => null; export const TextShimmer = () => null; export const StateDot = () => null; export const ShortcutKeys = () => null; export const FenceCodeBlock = () => null; export const MarkdownDelegateProvider = () => null; export const MarkdownText = () => null; export const useClipboardCopy = () => ({ copied: false, copy() {} }); export const DisclosureRow = () => null; export default {}',
+            contents: 'export const Button = () => null; export const Switch = () => null; export const Checkbox = () => null; export const UserMessageBubble = () => null; export const writeClipboard = async () => {}; export const SegmentedControl = () => null; export const FishLogo = () => null; export const Tag = () => null; export const useDismissOnOutsidePointer = () => {}; export const useModalLayer = () => {}; export const DshModal = () => null; export const DshBadge = () => null; export const TextShimmer = () => null; export const StateDot = () => null; export const ShortcutKeys = () => null; export const FenceCodeBlock = () => null; export const MarkdownDelegateProvider = () => null; export const MarkdownText = () => null; export const useClipboardCopy = () => ({ copied: false, copy() {} }); export const DisclosureRow = () => null; export default {}',
             loader: 'js',
           }
         })
@@ -1340,4 +1341,532 @@ test('resolveBasisResume pairs primaryResume ID with its own track title even wh
   const basis = afterState.data.marketRadar?.basisResume
   assert.equal(basis?.id, resumeAId, 'basisResume.id must stay bound to approved resume A')
   assert.equal(basis?.title, '主简历 A', 'basisResume.title must match resume A track, never pending track B')
+})
+
+test('career_broker_read_market_insights enforces shareable-only isolation, gate epoch abort, and presentationMeta', async t => {
+  const { registeredTools, callGet, callPost } = await mountHostFixture(t, { sendToModel: true })
+
+  // Seed goal, approved resume, target & off-target jobs
+  await callPost('action', {
+    action: 'configure',
+    config: { goal: 'AI Infra 上海', searchTerms: ['Kubernetes', 'Go'], careerLevel: 'senior' },
+  })
+  await callPost('action', {
+    action: 'resume-import',
+    title: '主简历',
+    text: '# 林予安\n\n## 工作经历\n- 负责 Kubernetes 集群管理与推理网关。\n',
+  })
+  const stRes = await callGet('state')
+  const resumeId = stRes.data.resumes[0].id
+  await callPost('action', { action: 'resume-review', id: resumeId, decision: 'approve' })
+
+  await callPost('action', {
+    action: 'job-add',
+    jobs: [
+      {
+        company: 'AcmeAI',
+        title: 'AI Infra Engineer',
+        location: '上海',
+        url: 'https://acme.example/infra',
+        jd: '负责 Kubernetes 集群调度、Go 微服务开发与 CUDA 推理加速优化，要求 5 年经验。',
+      },
+      {
+        company: 'BetaCloud',
+        title: 'Senior Go Engineer',
+        location: '北京',
+        url: 'https://beta.example/go',
+        jd: '负责 Go 分布式存储系统与 Kubernetes 调度平台开发。',
+      },
+    ],
+  })
+
+  // Seed 2 evidence items: 1 pending/private (MUST NEVER leak), 1 approved+shareable (SHOULD appear)
+  const privIngest = await callPost('action', {
+    action: 'ingest',
+    event: {
+      id: 'ev-priv-ins',
+      sourceId: 'manual',
+      projectId: 'personal',
+      kind: 'manual',
+      occurredAt: '2026-12-01T08:00:00.000Z',
+      evidence: [{ title: 'PRIVATE_INSIGHTS_LEAK_TITLE', text: '使用 CUDA 进行内部保密压测 PRIVATE_INSIGHTS_LEAK_BODY' }],
+    },
+  })
+  assert.equal(privIngest.status, 200)
+  const shareIngest = await callPost('action', {
+    action: 'ingest',
+    event: {
+      id: 'ev-share-ins',
+      sourceId: 'manual',
+      projectId: 'personal',
+      kind: 'manual',
+      occurredAt: '2026-12-01T09:00:00.000Z',
+      evidence: [{ title: 'SHAREABLE_GO_GATEWAY_WIN', text: '主导 Go 高并发推理网关性能优化' }],
+    },
+  })
+  assert.equal(shareIngest.status, 200)
+  const shareEvId = shareIngest.data.result?.evidence?.[0]?.id
+  assert.ok(shareEvId)
+  const revEv = await callPost('action', {
+    action: 'review',
+    id: shareEvId,
+    decision: 'approve',
+    shareable: true,
+  })
+  assert.equal(revEv.status, 200)
+
+  const insightsTool = registeredTools.get('career_broker_read_market_insights')
+  assert.ok(insightsTool, 'career_broker_read_market_insights must be registered')
+  assert.deepEqual(insightsTool.output.presentationMeta({}, '{}'), {
+    niumaWorkbench: true,
+    intent: 'insights',
+    action: 'read-insights',
+  })
+
+  const overviewJson = await insightsTool.execute({ scope: 'target', focus: 'overview' })
+  assert.doesNotMatch(overviewJson, /PRIVATE_INSIGHTS_LEAK_TITLE/)
+  assert.doesNotMatch(overviewJson, /PRIVATE_INSIGHTS_LEAK_BODY/)
+  assert.match(overviewJson, /SHAREABLE_GO_GATEWAY_WIN/)
+  const overview = JSON.parse(overviewJson)
+  assert.equal(overview.scope, 'target')
+  assert.equal(overview.focus, 'overview')
+  assert.equal(overview.goalContext.basisResume?.id, resumeId)
+  assert.ok(overview.marketPulse.activeCount >= 1)
+
+  const skillJson = await insightsTool.execute({ scope: 'target', focus: 'skill', topic: 'Go' })
+  const skillParsed = JSON.parse(skillJson)
+  assert.equal(skillParsed.focus, 'skill')
+  assert.ok(Array.isArray(skillParsed.skillFocus) && skillParsed.skillFocus.some(s => /go/i.test(s.label)))
+
+  const gapsJson = await insightsTool.execute({ scope: 'target', focus: 'gaps' })
+  assert.doesNotMatch(gapsJson, /PRIVATE_INSIGHTS_LEAK/)
+  const gapsParsed = JSON.parse(gapsJson)
+  assert.ok(gapsParsed.resumeGapSummary)
+
+  const recalJson = await insightsTool.execute({ scope: 'all', focus: 'recalibrate' })
+  const recalParsed = JSON.parse(recalJson)
+  assert.equal(recalParsed.scope, 'all')
+  assert.equal(recalParsed.focus, 'recalibrate')
+  assert.ok(recalParsed.recalibration?.target)
+  assert.ok(recalParsed.recalibration?.all)
+  assert.ok(recalParsed.recalibration.all.activeCount >= recalParsed.recalibration.target.activeCount)
+
+  // Unit-level defense-in-depth: formatInsightsToolPayload downgrades non-shareable in_work_only skills
+  const { formatInsightsToolPayload } = await import('../src/dsh-workbench-tools.mjs')
+  const sanitized = formatInsightsToolPayload({
+    targetAnalysis: {
+      activeCount: 2,
+      jdCount: 2,
+      topSkills: [
+        {
+          id: 'cuda',
+          label: 'CUDA',
+          count: 2,
+          pct: 100,
+          coverage: 'in_work_only',
+          matchedEvidence: [{ id: 'ev-priv', title: 'SECRET_NON_SHAREABLE', status: 'pending', shareable: false }],
+        },
+      ],
+      v3: {
+        skillBars: {
+          items: [{ id: 'cuda', label: 'CUDA', count: 2, pct: 100, coverage: 'in_work_only', evidenceTitle: 'SECRET_NON_SHAREABLE' }],
+        },
+        nextAction: { kind: 'work_gem', evidenceTitle: 'SECRET_NON_SHAREABLE' },
+      },
+    },
+    evidence: [{ id: 'ev-priv', title: 'SECRET_NON_SHAREABLE', status: 'approved', shareable: false }],
+  }, { scope: 'target', focus: 'gaps' })
+  assert.doesNotMatch(JSON.stringify(sanitized), /SECRET_NON_SHAREABLE/)
+  assert.equal(sanitized.resumeGapSummary.inWorkOnlySkills.length, 0)
+  assert.equal(sanitized.resumeGapSummary.gapSkills[0]?.id, 'cuda')
+
+  // Mid-flight gateEpoch flip aborts cleanly
+  let epoch = 1
+  const localTools = new Map()
+  const disposeGate = registerWorkbenchDshTools({
+    ctx: {},
+    optionalService: n => (n === 'tools' ? { register: d => { localTools.set(d.name, d); return () => {} } } : null),
+    getControl: () => ({ config: { sendToModel: true } }),
+    isSendToModelAllowed: () => true,
+    getGateEpoch: () => epoch,
+    store: { summary: async () => ({}) },
+    inspector: {},
+    readMarketInsights: async () => {
+      epoch += 1
+      return { targetAnalysis: { activeCount: 1, jdCount: 1 } }
+    },
+  })
+  await assert.rejects(
+    () => localTools.get('career_broker_read_market_insights').execute({}),
+    /变更|changed/,
+  )
+  disposeGate()
+})
+
+test('listedSalary persists cleanly through job-add, batch job-add, upsert preservation, and staged-jobs flow', async t => {
+  const { callGet, callPost } = await mountHostFixture(t, { sendToModel: false })
+
+  // 1) Single job-add sanitizes control characters and whitespace in listedSalary
+  const singleRes = await callPost('action', {
+    action: 'job-add',
+    job: {
+      company: 'AcmeSalary',
+      title: 'Platform Lead',
+      location: '上海',
+      url: 'https://acme.example/sal-1',
+      jd: '负责平台架构与调度优化。',
+      listedSalary: '  45-65K\n\t×15薪\u0007  ',
+    },
+  })
+  assert.equal(singleRes.status, 200)
+  assert.equal(singleRes.data.result.listedSalary, '45-65K ×15薪')
+
+  // 2) Upsert without listedSalary preserves existing non-empty listedSalary
+  const upsertRes = await callPost('action', {
+    action: 'job-add',
+    job: {
+      company: 'AcmeSalary',
+      title: 'Platform Lead',
+      location: '上海',
+      url: 'https://acme.example/sal-1',
+      jd: '负责平台架构与调度优化（补充说明）。',
+    },
+  })
+  assert.equal(upsertRes.status, 200)
+  assert.equal(upsertRes.data.result.listedSalary, '45-65K ×15薪')
+
+  // 3) Batch job-add accepts salary alias and normalizes into listedSalary
+  const batchRes = await callPost('action', {
+    action: 'job-add',
+    jobs: [
+      {
+        company: 'BatchCo',
+        title: 'Backend Engineer',
+        location: '北京',
+        url: 'https://batch.example/sal-2',
+        jd: 'Go 后端开发。',
+        salary: '30-50K·16薪',
+      },
+    ],
+  })
+  assert.equal(batchRes.status, 200)
+  assert.equal(batchRes.data.result.opportunities[0].listedSalary, '30-50K·16薪')
+
+  // 4) Staged jobs flow preserves & updates listedSalary through commit
+  const stageRes = await callPost('action', {
+    action: 'staged-jobs-add',
+    jobs: [{
+      company: 'StageCo',
+      title: 'ML Infra',
+      location: '深圳',
+      url: 'https://stage.example/sal-3',
+      jd: 'GPU 推理框架研发。',
+      listedSalary: '50-80K',
+    }],
+  })
+  assert.equal(stageRes.status, 200)
+  const stagedId = stageRes.data.result.staged[0].id
+  assert.equal(stageRes.data.result.staged[0].listedSalary, '50-80K')
+
+  const stPending = await callGet('state')
+  const pendingRow = stPending.data.pendingOpportunities.find(p => p.id === stagedId)
+  assert.equal(pendingRow?.listedSalary, '50-80K')
+
+  const updRes = await callPost('action', {
+    action: 'staged-job-update',
+    id: stagedId,
+    changes: { listedSalary: '55-85K×15薪' },
+  })
+  assert.equal(updRes.status, 200)
+  assert.equal(updRes.data.result.listedSalary, '55-85K×15薪')
+
+  const commitRes = await callPost('action', { action: 'staged-jobs-commit', ids: [updRes.data.result.id] })
+  assert.equal(commitRes.status, 200)
+  assert.equal(commitRes.data.result.opportunities[0].listedSalary, '55-85K×15薪')
+
+  const finalState = await callGet('state')
+  const byCompany = new Map(finalState.data.opportunities.map(o => [o.company, o]))
+  assert.equal(byCompany.get('AcmeSalary')?.listedSalary, '45-65K ×15薪')
+  assert.equal(byCompany.get('BatchCo')?.listedSalary, '30-50K·16薪')
+  assert.equal(byCompany.get('StageCo')?.listedSalary, '55-85K×15薪')
+})
+
+test('client bridge & index: TurnArtifacts skips insights hijack, structured { prompt, text, resume, jobs, sourceIds } scrubs on forget', async t => {
+  const { build } = await import('esbuild')
+  const { fileURLToPath, pathToFileURL } = await import('node:url')
+  const outDir = await mkdtemp(join(tmpdir(), 'niuma-bridge-insights-'))
+  t.after(() => rm(outDir, { recursive: true, force: true }))
+  const outFile = join(outDir, 'index.mjs')
+  await build({
+    entryPoints: [fileURLToPath(new URL('../client/index.jsx', import.meta.url))],
+    bundle: true,
+    format: 'esm',
+    platform: 'neutral',
+    outfile: outFile,
+    loader: { '.svg': 'dataurl' },
+    define: { __CAREER_AGENT_CSS__: JSON.stringify('.ca-sb-turn-cards{}') },
+    plugins: [{
+      name: 'mock-dsh-ui',
+      setup(b) {
+        b.onResolve({ filter: /^(react|react\/jsx-runtime|react-dom|@deepseek-ai\/dsh-client-ui-primitives)$/ }, args => ({
+          path: args.path,
+          namespace: 'mock-lib',
+        }))
+        b.onResolve({ filter: /vendor\/reactive-resume-editor\/editor\.bundle\.js$/ }, args => ({
+          path: args.path,
+          namespace: 'mock-editor',
+        }))
+        b.onLoad({ filter: /.*/, namespace: 'mock-editor' }, () => ({
+          contents: 'export const createResumeEditor = () => ({ destroy() {} }); export const directionStyles = ""; export const requiresMarkdownSource = () => false;',
+          loader: 'js',
+        }))
+        b.onLoad({ filter: /.*/, namespace: 'mock-lib' }, args => {
+          if (args.path === 'react') {
+            return {
+              contents: `
+                export const createElement = (type, props, ...children) => ({ type, props: props || {}, children })
+                export const Fragment = Symbol('Fragment')
+                export const useState = init => [typeof init === 'function' ? init() : init, () => {}]
+                export const useEffect = fn => { globalThis.__insBridgeEffects?.push(fn) }
+                export const useLayoutEffect = () => {}
+                export const useMemo = fn => fn()
+                export const useRef = v => ({ current: v })
+                export const useCallback = fn => fn
+                export const useId = () => 'id1'
+                export const useImperativeHandle = () => {}
+                export const createContext = v => ({ Provider: ({ children }) => children, _default: v })
+                export const useContext = c => c?._default
+                export default { createElement, Fragment, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useId, useImperativeHandle, createContext, useContext }
+              `,
+              loader: 'js',
+            }
+          }
+          if (args.path === 'react/jsx-runtime') {
+            return {
+              contents: `
+                export const Fragment = Symbol('Fragment')
+                export const jsx = (type, props) => ({ type, props: props || {} })
+                export const jsxs = jsx
+                export const jsxDEV = jsx
+              `,
+              loader: 'js',
+            }
+          }
+          if (args.path === 'react-dom') {
+            return { contents: 'export const createPortal = (node) => node', loader: 'js' }
+          }
+          return {
+            contents: 'export const Button = () => null; export const Switch = () => null; export const Checkbox = () => null; export const UserMessageBubble = () => null; export const writeClipboard = async () => {}; export const SegmentedControl = () => null; export const FishLogo = () => null; export const Tag = () => null; export const useDismissOnOutsidePointer = () => {}; export const useModalLayer = () => {}; export const DshModal = () => null; export const DshBadge = () => null; export const TextShimmer = () => null; export const StateDot = () => null; export const ShortcutKeys = () => null; export const FenceCodeBlock = () => null; export const MarkdownDelegateProvider = () => null; export const MarkdownText = () => null; export const useClipboardCopy = () => ({ copied: false, copy() {} }); export const DisclosureRow = () => null; export default {}',
+            loader: 'js',
+          }
+        })
+      },
+    }],
+  })
+
+  const listeners = new Map()
+  const prevWin = globalThis.window
+  const prevDoc = globalThis.document
+  globalThis.window = {
+    addEventListener(type, fn) {
+      const list = listeners.get(type) || []
+      list.push(fn)
+      listeners.set(type, list)
+    },
+    removeEventListener(type, fn) {
+      const list = listeners.get(type) || []
+      listeners.set(type, list.filter(f => f !== fn))
+    },
+    dispatchEvent(evt) {
+      for (const fn of listeners.get(evt?.type) || []) fn(evt)
+    },
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+  }
+  globalThis.document = {
+    head: { querySelector: () => null, appendChild() {} },
+    createElement: () => ({ setAttribute() {}, remove() {}, textContent: '' }),
+  }
+  t.after(() => {
+    if (prevWin === undefined) delete globalThis.window
+    else globalThis.window = prevWin
+    if (prevDoc === undefined) delete globalThis.document
+    else globalThis.document = prevDoc
+  })
+
+  const { apply } = await import(pathToFileURL(outFile).href)
+
+  const registeredSlots = new Map()
+  const registeredEvents = []
+  const openedTabs = []
+  const insertedRefs = []
+  const startedSessions = []
+  let draftText = ''
+  let mountedSession = 'sess-insights'
+  let turnItems = [{ callId: 'call-ins-1', intent: 'insights', action: 'read-insights', count: 0, hasWorkbenchMeta: true }]
+
+  const fakeServices = {
+    sidebarRight: {
+      mounted: { getSnapshot: () => mountedSession },
+      openTab(kind, opts) { openedTabs.push({ kind, opts }) },
+    },
+    layout: { selectPanel() {} },
+    uiWorkspace: {
+      startSession(_wsId, opts) {
+        startedSessions.push(opts)
+        draftText = opts?.prompt || ''
+      },
+    },
+    sessions: {
+      binding: sid => ({ ctx: { sid } }),
+      list: () => [{ id: 'sess-insights' }],
+    },
+    conversation: {
+      input: {
+        requestDraftInitialization: (_binding, opts) => {
+          draftText = opts?.prompt || ''
+          return 'initialized'
+        },
+        for: () => ({
+          state: { getSnapshot: () => ({ draft: draftText, occurrences: [] }) },
+          setDraft: val => { draftText = val },
+          canInsertReferences: () => true,
+          addReferences: refs => { insertedRefs.push(...refs); return true },
+          focus() {},
+        }),
+      },
+    },
+    sidebarRightTabs: { register: () => () => {} },
+    slots: {
+      inject: (_slot, factory) => factory(),
+      register: (meta, comp) => { registeredSlots.set(`${meta.name}:${meta.key || meta.id}`, { meta, comp }); return () => {} },
+    },
+    inputTriggers: { registerSource: () => () => {} },
+    uiConversation: {
+      userText: { register: () => () => {} },
+      events: { register: def => { registeredEvents.push(def); return () => {} } },
+      binding: () => ({
+        target: () => ({
+          getSnapshot: () => ({
+            nodes: {
+              turnDataSource: () => ({
+                getSnapshot: () => turnItems,
+                subscribe: () => () => {},
+              }),
+            },
+          }),
+        }),
+      }),
+    },
+  }
+  const fullCtx = {
+    get: k => fakeServices[k] ?? null,
+    inject(_deps, fn) { return fn(fakeServices) },
+    slots: fakeServices.slots,
+  }
+
+  const cleanup = apply(fullCtx)
+  t.after(() => { try { cleanup?.() } catch {} })
+
+  // 1) TurnArtifacts MUST NOT hijack Right Sidebar away from insights for read-insights tool
+  const evDef = registeredEvents[0]
+  assert.deepEqual(
+    evDef.match({ type: 'tool/result', data: { name: 'career_broker_read_market_insights', message: { source: { callId: 'call-ins-2' }, isError: false } } }),
+    { id: 'call-ins-2', role: 'start' },
+  )
+  const insStarted = evDef.start({ id: 'call-ins-2' }, {
+    event: {
+      data: {
+        name: 'career_broker_read_market_insights',
+        meta: { niumaWorkbench: true, intent: 'insights', action: 'read-insights' },
+      },
+    },
+  })
+  assert.equal(insStarted.intent, 'insights')
+  assert.equal(insStarted.action, 'read-insights')
+
+  const tailReg = registeredSlots.get('conversation.chat.turnTail:dsh-niuma-broker/workbench-tail')
+  globalThis.__insBridgeEffects = []
+  tailReg.comp({ turn: { turn: 1 }, sessionId: 'sess-insights' })
+  for (const fx of globalThis.__insBridgeEffects.splice(0)) fx()
+  assert.equal(openedTabs.length, 0, 'career_broker_read_market_insights must NOT auto-switch Right Sidebar away from insights')
+
+  // 2) handleSendPrompt forwards structured { text, resume, jobs, sourceIds } and scrubs on niuma:source-forgotten
+  const paneReg = registeredSlots.get('sidebar.right.pane.tab:dsh-niuma-broker/workbench')
+  const paneTree = paneReg.comp({ sessionId: 'sess-insights' })
+  const wbNode = (Array.isArray(paneTree.children) ? paneTree.children : [paneTree.children]).find(c => typeof c?.type === 'function')
+  assert.equal(typeof wbNode?.props?.onSendPrompt, 'function')
+
+  const sent = wbNode.props.onSendPrompt({
+    text: '结合本周项目一起设计一个 1-2 周的补齐实验',
+    resume: { id: 'res-1', title: '主简历' },
+    jobs: [
+      { id: 'j-1', company: 'Acme', title: 'AI Infra' },
+      { id: 'j-2', company: 'Beta', title: 'ML Sys' },
+    ],
+    sourceIds: ['board:acme', 'res-1'],
+  })
+  assert.equal(sent, true)
+  assert.equal(draftText, '结合本周项目一起设计一个 1-2 周的补齐实验')
+  assert.equal(insertedRefs.length, 3)
+  assert.match(insertedRefs[0].ref, /niuma-resume:res-1/)
+  assert.match(insertedRefs[1].ref, /niuma-job:j-1/)
+  assert.match(insertedRefs[2].ref, /niuma-job:j-2/)
+
+  // Dispatching niuma:source-forgotten scrubs the un-sent seeded draft immediately
+  globalThis.window.dispatchEvent({ type: 'niuma:source-forgotten', detail: { sourceId: 'board:acme' } })
+  assert.equal(draftText, '', 'niuma:source-forgotten must scrub seeded draft registered via sourceIds')
+
+  // 3) Fallback path when no active sidebar session is mounted (uses uiWorkspace.startSession + tracks sourceIds)
+  mountedSession = ''
+  const fallbackPane = paneReg.comp({ sessionId: '' })
+  const fallbackWb = (Array.isArray(fallbackPane.children) ? fallbackPane.children : [fallbackPane.children]).find(c => typeof c?.type === 'function')
+  const sentFallback = fallbackWb.props.onSendPrompt({
+    prompt: '评估是否扩充杭州目标城市',
+    jobs: [{ id: 'j-3', company: 'Gamma', title: 'Infra' }],
+    sourceIds: ['board:gamma'],
+  })
+  assert.equal(sentFallback, true)
+  assert.equal(startedSessions.length, 1)
+  assert.match(draftText, /评估是否扩充杭州目标城市/)
+  globalThis.window.dispatchEvent({ type: 'niuma:source-forgotten', detail: { sourceId: 'board:gamma' } })
+  assert.equal(draftText, '', 'niuma:source-forgotten must also scrub drafts seeded via uiWorkspace.startSession fallback')
+
+  // 4) client/index.jsx startDshSession forwards plain string AND structured payload to bridge.sendPrompt
+  const mainOnlySlots = new Map()
+  const mainStarted = []
+  let mainDraft = ''
+  const mainCleanup = apply({
+    get: k => (k === 'uiWorkspace'
+      ? { startSession: (_id, opts) => { mainStarted.push(opts); mainDraft = opts?.prompt || '' } }
+      : k === 'sessions'
+        ? { list: () => [{ id: 'sess-main' }], binding: () => ({ ctx: { sid: 'sess-main' } }) }
+        : k === 'conversation'
+          ? { input: { for: () => ({ state: { getSnapshot: () => ({ draft: mainDraft }) }, setDraft: v => { mainDraft = v } }) } }
+          : null),
+    slots: {
+      inject: (_s, f) => f(),
+      register: (meta, comp) => { mainOnlySlots.set(`${meta.name}:${meta.key || meta.id}`, { meta, comp }); return () => {} },
+    },
+  })
+  t.after(() => { try { mainCleanup?.() } catch {} })
+  const mainSlot = mainOnlySlots.get('main:niuma')
+  const mainTree = mainSlot.comp({})
+  const panelVnode = mainTree?.props?.children?.props ? mainTree.props.children : mainTree.children?.[0]
+  const startDshSession = panelVnode?.props?.onStartSession
+  assert.equal(typeof startDshSession, 'function')
+  assert.equal(startDshSession('普通字符串追问'), true)
+  assert.equal(mainDraft, '普通字符串追问')
+  assert.equal(startDshSession({
+    prompt: '结构化扩目标分析',
+    resume: { id: 'res-m', title: '主简历' },
+    jobs: [{ id: 'j-m1', company: 'Delta', title: 'Infra' }],
+    sourceIds: ['board:delta'],
+  }), true)
+  assert.equal(mainStarted.length, 2)
+  assert.match(mainDraft, /@\[主简历\]\(niuma-resume:res-m\)/)
+  assert.match(mainDraft, /@\[Delta · Infra\]\(niuma-job:j-m1\)/)
+  assert.match(mainDraft, /结构化扩目标分析/)
+  globalThis.window.dispatchEvent({ type: 'niuma:source-forgotten', detail: { sourceId: 'board:delta' } })
+  assert.equal(mainDraft, '', 'startDshSession structured sourceIds must scrub via bridge trackSeededDraft')
 })
