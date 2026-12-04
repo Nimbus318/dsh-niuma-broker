@@ -1,16 +1,8 @@
 import { isShareableEvidence, isShareableReflection } from './host-provenance.mjs'
+export { sanitizeListedSalary } from './opportunities.mjs'
 
 const MAX_JD_EXCERPT = 1200
 const VALID_INSIGHTS_FOCUS = new Set(['overview', 'skill', 'company', 'city', 'gaps', 'recalibrate'])
-
-export function sanitizeListedSalary(raw) {
-  if (typeof raw !== 'string') return ''
-  return raw
-    .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, ' ')
-    .replace(/\s+/gu, ' ')
-    .trim()
-    .slice(0, 80)
-}
 
 function matchesInsightsTopic(text, topicLower) {
   if (!topicLower) return true

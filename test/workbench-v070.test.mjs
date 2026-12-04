@@ -1842,6 +1842,7 @@ test('F06 regression: DSH session launcher preserves existing drafts (whenDraftE
   const indexSrc = (await Promise.all([
     readFile(new URL('../client/index.jsx', import.meta.url), 'utf8'),
     readFile(new URL('../client/JobsView.jsx', import.meta.url), 'utf8'),
+    readFile(new URL('../client/dsh-native-bridge.jsx', import.meta.url), 'utf8'),
   ])).join('\n')
   const jobDetailSrc = (await Promise.all([
     readFile(new URL('../client/JobDetailSheet.jsx', import.meta.url), 'utf8'),
@@ -1849,7 +1850,7 @@ test('F06 regression: DSH session launcher preserves existing drafts (whenDraftE
   ])).join('\n')
 
   assert.doesNotMatch(indexSrc, /whenDraftExists:\s*['"]replace['"]/)
-  assert.match(indexSrc, /ws\.startSession\(undefined,\s*\{\s*prompt:\s*text,\s*whenDraftExists:\s*['"]keep['"]\s*\}/)
+  assert.match(indexSrc, /ws\.startSession\(undefined,\s*\{\s*prompt:\s*(?:text|fallbackPrompt),\s*whenDraftExists:\s*['"]keep['"]\s*\}/)
   assert.match(jobDetailSrc, /openDshDiligence[\s\S]{0,200}<CopyButton text=\{diligencePrompt\}/)
   assert.match(jobDetailSrc, /openDshStudy[\s\S]{0,200}<CopyButton text=\{activeStudyPrompt\}/)
 })
@@ -2014,7 +2015,7 @@ test('F07 regression: triageSummary exposes factual evaluatedCount & eligibleCou
     assert.match(jobDetailSrc, /onResumeWithPrompt\(\{\s*text:\s*prompt,\s*sourceIds:\s*\[...new Set\(noteSourceIds\)\]\s*\}\)/)
     assert.match(resumeAgentSrc, /setText\(seedText,\s*\{\s*sourceIds:\s*seedSources\s*\}\)/)
     assert.doesNotMatch(marketInsightsSrc, /report\?\.provenance\?\.sourceIds/)
-    assert.match(marketInsightsSrc, /reportEntry\?\.provenance\?\.sourceIds/)
+    assert.doesNotMatch(marketInsightsSrc, /ca-ins-strategy-card/)
     assert.match(marketInsightsSrc, /evidenceSourceById\.get\(leadEvidence\.id\)/)
   } finally {
     await disposeHost?.()

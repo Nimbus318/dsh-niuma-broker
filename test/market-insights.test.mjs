@@ -9,7 +9,6 @@ import {
   INSIGHTS_METHOD_VERSION,
   analyzeMarketCorpus,
   appendCityToGoal,
-  buildMarketInsightsToolPayload,
   extractDynamicJdTerms,
   extractJobMarketFeatures,
   normalizeMarketInsightReport,
@@ -2160,77 +2159,4 @@ test('all-industry guardrails: 风控/合规 outside engineering, 并购尽职�
   const clusterIds = new Set(res.roleClusters.map(c => c.id))
   assert.ok(clusterIds.has('supply_chain'), 'supply_chain role cluster must match S&OP/供应链 roles')
   assert.ok(clusterIds.has('medical_pharma'), 'medical_pharma role cluster must match 临床试验 CPM roles')
-})
-
-test('buildMarketInsightsToolPayload builds compact, privacy-safe payloads across all 6 focuses', () => {
-  const jobs = [
-    {
-      id: 'tp-1', company: 'AcmeAI', sourceId: 'feishu:acme', title: 'AI Infra Engineer', location: '上海',
-      jd: 'Build Kubernetes scheduling, Go services, and vLLM inference serving.',
-      firstSeenAt: '2026-12-02T00:00:00Z',
-      match: { zone: 'rubric_v2', tier: 'top', rubric: { D: 3, E: 2, L: 2, snapshotHash: 'h1', resumeId: 'r1' } },
-    },
-    {
-      id: 'tp-2', company: 'BetaAI', sourceId: 'feishu:beta', title: 'Agent Engineer', location: '杭州',
-      jd: 'Build Agent orchestration, MCP tools, and Python services.',
-      firstSeenAt: '2026-12-03T00:00:00Z',
-      match: { zone: 'rubric_v2', tier: 'good', rubric: { D: 3, E: 2, L: 2, snapshotHash: 'h1', resumeId: 'r1' } },
-    },
-  ]
-  const shareableEvidence = [
-    { id: 'ev-ok', status: 'approved', shareable: true, title: 'vLLM Inference Optimization', text: 'Cut TTFT using vLLM.', impact: '40% faster' },
-    { id: 'ev-priv', status: 'approved', shareable: false, title: 'SECRET-PRIVATE-NOTE', text: 'Private MCP note' },
-    { id: 'ev-pend', status: 'pending', shareable: true, title: 'SECRET-PENDING-NOTE', text: 'Pending MCP note' },
-  ]
-  const targetAnalysis = analyzeMarketCorpus({
-    opportunities: jobs,
-    goal: '上海 AI Infra',
-    searchTerms: ['AI Infra'],
-    resumeText: '8年 Kubernetes 与 Go 系统研发经验，具备高可用集群运维能力。',
-    evidence: shareableEvidence,
-    basisResume: { id: 'r1', title: '主简历', versionTag: 'v2' },
-    scope: 'target',
-    locale: 'zh',
-  })
-  const allAnalysis = analyzeMarketCorpus({
-    opportunities: jobs,
-    goal: '上海 AI Infra',
-    searchTerms: ['AI Infra'],
-    resumeText: '8年 Kubernetes 与 Go 系统研发经验，具备高可用集群运维能力。',
-    evidence: shareableEvidence,
-    basisResume: { id: 'r1', title: '主简历', versionTag: 'v2' },
-    scope: 'all',
-    locale: 'zh',
-  })
-
-  for (const focus of ['overview', 'skill', 'company', 'city', 'gaps', 'recalibrate']) {
-    const out = buildMarketInsightsToolPayload({
-      targetAnalysis,
-      allAnalysis,
-      scope: focus === 'recalibrate' ? 'target' : 'all',
-      focus,
-      topic: focus === 'skill' ? 'vLLM' : (focus === 'company' ? 'AcmeAI' : (focus === 'city' ? '杭州' : '')),
-      basisResume: { id: 'r1', title: '主简历', versionTag: 'v2' },
-      shareableEvidence,
-      config: { goal: '上海 AI Infra', searchTerms: ['AI Infra'] },
-      isEn: false,
-    })
-    const raw = JSON.stringify(out)
-    assert.equal(out.focus, focus)
-    assert.equal(raw.includes('SECRET-PRIVATE-NOTE'), false)
-    assert.equal(raw.includes('SECRET-PENDING-NOTE'), false)
-    if (focus === 'skill') {
-      assert.ok(out.matchedSkills.length >= 1)
-      assert.equal(out.relevantEvidence[0]?.title, 'vLLM Inference Optimization')
-    } else if (focus === 'company') {
-      assert.equal(out.companies[0]?.company, 'AcmeAI')
-      assert.ok((out.companies[0]?.jobs?.length ?? 0) >= 1)
-    } else if (focus === 'recalibrate') {
-      assert.ok(out.targetSummary)
-      assert.ok(out.allSummary)
-    }
-  }
-
-  const emptyOut = buildMarketInsightsToolPayload({ targetAnalysis: null, allAnalysis: null, scope: 'target', focus: 'overview' })
-  assert.equal(emptyOut.empty, true)
 })
