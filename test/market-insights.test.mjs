@@ -9,6 +9,7 @@ import {
   INSIGHTS_METHOD_VERSION,
   analyzeMarketCorpus,
   appendCityToGoal,
+  buildMarketInsightsToolPayload,
   extractDynamicJdTerms,
   extractJobMarketFeatures,
   normalizeMarketInsightReport,
@@ -17,6 +18,7 @@ import {
   selectRepresentativeJds,
   shouldAutoRefreshMarketInsight,
 } from '../src/market-insights.mjs'
+import { enrichMarketOpportunities, mergeBoards } from '../src/host-watch.mjs'
 
 test('extractJobMarketFeatures merges canonical aliases and avoids short-token false positives', () => {
   const infraJob = {
@@ -83,12 +85,12 @@ test('analyzeMarketCorpus computes 3-way coverage (covered / in_work_only / gap)
       dateKey: '2026-11-15',
       at: '2026-11-15T10:00:00.000Z',
       scope: 'target',
-      activeCount: 4,
-      jdCount: 4,
+      activeCount: 8,
+      jdCount: 8,
       new7d: 2,
       topSkills: [
-        { id: 'kubernetes', count: 3, pct: 75 },
-        { id: 'sandbox_microvm', count: 1, pct: 25 },
+        { id: 'kubernetes', count: 6, pct: 75 },
+        { id: 'sandbox_microvm', count: 2, pct: 25 },
       ],
     },
   ]
@@ -127,6 +129,8 @@ test('analyzeMarketCorpus computes 3-way coverage (covered / in_work_only / gap)
   assert.equal(byId.get('sandbox_microvm')?.deltaPct, 25) // 50% - 25%
   assert.equal(byId.get('sandbox_microvm')?.trend, 'rising')
   assert.equal(byId.get('vllm_sglang')?.coverage, 'gap')
+  assert.equal(byId.get('vllm_sglang')?.deltaPct, null, 'missing baseline skill must stay null instead of 0% hallucination')
+  assert.equal(byId.get('vllm_sglang')?.trend, 'steady')
   assert.ok(result.coverageSummary.hiddenGemSkills.some(s => s.id === 'sandbox_microvm'))
   assert.equal(result.radarAxes.length, 5)
   assert.ok(byId.get('kubernetes')?.companyCount >= 3)
@@ -1693,4 +1697,540 @@ test('dynamic JD audit fixes: isolates duties/boilerplate, preserves credentials
   assert.equal(bkLabels.includes('Xero'), true)
   assert.equal(bkLabels.includes('Workday'), true)
   assert.equal(bkLabels.includes('Primavera'), true)
+})
+
+test('insights truthfulness: version=2, 40-skill history with dyn:* deltas, jdCount>=8 guard, and watch cohort parity', async t => {
+  const { RUBRIC_PROTOCOL_VERSION, buildPatrolSearchProfile } = await import('../src/job-triage.mjs')
+  assert.equal(INSIGHTS_METHOD_VERSION, 2)
+
+  // 1. Snapshot persists top 40 canonical + dyn:* skills and computes deltas for both when baseline.jdCount >= 8
+  const nowMs = Date.parse('2026-12-04T12:00:00.000Z')
+  const finJobs = Array.from({ length: 10 }, (_, idx) => ({
+    id: `fin-hist-${idx}`,
+    company: `FinCo${idx % 4}`,
+    sourceId: `greenhouse:fin${idx % 4}`,
+    title: idx < 4 ? 'Senior Finance Controller' : 'Finance Manager',
+    jd: '任职要求：\n1、持有 CPA 与 ACCA 证书，熟悉 IFRS 准则、并购尽职调查与合并报表；\n2、熟练使用 SAP、ERP 进行全面预算与税务筹划。',
+    firstSeenAt: '2026-11-10T00:00:00.000Z',
+  }))
+  const day1 = analyzeMarketCorpus({ opportunities: finJobs, scope: 'all', locale: 'zh', nowMs: Date.parse('2026-11-25T12:00:00.000Z') })
+  const snap = recordMarketHistorySnapshot([], day1, '2026-11-25T12:00:00.000Z')
+  assert.ok(snap[0].topSkills.some(s => s.id === 'dyn:cpa'))
+  assert.ok(snap[0].topSkills.some(s => s.id === 'dyn:并购尽职调查'))
+
+  // Create >= 15 distinct skills in a synthetic analysis to verify 40-skill snapshot limit (vs old 12)
+  const syntheticSkills = Array.from({ length: 45 }, (_, i) => ({
+    id: i < 20 ? `canon_${i}` : `dyn:term_${i}`,
+    count: 45 - i,
+    pct: Math.max(1, 90 - i),
+  }))
+  const snap40 = recordMarketHistorySnapshot([], {
+    scope: 'target',
+    activeCount: 50,
+    jdCount: 50,
+    snapshotSkills: syntheticSkills,
+    topSkills: syntheticSkills.slice(0, 18),
+  }, '2026-11-25T12:00:00.000Z')
+  assert.equal(snap40[0].topSkills.length, 40)
+  assert.equal(snap40[0].topSkills[39].id, 'dyn:term_39')
+
+  // Delta computed strictly when baselineSkillPct.has(id) && baseline.jdCount >= 8
+  const validHistory = [{
+    methodVersion: INSIGHTS_METHOD_VERSION,
+    dateKey: '2026-11-25',
+    at: '2026-11-25T12:00:00.000Z',
+    scope: 'all',
+    activeCount: 10,
+    jdCount: 8,
+    topSkills: [
+      { id: 'dyn:cpa', count: 6, pct: 75 },
+      { id: 'finance_audit', count: 4, pct: 50 },
+    ],
+  }]
+  const day2 = analyzeMarketCorpus({ opportunities: finJobs, history: validHistory, scope: 'all', locale: 'zh', nowMs })
+  assert.equal(day2.trendReady, true)
+  const cpaSkill = day2.topSkills.find(s => s.id === 'dyn:cpa')
+  const finSkill = day2.topSkills.find(s => s.id === 'finance_audit')
+  const sapSkill = day2.topSkills.find(s => s.id === 'dyn:sap')
+  assert.equal(cpaSkill?.deltaPct, 25) // 100 - 75
+  assert.equal(cpaSkill?.trend, 'rising')
+  assert.equal(finSkill?.deltaPct, 50) // 100 - 50
+  assert.equal(sapSkill?.deltaPct, null, 'missing dyn:* baseline entry must remain null')
+  assert.equal(sapSkill?.trend, 'steady')
+
+  // Small baseline (jdCount < 8) must keep trendReady=false and all deltaPct=null
+  const smallHistory = [{ ...validHistory[0], jdCount: 7 }]
+  const day2Small = analyzeMarketCorpus({ opportunities: finJobs, history: smallHistory, scope: 'all', locale: 'zh', nowMs })
+  assert.equal(day2Small.trendReady, false)
+  assert.equal(day2Small.topSkills.every(s => s.deltaPct === null && s.trend === 'steady'), true)
+
+  // 2. Cohort enrichment parity: raw cached rubric match missing .zone + uncached job enriched identically to host.mjs
+  const profile = buildPatrolSearchProfile({
+    resumeText: '8年基础架构经验，熟悉 Kubernetes 与 Go 分布式系统。',
+    goal: 'AI Infra 资深工程师',
+    searchTerms: ['AI Infra', 'Kubernetes'],
+  })
+  const rawCachedJob = {
+    id: 'raw-rubric-1',
+    company: 'ByteCo',
+    title: 'Senior AI Infra Engineer',
+    jd: 'Responsible for Kubernetes multi-tenant cluster scheduling and Go control planes.',
+  }
+  const uncachedJob = {
+    id: 'raw-heur-2',
+    company: 'MiniCo',
+    title: 'AI Infra Platform Engineer',
+    jd: 'Build Kubernetes GPU scheduling and Go services for AI Infra teams.',
+  }
+  const cachedMatches = {
+    'raw-rubric-1': {
+      mode: 'llm',
+      protocolVersion: RUBRIC_PROTOCOL_VERSION,
+      tier: 'top',
+      score: 88,
+      fingerprint: profile.fingerprint,
+      rubric: {
+        D: 3,
+        E: 2,
+        L: 3,
+        incomplete: false,
+        jdEvidence: [{ id: 'J1', text: 'Responsible for Kubernetes multi-tenant cluster scheduling and Go control planes.' }],
+        resumeEvidence: [{ id: 'R1', text: '8年基础架构经验，熟悉 Kubernetes 与 Go 分布式系统。' }],
+      },
+    },
+  }
+  const enriched = enrichMarketOpportunities({
+    opportunities: [rawCachedJob, uncachedJob],
+    cachedMatches,
+    searchTerms: ['AI Infra', 'Kubernetes'],
+    patrolProfile: profile,
+    locale: 'zh',
+  })
+  assert.equal(enriched[0].match.zone, 'rubric_v2')
+  assert.equal(enriched[1].match.zone, 'pending_local')
+  const targetRes = analyzeMarketCorpus({
+    opportunities: enriched,
+    goal: 'AI Infra 资深工程师',
+    searchTerms: ['AI Infra', 'Kubernetes'],
+    scope: 'target',
+    locale: 'zh',
+  })
+  assert.equal(targetRes.activeCount, 2)
+  assert.equal(targetRes.v3.pulse.evaluatedCount, 1)
+
+  // 3. End-to-end host-watch patrol snapshot parity with foreground marketRadar.target
+  const { readFile } = await import('node:fs/promises')
+  const dir = await mkdtemp(join(tmpdir(), 'career-watch-parity-'))
+  const origFetch = globalThis.fetch
+  globalThis.fetch = async url => {
+    if (String(url).includes('boards-api.greenhouse.io/v1/boards/parity-co/jobs')) {
+      return Response.json({
+        jobs: [
+          {
+            id: 7001,
+            title: 'AI Infra Platform Engineer',
+            location: { name: 'Shanghai' },
+            absolute_url: 'https://job-boards.greenhouse.io/parity-co/jobs/7001',
+            updated_at: new Date().toISOString(),
+            content: '<p>Build Kubernetes GPU scheduling, Go control plane, and vLLM inference serving.</p>',
+          },
+          {
+            id: 7002,
+            title: 'Staff Agent Infra Engineer',
+            location: { name: 'Beijing' },
+            absolute_url: 'https://job-boards.greenhouse.io/parity-co/jobs/7002',
+            updated_at: new Date().toISOString(),
+            content: '<p>Design Agent runtime, MicroVM sandboxes, Kubernetes operators, and Go services.</p>',
+          },
+          {
+            id: 7003,
+            title: 'Office Admin Assistant',
+            location: { name: 'Beijing' },
+            absolute_url: 'https://job-boards.greenhouse.io/parity-co/jobs/7003',
+            updated_at: new Date().toISOString(),
+            content: '<p>Coordinate daily office supplies and reception schedules.</p>',
+          },
+        ],
+      })
+    }
+    throw new Error(`Unexpected fetch: ${url}`)
+  }
+  t.after(() => { globalThis.fetch = origFetch })
+
+  const harness = createFetchHarness()
+  let dispose
+  await apply({
+    profileContext: { dir },
+    connection: harness.connection,
+    sessionQuery: { listSessions: async () => [], readSession: async () => ({ events: [] }) },
+    llm: null,
+    get: () => undefined,
+    on() {},
+    emit() {},
+    provide() {},
+    effect(fn) { dispose = fn() },
+  })
+  t.after(async () => {
+    await dispose?.()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  await harness.call('POST', '/api/career-agent/action', {
+    action: 'configure',
+    config: {
+      mode: 'search',
+      sendToModel: false,
+      goal: '上海 / 北京 AI Infra 工程师',
+      searchTerms: ['AI Infra', 'Kubernetes'],
+      boards: [{ provider: 'greenhouse', slug: 'parity-co', company: 'ParityCo' }],
+    },
+  })
+  const imp = await harness.call('POST', '/api/career-agent/action', {
+    action: 'resume-import',
+    title: 'Master',
+    text: '8年 Kubernetes 云原生集群调度与 Go 分布式系统研发经验。',
+  })
+  await harness.call('POST', '/api/career-agent/action', { action: 'resume-review', id: imp.data.result.id, decision: 'approve' })
+  const runRes = await harness.call('POST', '/api/career-agent/action', { action: 'run', scope: 'boards' })
+  assert.equal(runRes.status, 200)
+
+  const stateRes = (await harness.call('GET', '/api/career-agent/state')).data
+  const rawCtrl = JSON.parse(await readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8'))
+  const targetSnap = (rawCtrl.marketHistory ?? []).find(h => (h.scope || 'target') === 'target')
+  assert.ok(targetSnap, 'background board patrol must write target marketHistory snapshot')
+  assert.equal(targetSnap.activeCount, stateRes.marketRadar.target.activeCount)
+  assert.equal(targetSnap.jdCount, stateRes.marketRadar.target.jdCount)
+  assert.equal(targetSnap.new7d, 0, 'initial board seed must not count toward velocity.new7d')
+  assert.equal(stateRes.marketRadar.target.v3.pulse.isDay1SeedOnly, true)
+})
+
+test('initialSeed tagging in mergeBoards, post-seed velocity exclusion, company freshness/trends, and v3.pulse', () => {
+  const control = {
+    config: { searchTerms: ['AI Infra'] },
+    opportunities: [
+      { id: 'feishu:old:1', sourceId: 'feishu:old', company: 'OldCo', title: 'AI Infra', firstSeenAt: '2026-11-01T00:00:00Z' },
+    ],
+    receipts: [],
+    jobFeedback: {},
+    jobNotes: {},
+    jobMatches: {},
+  }
+  // Initial ok import on feishu:new -> tagged initialSeed: true; existing feishu:old -> NOT initialSeed
+  mergeBoards(control, {
+    results: [
+      { sourceId: 'feishu:new', status: 'ok', complete: false },
+      { sourceId: 'feishu:old', status: 'ok', complete: false },
+    ],
+    opportunities: [
+      { id: 'feishu:new:1', sourceId: 'feishu:new', company: 'NewCo', title: 'AI Infra Seed', jd: 'Kubernetes Go', firstSeenAt: '2026-12-01T00:00:00Z', verifiedAt: '2026-12-01T00:00:00Z' },
+      { id: 'feishu:old:2', sourceId: 'feishu:old', company: 'OldCo', title: 'AI Infra Post', jd: 'Kubernetes Go', firstSeenAt: '2026-12-01T00:00:00Z', verifiedAt: '2026-12-01T00:00:00Z' },
+    ],
+  })
+  const byId = new Map(control.opportunities.map(o => [o.id, o]))
+  assert.equal(byId.get('feishu:new:1')?.initialSeed, true)
+  assert.equal(byId.get('feishu:old:2')?.initialSeed, undefined)
+
+  // Re-scan on feishu:new preserves initialSeed on feishu:new:1 and does not tag newly added feishu:new:2
+  mergeBoards(control, {
+    results: [{ sourceId: 'feishu:new', status: 'ok', complete: false }],
+    opportunities: [
+      { id: 'feishu:new:1', sourceId: 'feishu:new', company: 'NewCo', title: 'AI Infra Seed', jd: 'Kubernetes Go', firstSeenAt: '2026-12-01T00:00:00Z', verifiedAt: '2026-12-02T00:00:00Z' },
+      { id: 'feishu:new:2', sourceId: 'feishu:new', company: 'NewCo', title: 'AI Infra Fresh', jd: 'Kubernetes Go', firstSeenAt: '2026-12-02T00:00:00Z', verifiedAt: '2026-12-02T00:00:00Z' },
+    ],
+  })
+  const byId2 = new Map(control.opportunities.map(o => [o.id, o]))
+  assert.equal(byId2.get('feishu:new:1')?.initialSeed, true)
+  assert.equal(byId2.get('feishu:new:2')?.initialSeed, undefined)
+
+  // Verify company freshness, 5 trend states, v3.pulse, and hasShareableEvidence
+  const nowMs = Date.parse('2026-12-04T12:00:00.000Z')
+  const fullJd = 'Build Kubernetes multi-tenant clusters, Go services, and vLLM inference engines at scale.'
+  const opps = [
+    // SeedCo: Day-1 initialSeed only (recent, 0 stale, 0 post-seed) -> trend: 'seed', isDay1SeedOnly: true
+    { id: 'seed-1', company: 'SeedCo', sourceId: 'feishu:seed', title: 'AI Infra', jd: fullJd, initialSeed: true, firstSeenAt: '2026-12-02T00:00:00Z', verifiedAt: '2026-12-02T00:00:00Z' },
+    { id: 'seed-2', company: 'SeedCo', sourceId: 'feishu:seed', title: 'AI Infra 2', jd: fullJd, initialSeed: true, firstSeenAt: '2026-12-02T00:00:00Z', verifiedAt: '2026-12-02T00:00:00Z', match: { zone: 'rubric_v2', tier: 'top', rubric: { D: 3, E: 2, L: 2 } } },
+    // ExpandCo: 1 baseline + 2 post-seed 7d roles -> trend: 'expanding', closed28d: null (feishu)
+    { id: 'exp-0', company: 'ExpandCo', sourceId: 'feishu:exp', title: 'AI Infra Old', jd: fullJd, initialSeed: true, firstSeenAt: '2026-11-15T00:00:00Z', verifiedAt: '2026-12-03T00:00:00Z' },
+    { id: 'exp-1', company: 'ExpandCo', sourceId: 'feishu:exp', title: 'AI Infra New 1', jd: fullJd, firstSeenAt: '2026-12-02T00:00:00Z', verifiedAt: '2026-12-03T00:00:00Z', match: { zone: 'rubric_v2', tier: 'top', rubric: { D: 3, E: 2, L: 2 } } },
+    { id: 'exp-2', company: 'ExpandCo', sourceId: 'feishu:exp', title: 'AI Infra New 2', jd: fullJd, firstSeenAt: '2026-12-03T00:00:00Z', verifiedAt: '2026-12-03T00:00:00Z' },
+    // StaleCo: 2 roles unverified >= 14d, 0 post-seed -> trend: 'stale', stale14dRatio: 1
+    { id: 'stale-1', company: 'StaleCo', sourceId: 'feishu:stale', title: 'AI Infra Zombie 1', jd: fullJd, initialSeed: true, firstSeenAt: '2026-11-10T00:00:00Z', verifiedAt: '2026-11-15T00:00:00Z' },
+    { id: 'stale-2', company: 'StaleCo', sourceId: 'feishu:stale', title: 'AI Infra Zombie 2', jd: fullJd, initialSeed: true, firstSeenAt: '2026-11-12T00:00:00Z', verifiedAt: '2026-11-18T00:00:00Z' },
+    // ChurnCo (complete greenhouse): 1 baseline + 2 opened28d + 2 closed28d -> trend: 'churning', closed28d: 2
+    { id: 'ch-0', company: 'ChurnCo', sourceId: 'greenhouse:churn', title: 'Infra Base', jd: fullJd, initialSeed: true, firstSeenAt: '2026-11-01T00:00:00Z', verifiedAt: '2026-12-03T00:00:00Z' },
+    { id: 'ch-1', company: 'ChurnCo', sourceId: 'greenhouse:churn', title: 'Infra Open 1', jd: fullJd, firstSeenAt: '2026-11-20T00:00:00Z', verifiedAt: '2026-12-03T00:00:00Z' },
+    { id: 'ch-2', company: 'ChurnCo', sourceId: 'greenhouse:churn', title: 'Infra Open 2', jd: fullJd, firstSeenAt: '2026-11-22T00:00:00Z', verifiedAt: '2026-12-03T00:00:00Z' },
+    { id: 'ch-c1', company: 'ChurnCo', sourceId: 'greenhouse:churn', title: 'Infra Closed 1', jd: fullJd, firstSeenAt: '2026-11-12T00:00:00Z', closedAt: '2026-11-28T00:00:00Z' },
+    { id: 'ch-c2', company: 'ChurnCo', sourceId: 'greenhouse:churn', title: 'Infra Closed 2', jd: fullJd, firstSeenAt: '2026-11-14T00:00:00Z', closedAt: '2026-12-01T00:00:00Z' },
+  ]
+
+  const res = analyzeMarketCorpus({
+    opportunities: opps.filter(o => !o.closedAt),
+    allRawOpportunities: opps,
+    watchResults: [
+      { sourceId: 'feishu:seed', status: 'ok' },
+      { sourceId: 'feishu:exp', status: 'ok' },
+      { sourceId: 'feishu:stale', status: 'ok' },
+      { sourceId: 'greenhouse:churn', status: 'ok' },
+    ],
+    evidence: [{ id: 'ev-p', status: 'pending', shareable: true, title: 'Pending', text: 'Kubernetes' }],
+    scope: 'all',
+    locale: 'zh',
+    nowMs,
+  })
+
+  // Initial seed roles (seed-1, seed-2) excluded from post-seed velocity
+  assert.equal(res.velocity.new7d, 2) // only exp-1, exp-2
+  assert.equal(res.v3.pulse.openedPostSeed7d, 2)
+  assert.equal(res.v3.pulse.newFit7dCount, 1) // only exp-1 (seed-2 is initialSeed!)
+  assert.deepEqual(res.v3.pulse.newFit7dIds, ['exp-1'])
+  assert.deepEqual(res.v3.funnel.newFit7dIds, ['exp-1'])
+  assert.equal(res.v3.pulse.stale14dCount, 2)
+  assert.equal(res.v3.pulse.unscreenedCount, 8)
+  assert.equal(res.v3.pulse.postSeed7dSeries.length, 7)
+  assert.equal(res.v3.hasShareableEvidence, false)
+
+  const compByName = new Map(res.v3.companyFit.items.map(c => [c.company, c]))
+  assert.equal(compByName.get('SeedCo')?.isDay1SeedOnly, true)
+  assert.equal(compByName.get('SeedCo')?.trend, 'seed')
+  assert.equal(compByName.get('SeedCo')?.openedPostSeed7d, 0)
+  assert.equal(compByName.get('SeedCo')?.closed28d, null)
+
+  assert.equal(compByName.get('ExpandCo')?.trend, 'expanding')
+  assert.equal(compByName.get('ExpandCo')?.openedPostSeed7d, 2)
+  assert.equal(compByName.get('ExpandCo')?.closed28d, null)
+
+  assert.equal(compByName.get('StaleCo')?.trend, 'stale')
+  assert.equal(compByName.get('StaleCo')?.stale14dCount, 2)
+  assert.equal(compByName.get('StaleCo')?.stale14dRatio, 1)
+  assert.ok(compByName.get('StaleCo')?.medianOpenAgeDays >= 22)
+
+  assert.equal(compByName.get('ChurnCo')?.trend, 'churning')
+  assert.equal(compByName.get('ChurnCo')?.closed28d, 2)
+})
+
+test('recurringMissingProofs clusters by skill/dyn, highSeniorPull enforces strict 5-part guard, and nextAction follows updated cascade', async () => {
+  const { createHash } = await import('node:crypto')
+  const { RESUME_SNAPSHOT_MAX_CHARS, segmentTextForRubric } = await import('../src/triage-rubric.mjs')
+  const nowMs = Date.parse('2026-12-04T12:00:00.000Z')
+  const resumeText = '# 候选人\n8年后端架构与 Go 分布式系统研发经验，主导大规模 Kubernetes 集群稳定性治理。'
+  const segs = segmentTextForRubric(resumeText.slice(0, RESUME_SNAPSHOT_MAX_CHARS), 'R')
+  const snapshotHash = createHash('sha256').update(segs.numberedText).digest('hex').slice(0, 12)
+
+  // 8 jobs, 4 senior, 4 regular -> seniorSharePct = 50%.
+  // rdma_nccl appears in 4 jobs (4/4 senior -> seniorPct=100%, lift=+50pp >= 12) -> highSeniorPull=true!
+  // kubernetes appears in 8 jobs (4/8 senior -> seniorPct=50%, lift=0pp < 12) -> highSeniorPull=false!
+  // post_train appears in 3 jobs (< 4 count) -> highSeniorPull=false!
+  const makeJob = (id, company, isSenior, extraJd, rubric) => ({
+    id,
+    company,
+    sourceId: `feishu:${company.toLowerCase()}`,
+    title: isSenior ? '资深 AI Infra 专家' : 'AI Infra 工程师',
+    location: '北京 / 上海',
+    jd: `负责大规模 Kubernetes 多租户集群调度与 Go 高并发微服务治理，${extraJd}`,
+    firstSeenAt: '2026-11-10T00:00:00Z',
+    verifiedAt: '2026-12-03T00:00:00Z',
+    match: { zone: 'rubric_v2', tier: rubric.E >= 2 ? 'top' : 'stretch', rubric: { ...rubric, resumeId: 'r1', snapshotHash } },
+  })
+
+  const jobs = [
+    makeJob('j1', 'Baidu', true, '熟悉 NCCL 与 RDMA 高速互联及集合通信。', {
+      D: 3, E: 1, L: 2, jdEvidence: [{ id: 'J1', text: '熟悉 NCCL、RDMA 高速互联及多机多卡集合通信调优' }], resumeEvidence: [],
+    }),
+    makeJob('j2', 'MiniMax', true, '具备 InfiniBand / RoCE / NCCL 分布式通信优化经验。', {
+      D: 3, E: 1, L: 2, jdEvidence: [{ id: 'J1', text: '具备 InfiniBand / RoCE / NCCL 分布式通信优化经验' }], resumeEvidence: [],
+    }),
+    makeJob('j3', 'Alibaba', true, '深入优化 RDMA 网络协议栈与 RLHF 后训练框架。', {
+      D: 3, E: 0, L: 2, jdEvidence: [{ id: 'J1', text: '精通 RLHF / GRPO 强化学习后训练架构' }], resumeEvidence: [],
+    }),
+    makeJob('j4', 'Zhipu', true, '负责 RDMA 集合通信与 Post-Training PPO / DPO 训练平台。', {
+      D: 3, E: 1, L: 2, jdEvidence: [{ id: 'J1', text: '具备大模型 Post-Training / PPO / DPO 优化经验' }], resumeEvidence: [],
+    }),
+    makeJob('j5', 'Tencent', false, '熟悉后训练 SFT 基础工程。', {
+      D: 3, E: 3, L: 3, jdEvidence: [{ id: 'J1', text: 'Kubernetes 调度' }], resumeEvidence: [{ id: 'R2' }],
+    }),
+    makeJob('j6', 'ByteDance', false, '负责在线服务研发。', {
+      D: 3, E: 3, L: 3, jdEvidence: [{ id: 'J1', text: 'Go 服务' }], resumeEvidence: [{ id: 'R2' }],
+    }),
+    makeJob('j7', 'Meituan', false, '负责容器平台建设。', {
+      D: 3, E: 2, L: 2, jdEvidence: [{ id: 'J1', text: 'Go 服务' }], resumeEvidence: [{ id: 'R2' }],
+    }),
+    makeJob('j8', 'Kuaishou', false, '负责微服务治理。', {
+      D: 3, E: 2, L: 2, jdEvidence: [{ id: 'J1', text: 'Go 服务' }], resumeEvidence: [{ id: 'R2' }],
+    }),
+  ]
+
+  const res = analyzeMarketCorpus({
+    opportunities: jobs,
+    allRawOpportunities: jobs,
+    resumeText,
+    basisResume: { id: 'r1', title: '主简历' },
+    scope: 'all',
+    locale: 'zh',
+    nowMs,
+  })
+
+  // Paraphrased NCCL/RDMA and RLHF/Post-Training quotes cluster into recurringMissingProofs!
+  const keys = new Set(res.v3.blockerBreakdown.recurringMissingProofs.map(q => q.key))
+  assert.ok(keys.has('skill:rdma_nccl'), 'paraphrased NCCL/RDMA quotes must cluster together')
+  assert.ok(keys.has('skill:post_train'), 'paraphrased RLHF/Post-Training quotes must cluster together')
+
+  // Multi-city counting: 北京 / 上海 counts toward BOTH beijing and shanghai
+  const beijing = res.v3.cityFit.items.find(c => c.id === 'beijing')
+  const shanghai = res.v3.cityFit.items.find(c => c.id === 'shanghai')
+  assert.equal(beijing?.openNow, 8)
+  assert.equal(shanghai?.openNow, 8)
+
+  // Strict highSeniorPull + missingProofJobCount on v3.skillBars.items
+  const barById = new Map(res.v3.skillBars.items.map(b => [b.id, b]))
+  assert.equal(barById.get('rdma_nccl')?.highSeniorPull, true)
+  assert.equal(barById.get('rdma_nccl')?.seniorPct, 100)
+  assert.equal(barById.get('rdma_nccl')?.missingProofJobCount, 2)
+  assert.equal(barById.get('kubernetes')?.highSeniorPull, false)
+  assert.equal(barById.get('post_train')?.highSeniorPull, false, 'count < 4 must block highSeniorPull')
+  assert.equal(barById.get('post_train')?.missingProofJobCount, 2)
+
+  // Even though readyCount === 4 (> 0), missing_proof takes precedence over ready_to_apply!
+  assert.equal(res.v3.blockerBreakdown.readyCount, 4)
+  assert.equal(res.v3.nextAction.kind, 'missing_proof')
+
+  // Verify cascade: need_resume beats unevaluated/newFit; need_eval beats newFit when evaluatedCount===0; ready_to_apply is never null
+  const noResume = analyzeMarketCorpus({ opportunities: jobs, resumeText: '', scope: 'all', nowMs })
+  assert.equal(noResume.v3.nextAction.kind, 'need_resume')
+
+  const unevaluated = jobs.map(j => ({ ...j, match: undefined, firstSeenAt: '2026-12-03T00:00:00Z' }))
+  const needEvalRes = analyzeMarketCorpus({ opportunities: unevaluated, resumeText, scope: 'all', nowMs })
+  assert.equal(needEvalRes.v3.nextAction.kind, 'need_eval')
+
+  const allReady = jobs.slice(4).map(j => ({ ...j }))
+  const readyRes = analyzeMarketCorpus({
+    opportunities: allReady,
+    resumeText,
+    basisResume: { id: 'r1', title: 'Main' },
+    scope: 'all',
+    nowMs,
+  })
+  assert.equal(readyRes.v3.nextAction.kind, 'ready_to_apply')
+  assert.equal(readyRes.v3.nextAction.readyCount, 4)
+})
+
+test('all-industry guardrails: 风控/合规 outside engineering, 并购尽职调查 intact, HR filler blocked, cross-company >=2 gate', () => {
+  const nonTechCorpus = [
+    {
+      id: 'nt-1', company: 'BankA', title: '高级风控与合规经理',
+      jd: '任职要求：\n1、3年以上金融风控与合规审查经验，熟悉反洗钱及内控管理；\n2、具备并购尽职调查与法律意见撰写能力；\n3、沟通协调能力强，责任心强，熟练使用办公软件。',
+    },
+    {
+      id: 'nt-2', company: 'FundB', title: '法务与并购合规专家',
+      jd: '任职要求：\n1、精通并购尽职调查、公司治理与合规管理；\n2、沟通协调及跨团队协作能力佳，10辆运维或日常办公均能胜任。',
+    },
+    {
+      id: 'nt-3', company: 'LogiC', title: '供应链计划经理 (S&OP / APS)',
+      jd: '任职要求：\n1、3年以上物流运营经验，精通 S&OP、APS、MRP 与产销协同；\n2、熟练使用 SAP 与 ERP 进行库存管理与履约优化；\n3、沟通协调与人际交往能力强。',
+    },
+    {
+      id: 'nt-4', company: 'LogiD', title: '高级供应链运营专家',
+      jd: '任职要求：\n1、熟悉 S&OP、APS、SAP 及仓储物流管理；\n2、具备并购尽职调查、风控与合规配合经验；\n3、沟通协调能力强，责任心强。',
+    },
+    {
+      id: 'nt-5', company: 'PharmE', title: '临床试验项目经理 CPM',
+      jd: '任职要求：\n1、熟悉 GCP、EDC、CTMS 临床试验全流程管理；\n2、熟练使用 SAP，具备较强的沟通协调能力。',
+    },
+    {
+      id: 'nt-6', company: 'PharmE', title: '临床监查与药政注册专员',
+      jd: '任职要求：\n1、熟悉 GCP、NMPA 注册申报及临床试验管理；\n2、熟练使用 PharmOnlyTool123 进行单公司内部录入（仅 PharmE 独有）。',
+    },
+  ]
+
+  const res = analyzeMarketCorpus({ opportunities: nonTechCorpus, scope: 'all', locale: 'zh' })
+  const labels = res.topSkills.map(s => s.label)
+  const axisIds = new Set(res.radarAxes.map(a => a.id))
+
+  assert.equal(axisIds.has('engineering'), false, '风控/合规 must NOT classify non-tech jobs into engineering radar axis')
+  assert.ok(axisIds.has('finance_legal'), '风控/合规/法务 must map to finance_legal axis')
+  assert.ok(labels.includes('并购尽职调查'), '并购尽职调查 must NOT lose leading 并')
+  assert.equal(labels.includes('购尽职调查'), false)
+  assert.equal(labels.includes('沟通协调'), false)
+  assert.equal(labels.includes('办公'), false)
+  assert.equal(labels.includes('责任心强'), false)
+  assert.equal(labels.some(l => l.includes('年以上')), false)
+  assert.equal(labels.includes('PharmOnlyTool123'), false, 'jdCount>=6 cross-company >=2 gate must drop single-company dynamic term')
+  assert.ok(labels.includes('S&OP') || labels.includes('SAP') || labels.includes('GCP'))
+
+  const clusterIds = new Set(res.roleClusters.map(c => c.id))
+  assert.ok(clusterIds.has('supply_chain'), 'supply_chain role cluster must match S&OP/供应链 roles')
+  assert.ok(clusterIds.has('medical_pharma'), 'medical_pharma role cluster must match 临床试验 CPM roles')
+})
+
+test('buildMarketInsightsToolPayload builds compact, privacy-safe payloads across all 6 focuses', () => {
+  const jobs = [
+    {
+      id: 'tp-1', company: 'AcmeAI', sourceId: 'feishu:acme', title: 'AI Infra Engineer', location: '上海',
+      jd: 'Build Kubernetes scheduling, Go services, and vLLM inference serving.',
+      firstSeenAt: '2026-12-02T00:00:00Z',
+      match: { zone: 'rubric_v2', tier: 'top', rubric: { D: 3, E: 2, L: 2, snapshotHash: 'h1', resumeId: 'r1' } },
+    },
+    {
+      id: 'tp-2', company: 'BetaAI', sourceId: 'feishu:beta', title: 'Agent Engineer', location: '杭州',
+      jd: 'Build Agent orchestration, MCP tools, and Python services.',
+      firstSeenAt: '2026-12-03T00:00:00Z',
+      match: { zone: 'rubric_v2', tier: 'good', rubric: { D: 3, E: 2, L: 2, snapshotHash: 'h1', resumeId: 'r1' } },
+    },
+  ]
+  const shareableEvidence = [
+    { id: 'ev-ok', status: 'approved', shareable: true, title: 'vLLM Inference Optimization', text: 'Cut TTFT using vLLM.', impact: '40% faster' },
+    { id: 'ev-priv', status: 'approved', shareable: false, title: 'SECRET-PRIVATE-NOTE', text: 'Private MCP note' },
+    { id: 'ev-pend', status: 'pending', shareable: true, title: 'SECRET-PENDING-NOTE', text: 'Pending MCP note' },
+  ]
+  const targetAnalysis = analyzeMarketCorpus({
+    opportunities: jobs,
+    goal: '上海 AI Infra',
+    searchTerms: ['AI Infra'],
+    resumeText: '8年 Kubernetes 与 Go 系统研发经验，具备高可用集群运维能力。',
+    evidence: shareableEvidence,
+    basisResume: { id: 'r1', title: '主简历', versionTag: 'v2' },
+    scope: 'target',
+    locale: 'zh',
+  })
+  const allAnalysis = analyzeMarketCorpus({
+    opportunities: jobs,
+    goal: '上海 AI Infra',
+    searchTerms: ['AI Infra'],
+    resumeText: '8年 Kubernetes 与 Go 系统研发经验，具备高可用集群运维能力。',
+    evidence: shareableEvidence,
+    basisResume: { id: 'r1', title: '主简历', versionTag: 'v2' },
+    scope: 'all',
+    locale: 'zh',
+  })
+
+  for (const focus of ['overview', 'skill', 'company', 'city', 'gaps', 'recalibrate']) {
+    const out = buildMarketInsightsToolPayload({
+      targetAnalysis,
+      allAnalysis,
+      scope: focus === 'recalibrate' ? 'target' : 'all',
+      focus,
+      topic: focus === 'skill' ? 'vLLM' : (focus === 'company' ? 'AcmeAI' : (focus === 'city' ? '杭州' : '')),
+      basisResume: { id: 'r1', title: '主简历', versionTag: 'v2' },
+      shareableEvidence,
+      config: { goal: '上海 AI Infra', searchTerms: ['AI Infra'] },
+      isEn: false,
+    })
+    const raw = JSON.stringify(out)
+    assert.equal(out.focus, focus)
+    assert.equal(raw.includes('SECRET-PRIVATE-NOTE'), false)
+    assert.equal(raw.includes('SECRET-PENDING-NOTE'), false)
+    if (focus === 'skill') {
+      assert.ok(out.matchedSkills.length >= 1)
+      assert.equal(out.relevantEvidence[0]?.title, 'vLLM Inference Optimization')
+    } else if (focus === 'company') {
+      assert.equal(out.companies[0]?.company, 'AcmeAI')
+      assert.ok((out.companies[0]?.jobs?.length ?? 0) >= 1)
+    } else if (focus === 'recalibrate') {
+      assert.ok(out.targetSummary)
+      assert.ok(out.allSummary)
+    }
+  }
+
+  const emptyOut = buildMarketInsightsToolPayload({ targetAnalysis: null, allAnalysis: null, scope: 'target', focus: 'overview' })
+  assert.equal(emptyOut.empty, true)
 })

@@ -5,7 +5,7 @@ import {
   resolveSessionProjects, SESSION_SOURCE, WORKSPACE_SCOPE_PREFIX,
 } from './watch.mjs'
 import { companyHiringBoards, findNamedCompanyBoards, hiringScopesFromText, parseBoardInput } from './company-boards.mjs'
-import { buildPatrolSearchProfile, rankPendingOpportunitiesBm25f } from './job-triage.mjs'
+import { buildPatrolSearchProfile, rankPendingOpportunitiesBm25f, resolveCachedJobMatch } from './job-triage.mjs'
 import { analyzeMarketCorpus, recordMarketHistorySnapshot, shouldAutoRefreshMarketInsight } from './market-insights.mjs'
 import {
   normalizeRecordingList, normalizeRecordingNotice, normalizeRecordingSource,
@@ -537,6 +537,18 @@ export function createHostWatch(deps) {
         let freshResults = []
         let newJobsCount = 0
         let boardConfigFresh = true
+        const loc = activeLocale()
+        let snapshotResumeText = ''
+        let snapshotCurrentModel = ''
+        if (runBoardScan && board.status === 'fulfilled' && (board.value.opportunities?.length ?? 0) > 0) {
+          const primaryResume = core ? resumeFor(core.resumes, undefined, core.defaultMasterTrackId) : null
+          snapshotResumeText = primaryResume
+            ? (await store.exportResume(primaryResume.id).catch(() => '')).slice(0, 4500)
+            : ''
+          snapshotCurrentModel = (typeof current.config.model === 'string' && current.config.model.trim())
+            || (typeof current.config.tabModel === 'string' && current.config.tabModel.trim())
+            || (await defaultModelRoute().catch(() => ''))
+        }
         await commit(next => {
           if (runSessionScan && session.status === 'fulfilled') Object.assign(next.cursors, session.value.cursors)
           if (runBoardScan && board.status === 'fulfilled') {
@@ -551,26 +563,52 @@ export function createHostWatch(deps) {
               if ((board.value.opportunities?.length ?? 0) > 0) {
                 const activeBoardSet = new Set(next.config.boards.map(boardSourceId))
                 const activeOpps = next.opportunities.filter(o => o && !o.closedAt && (o.provider === 'manual' || o.oneOff === true || activeBoardSet.has(o.sourceId)))
-                const cachedMatches = next.jobMatches ?? {}
-                const enriched = activeOpps.map(o => ({ ...o, ...(cachedMatches[o.id] ? { match: cachedMatches[o.id] } : {}) }))
+                const patrolProfile = buildPatrolSearchProfile({
+                  resumeText: snapshotResumeText,
+                  goal: next.config.goal,
+                  searchTerms: next.config.searchTerms,
+                  evidence: core.evidence,
+                  feedback: next.jobFeedback ?? {},
+                })
+                const enriched = enrichMarketOpportunities({
+                  opportunities: activeOpps,
+                  cachedMatches: next.jobMatches ?? {},
+                  feedbackMap: next.jobFeedback ?? {},
+                  searchTerms: next.config.searchTerms,
+                  patrolProfile,
+                  locale: loc,
+                  currentModel: snapshotCurrentModel,
+                })
+                const shareableEvidence = (core.evidence ?? []).filter(isShareableEvidence)
+                const watchResults = board.value.results ?? next.watch?.results ?? []
                 const nowIso = new Date().toISOString()
                 const targetSnap = analyzeMarketCorpus({
                   opportunities: enriched,
                   allRawOpportunities: next.opportunities,
                   activeBoardIds: activeBoardSet,
+                  watchResults,
+                  receipts: next.receipts ?? [],
+                  resumeText: snapshotResumeText,
+                  evidence: shareableEvidence,
                   goal: next.config.goal,
                   searchTerms: next.config.searchTerms,
                   history: next.marketHistory ?? [],
                   scope: 'target',
+                  locale: loc,
                 })
                 const allSnap = analyzeMarketCorpus({
                   opportunities: enriched,
                   allRawOpportunities: next.opportunities,
                   activeBoardIds: activeBoardSet,
+                  watchResults,
+                  receipts: next.receipts ?? [],
+                  resumeText: snapshotResumeText,
+                  evidence: shareableEvidence,
                   goal: next.config.goal,
                   searchTerms: next.config.searchTerms,
                   history: next.marketHistory ?? [],
                   scope: 'all',
+                  locale: loc,
                 })
                 let hist = recordMarketHistorySnapshot(next.marketHistory ?? [], targetSnap, nowIso)
                 hist = recordMarketHistorySnapshot(hist, allSnap, nowIso)
@@ -754,6 +792,38 @@ export function createHostWatch(deps) {
   }
 }
 
+/**
+ * Enriches active opportunities with resolved cached/heuristic match (`zone`, `tier`, `score`, `rubric`)
+ * and user keyword hits so background watch snapshots match foreground `host.mjs` cohorts identically.
+ */
+export function enrichMarketOpportunities({
+  opportunities = [],
+  cachedMatches = {},
+  feedbackMap = {},
+  searchTerms = [],
+  patrolProfile = null,
+  locale = 'zh',
+  currentModel = '',
+} = {}) {
+  const terms = (Array.isArray(searchTerms) ? searchTerms : [])
+    .map(raw => ({ raw: String(raw || '').trim(), lower: String(raw || '').trim().toLowerCase() }))
+    .filter(entry => entry.lower)
+  const matchTerms = job => {
+    const hay = `${job.title || ''} ${job.location || ''} ${String(job.jd || '').slice(0, 1200)}`.toLowerCase()
+    return terms.filter(term => hay.includes(term.lower)).map(term => term.raw)
+  }
+  return (Array.isArray(opportunities) ? opportunities : []).map(job => {
+    const cached = cachedMatches?.[job.id]
+    const resolved = resolveCachedJobMatch(cached, job, patrolProfile, locale, { currentModel })
+    return {
+      ...job,
+      matches: matchTerms(job),
+      match: { ...resolved.match, zone: resolved.zone },
+      feedback: feedbackMap?.[job.id] ?? null,
+    }
+  })
+}
+
 /** Groups opportunity-scoped rows by `opportunityId`. */
 export function indexByOpportunity(rows = []) {
   const map = new Map()
@@ -809,8 +879,13 @@ export function mergeBoards(next, board) {
       newCount += 1
     }
   }
-  const seen = new Map(admittedIncoming.map(job => [job.id, job]))
+  const existingSourceIds = new Set((next.opportunities ?? []).map(job => job?.sourceId).filter(Boolean))
   const okSources = new Set((board.results ?? []).filter(row => row.status === 'ok').map(row => row.sourceId))
+  const initialSeedSources = new Set([...okSources].filter(sid => !existingSourceIds.has(sid)))
+  const seen = new Map(admittedIncoming.map(job => {
+    const isInitial = Boolean(job?.id && !existingIds.has(job.id) && job.sourceId && initialSeedSources.has(job.sourceId))
+    return [job.id, isInitial ? { ...job, initialSeed: true } : job]
+  }))
   // Domestic adapters return keyword/page samples. An omitted job may still be open until stale TTL expires.
   const complete = new Set((board.results ?? []).filter(row => row.status === 'ok' && !row.rejected
     && row.complete !== false && (!CN_PROVIDERS.has(row.sourceId.split(':')[0]) || row.complete === true))
@@ -821,7 +896,12 @@ export function mergeBoards(next, board) {
   for (const job of next.opportunities) {
     const current = seen.get(job.id)
     if (current) {
-      const merged = { ...current, jd: current.jd?.trim() ? current.jd : (job.jd || ''), firstSeenAt: job.firstSeenAt }
+      const merged = {
+        ...current,
+        ...(job.initialSeed ? { initialSeed: true } : {}),
+        jd: current.jd?.trim() ? current.jd : (job.jd || ''),
+        firstSeenAt: job.firstSeenAt,
+      }
       if (!current.oneOff) delete merged.oneOff
       const currentTrim = (current.jd || '').trim()
       const jobTrim = (job.jd || '').trim()

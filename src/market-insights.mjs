@@ -44,6 +44,9 @@ export const MARKET_SKILL_CATEGORIES = Object.freeze([
   { id: 'data_bi', zh: '数据与分析', en: 'Data & Analytics' },
   { id: 'sales_biz', zh: '商业拓展与客户', en: 'Sales & Solutions' },
   { id: 'org_collab', zh: '管理与协同', en: 'Leadership & Ops' },
+  { id: 'finance_legal', zh: '财务、风控与法务合规', en: 'Finance, Risk & Legal' },
+  { id: 'supply_ops', zh: '供应链与生产运营', en: 'Supply Chain & Ops' },
+  { id: 'medical_clinical', zh: '医药研发与临床医疗', en: 'Medical & Clinical' },
   { id: 'ai_model', zh: '模型与算法', en: 'Models & Inference' },
   { id: 'agent_app', zh: 'AI 应用与 Agent', en: 'Agents & AI Apps' },
   { id: 'infra_sys', zh: '算力与云原生', en: 'Compute & Cloud' },
@@ -294,10 +297,10 @@ export const MARKET_SKILLS = [
   },
   {
     id: 'security_compliance',
-    zh: 'AI 安全 / 权限与合规治理',
+    zh: 'AI 安全 / 权限与安全治理',
     en: 'AI Security & Governance',
     category: 'engineering',
-    terms: ['安全治理', '内容安全', '数据安全', '隐私保护', '零信任', 'Zero Trust', 'RBAC', '风控', '护栏', 'Guardrails'],
+    terms: ['安全治理', '内容安全', '数据安全', '隐私保护', '零信任', 'Zero Trust', 'RBAC', '护栏', 'Guardrails', '信息安全', '网络安全', 'AI 安全'],
   },
   {
     id: 'mobile_client',
@@ -429,6 +432,47 @@ export const MARKET_SKILLS = [
     en: 'Global / Cross-Border Collaboration',
     category: 'org_collab',
     terms: ['英语流利', '英文流利', '英语作为工作语言', '出海业务', '海外市场', '全球化', '跨时区', 'Bilingual', 'Global Market'],
+  },
+
+  // Finance, Risk, Legal & Corporate Governance
+  {
+    id: 'risk_compliance',
+    zh: '风控与合规治理',
+    en: 'Risk & Compliance',
+    category: 'finance_legal',
+    terms: ['风控', '风险控制', '内控', '合规', '反洗钱', 'AML', 'KYC', '合规审查', '监管合规'],
+  },
+  {
+    id: 'finance_audit',
+    zh: '财务管理与审计',
+    en: 'Finance & Audit',
+    category: 'finance_legal',
+    terms: ['财务分析', '财务管理', '审计', '内审', '全面预算', '资金管理', '投融资', '估值建模'],
+  },
+  {
+    id: 'legal_governance',
+    zh: '法律事务与公司治理',
+    en: 'Legal & Governance',
+    category: 'finance_legal',
+    terms: ['法律事务', '法务', '诉讼仲裁', '公司治理', '反垄断', 'ESG', '法律合规'],
+  },
+
+  // Supply Chain & Manufacturing Operations
+  {
+    id: 'supply_chain_ops',
+    zh: '供应链与生产运营',
+    en: 'Supply Chain & Planning',
+    category: 'supply_ops',
+    terms: ['供应链', '产销协同', '生产计划', '采购管理', '供应商管理', '仓储物流', '履约', '质量体系'],
+  },
+
+  // Medical, Clinical & Pharma
+  {
+    id: 'medical_clinical',
+    zh: '临床研究与医药事务',
+    en: 'Clinical & Medical Affairs',
+    category: 'medical_clinical',
+    terms: ['临床试验', '临床研究', '医学事务', '药物警戒', '注册申报', '医疗器械', '院感防控', '临床护理'],
   },
 ].map(entry => ({
   ...entry,
@@ -564,7 +608,31 @@ const ROLE_CLUSTERS = [
     shortZh: '职能/HR',
     en: 'HR, Finance & Legal',
     shortEn: 'People/Ops',
-    titleTerms: ['招聘', '人力', 'HR', 'HRBP', '财务', '法务', '合规', '战略', '投资', 'Recruiter', 'Finance', 'Legal', 'Strategy'],
+    titleTerms: ['招聘', '人力', 'HR', 'HRBP', '财务', '审计', '税务', '法务', '合规', '风控', '内控', '律师', '行政', '人事', '战略', '投资', 'Recruiter', 'Finance', 'Accounting', 'Audit', 'Tax', 'Legal', 'Counsel', 'Compliance', 'Strategy'],
+  },
+  {
+    id: 'supply_chain',
+    zh: '供应链、采购与物流',
+    shortZh: '供应链',
+    en: 'Supply Chain & Logistics',
+    shortEn: 'Supply Chain',
+    titleTerms: ['供应链', '采购', '物流', '仓储', '关务', '计划', 'S&OP', 'APS', 'MRP', 'WMS', 'Supply Chain', 'Procurement', 'Logistics', 'Sourcing'],
+  },
+  {
+    id: 'medical_pharma',
+    zh: '医药研发与临床医疗',
+    shortZh: '医药/临床',
+    en: 'Medical, Clinical & Pharma',
+    shortEn: 'Clinical',
+    titleTerms: ['临床', '医药', '医学', '药学', '护理', '护士', '护师', '医师', '医生', 'CRA', 'CRC', 'CPM', 'GCP', 'Clinical', 'Medical', 'Pharma', 'Regulatory'],
+  },
+  {
+    id: 'customer_support',
+    zh: '客户服务与技术支持',
+    shortZh: '客服/支持',
+    en: 'Customer Support & Service',
+    shortEn: 'Support',
+    titleTerms: ['客服', '客户服务', '技术支持', '售后', 'Customer Support', 'Technical Support', 'Service Desk'],
   },
 ].map(cluster => ({
   ...cluster,
@@ -821,7 +889,7 @@ const DYNAMIC_EN_STOPWORDS = new Set([
   'hybrid', 'onsite', 'senior', 'junior', 'lead', 'staff', 'manager', 'director', 'engineer',
   'analyst', 'designer', 'specialist', 'company', 'business', 'product', 'project', 'service',
   'system', 'platform', 'process', 'data', 'design', 'management', 'development', 'engineering',
-  'operations', 'marketing', 'sales', 'finance', 'legal', 'global', 'local', 'china', 'us', 'uk',
+  'global', 'local', 'china', 'us', 'uk',
   'eu', 'q1', 'q2', 'q3', 'q4', 'ai', 'it', 'cs', 'ee', 'build', 'create', 'develop', 'manage', 'drive', 'collaborate',
   'ensure', 'identify', 'partner', 'support', 'understanding', 'familiarity', 'familiar', 'proficient',
   'responsible', 'demonstrated', 'proven', 'excellent', 'relevant', 'minimum', 'prefer', 'preferred',
@@ -864,6 +932,8 @@ const DYNAMIC_ZH_STOPWORDS = new Set([
   '本科以上', '硕士以上', '大专以上', '不限', '优先', '加分', '经验', '工作', '相关',
   '跨团队', '多线程', '高效率', '主动性', '主观能动性', '职业素养', '商业敏感', '敬业精神',
   '使用', '采用', '通过', '进行', '具备', '拥有', '具有', '持有', '提供', '确保', '保证',
+  '沟通协调', '协调沟通', '组织协调', '跨团队协作', '人际交往', '团队有效合作', '办公', '日常办公', '办公软件',
+  '责任心强', '不同部门', '应变', '服务端', '算法', '问题拆解', '吃苦耐劳', '细心认真', '抗压性强',
 ])
 
 function stripEdgeTokens(str, list, atEnd) {
@@ -882,12 +952,20 @@ function stripEdgeTokens(str, list, atEnd) {
   return out
 }
 
+const LEADING_ZH_MEASURE_STUB_RE = /^(?:年(?:以上|内)|个?月(?:以上|内)?|天(?:以上|内)|名|位|辆|台|套|项|次|倍|级)/u
+const LEADING_DIGIT_MEASURE_RE = /\d+(?:\.\d+)?\+?\s*(?:年(?:以上|内)?|个?月(?:以上|内)?|天(?:以上|内)?|名|位|辆|台|套|项|次|倍|级)/gu
+const ZH_BOILERPLATE_PREFIX_RE = /^(?:[以上下内外]|不同|有效|各类|须|需|(?:有|能|可|会)(?:独立|良好|较强|丰富|一定|相关|熟练|进行|完成))/u
+const ZH_SOFT_SKILL_PREFIX_RE = /^(?:沟通|协调|协作|人际|表达|执行|抗压|自驱|责任心|敬业|亲和|细心|耐心|团队(?:合作|协作|精神|有效))/u
+const ZH_SOFT_SKILL_SUFFIX_RE = /(?:能力强|意识强|精神佳|态度好)$/u
+
 function cleanDynamicZhPhrase(raw = '') {
   const trimmed = String(raw || '').trim()
   if (!trimmed || trimmed.length > 28) return ''
   let s = trimmed
-    .replace(/^[的与和及并或在于将把由从到以对为给向]+/u, '')
-    .replace(/[的与和及并或等]+$/u, '')
+    .replace(/^(?:并且|并能|并具备|并熟悉)/u, '')
+    .replace(LEADING_ZH_MEASURE_STUB_RE, '')
+    .replace(/^[的与和及或在于将把由从到以对为给向]+/u, '')
+    .replace(/[的与和及或等]+$/u, '')
   if (/(?:学历|学位|年龄|性别|统招|全日制|大专|本科|硕士|博士)/u.test(s)) return ''
   if (/(?:执业资格|从业资格|职业资格|资格证书|上岗证)/u.test(s)) {
     s = s.replace(/(?:证书|书)$/u, '').trim()
@@ -897,13 +975,97 @@ function cleanDynamicZhPhrase(raw = '') {
       const prev = s
       s = stripEdgeTokens(s, ZH_PREFIXES, false)
       s = stripEdgeTokens(s, ZH_SUFFIXES, true)
-      s = s.replace(/^[的与和及并或]+|[的与和及并或等]+$/gu, '').trim()
+      s = s.replace(/^[的与和及或]+|[的与和及或等]+$/gu, '').trim()
       if (s === prev) break
     }
   }
+  s = s.replace(LEADING_ZH_MEASURE_STUB_RE, '').trim()
   if (!/^[\u4e00-\u9fff]{2,8}$/u.test(s)) return ''
+  if (ZH_BOILERPLATE_PREFIX_RE.test(s)) return ''
+  if (s.length <= 6 && ZH_SOFT_SKILL_PREFIX_RE.test(s)) return ''
+  if (ZH_SOFT_SKILL_SUFFIX_RE.test(s)) return ''
   if (DYNAMIC_ZH_STOPWORDS.has(s)) return ''
   return s
+}
+
+function extractDynamicTermsFromLines(activeLines = [], { usingExplicitReq = false, allowUncuedZh = false } = {}) {
+  const terms = new Map() // low -> displayLabel
+  const addTerm = (label, lowKey) => {
+    const clean = String(label || '').trim()
+    if (!clean) return
+    const key = (lowKey || clean).toLowerCase()
+    const existing = terms.get(key)
+    if (!existing) {
+      terms.set(key, clean)
+    } else if (/[A-Z]/.test(clean) && !/[A-Z]/.test(existing)) {
+      terms.set(key, clean)
+    }
+  }
+
+  for (const line of activeLines) {
+    // 1. Acronyms, digit/symbol tokens, mixed-case tools, plus cue-anchored TitleCase tools & 2-word EN phrases
+    for (const m of line.matchAll(/(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9+#&._-]{1,17})(?![A-Za-z0-9_])/gu)) {
+      const tok = m[1].replace(/^[._-]+|[._-]+$/gu, '')
+      if (!tok || tok.length < 2 || tok.length > 18) continue
+      const low = tok.toLowerCase()
+      if (DYNAMIC_EN_STOPWORDS.has(low)) continue
+      if (/^(?:[jrp]|jr)\d{4,}$/iu.test(tok) || /^\d+$/.test(tok)) continue
+      const isAllCaps = /^[A-Z][A-Z0-9+#&.-]{1,16}$/.test(tok)
+      const hasDigitOrSym = /[0-9+#&]/.test(tok)
+      const isCamelOrMixed = /[a-z][A-Z]|[A-Z][a-z]+[A-Z]/.test(tok)
+      if (!isAllCaps && !hasDigitOrSym && !isCamelOrMixed) continue
+      if (tok.length === 2 && !isAllCaps && !hasDigitOrSym) continue
+      addTerm(tok, low)
+    }
+    for (const cm of line.matchAll(EN_CUE_TITLE_RE)) {
+      const tok = cm[1].replace(/^[._-]+|[._-]+$/gu, '')
+      if (tok.length >= 3 && !DYNAMIC_EN_STOPWORDS.has(tok.toLowerCase())) {
+        addTerm(tok, tok.toLowerCase())
+      }
+    }
+    for (const pm of line.matchAll(EN_PHRASE_CUE_RE)) {
+      const phrase = pm[1].trim().replace(/\s+/gu, ' ')
+      const [w1, w2] = phrase.split(' ')
+      if (!w1 || !w2) continue
+      const l1 = w1.toLowerCase()
+      const l2 = w2.toLowerCase()
+      if (DYNAMIC_EN_STOPWORDS.has(l1) || DYNAMIC_EN_STOPWORDS.has(l2)) continue
+      if (/[A-Z]/.test(w1[0]) && /^[a-z]+$/u.test(w1.slice(1))) continue
+      addTerm(`${l1} ${l2}`, `${l1} ${l2}`)
+    }
+
+    // 2. Structured Chinese capability phrases from capability cues and delimiter-separated requirement lists
+    const cueSlices = []
+    for (const cm of line.matchAll(REQ_CUE_EXTRACT_RE)) {
+      cueSlices.push(cm[1])
+    }
+    if ((usingExplicitReq && REQ_BULLET_LINE_RE.test(line) && /[、/]/.test(line)) || (allowUncuedZh && cueSlices.length === 0)) {
+      cueSlices.push(line.replace(REQ_BULLET_LINE_RE, ''))
+    }
+    for (const slice of cueSlices) {
+      const parts = slice
+        .split(/[、，,。；;：:|/（）()【】\[\]「」《》\s]+/u)
+        .map(s => s.trim())
+        .filter(Boolean)
+      for (const part of parts) {
+        const subParts = part.split(/(?<=[\u4e00-\u9fff]{2})[与和及](?=[\u4e00-\u9fff]{2})/u).map(s => s.trim()).filter(Boolean)
+        for (const candidate of subParts.length > 1 ? subParts : [part]) {
+          const strippedCandidate = candidate.replace(LEADING_DIGIT_MEASURE_RE, ' ').trim()
+          if (!strippedCandidate) continue
+          if (/[A-Za-z0-9]/.test(strippedCandidate)) {
+            for (const zm of strippedCandidate.matchAll(/[\u4e00-\u9fff]{2,9}/gu)) {
+              const cleaned = cleanDynamicZhPhrase(zm[0])
+              if (cleaned) addTerm(cleaned, cleaned)
+            }
+          } else {
+            const cleaned = cleanDynamicZhPhrase(strippedCandidate)
+            if (cleaned) addTerm(cleaned, cleaned)
+          }
+        }
+      }
+    }
+  }
+  return terms
 }
 
 /**
@@ -955,81 +1117,7 @@ export function extractDynamicJdTerms(jdText = '') {
     ? reqLines
     : (cueFallbackLines.length > 0 ? cueFallbackLines : bulletFallbackLines.slice(0, 24))
 
-  const terms = new Map() // low -> displayLabel
-  const addTerm = (label, lowKey) => {
-    const clean = String(label || '').trim()
-    if (!clean) return
-    const key = (lowKey || clean).toLowerCase()
-    const existing = terms.get(key)
-    if (!existing) {
-      terms.set(key, clean)
-    } else if (/[A-Z]/.test(clean) && !/[A-Z]/.test(existing)) {
-      terms.set(key, clean)
-    }
-  }
-
-  for (const line of activeLines) {
-    // 1. Acronyms, digit/symbol tokens, mixed-case tools, plus cue-anchored TitleCase tools & 2-word EN phrases
-    for (const m of line.matchAll(/(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9+#&._-]{1,17})(?![A-Za-z0-9_])/gu)) {
-      const tok = m[1].replace(/^[._-]+|[._-]+$/gu, '')
-      if (!tok || tok.length < 2 || tok.length > 18) continue
-      const low = tok.toLowerCase()
-      if (DYNAMIC_EN_STOPWORDS.has(low)) continue
-      if (/^(?:[jrp]|jr)\d{4,}$/iu.test(tok) || /^\d+$/.test(tok)) continue
-      const isAllCaps = /^[A-Z][A-Z0-9+#&.-]{1,16}$/.test(tok)
-      const hasDigitOrSym = /[0-9+#&]/.test(tok)
-      const isCamelOrMixed = /[a-z][A-Z]|[A-Z][a-z]+[A-Z]/.test(tok)
-      if (!isAllCaps && !hasDigitOrSym && !isCamelOrMixed) continue
-      if (tok.length === 2 && !isAllCaps && !hasDigitOrSym) continue
-      addTerm(tok, low)
-    }
-    for (const cm of line.matchAll(EN_CUE_TITLE_RE)) {
-      const tok = cm[1].replace(/^[._-]+|[._-]+$/gu, '')
-      if (tok.length >= 3 && !DYNAMIC_EN_STOPWORDS.has(tok.toLowerCase())) {
-        addTerm(tok, tok.toLowerCase())
-      }
-    }
-    for (const pm of line.matchAll(EN_PHRASE_CUE_RE)) {
-      const phrase = pm[1].trim().replace(/\s+/gu, ' ')
-      const [w1, w2] = phrase.split(' ')
-      if (!w1 || !w2) continue
-      const l1 = w1.toLowerCase()
-      const l2 = w2.toLowerCase()
-      if (DYNAMIC_EN_STOPWORDS.has(l1) || DYNAMIC_EN_STOPWORDS.has(l2)) continue
-      if (/[A-Z]/.test(w1[0]) && /^[a-z]+$/u.test(w1.slice(1))) continue
-      addTerm(`${l1} ${l2}`, `${l1} ${l2}`)
-    }
-
-    // 2. Structured Chinese capability phrases from capability cues and delimiter-separated requirement lists
-    const cueSlices = []
-    for (const cm of line.matchAll(REQ_CUE_EXTRACT_RE)) {
-      cueSlices.push(cm[1])
-    }
-    if (usingExplicitReq && REQ_BULLET_LINE_RE.test(line) && /[、/]/.test(line)) {
-      cueSlices.push(line.replace(REQ_BULLET_LINE_RE, ''))
-    }
-    for (const slice of cueSlices) {
-      const parts = slice
-        .split(/[、，,。；;：:|/（）()【】\[\]「」《》\s]+/u)
-        .map(s => s.trim())
-        .filter(Boolean)
-      for (const part of parts) {
-        const subParts = part.split(/(?<=[\u4e00-\u9fff]{2})[与和及](?=[\u4e00-\u9fff]{2})/u).map(s => s.trim()).filter(Boolean)
-        for (const candidate of subParts.length > 1 ? subParts : [part]) {
-          if (/[A-Za-z0-9]/.test(candidate)) {
-            for (const zm of candidate.matchAll(/[\u4e00-\u9fff]{2,9}/gu)) {
-              const cleaned = cleanDynamicZhPhrase(zm[0])
-              if (cleaned) addTerm(cleaned, cleaned)
-            }
-          } else {
-            const cleaned = cleanDynamicZhPhrase(candidate)
-            if (cleaned) addTerm(cleaned, cleaned)
-          }
-        }
-      }
-    }
-  }
-  return terms
+  return extractDynamicTermsFromLines(activeLines, { usingExplicitReq })
 }
 
 function isTargetRelevantJob(job, hasGoal) {
@@ -1100,6 +1188,112 @@ function cleanResumeHighlightText(raw = '', maxLen = 110) {
   return cleaned.slice(0, maxLen)
 }
 
+function isBoardJob(job) {
+  return Boolean(
+    job?.sourceId
+    && job.sourceId !== 'manual'
+    && job.provider !== 'manual'
+    && job.oneOff !== true,
+  )
+}
+
+function buildSourceBaselineMap(rawList = [], activeBoardSet = null, dismissedSet = new Set()) {
+  const sourceBaselineMs = new Map()
+  for (const rawJob of Array.isArray(rawList) ? rawList : []) {
+    if (!rawJob || !isBoardJob(rawJob)) continue
+    if (activeBoardSet && !activeBoardSet.has(rawJob.sourceId)) continue
+    if (dismissedSet.has(rawJob.id) || rawJob.feedback?.status === 'dismissed') continue
+    const openedMs = parseIsoMs(rawJob.firstSeenAt || rawJob.createdAt || rawJob.verifiedAt)
+    if (!Number.isFinite(openedMs)) continue
+    const prev = sourceBaselineMs.get(rawJob.sourceId)
+    if (prev === undefined || openedMs < prev) {
+      sourceBaselineMs.set(rawJob.sourceId, openedMs)
+    }
+  }
+  return sourceBaselineMs
+}
+
+function isInitialSeedJob(job, sourceBaselineMs) {
+  if (!job) return false
+  if (job.initialSeed === true) return true
+  if (!isBoardJob(job) || !(sourceBaselineMs instanceof Map)) return false
+  const boardBaseline = sourceBaselineMs.get(job.sourceId)
+  const openedMs = parseIsoMs(job.firstSeenAt || job.createdAt || job.verifiedAt)
+  return Boolean(
+    Number.isFinite(boardBaseline)
+    && Number.isFinite(openedMs)
+    && (openedMs - boardBaseline) <= 3600_000,
+  )
+}
+
+function computeMedianDays(ages = []) {
+  if (!Array.isArray(ages) || ages.length === 0) return null
+  const sorted = [...ages].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  const val = sorted.length % 2 === 1
+    ? sorted[mid]
+    : (sorted[mid - 1] + sorted[mid]) / 2
+  return Math.round(val * 10) / 10
+}
+
+function classifyCompanyTrend({
+  isDay1SeedOnly = false,
+  closed28d = null,
+  opened28d = 0,
+  openedPostSeed7d = 0,
+  openNow = 0,
+  stale14dCount = 0,
+  stale14dRatio = 0,
+  hasFull28dHistory = false,
+  delta14 = 0,
+} = {}) {
+  if (isDay1SeedOnly) return 'seed'
+  if (closed28d !== null && opened28d >= 2 && closed28d >= 2 && closed28d >= Math.ceil(opened28d * 0.5)) {
+    return 'churning'
+  }
+  if (stale14dCount > 0 && stale14dRatio >= 0.5 && openedPostSeed7d === 0) {
+    return 'stale'
+  }
+  if (openedPostSeed7d >= 2 || (openedPostSeed7d >= 1 && openNow <= 4) || (hasFull28dHistory && delta14 >= 3)) {
+    return 'expanding'
+  }
+  return 'steady'
+}
+
+function extractQuoteClusterKeys(rawQuote = '', dynamicPatterns = []) {
+  const clusters = []
+  const matchedSkillIds = new Set()
+  for (const spec of MARKET_SKILLS) {
+    if (matchesAny(rawQuote, spec.compiled)) {
+      matchedSkillIds.add(spec.id)
+      clusters.push({ key: `skill:${spec.id}`, skillId: spec.id, priority: 1 })
+    }
+  }
+  for (const dyn of dynamicPatterns) {
+    if (matchesAny(rawQuote, dyn.patterns)) {
+      matchedSkillIds.add(dyn.id)
+      if (clusters.length === 0) {
+        clusters.push({ key: dyn.id, skillId: dyn.id, priority: 2 })
+      }
+    }
+  }
+  if (clusters.length === 0) {
+    const dynTerms = extractDynamicTermsFromLines([rawQuote], { usingExplicitReq: false, allowUncuedZh: true })
+    for (const [lowKey] of dynTerms.entries()) {
+      const skillId = `dyn:${lowKey}`
+      matchedSkillIds.add(skillId)
+      clusters.push({ key: skillId, skillId, priority: 2 })
+    }
+  }
+  if (clusters.length === 0) {
+    const normKey = normalizeJdQuoteKey(rawQuote)
+    if (normKey && normKey.length >= 4) {
+      clusters.push({ key: normKey, skillId: '', priority: 3 })
+    }
+  }
+  return { clusters, matchedSkillIds }
+}
+
 export function computeInsightsV3({
   cohort = [],
   openVisibleJobs = null,
@@ -1120,14 +1314,15 @@ export function computeInsightsV3({
   jdCompanyCount = 0,
   locale = 'zh',
   nowMs = Date.now(),
+  sourceBaselineMs: externalBaselineMs = null,
 } = {}) {
   const isEn = locale === 'en'
   const cleanResume = String(resumeText || '').trim()
   const hasResume = cleanResume.length >= 40
   const resumeTooShort = Boolean(basisResume) && !hasResume
-  const pendingEvidenceCount = (Array.isArray(evidence) ? evidence : []).filter(
-    item => item && item.status === 'pending',
-  ).length
+  const rawEvidence = Array.isArray(evidence) ? evidence : []
+  const pendingEvidenceCount = rawEvidence.filter(item => item && item.status === 'pending').length
+  const hasShareableEvidence = rawEvidence.some(item => item && item.status === 'approved' && item.shareable === true)
 
   const activeBoardSet = activeBoardIds instanceof Set
     ? activeBoardIds
@@ -1151,12 +1346,6 @@ export function computeInsightsV3({
   for (const job of Array.isArray(cohort) ? cohort : []) {
     if (job?.id) cohortById.set(job.id, job)
   }
-  const isBoardJob = job => Boolean(
-    job?.sourceId
-    && job.sourceId !== 'manual'
-    && job.provider !== 'manual'
-    && job.oneOff !== true,
-  )
   const isAllowedBoardJob = job => (
     !activeBoardSet
     || !isBoardJob(job)
@@ -1166,22 +1355,11 @@ export function computeInsightsV3({
   const rawList = Array.isArray(allRawOpportunities) && allRawOpportunities.length > 0
     ? allRawOpportunities
     : visibleList
-  const sourceBaselineMs = new Map()
-  for (const rawJob of Array.isArray(rawList) ? rawList : []) {
-    if (!rawJob || !isBoardJob(rawJob) || !isAllowedBoardJob(rawJob)) continue
-    const enriched = visibleById.get(rawJob.id) ?? cohortById.get(rawJob.id) ?? rawJob
-    if (dismissedSet.has(rawJob.id) || enriched.feedback?.status === 'dismissed') continue
-    const openedMs = parseIsoMs(rawJob.firstSeenAt || rawJob.createdAt || rawJob.verifiedAt)
-    if (!Number.isFinite(openedMs)) continue
-    const prev = sourceBaselineMs.get(rawJob.sourceId)
-    if (prev === undefined || openedMs < prev) {
-      sourceBaselineMs.set(rawJob.sourceId, openedMs)
-    }
-  }
+  const sourceBaselineMs = externalBaselineMs instanceof Map
+    ? externalBaselineMs
+    : buildSourceBaselineMap(rawList, activeBoardSet, dismissedSet)
 
   const companyMap = new Map()
-  const newFit7dIds = []
-  const newFit7dCompanies = new Set()
 
   for (const rawJob of Array.isArray(rawList) ? rawList : []) {
     if (!rawJob) continue
@@ -1216,23 +1394,13 @@ export function computeInsightsV3({
     if (isCurrentlyOpen) {
       entry.openNow += 1
     }
-    const boardBaseline = isBoardJob(job) ? sourceBaselineMs.get(job.sourceId) : undefined
-    const isInitialScrapeStock = Boolean(
-      isBoardJob(job)
-      && Number.isFinite(boardBaseline)
-      && Number.isFinite(openedMs)
-      && (openedMs - boardBaseline) <= 3600_000,
-    )
-    if (!isInitialScrapeStock && Number.isFinite(openedMs) && openedMs >= cutoff28d) {
+    const isInitialSeed = isInitialSeedJob(job, sourceBaselineMs)
+    if (!isInitialSeed && Number.isFinite(openedMs) && openedMs >= cutoff28d) {
       entry.opened28d += 1
       if (openedMs >= cutoff14d) entry.openedRecent14d += 1
       else entry.openedPrev14d += 1
       if (isFit) {
         entry.fitOpened28d += 1
-        if (openedMs >= cutoff7d && isCurrentlyOpen) {
-          newFit7dCompanies.add(compName)
-          if (job.id && newFit7dIds.length < 100) newFit7dIds.push(job.id)
-        }
       }
     }
     if (Number.isFinite(closedMs) && closedMs >= cutoff28d) {
@@ -1240,6 +1408,7 @@ export function computeInsightsV3({
     }
   }
 
+  const companyPulseByKey = new Map()
   const companyPulseItems = [...companyMap.values()]
     .filter(c => c.openNow > 0 || c.opened28d > 0 || c.closed28d > 0)
     .map(c => {
@@ -1254,7 +1423,7 @@ export function computeInsightsV3({
       const trend = hasFull28dHistory
         ? (delta14 >= 3 ? 'up' : (delta14 <= -3 ? 'down' : 'steady'))
         : 'steady'
-      return {
+      const row = {
         company: c.company,
         sampleUrl: c.sampleUrl,
         openNow: c.openNow,
@@ -1262,7 +1431,11 @@ export function computeInsightsV3({
         closed28d: canReportClosed ? c.closed28d : null,
         fitOpened28d: c.fitOpened28d,
         trend,
+        hasFull28dHistory,
+        delta14,
       }
+      companyPulseByKey.set(c.company.toLowerCase(), row)
+      return row
     })
     .sort((a, b) => (
       (b.fitOpened28d - a.fitOpened28d)
@@ -1271,6 +1444,7 @@ export function computeInsightsV3({
       || a.company.localeCompare(b.company)
     ))
     .slice(0, 8)
+    .map(({ hasFull28dHistory: _dropHist, delta14: _dropDelta, ...rest }) => rest)
 
   // Resume segmentation & hash matching buildTriageResumeSnapshot (job-triage.mjs:2032-2039)
   const hasResumeText = cleanResume.length > 0
@@ -1282,6 +1456,10 @@ export function computeInsightsV3({
     ? createHash('sha256').update(resumeSegmentsObj.numberedText).digest('hex').slice(0, 12)
     : ''
 
+  const dynamicPatterns = (Array.isArray(topSkills) ? topSkills : [])
+    .filter(s => s?.dynamic === true && s?.label)
+    .map(s => ({ id: s.id, patterns: compilePatterns([s.label]) }))
+
   // Module 2 & 3: Blocker Breakdown + Recurring JD Quotes + Resume Highlights
   let evaluatedCount = 0
   let evaluatedD2 = 0
@@ -1292,6 +1470,7 @@ export function computeInsightsV3({
   const missingProofIds = []
   const levelGapIds = []
   const quoteGroups = new Map()
+  const missingProofSkillJobs = new Map()
   const segHits = new Map()
   const segByNorm = new Map()
   for (const seg of resumeSegmentsObj.segments) {
@@ -1331,23 +1510,35 @@ export function computeInsightsV3({
         for (const ev of Array.isArray(rubric.jdEvidence) ? rubric.jdEvidence : []) {
           const rawQuote = String(ev?.text || '').replace(/\s+/gu, ' ').trim()
           if (rawQuote.length < 6) continue
-          const key = normalizeJdQuoteKey(rawQuote)
-          if (!key || key.length < 4 || seenKeys.has(key)) continue
-          seenKeys.add(key)
-          let grp = quoteGroups.get(key)
-          if (!grp) {
-            grp = {
-              key,
-              text: rawQuote.slice(0, 88),
-              jobIds: [],
-              companies: new Set(),
+          const { clusters, matchedSkillIds } = extractQuoteClusterKeys(rawQuote, dynamicPatterns)
+          for (const skillId of matchedSkillIds) {
+            let jobSet = missingProofSkillJobs.get(skillId)
+            if (!jobSet) {
+              jobSet = new Set()
+              missingProofSkillJobs.set(skillId, jobSet)
             }
-            quoteGroups.set(key, grp)
-          } else if (rawQuote.length <= 72 && rawQuote.length > grp.text.length) {
-            grp.text = rawQuote
+            jobSet.add(job.id)
           }
-          grp.jobIds.push(job.id)
-          grp.companies.add(compName)
+          for (const cluster of clusters) {
+            if (!cluster.key || seenKeys.has(cluster.key)) continue
+            seenKeys.add(cluster.key)
+            let grp = quoteGroups.get(cluster.key)
+            if (!grp) {
+              grp = {
+                key: cluster.key,
+                skillId: cluster.skillId || '',
+                priority: cluster.priority,
+                text: rawQuote.slice(0, 88),
+                jobIds: [],
+                companies: new Set(),
+              }
+              quoteGroups.set(cluster.key, grp)
+            } else if (rawQuote.length <= 72 && rawQuote.length > grp.text.length) {
+              grp.text = rawQuote
+            }
+            grp.jobIds.push(job.id)
+            grp.companies.add(compName)
+          }
         }
       }
     } else if (E === 2 || E === 3) {
@@ -1387,17 +1578,25 @@ export function computeInsightsV3({
     }
   }
 
-  const recurringMissingProofs = [...quoteGroups.values()]
+  const recurringMissingProofs = []
+  const seenMissingJobSigs = new Set()
+  const sortedQuoteGroups = [...quoteGroups.values()]
     .filter(g => g.jobIds.length >= 2 && g.companies.size >= 2)
-    .map(g => ({
+    .sort((a, b) => (b.jobIds.length - a.jobIds.length) || (b.companies.size - a.companies.size) || (a.priority - b.priority) || a.key.localeCompare(b.key))
+  for (const g of sortedQuoteGroups) {
+    const sig = [...g.jobIds].sort().join('\0')
+    if (seenMissingJobSigs.has(sig)) continue
+    seenMissingJobSigs.add(sig)
+    recurringMissingProofs.push({
       key: g.key,
+      ...(g.skillId ? { skillId: g.skillId } : {}),
       text: g.text,
       jobCount: g.jobIds.length,
       companyCount: g.companies.size,
       jobIds: g.jobIds.slice(0, 100),
-    }))
-    .sort((a, b) => (b.jobCount - a.jobCount) || (b.companyCount - a.companyCount) || a.key.localeCompare(b.key))
-    .slice(0, 5)
+    })
+    if (recurringMissingProofs.length >= 5) break
+  }
 
   const totalD2 = readyIds.length + missingProofIds.length + levelGapIds.length
   const topLines = [...segHits.values()]
@@ -1422,22 +1621,31 @@ export function computeInsightsV3({
     text: cleanResumeHighlightText(s.text, 110),
   }))
 
-  // Chart 1 & 2 & 3 & 4: Truthful countable datasets (funnel, companyFit, cityFit, skillBars)
+  // Chart 1 & 2 & 3 & 4: Truthful countable datasets (funnel, pulse, companyFit, cityFit, skillBars)
   const cohortList = Array.isArray(cohort) ? cohort : []
   const engagedReceiptJobIds = new Set(
     (Array.isArray(receipts) ? receipts : []).map(r => r?.opportunityId).filter(Boolean),
   )
   const targetCityIds = resolveTargetCitySet(goal, searchTerms)
   const hasCityFilter = targetCityIds.size > 0
+  const locById = new Map(LOCATION_RULES.map(l => [l.id, l]))
 
   const FUNNEL_ID_LIMIT = 300
   const funnelEvaluatedIds = []
+  const unscreenedIds = []
   const funnelTopIds = []
   const funnelGoodIds = []
   const funnelInProgressIds = []
+  const newFit7dIds = []
+  const newFit7dCompanies = new Set()
+  const postSeedByDay = new Map()
   const companyFitMap = new Map()
   const cityFitMap = new Map()
   let cohortHasEvaluated = false
+  let openedPostSeed7d = 0
+  let newFit7dCount = 0
+  let stale14dCount = 0
+  let allCohortInitialSeed = cohortList.length > 0
 
   for (const job of cohortList) {
     if (!job?.id) continue
@@ -1451,13 +1659,32 @@ export function computeInsightsV3({
     const jobReceiptCount = Number(job.receiptCount ?? (Array.isArray(job.receipts) ? job.receipts.length : 0))
     const inProgress = !SAVED_STAGE_SET.has(stage) || jobReceiptCount > 0 || engagedReceiptJobIds.has(job.id)
     const openedMs = parseIsoMs(job.firstSeenAt || job.createdAt || job.verifiedAt)
-    const isNew7d = Number.isFinite(openedMs) && openedMs >= cutoff7d
+    const lastVerifiedMs = parseIsoMs(job.verifiedAt || job.firstSeenAt || job.createdAt)
+    const isInitialSeed = isInitialSeedJob(job, sourceBaselineMs)
+    if (!isInitialSeed) allCohortInitialSeed = false
+    const isPostSeed7d = !isInitialSeed && Number.isFinite(openedMs) && openedMs >= cutoff7d
+    const isJobStale14d = Number.isFinite(lastVerifiedMs) && (nowMs - lastVerifiedMs) >= 14 * DAY_MS
+
+    if (isJobStale14d) stale14dCount += 1
+    if (isPostSeed7d) {
+      openedPostSeed7d += 1
+      const dk = dayKeyInUtc(openedMs)
+      postSeedByDay.set(dk, (postSeedByDay.get(dk) || 0) + 1)
+    }
 
     if (evaluated) {
       cohortHasEvaluated = true
       if (funnelEvaluatedIds.length < FUNNEL_ID_LIMIT) funnelEvaluatedIds.push(job.id)
       if (isTop && funnelTopIds.length < FUNNEL_ID_LIMIT) funnelTopIds.push(job.id)
       else if (isGood && funnelGoodIds.length < FUNNEL_ID_LIMIT) funnelGoodIds.push(job.id)
+      if (isFit && isPostSeed7d) {
+        newFit7dCount += 1
+        const compLabel = String(job.company || '').trim() || (isEn ? 'Unknown' : '未知公司')
+        newFit7dCompanies.add(compLabel)
+        if (newFit7dIds.length < 100) newFit7dIds.push(job.id)
+      }
+    } else if (unscreenedIds.length < FUNNEL_ID_LIMIT) {
+      unscreenedIds.push(job.id)
     }
     if (inProgress && funnelInProgressIds.length < FUNNEL_ID_LIMIT) funnelInProgressIds.push(job.id)
 
@@ -1468,12 +1695,17 @@ export function computeInsightsV3({
       compEntry = {
         company: compName,
         sampleUrl: String(job.url || ''),
+        sources: new Set(),
         openNow: 0,
         evaluatedCount: 0,
         topCount: 0,
         goodCount: 0,
         stretchCount: 0,
         new7d: 0,
+        openedPostSeed7d: 0,
+        stale14dCount: 0,
+        allInitialSeed: true,
+        openAgesDays: [],
         topIds: [],
         goodIds: [],
         allIds: [],
@@ -1481,8 +1713,17 @@ export function computeInsightsV3({
       companyFitMap.set(compKey, compEntry)
     }
     if (!compEntry.sampleUrl && job.url) compEntry.sampleUrl = String(job.url)
+    if (job.sourceId) compEntry.sources.add(job.sourceId)
     compEntry.openNow += 1
-    if (isNew7d) compEntry.new7d += 1
+    if (!isInitialSeed) compEntry.allInitialSeed = false
+    if (isPostSeed7d) {
+      compEntry.new7d += 1
+      compEntry.openedPostSeed7d += 1
+    }
+    if (isJobStale14d) compEntry.stale14dCount += 1
+    if (Number.isFinite(openedMs)) {
+      compEntry.openAgesDays.push(Math.max(0, (nowMs - openedMs) / DAY_MS))
+    }
     if (compEntry.allIds.length < 100) compEntry.allIds.push(job.id)
     if (evaluated) {
       compEntry.evaluatedCount += 1
@@ -1497,8 +1738,24 @@ export function computeInsightsV3({
       }
     }
 
-    const city = resolvePrimaryCity(job.location || '', locale)
-    if (city) {
+    const feats = extractJobMarketFeatures(job)
+    const jobCities = []
+    if (feats.locations.size > 0) {
+      for (const lid of feats.locations) {
+        const rule = locById.get(lid)
+        if (!rule) continue
+        jobCities.push({
+          id: rule.id,
+          label: isEn ? rule.en : rule.zh,
+          addToken: isEn && rule.id === 'remote' ? 'Remote' : rule.addToken,
+        })
+      }
+    } else {
+      const primary = resolvePrimaryCity(job.location || '', locale)
+      if (primary) jobCities.push(primary)
+    }
+
+    for (const city of jobCities) {
       let cityEntry = cityFitMap.get(city.id)
       if (!cityEntry) {
         cityEntry = {
@@ -1548,6 +1805,31 @@ export function computeInsightsV3({
     .map(c => {
       const fitCount = c.topCount + c.goodCount
       const fitJobIds = [...c.topIds, ...c.goodIds].slice(0, 100)
+      const pulseInfo = companyPulseByKey.get(c.company.toLowerCase()) || null
+      const canReportClosed = pulseInfo
+        ? pulseInfo.closed28d !== null
+        : (c.sources.size > 0 && [...c.sources].every(sid => completeSourceIds.has(sid)))
+      const closed28d = canReportClosed ? (pulseInfo?.closed28d ?? 0) : null
+      const opened28d = pulseInfo?.opened28d ?? c.openedPostSeed7d
+      const stale14dRatio = c.openNow > 0 ? Number((c.stale14dCount / c.openNow).toFixed(2)) : 0
+      const medianOpenAgeDays = computeMedianDays(c.openAgesDays)
+      const isDay1SeedOnly = Boolean(
+        c.openNow > 0
+        && c.allInitialSeed
+        && opened28d === 0
+        && c.stale14dCount === 0,
+      )
+      const trend = classifyCompanyTrend({
+        isDay1SeedOnly,
+        closed28d,
+        opened28d,
+        openedPostSeed7d: c.openedPostSeed7d,
+        openNow: c.openNow,
+        stale14dCount: c.stale14dCount,
+        stale14dRatio,
+        hasFull28dHistory: Boolean(pulseInfo?.hasFull28dHistory),
+        delta14: pulseInfo?.delta14 ?? 0,
+      })
       return {
         company: c.company,
         sampleUrl: c.sampleUrl,
@@ -1558,6 +1840,14 @@ export function computeInsightsV3({
         fitCount,
         stretchCount: c.stretchCount,
         new7d: c.new7d,
+        openedPostSeed7d: c.openedPostSeed7d,
+        opened28d,
+        closed28d,
+        stale14dCount: c.stale14dCount,
+        stale14dRatio,
+        medianOpenAgeDays,
+        isDay1SeedOnly,
+        trend,
         lowSample: cohortHasEvaluated && c.evaluatedCount > 0 && c.evaluatedCount < 15,
         fitJobIds,
         allJobIds: c.allIds,
@@ -1566,7 +1856,7 @@ export function computeInsightsV3({
     .sort((a, b) => (
       cohortHasEvaluated
         ? (b.fitCount - a.fitCount) || (b.topCount - a.topCount) || (b.evaluatedCount - a.evaluatedCount) || (b.openNow - a.openNow) || a.company.localeCompare(b.company)
-        : (b.openNow - a.openNow) || (b.new7d - a.new7d) || a.company.localeCompare(b.company)
+        : (b.openNow - a.openNow) || (b.openedPostSeed7d - a.openedPostSeed7d) || a.company.localeCompare(b.company)
     ))
     .slice(0, 16)
 
@@ -1622,18 +1912,72 @@ export function computeInsightsV3({
       count: s.count,
       pct: s.pct,
       coverage: s.coverage || 'gap',
+      deltaPct: s.deltaPct ?? null,
+      trend: s.trend || 'steady',
+      seniorPct: s.seniorPct ?? 0,
+      highSeniorPull: Boolean(s.highSeniorPull),
+      missingProofJobCount: missingProofSkillJobs.get(s.id)?.size ?? 0,
       evidenceTitle: s.matchedEvidence?.[0]?.title || '',
       jobIds: Array.isArray(s.jobIds) ? s.jobIds.slice(0, 100) : [],
     }))
   const skillMaxCount = Math.max(1, ...skillBarItems.map(s => s.count))
 
-  // Single Next Action Priority Cascade
+  const postSeed7dSeries = []
+  for (let i = 6; i >= 0; i -= 1) {
+    const dk = dayKeyInUtc(nowMs - i * DAY_MS)
+    postSeed7dSeries.push({ dateKey: dk, count: postSeedByDay.get(dk) || 0 })
+  }
+
+  const openCount = cohortList.length
+  const unscreenedCount = Math.max(0, openCount - funnelEvaluatedCount)
+  const staleRatio = openCount > 0 ? Number((stale14dCount / openCount).toFixed(2)) : 0
+  const isDay1SeedOnly = Boolean(
+    openCount > 0
+    && allCohortInitialSeed
+    && openedPostSeed7d === 0
+    && stale14dCount === 0,
+  )
+
+  const pulse = {
+    openCount,
+    evaluatedCount: funnelEvaluatedCount,
+    unscreenedCount,
+    topCount: funnelTopCount,
+    goodCount: funnelGoodCount,
+    fitCount: funnelTopCount + funnelGoodCount,
+    readyCount: readyIds.length,
+    missingProofCount: missingProofIds.length,
+    levelGapCount: levelGapIds.length,
+    openedPostSeed7d,
+    newFit7dCount,
+    stale14dCount,
+    staleRatio,
+    isDay1SeedOnly,
+    postSeed7dSeries,
+    evaluatedIds: funnelEvaluatedIds,
+    fitIds: funnelFitIds,
+    readyIds: readyIds.slice(0, 100),
+    missingProofIds: missingProofIds.slice(0, 100),
+    levelGapIds: levelGapIds.slice(0, 100),
+    newFit7dIds,
+    unscreenedIds,
+  }
+
+  // Single Next Action Priority Cascade:
+  // need_boards -> need_resume -> need_eval (evaluatedCount===0) -> work_gem
+  // -> missing_proof (even when readyCount > 0) -> new_fit_roles (post-seed)
+  // -> level_gap_focus (>=5 && >=15%) -> ready_to_apply (never null!) -> fallback need_eval
   const workGem = coverageSummary?.hiddenGemSkills?.[0] || null
   const topMissingQuote = recurringMissingProofs[0] || null
-  const totalOpenCount = Array.isArray(cohort) ? cohort.length : 0
-  let nextAction = { kind: 'need_boards' }
+  const totalOpenCount = cohortList.length
+  const levelGapRatio = totalD2 > 0 ? (levelGapIds.length / totalD2) : 0
+  let nextAction
   if (totalOpenCount === 0) {
     nextAction = { kind: 'need_boards' }
+  } else if (!hasResume) {
+    nextAction = { kind: 'need_resume', resumeTooShort }
+  } else if ((evaluatedCount === 0 || (totalD2 === 0 && staleResumeEvalCount > 0)) && jdCount > 0) {
+    nextAction = { kind: 'need_eval', evaluatedCount, jdCount, staleOnly: totalD2 === 0 && staleResumeEvalCount > 0 }
   } else if (workGem) {
     nextAction = {
       kind: 'work_gem',
@@ -1642,14 +1986,14 @@ export function computeInsightsV3({
       evidenceTitle: workGem.matchedEvidence?.[0]?.title || workGem.label,
       jobIds: (workGem.jobIds ?? []).slice(0, 100),
     }
-  } else if (topMissingQuote && totalD2 >= 8) {
+  } else if ((topMissingQuote && totalD2 >= 6) || missingProofIds.length >= 3) {
     nextAction = {
       kind: 'missing_proof',
-      quoteKey: topMissingQuote.key,
-      quoteText: topMissingQuote.text,
-      jobCount: topMissingQuote.jobCount,
-      companyCount: topMissingQuote.companyCount,
-      jobIds: topMissingQuote.jobIds,
+      quoteKey: topMissingQuote?.key || '',
+      quoteText: topMissingQuote?.text || '',
+      jobCount: topMissingQuote ? topMissingQuote.jobCount : missingProofIds.length,
+      companyCount: topMissingQuote?.companyCount || 0,
+      jobIds: topMissingQuote ? topMissingQuote.jobIds : missingProofIds.slice(0, 100),
     }
   } else if (newFit7dIds.length > 0) {
     nextAction = {
@@ -1657,20 +2001,14 @@ export function computeInsightsV3({
       jobCount: newFit7dIds.length,
       companyCount: newFit7dCompanies.size,
       companies: [...newFit7dCompanies].slice(0, 3),
-      jobIds: newFit7dIds,
+      jobIds: newFit7dIds.slice(0, 100),
     }
-  } else if (!hasResume) {
-    nextAction = { kind: 'need_resume', resumeTooShort }
-  } else if ((totalD2 === 0 && staleResumeEvalCount > 0) || (evaluatedD2 < 8 && jdCount > 0)) {
-    nextAction = { kind: 'need_eval', evaluatedCount, jdCount, staleOnly: totalD2 === 0 && staleResumeEvalCount > 0 }
+  } else if (levelGapIds.length >= 5 && levelGapRatio >= 0.15) {
+    nextAction = { kind: 'level_gap_focus', jobCount: levelGapIds.length, jobIds: levelGapIds.slice(0, 100) }
   } else if (readyIds.length > 0) {
     nextAction = { kind: 'ready_to_apply', readyCount: readyIds.length, jobIds: readyIds.slice(0, 100) }
-  } else if (levelGapIds.length > 0 && levelGapIds.length >= missingProofIds.length) {
-    nextAction = { kind: 'level_gap_focus', jobCount: levelGapIds.length, jobIds: levelGapIds.slice(0, 100) }
-  } else if (missingProofIds.length > 0) {
-    nextAction = { kind: 'thin_proof_focus', jobCount: missingProofIds.length, jobIds: missingProofIds.slice(0, 100) }
-  } else if (jdCount > 0) {
-    nextAction = { kind: 'need_eval', evaluatedCount, jdCount, staleOnly: false }
+  } else {
+    nextAction = { kind: 'need_eval', evaluatedCount, jdCount, staleOnly: totalD2 === 0 && staleResumeEvalCount > 0 }
   }
 
   return {
@@ -1686,6 +2024,8 @@ export function computeInsightsV3({
       resumeTooShort,
       pendingEvidenceCount,
     },
+    hasShareableEvidence,
+    pulse,
     companyPulse: {
       items: companyPulseItems,
       totalCompanies: companyMap.size,
@@ -1718,23 +2058,11 @@ export function computeInsightsV3({
       goodCount: funnelGoodCount,
       fitCount: funnelTopCount + funnelGoodCount,
       inProgressCount: funnelInProgressCount,
-      newFit7dCount: cohortList.filter(j => {
-        if (!isEvaluatedJob(j)) return false
-        const t = j.match?.tier
-        if (t !== 'top' && t !== 'good') return false
-        const ms = parseIsoMs(j.firstSeenAt || j.createdAt || j.verifiedAt)
-        return Number.isFinite(ms) && ms >= cutoff7d
-      }).length,
+      newFit7dCount,
       evaluatedIds: funnelEvaluatedIds,
       fitIds: funnelFitIds,
       inProgressIds: funnelInProgressIds,
-      newFit7dIds: cohortList.filter(j => {
-        if (!isEvaluatedJob(j)) return false
-        const t = j.match?.tier
-        if (t !== 'top' && t !== 'good') return false
-        const ms = parseIsoMs(j.firstSeenAt || j.createdAt || j.verifiedAt)
-        return Number.isFinite(ms) && ms >= cutoff7d
-      }).map(j => j.id).slice(0, 100),
+      newFit7dIds,
     },
     companyFit: {
       items: companyFitItems,
@@ -1770,9 +2098,9 @@ function findBaselineSnapshot(history, scope, nowMs) {
     .sort((a, b) => String(a.dateKey || a.at || '').localeCompare(String(b.dateKey || b.at || '')))
   if (scoped.length === 0) return { baseline: null, historyPoints: scoped }
   const todayKey = dayKeyInUtc(nowMs)
-  const older = scoped.filter(item => item.dateKey !== todayKey)
+  const older = scoped.filter(item => item.dateKey !== todayKey && Number(item.jdCount ?? 0) >= MIN_MARKET_INSIGHT_JDS)
   if (older.length === 0) return { baseline: null, historyPoints: scoped }
-  // Prefer a snapshot 2-14 days ago; otherwise use the earliest available prior day.
+  // Prefer a snapshot 2-14 days ago; otherwise use the earliest available prior day with >= MIN_MARKET_INSIGHT_JDS.
   const targetMinMs = nowMs - 14 * DAY_MS
   const targetMaxMs = nowMs - 2 * DAY_MS
   const ideal = older.find(item => {
@@ -1845,6 +2173,13 @@ export function analyzeMarketCorpus({
 
   const cutoff7d = nowMs - 7 * DAY_MS
   const cutoff14d = nowMs - 14 * DAY_MS
+  const dismissedSet = new Set(
+    (Array.isArray(opportunities) ? opportunities : [])
+      .filter(j => j?.feedback?.status === 'dismissed')
+      .map(j => j.id),
+  )
+  const baselinePool = rawPool.length > 0 ? rawPool : activeJobs
+  const sourceBaselineMs = buildSourceBaselineMap(baselinePool, activeBoardSet, dismissedSet)
   const cohortFeatures = cohort.map(job => ({ job, feats: extractJobMarketFeatures(job) }))
   const jdCount = cohortFeatures.reduce((n, row) => n + (row.feats.hasJd ? 1 : 0), 0)
   const jdCompanies = new Set()
@@ -1859,8 +2194,9 @@ export function analyzeMarketCorpus({
     const compKey = compName.toLowerCase()
 
     const firstMs = parseIsoMs(job.firstSeenAt || job.createdAt || job.verifiedAt)
-    const isNew7d = Number.isFinite(firstMs) && firstMs >= cutoff7d
-    const isNew14d = Number.isFinite(firstMs) && firstMs >= cutoff14d
+    const isInitialSeed = isInitialSeedJob(job, sourceBaselineMs)
+    const isNew7d = !isInitialSeed && Number.isFinite(firstMs) && firstMs >= cutoff7d
+    const isNew14d = !isInitialSeed && Number.isFinite(firstMs) && firstMs >= cutoff14d
     if (isNew7d) new7d += 1
     if (isNew14d) {
       new14d += 1
@@ -1971,9 +2307,28 @@ export function analyzeMarketCorpus({
   const titleOnlyCount = Math.max(0, cohort.length - jdCount)
   const jdCompanyCount = jdCompanies.size
   const totalCompanies = Math.max(1, jdCompanyCount)
+  const seniorSharePct = cohort.length > 0 ? Math.round((seniorCount / cohort.length) * 100) : 0
   const { baseline, historyPoints } = findBaselineSnapshot(history, scope, nowMs)
+  const canComputeDelta = Boolean(baseline && Number(baseline.jdCount ?? 0) >= MIN_MARKET_INSIGHT_JDS)
   const baselineSkillPct = new Map(
     (baseline?.topSkills ?? []).map(item => [item.id, Number(item.pct ?? 0)]),
+  )
+
+  const computeSkillTrend = (id, pct) => {
+    if (!canComputeDelta || !baselineSkillPct.has(id)) {
+      return { deltaPct: null, trend: 'steady' }
+    }
+    const deltaPct = pct - baselineSkillPct.get(id)
+    const trend = deltaPct >= 3 ? 'rising' : (deltaPct <= -3 ? 'cooling' : 'steady')
+    return { deltaPct, trend }
+  }
+
+  const isHighSeniorPull = (count, seniorSkillCount, seniorPct) => Boolean(
+    jdCount >= 8
+    && seniorCount >= 3
+    && count >= 4
+    && seniorSkillCount >= 3
+    && (seniorPct - seniorSharePct) >= 12,
   )
 
   const canonicalSpecs = [...skillCounts.entries()]
@@ -1985,17 +2340,11 @@ export function analyzeMarketCorpus({
       const companyPct = Math.min(100, Math.round((compCount / totalCompanies) * 100))
       const seniorSkillCount = skillSeniorCounts.get(id) || 0
       const seniorPct = Math.min(100, Math.round((seniorSkillCount / Math.max(1, count)) * 100))
+      const highSeniorPull = isHighSeniorPull(count, seniorSkillCount, seniorPct)
       const inResume = personal.resumeSkills.has(id)
       const matchedEvidence = personal.evidenceSkillMap.get(id) ?? []
       const coverage = inResume ? 'covered' : (matchedEvidence.length > 0 ? 'in_work_only' : 'gap')
-      let deltaPct = null
-      let trend = 'steady'
-      if (baseline) {
-        const prev = baselineSkillPct.has(id) ? baselineSkillPct.get(id) : 0
-        deltaPct = pct - prev
-        if (deltaPct >= 3) trend = 'rising'
-        else if (deltaPct <= -3) trend = 'cooling'
-      }
+      const { deltaPct, trend } = computeSkillTrend(id, pct)
       return {
         id,
         label: isEn ? spec.en : spec.zh,
@@ -2003,6 +2352,7 @@ export function analyzeMarketCorpus({
         count,
         pct,
         seniorPct,
+        highSeniorPull,
         companyCount: compCount,
         companyPct,
         coverage,
@@ -2018,8 +2368,13 @@ export function analyzeMarketCorpus({
   // Merge industry-agnostic dynamic JD terms (skipping anything already covered by active canonical specs).
   const activeCanonicalSpecs = canonicalSpecs.map(s => SKILL_BY_ID.get(s.id)).filter(Boolean)
   const minDynCount = jdCount >= 3 ? 2 : 1
+  const minDynCompanies = jdCount >= 6 ? 2 : 1
   const rawDynamicCandidates = [...dynTermsAgg.values()]
-    .filter(agg => agg.count >= minDynCount && !activeCanonicalSpecs.some(spec => matchesAny(agg.label, spec.compiled)))
+    .filter(agg => (
+      agg.count >= minDynCount
+      && agg.companies.size >= minDynCompanies
+      && !activeCanonicalSpecs.some(spec => matchesAny(agg.label, spec.compiled))
+    ))
   const survivingDynamic = rawDynamicCandidates.filter(cand => !rawDynamicCandidates.some(
     other => other.lowKey !== cand.lowKey
       && other.lowKey.length > cand.lowKey.length
@@ -2042,20 +2397,26 @@ export function analyzeMarketCorpus({
     const coverage = inResume ? 'covered' : (matchedEvidence.length > 0 ? 'in_work_only' : 'gap')
     const pct = Math.min(100, Math.round((agg.count / denominator) * 100))
     const compCount = agg.companies.size
+    const seniorSkillCount = agg.seniorCount || 0
+    const seniorPct = Math.min(100, Math.round((seniorSkillCount / Math.max(1, agg.count)) * 100))
+    const highSeniorPull = isHighSeniorPull(agg.count, seniorSkillCount, seniorPct)
+    const id = `dyn:${agg.lowKey}`
+    const { deltaPct, trend } = computeSkillTrend(id, pct)
     return {
-      id: `dyn:${agg.lowKey}`,
+      id,
       label: agg.label,
       category: 'dynamic',
       count: agg.count,
       pct,
-      seniorPct: Math.min(100, Math.round((agg.seniorCount / Math.max(1, agg.count)) * 100)),
+      seniorPct,
+      highSeniorPull,
       companyCount: compCount,
       companyPct: Math.min(100, Math.round((compCount / totalCompanies) * 100)),
       coverage,
       inResume,
       matchedEvidence,
-      deltaPct: null,
-      trend: 'steady',
+      deltaPct,
+      trend,
       jobIds: agg.jobIds,
       dynamic: true,
     }
@@ -2065,6 +2426,7 @@ export function analyzeMarketCorpus({
     .sort((a, b) => (b.count - a.count) || (b.companyCount - a.companyCount) || a.id.localeCompare(b.id))
 
   const topSkills = allScoredSkills.slice(0, 18)
+  const snapshotSkills = allScoredSkills.slice(0, 40).map(s => ({ id: s.id, count: s.count, pct: s.pct }))
 
   // Avoid blindly flagging sibling programming languages (e.g. Java/C++) as "top gaps" when a candidate
   // already demonstrates >= 2 mainstream languages (JDs frequently list "Go / Python / Java / C++ (any one)").
@@ -2245,7 +2607,7 @@ export function analyzeMarketCorpus({
     jdCompanyCount,
     seniorCount,
     regularCount: Math.max(0, cohort.length - seniorCount),
-    seniorSharePct: cohort.length > 0 ? Math.round((seniorCount / cohort.length) * 100) : 0,
+    seniorSharePct,
     velocity: {
       new7d,
       new14d,
@@ -2256,12 +2618,13 @@ export function analyzeMarketCorpus({
     companyTrackMatrix,
     activitySeries,
     topSkills,
+    snapshotSkills,
     coverageSummary,
     roleClusters,
     topCompanies,
     locations,
-    trendReady: Boolean(baseline),
-    baselineDateKey: baseline?.dateKey || null,
+    trendReady: canComputeDelta,
+    baselineDateKey: canComputeDelta ? (baseline?.dateKey || null) : null,
     history: historyPoints.slice(-14).map(h => ({
       dateKey: h.dateKey,
       at: h.at,
@@ -2274,7 +2637,7 @@ export function analyzeMarketCorpus({
     v3: computeInsightsV3({
       cohort,
       openVisibleJobs: activeJobs,
-      dismissedIds: new Set((Array.isArray(opportunities) ? opportunities : []).filter(j => j?.feedback?.status === 'dismissed').map(j => j.id)),
+      dismissedIds: dismissedSet,
       allRawOpportunities: rawPool,
       activeBoardIds,
       watchResults,
@@ -2291,6 +2654,7 @@ export function analyzeMarketCorpus({
       jdCompanyCount,
       locale,
       nowMs,
+      sourceBaselineMs,
     }),
     cohort,
   }
@@ -2300,6 +2664,9 @@ export function recordMarketHistorySnapshot(existingHistory, analysis, nowIso = 
   if (!analysis || analysis.activeCount === 0) return Array.isArray(existingHistory) ? existingHistory : []
   const dateKey = String(nowIso).slice(0, 10)
   const scope = analysis.scope || 'target'
+  const rawTopSkills = Array.isArray(analysis.snapshotSkills) && analysis.snapshotSkills.length > 0
+    ? analysis.snapshotSkills
+    : (analysis.topSkills ?? [])
   const entry = {
     methodVersion: INSIGHTS_METHOD_VERSION,
     dateKey,
@@ -2309,7 +2676,7 @@ export function recordMarketHistorySnapshot(existingHistory, analysis, nowIso = 
     jdCount: analysis.jdCount,
     new7d: analysis.velocity?.new7d ?? 0,
     closed7d: analysis.velocity?.closed7d ?? 0,
-    topSkills: (analysis.topSkills ?? []).slice(0, 12).map(s => ({
+    topSkills: rawTopSkills.slice(0, 40).map(s => ({
       id: s.id,
       count: s.count,
       pct: s.pct,
@@ -2702,4 +3069,286 @@ export function shouldAutoRefreshMarketInsight({
   }
 
   return { should: false, reason: 'fresh' }
+}
+
+const VALID_TOOL_FOCUSES = new Set(['overview', 'skill', 'company', 'city', 'gaps', 'recalibrate'])
+
+function pickCompactJobRefs(ids = [], cohortById = new Map(), limit = 10) {
+  const out = []
+  const seen = new Set()
+  for (const id of Array.isArray(ids) ? ids : []) {
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    const job = cohortById.get(id)
+    if (!job) continue
+    out.push({
+      id: job.id,
+      company: String(job.company || ''),
+      title: String(job.title || ''),
+      location: String(job.location || ''),
+      tier: job.match?.tier || '',
+      ...(job.firstSeenAt ? { firstSeenAt: job.firstSeenAt } : {}),
+      ...(job.verifiedAt ? { verifiedAt: job.verifiedAt } : {}),
+      ...(job.initialSeed ? { initialSeed: true } : {}),
+    })
+    if (out.length >= limit) break
+  }
+  return out
+}
+
+/**
+ * Builds a compact, privacy-safe payload for `career_broker_read_market_insights` across all Insights focuses.
+ */
+export function buildMarketInsightsToolPayload({
+  targetAnalysis = null,
+  allAnalysis = null,
+  scope = 'target',
+  focus = 'overview',
+  topic = '',
+  basisResume = null,
+  shareableEvidence = [],
+  config = {},
+  isEn = false,
+} = {}) {
+  const normalizedScope = scope === 'all' ? 'all' : 'target'
+  const normalizedFocus = VALID_TOOL_FOCUSES.has(focus) ? focus : 'overview'
+  const active = normalizedScope === 'all'
+    ? (allAnalysis || targetAnalysis)
+    : (targetAnalysis || allAnalysis)
+  const cleanTopic = String(topic || '').trim()
+  const topicLow = cleanTopic.toLowerCase()
+
+  const safeEvidence = (Array.isArray(shareableEvidence) ? shareableEvidence : [])
+    .filter(e => e && e.status === 'approved' && e.shareable === true)
+  const safeEvidenceIds = new Set(safeEvidence.map(e => e.id).filter(Boolean))
+
+  const baseMeta = {
+    scope: normalizedScope,
+    focus: normalizedFocus,
+    ...(cleanTopic ? { topic: cleanTopic } : {}),
+    locale: isEn ? 'en' : 'zh',
+    goal: String(config?.goal || '').slice(0, 200),
+    searchTerms: Array.isArray(config?.searchTerms) ? config.searchTerms.slice(0, 16) : [],
+    basisResume: basisResume
+      ? { id: basisResume.id || '', title: basisResume.title || '', versionTag: basisResume.versionTag || '' }
+      : null,
+    hasShareableEvidence: safeEvidence.length > 0,
+    shareableEvidenceCount: safeEvidence.length,
+  }
+
+  if (!active) {
+    return { ...baseMeta, empty: true }
+  }
+
+  const cohortById = new Map()
+  for (const job of Array.isArray(active.cohort) ? active.cohort : []) {
+    if (job?.id) cohortById.set(job.id, job)
+  }
+
+  const v3 = active.v3 || {}
+  const pulse = v3.pulse || {}
+  const skillBars = Array.isArray(v3.skillBars?.items) ? v3.skillBars.items : []
+  const companies = Array.isArray(v3.companyFit?.items) ? v3.companyFit.items : []
+  const cities = Array.isArray(v3.cityFit?.items) ? v3.cityFit.items : []
+  const blocker = v3.blockerBreakdown || {}
+
+  const compactSkill = s => ({
+    id: s.id,
+    label: s.label,
+    count: s.count,
+    pct: s.pct,
+    coverage: s.coverage,
+    deltaPct: s.deltaPct ?? null,
+    trend: s.trend || 'steady',
+    seniorPct: s.seniorPct ?? 0,
+    highSeniorPull: Boolean(s.highSeniorPull),
+    missingProofJobCount: s.missingProofJobCount ?? 0,
+  })
+
+  const compactCompany = c => ({
+    company: c.company,
+    openNow: c.openNow,
+    evaluatedCount: c.evaluatedCount,
+    fitCount: c.fitCount,
+    topCount: c.topCount,
+    goodCount: c.goodCount,
+    openedPostSeed7d: c.openedPostSeed7d ?? 0,
+    opened28d: c.opened28d ?? 0,
+    closed28d: c.closed28d ?? null,
+    stale14dCount: c.stale14dCount ?? 0,
+    stale14dRatio: c.stale14dRatio ?? 0,
+    medianOpenAgeDays: c.medianOpenAgeDays ?? null,
+    isDay1SeedOnly: Boolean(c.isDay1SeedOnly),
+    trend: c.trend || 'steady',
+  })
+
+  const payload = {
+    ...baseMeta,
+    fallbackToAll: Boolean(active.fallbackToAll),
+    qualifyingCount: Number(active.qualifyingCount ?? 0),
+    jdCount: Number(active.jdCount ?? 0),
+    companyCount: Number(active.companyCount ?? 0),
+    seniorSharePct: Number(active.seniorSharePct ?? 0),
+    trendReady: Boolean(active.trendReady),
+    baselineDateKey: active.baselineDateKey || null,
+    pulse: {
+      openCount: pulse.openCount ?? active.activeCount ?? 0,
+      evaluatedCount: pulse.evaluatedCount ?? 0,
+      unscreenedCount: pulse.unscreenedCount ?? 0,
+      topCount: pulse.topCount ?? 0,
+      goodCount: pulse.goodCount ?? 0,
+      fitCount: pulse.fitCount ?? 0,
+      readyCount: pulse.readyCount ?? 0,
+      missingProofCount: pulse.missingProofCount ?? 0,
+      levelGapCount: pulse.levelGapCount ?? 0,
+      openedPostSeed7d: pulse.openedPostSeed7d ?? 0,
+      newFit7dCount: pulse.newFit7dCount ?? 0,
+      stale14dCount: pulse.stale14dCount ?? 0,
+      staleRatio: pulse.staleRatio ?? 0,
+      isDay1SeedOnly: Boolean(pulse.isDay1SeedOnly),
+      postSeed7dSeries: Array.isArray(pulse.postSeed7dSeries) ? pulse.postSeed7dSeries : [],
+    },
+    nextAction: v3.nextAction ?? null,
+  }
+
+  if (normalizedFocus === 'overview') {
+    payload.skills = skillBars.slice(0, 8).map(compactSkill)
+    payload.companies = companies.slice(0, 6).map(compactCompany)
+    payload.cities = cities.slice(0, 6).map(c => ({
+      id: c.id, label: c.label, isTarget: c.isTarget, openNow: c.openNow, fitCount: c.fitCount,
+    }))
+    payload.offTargetHighlight = v3.cityFit?.offTargetHighlight ?? null
+    payload.recurringMissingProofs = (blocker.recurringMissingProofs ?? []).slice(0, 3)
+    if ((v3.resumeHighlights?.matchedEvalCount ?? 0) >= 5) {
+      payload.resumeHighlights = {
+        topLines: v3.resumeHighlights.topLines ?? [],
+        unusedLines: v3.resumeHighlights.unusedLines ?? [],
+        unusedCount: v3.resumeHighlights.unusedCount ?? 0,
+      }
+    }
+    return payload
+  }
+
+  if (normalizedFocus === 'skill') {
+    const barById = new Map(skillBars.map(b => [b.id, b]))
+    const candidates = (Array.isArray(active.topSkills) && active.topSkills.length > 0 ? active.topSkills : skillBars)
+    const matched = topicLow
+      ? candidates.filter(s => (
+        String(s.id || '').toLowerCase() === topicLow
+        || String(s.label || '').toLowerCase().includes(topicLow)
+        || String(s.id || '').toLowerCase().includes(topicLow)
+      ))
+      : candidates.slice(0, 5)
+    payload.matchedSkills = matched.slice(0, 4).map(s => {
+      const bar = barById.get(s.id)
+      const safeMatchedEv = (Array.isArray(s.matchedEvidence) ? s.matchedEvidence : [])
+        .filter(ev => ev && ev.status === 'approved' && ev.shareable === true && safeEvidenceIds.has(ev.id))
+        .map(ev => ({ id: ev.id, title: ev.title }))
+      const safeCoverage = s.coverage === 'in_work_only' && safeMatchedEv.length === 0 ? 'gap' : s.coverage
+      return {
+        ...compactSkill({ ...s, coverage: safeCoverage, missingProofJobCount: bar?.missingProofJobCount ?? 0 }),
+        jobIds: (s.jobIds ?? []).slice(0, 25),
+        jobs: pickCompactJobRefs(s.jobIds, cohortById, 8),
+        matchedEvidence: safeMatchedEv,
+      }
+    })
+    payload.topSkills = skillBars.slice(0, 8).map(compactSkill)
+    payload.relevantEvidence = safeEvidence
+      .filter(ev => !topicLow || `${ev.title || ''} ${ev.text || ''} ${ev.impact || ''}`.toLowerCase().includes(topicLow))
+      .slice(0, 5)
+      .map(ev => ({ id: ev.id, title: String(ev.title || '').slice(0, 80), impact: String(ev.impact || '').slice(0, 120) }))
+    return payload
+  }
+
+  if (normalizedFocus === 'company') {
+    const matched = topicLow
+      ? companies.filter(c => String(c.company || '').toLowerCase().includes(topicLow))
+      : companies.slice(0, 8)
+    payload.companies = matched.slice(0, 10).map(c => ({
+      ...compactCompany(c),
+      fitJobIds: (c.fitJobIds ?? []).slice(0, 20),
+      allJobIds: (c.allJobIds ?? []).slice(0, 25),
+      ...(topicLow ? { jobs: pickCompactJobRefs([...(c.fitJobIds ?? []), ...(c.allJobIds ?? [])], cohortById, 10) } : {}),
+    }))
+    return payload
+  }
+
+  if (normalizedFocus === 'city') {
+    payload.hasCityFilter = Boolean(v3.cityFit?.hasCityFilter)
+    payload.offTargetHighlight = v3.cityFit?.offTargetHighlight ?? null
+    payload.cities = cities.map(c => ({
+      id: c.id,
+      label: c.label,
+      addToken: c.addToken,
+      isTarget: c.isTarget,
+      openNow: c.openNow,
+      evaluatedCount: c.evaluatedCount,
+      fitCount: c.fitCount,
+      fitJobIds: (c.fitJobIds ?? []).slice(0, 20),
+      ...(topicLow && (c.id.toLowerCase() === topicLow || String(c.label || '').toLowerCase().includes(topicLow))
+        ? { jobs: pickCompactJobRefs([...(c.fitJobIds ?? []), ...(c.allJobIds ?? [])], cohortById, 10) }
+        : {}),
+    }))
+    if (allAnalysis && normalizedScope === 'target') {
+      payload.allScopeCities = (allAnalysis.v3?.cityFit?.items ?? []).slice(0, 8).map(c => ({
+        id: c.id, label: c.label, isTarget: c.isTarget, openNow: c.openNow, fitCount: c.fitCount,
+      }))
+    }
+    return payload
+  }
+
+  if (normalizedFocus === 'gaps') {
+    const hiddenGems = (active.coverageSummary?.hiddenGemSkills ?? [])
+      .map(g => {
+        const evs = (Array.isArray(g.matchedEvidence) ? g.matchedEvidence : [])
+          .filter(ev => ev && ev.status === 'approved' && ev.shareable === true && safeEvidenceIds.has(ev.id))
+        return evs.length > 0 ? { id: g.id, label: g.label, count: g.count, evidenceTitles: evs.map(e => e.title) } : null
+      })
+      .filter(Boolean)
+    payload.blockerBreakdown = {
+      totalD2: blocker.totalD2 ?? 0,
+      readyCount: blocker.readyCount ?? 0,
+      missingProofCount: blocker.missingProofCount ?? 0,
+      levelGapCount: blocker.levelGapCount ?? 0,
+      staleResumeEvalCount: blocker.staleResumeEvalCount ?? 0,
+      recurringMissingProofs: (blocker.recurringMissingProofs ?? []).slice(0, 5),
+      missingProofJobs: pickCompactJobRefs(blocker.missingProofIds, cohortById, 8),
+      levelGapJobs: pickCompactJobRefs(blocker.levelGapIds, cohortById, 8),
+      readyJobs: pickCompactJobRefs(blocker.readyIds, cohortById, 6),
+    }
+    payload.hiddenGemSkills = hiddenGems
+    payload.topGapSkills = (active.coverageSummary?.topGapSkills ?? []).slice(0, 6).map(compactSkill)
+    payload.resumeHighlights = v3.resumeHighlights ?? null
+    return payload
+  }
+
+  // focus === 'recalibrate'
+  const tActive = targetAnalysis || active
+  const aActive = allAnalysis || null
+  payload.targetSummary = {
+    activeCount: tActive?.activeCount ?? 0,
+    jdCount: tActive?.jdCount ?? 0,
+    qualifyingCount: tActive?.qualifyingCount ?? 0,
+    fallbackToAll: Boolean(tActive?.fallbackToAll),
+    fitCount: tActive?.v3?.pulse?.fitCount ?? 0,
+    readyCount: tActive?.v3?.blockerBreakdown?.readyCount ?? 0,
+    missingProofCount: tActive?.v3?.blockerBreakdown?.missingProofCount ?? 0,
+    levelGapCount: tActive?.v3?.blockerBreakdown?.levelGapCount ?? 0,
+    offTargetHighlight: tActive?.v3?.cityFit?.offTargetHighlight ?? null,
+    roleClusters: (tActive?.roleClusters ?? []).slice(0, 6).map(rc => ({ id: rc.id, label: rc.label, count: rc.count, pct: rc.pct })),
+  }
+  if (aActive) {
+    payload.allSummary = {
+      activeCount: aActive.activeCount ?? 0,
+      jdCount: aActive.jdCount ?? 0,
+      fitCount: aActive.v3?.pulse?.fitCount ?? 0,
+      topCompanies: (aActive.v3?.companyFit?.items ?? []).slice(0, 6).map(compactCompany),
+      topCities: (aActive.v3?.cityFit?.items ?? []).slice(0, 6).map(c => ({
+        id: c.id, label: c.label, isTarget: c.isTarget, openNow: c.openNow, fitCount: c.fitCount,
+      })),
+      roleClusters: (aActive.roleClusters ?? []).slice(0, 6).map(rc => ({ id: rc.id, label: rc.label, count: rc.count, pct: rc.pct })),
+    }
+  }
+  payload.levelGapJobs = pickCompactJobRefs(blocker.levelGapIds, cohortById, 8)
+  return payload
 }
