@@ -6,7 +6,15 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { createFetchHarness } from './_fetch-harness.mjs'
 import { apply } from '../src/host.mjs'
-import { buildPatrolSearchProfile, resolveCachedJobMatch } from '../src/job-triage.mjs'
+import {
+  buildPatrolSearchProfile,
+  jobContentFingerprint,
+  legacyJobContentFingerprint,
+  rankOpportunitiesBm25f,
+  resolveCachedJobMatch,
+  scoreOpportunityHeuristic,
+} from '../src/job-triage.mjs'
+import { classifyLocationFit, queryJobs } from '../src/job-query.mjs'
 import {
   INSIGHTS_METHOD_VERSION,
   analyzeMarketCorpus,
@@ -14,7 +22,7 @@ import {
   shouldAutoRefreshMarketInsight,
 } from '../src/market-insights.mjs'
 import { ProfileStore, readProfileDiskState } from '../src/profile-store.mjs'
-import { migrateLegacyGoalToIntent } from '../src/search-intent.mjs'
+import { applyIntentPatch, migrateLegacyGoalToIntent } from '../src/search-intent.mjs'
 import { segmentTextForRubric } from '../src/triage-rubric.mjs'
 
 function makeTestCtx(dir, harness) {
@@ -452,4 +460,161 @@ test('Wave 1: legacy migration, sealed placeholders, idempotent crash recovery, 
   await writeFile(join(dirCorrupt, 'career-broker', 'state.json'), '{not-valid-json')
   const corruptStore = new ProfileStore({ dir: join(dirCorrupt, 'career-broker'), defaultConfig: {} })
   await assert.rejects(() => corruptStore.init(), /Corrupted profile state\.json/)
+})
+
+test('Round 1 Gate regressions: monotonic city expansion, remotePolicy matrix, title isolation, Xinjie HK fallback, and backup scrub/seals', async t => {
+  const resumeText = '- 主导大规模 Kubernetes GPU 调度与 Distributed Infra 研发，熟悉 Go / Rust。'
+  const jdText = '负责分布式 Kubernetes 与 GPU 调度基础设施研发。'
+
+  // 1. Codex #1 & Grok #1: Exclude-only never mislabels non-excluded cities as off-target,
+  //    and remote overlap reports net marginalAddCount (+2, never gross 47).
+  const excludeOnlyPool = [
+    ...Array.from({ length: 47 }, (_, i) => ({ id: `hz-${i}`, company: 'Co', title: 'Kubernetes Infra', location: '杭州', jd: jdText })),
+    ...Array.from({ length: 40 }, (_, i) => ({ id: `sh-${i}`, company: 'Co', title: 'Kubernetes Infra', location: '上海', jd: jdText })),
+    { id: 'bj-0', company: 'Co', title: 'Kubernetes Infra', location: '北京', jd: jdText },
+  ]
+  const excludeOnlyQuery = queryJobs(excludeOnlyPool, {
+    intent: { roleSummary: 'Infra', searchTerms: ['Kubernetes'], excludeCities: ['北京'] },
+    resumeText,
+  })
+  assert.equal(excludeOnlyQuery.targetIds.length, 87)
+  const hzEx = excludeOnlyQuery.cityBreakdown.find(c => c.id === 'hangzhou')
+  assert.equal(hzEx?.isTarget, true, 'Non-excluded 杭州 is already in scope when includeCities is empty')
+  assert.equal(hzEx?.addToken, '', 'No expansion addToken offered when already in scope')
+
+  const overlapPool = [
+    ...Array.from({ length: 4 }, (_, i) => ({ id: `o-sh-${i}`, company: 'Co', title: 'Kubernetes Infra', location: '上海', jd: jdText })),
+    ...Array.from({ length: 45 }, (_, i) => ({ id: `o-hzr-${i}`, company: 'Co', title: 'Kubernetes Infra', location: '杭州 / 远程', jd: jdText })),
+    ...Array.from({ length: 2 }, (_, i) => ({ id: `o-hzo-${i}`, company: 'Co', title: 'Kubernetes Infra', location: '杭州', jd: jdText })),
+  ]
+  const overlapInsightsCold = analyzeMarketCorpus({
+    opportunities: overlapPool,
+    resumeText,
+    goal: '上海 / 远程的 AI 基础设施与 Agent 平台资深工程师',
+    searchTerms: ['Kubernetes'],
+    scope: 'target',
+  })
+  assert.equal(overlapInsightsCold.activeCount, 49)
+  assert.equal(overlapInsightsCold.v3.cityFit.offTargetHighlight?.marginalAddCount, 2, 'Cold highlight surfaces net marginal +2, never gross 47')
+  const evaluatedOverlapPool = overlapPool.map(j => ({
+    ...j,
+    match: { zone: 'rubric_v2', tier: 'good', mode: 'llm', rubric: { version: 'rubric_v2', D: 3, E: 2, L: 3, incomplete: false } },
+  }))
+  const overlapInsights = analyzeMarketCorpus({
+    opportunities: evaluatedOverlapPool,
+    resumeText,
+    goal: '上海 / 远程的 AI 基础设施与 Agent 平台资深工程师',
+    searchTerms: ['Kubernetes'],
+    scope: 'target',
+  })
+  assert.equal(overlapInsights.activeCount, 49)
+  assert.equal(overlapInsights.v3.cityFit.offTargetHighlight?.id, undefined, 'Evaluated marginalAddCount=2 < 3 suppresses banner even when gross=47')
+  const hzOverlap = overlapInsights.v3.cityFit.items.find(c => c.id === 'hangzhou')
+  assert.equal(hzOverlap?.fitCount, 47)
+  assert.equal(hzOverlap?.marginalAddCount, 2, 'Off-target marginal gain is strictly +2, not gross 47')
+
+  // 2. Codex #5: remotePolicy works cleanly with empty and populated includeCities
+  const remoteMatrixJobs = [
+    { id: 'rm-onsite', title: 'Infra', location: '杭州', jd: jdText },
+    { id: 'rm-remote', title: 'Infra', location: '全国远程', jd: jdText },
+    { id: 'rm-hzrem', title: 'Infra', location: '杭州远程', jd: jdText },
+  ]
+  const countMatched = (intent) => remoteMatrixJobs.filter(j => classifyLocationFit(j, { intent }).status === 'matched').length
+  assert.equal(countMatched({ remotePolicy: 'excluded', includeCities: [] }), 1, 'remotePolicy=excluded with empty includeCities keeps on-site 杭州')
+  assert.equal(countMatched({ remotePolicy: 'allowed', includeCities: [] }), 3, 'remotePolicy=allowed with empty includeCities keeps on-site + remote')
+  assert.equal(countMatched({ remotePolicy: 'only', includeCities: [] }), 2, 'remotePolicy=only matches only remote jobs')
+  assert.equal(countMatched({ remotePolicy: 'excluded', includeCities: ['杭州'] }), 1, 'remotePolicy=excluded with 杭州 excludes 杭州远程')
+
+  // 3. Grok #2: migrateLegacyGoalToIntent strips unambiguous cities from roleSummary & removes legacyGoalText
+  const strippedIntent = migrateLegacyGoalToIntent({
+    goal: '上海 / 北京 / 远程的 AI 基础设施与 Agent 平台资深工程师',
+    searchTerms: ['AI Infra'],
+  })
+  assert.equal(strippedIntent.roleSummary, 'AI 基础设施与 Agent 平台资深工程师')
+  assert.deepEqual(strippedIntent.includeCities, ['上海', '北京'])
+  assert.equal(strippedIntent.remotePolicy, 'allowed')
+  assert.equal('legacyGoalText' in strippedIntent, false)
+  const patchedSpaceSlash = applyIntentPatch(strippedIntent, { goal: '上海 / 杭州 AI 架构师' })
+  assert.equal(patchedSpaceSlash.roleSummary, 'AI 架构师')
+
+  // 4. Grok #3: Title never triggers targetCity heuristic/BM25F hit, and 新界 in resume normalizes to 香港
+  const spoofTitleJob = { id: 'spoof-1', company: 'Co', title: '北京业务线 Kubernetes 平台工程师', location: '杭州', jd: jdText }
+  const bjProfile = buildPatrolSearchProfile({
+    resumeText: '负责新界科学园云平台架构设计\n- 5 年 Kubernetes 调度器开发经验',
+    goal: 'Kubernetes 工程师',
+    searchTerms: ['Kubernetes'],
+    targetCities: [],
+  })
+  assert.deepEqual(bjProfile.targetCities, ['香港'], '新界科学园 in resume normalizes to canonical 香港, never 新界')
+
+  const strictBjProfile = buildPatrolSearchProfile({
+    resumeText,
+    goal: 'Kubernetes 工程师',
+    searchTerms: ['Kubernetes'],
+    targetCities: ['北京'],
+  })
+  const hScore = scoreOpportunityHeuristic(spoofTitleJob, strictBjProfile, 'zh')
+  const locRow = hScore.breakdown.find(b => b.key === 'location')
+  assert.equal(String(locRow?.detail || '').includes('命中目标城市'), false, 'Title city must never count as location match')
+  assert.equal((locRow?.delta ?? 0) < 0, true, 'Listed Hangzhou outside Beijing target must penalize location score')
+  const bm = rankOpportunitiesBm25f([spoofTitleJob], strictBjProfile)
+  assert.equal(bm[0]?.cityHit || '', '')
+
+  // 5. Codex #2, #3, #4: Migration preserves pre-v0.2.1 jobMatches hashes, empty dir seals legacy writers,
+  //    and resume-delete scrubs legacy backup career.json
+  const dirFresh = await mkdtemp(join(tmpdir(), 'niuma-fresh-seal-'))
+  t.after(() => rm(dirFresh, { recursive: true, force: true }))
+  const freshBroker = join(dirFresh, 'career-broker')
+  const freshStore = new ProfileStore({ dir: freshBroker, defaultConfig: {} })
+  await freshStore.init()
+  const freshCareerSeal = JSON.parse(await readFile(join(freshBroker, 'career.json'), 'utf8'))
+  const freshWatchSeal = JSON.parse(await readFile(join(freshBroker, 'watchdog.json'), 'utf8'))
+  assert.equal(freshCareerSeal.schemaVersion, 999, 'Empty dir init seals career.json immediately')
+  assert.equal(freshWatchSeal.version, 999, 'Empty dir init seals watchdog.json immediately')
+
+  const dirUpgrade = await mkdtemp(join(tmpdir(), 'niuma-upgrade-rekey-'))
+  t.after(() => rm(dirUpgrade, { recursive: true, force: true }))
+  const upBroker = join(dirUpgrade, 'career-broker')
+  await mkdir(upBroker, { recursive: true })
+  const secretResumeText = '# Secret Candidate\nSECRET_MARKER_RESUME_BODY_DELETE_ME\n- Kubernetes 调度架构经验'
+  await writeFile(join(upBroker, 'career.json'), JSON.stringify({
+    schemaVersion: 1,
+    mode: 'search',
+    sources: [],
+    preferences: { goal: 'Kubernetes' },
+    events: [],
+    evidence: [],
+    reflections: [],
+    suggestions: [],
+    resumes: [
+      { id: 'r-del', title: 'Archived Secret', status: 'approved', archivedAt: '2026-12-01T00:00:00Z', kind: 'imported', text: secretResumeText, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
+    ],
+  }))
+  const upJob = { id: 'up-j1', company: 'Acme', title: 'K8s Engineer', location: '上海 · 技术研发部', jd: jdText, fetchedAt: '2026-12-01T00:00:00Z', sourceId: 'greenhouse:acme' }
+  const oldFp = legacyJobContentFingerprint(upJob)
+  const newFp = jobContentFingerprint(upJob)
+  assert.notEqual(oldFp, newFp)
+  await writeFile(join(upBroker, 'watchdog.json'), JSON.stringify({
+    version: 1,
+    config: { goal: 'Kubernetes', searchTerms: ['Kubernetes'], targetCities: ['上海'] },
+    opportunities: [upJob],
+    jobMatches: {
+      'up-j1': { tier: 'good', mode: 'llm', reason: 'Strong K8s match', jobFingerprint: oldFp, rubric: { version: 'rubric_v2', D: 3, E: 2, L: 3, incomplete: false } },
+    },
+  }))
+
+  const hUp = createFetchHarness()
+  const hostUp = makeTestCtx(dirUpgrade, hUp)
+  await apply(hostUp.ctx)
+  const upDisk = await readProfileDiskState(upBroker)
+  assert.equal(upDisk.jobMatches['up-j1'].jobFingerprint, newFp, 'Upgrade migration rekeys pre-v0.2.1 jobFingerprint onto new fingerprint')
+  const delRes = await hUp.call('POST', '/api/career-agent/action', { action: 'resume-delete', id: 'r-del' })
+  assert.equal(delRes.status, 200, delRes.raw)
+  const backupDirs = await readdir(join(upBroker, 'backups'))
+  for (const sub of backupDirs) {
+    let rawBk = ''
+    try { rawBk = await readFile(join(upBroker, 'backups', sub, 'career.json'), 'utf8') } catch {}
+    assert.equal(rawBk.includes('SECRET_MARKER_RESUME_BODY_DELETE_ME'), false, 'Permanent delete scrubs archived resume from migration backups')
+  }
+  await hostUp.dispose()
 })

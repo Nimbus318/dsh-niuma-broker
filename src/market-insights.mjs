@@ -1803,6 +1803,7 @@ export function computeInsightsV3({
         id: bucket.id,
         label: bucket.label,
         addToken: bucket.addToken,
+        expandPatch: bucket.expandPatch || null,
         isTarget: bucket.isTarget,
         addedViaTargetCities: Boolean(bucket.isTarget && !goalParsedCityIds.has(bucket.id)),
         openNow: bucket.totalIds.length,
@@ -1820,25 +1821,27 @@ export function computeInsightsV3({
         allJobIds: bucket.totalIds.slice(0, INSIGHTS_ID_CAP),
       }
     })
-    .sort((a, b) => (
-      (b.fitCount - a.fitCount)
-      || (b.marginalAddCount - a.marginalAddCount)
-      || (b.topCount - a.topCount)
-      || (b.openNow - a.openNow)
-      || a.label.localeCompare(b.label)
-    ))
+    .sort((a, b) => {
+      const aMetric = a.isTarget ? a.fitCount : a.marginalAddCount
+      const bMetric = b.isTarget ? b.fitCount : b.marginalAddCount
+      return (bMetric - aMetric)
+        || (b.fitCount - a.fitCount)
+        || (b.topCount - a.topCount)
+        || (b.openNow - a.openNow)
+        || a.label.localeCompare(b.label)
+    })
     .slice(0, 12)
 
   const cityMaxBar = Math.max(
     1,
-    ...cityFitItems.map(c => (c.fitCount || c.openNow)),
+    ...cityFitItems.map(c => (c.isTarget ? (cityCohortHasEvaluated ? c.fitCount : c.openNow) : c.marginalAddCount)),
   )
 
   const offTargetHighlight = hasCityFilter
     ? (cityFitItems.find(c => (
       !c.isTarget
       && Boolean(c.addToken)
-      && (cityCohortHasEvaluated ? (c.marginalAddCount >= 3 || c.fitCount >= 3) : (c.marginalAddCount >= 1 || c.openNow >= 10))
+      && (cityCohortHasEvaluated ? c.marginalAddCount >= 3 : c.marginalAddCount >= 1)
     )) || null)
     : null
 

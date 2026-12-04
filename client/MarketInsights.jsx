@@ -616,11 +616,13 @@ export default function MarketInsights({
   )
 
   const handleAddTargetCity = async city => {
-    const token = city?.addToken || city?.label || ''
-    if (!token || addingCityId) return
+    if (!city?.addToken || addingCityId) return
+    const configPatch = city.expandPatch && typeof city.expandPatch === 'object'
+      ? city.expandPatch
+      : { targetCityAdd: city.addToken }
     setAddingCityId(city.id)
     try {
-      await act('configure', { config: { targetCityAdd: token } }, t('insights.cityAddedToast', { city: city.label }))
+      await act('configure', { config: configPatch }, t('insights.cityAddedToast', { city: city.label }))
     } finally {
       setAddingCityId('')
     }
@@ -1371,7 +1373,7 @@ export default function MarketInsights({
               <span className="ca-ins-city-callout-text">
                 {t(cityFit.hasEvaluated ? 'insights.cityOffTargetBanner' : 'insights.cityOffTargetBannerCold', {
                   city: cityFit.offTargetHighlight.label,
-                  count: cityFit.hasEvaluated ? cityFit.offTargetHighlight.fitCount : cityFit.offTargetHighlight.openNow,
+                  count: cityFit.offTargetHighlight.marginalAddCount ?? 0,
                 })}
               </span>
               <div className="ca-ins-city-callout-actions">
@@ -1390,13 +1392,13 @@ export default function MarketInsights({
                   onTrigger: () => dispatchInsightsChat({
                     prompt: buildCityExpandPrompt({
                       city: cityFit.offTargetHighlight.label,
-                      count: cityFit.hasEvaluated ? cityFit.offTargetHighlight.fitCount : cityFit.offTargetHighlight.openNow,
+                      count: cityFit.offTargetHighlight.marginalAddCount ?? 0,
                       goal: config.goal,
                       locale,
                     }),
-                    jobIds: list(cityFit.offTargetHighlight.fitJobIds).length > 0
-                      ? list(cityFit.offTargetHighlight.fitJobIds)
-                      : list(cityFit.offTargetHighlight.allJobIds),
+                    jobIds: list(cityFit.offTargetHighlight.marginalAddIds).length > 0
+                      ? list(cityFit.offTargetHighlight.marginalAddIds)
+                      : list(cityFit.offTargetHighlight.fitJobIds),
                   }),
                 })}
               </div>
@@ -1409,9 +1411,13 @@ export default function MarketInsights({
             <>
               <div className="ca-ins-bar-list">
                 {visibleCities.map(city => {
-                  const val = cityFit.hasEvaluated ? city.fitCount : city.openNow
+                  const val = city.isTarget
+                    ? (cityFit.hasEvaluated ? city.fitCount : city.openNow)
+                    : (city.marginalAddCount ?? 0)
                   const pct = Math.max(val > 0 ? 4 : 0, (val / Math.max(1, cityFit.maxBarValue)) * 100)
-                  const jumpIds = city.fitJobIds?.length > 0 ? city.fitJobIds : city.allJobIds
+                  const jumpIds = city.isTarget
+                    ? (city.fitJobIds?.length > 0 ? city.fitJobIds : city.allJobIds)
+                    : (city.marginalAddIds?.length > 0 ? city.marginalAddIds : city.fitJobIds)
                   return (
                     <div key={city.id} className="ca-ins-city-row">
                       <button
@@ -1438,18 +1444,15 @@ export default function MarketInsights({
                         </span>
                         <span className="ca-ins-bar-meta">
                           <strong>
-                            {cityFit.hasEvaluated
-                              ? t('insights.companyFitMeta', { fit: city.fitCount })
-                              : t('insights.companyOpenMeta', { count: city.openNow })}
+                            {city.isTarget
+                              ? (cityFit.hasEvaluated
+                                ? t('insights.companyFitMeta', { fit: city.fitCount })
+                                : t('insights.companyOpenMeta', { count: city.openNow }))
+                              : t('insights.cityMarginalAdd', { count: city.marginalAddCount ?? 0 })}
                           </strong>
-                          {!city.isTarget && (city.marginalAddCount ?? 0) > 0 && city.marginalAddCount !== val && (
-                            <span className="ca-ins-city-marginal">
-                              {t('insights.cityMarginalAdd', { count: city.marginalAddCount })}
-                            </span>
-                          )}
                         </span>
                       </button>
-                      {!city.isTarget && city.addToken && (!cityFit.offTargetHighlight || cityFit.offTargetHighlight.id !== city.id) && (
+                      {!city.isTarget && city.addToken && (city.marginalAddCount ?? 0) > 0 && (!cityFit.offTargetHighlight || cityFit.offTargetHighlight.id !== city.id) && (
                         <button
                           type="button"
                           className="ca-text-button ca-nowrap-btn"

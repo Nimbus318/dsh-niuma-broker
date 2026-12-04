@@ -113,7 +113,7 @@ export function classifyLocationFit(job, { intent, locale = 'zh', normalizedLoca
   // Filter out explicitly excluded options cleanly (preserving other options on multi-city postings).
   const remainingOptions = norm.options.filter(opt => {
     if (opt.cityId && excludeIds.has(opt.cityId)) return false
-    if (remotePolicy === 'excluded' && opt.workMode === 'remote' && !opt.cityId) return false
+    if (remotePolicy === 'excluded' && opt.workMode === 'remote') return false
     return true
   })
 
@@ -127,27 +127,26 @@ export function classifyLocationFit(job, { intent, locale = 'zh', normalizedLoca
     return { status: 'excluded', matchedCityIds: [], norm }
   }
 
-  const hasConstraint = includeIds.size > 0 || excludeIds.size > 0 || remotePolicy !== 'unset'
-  if (!hasConstraint) {
-    return { status: 'matched', matchedCityIds: [...norm.cityIds], norm }
-  }
-
-  // Only exclusions set (e.g. "exclude Beijing"): anything not excluded stays eligible.
-  if (excludeIds.size > 0 && includeIds.size === 0 && remotePolicy === 'unset') {
-    return { status: 'matched', matchedCityIds: [...norm.cityIds], norm }
-  }
-
   if (remotePolicy === 'only') {
     const remoteMatched = remainingOptions.some(opt => (
       opt.workMode === 'remote' && (includeIds.size === 0 || !opt.cityId || includeIds.has(opt.cityId))
     )) || (norm.isRemote && norm.locationKind === 'remote_only')
     if (remoteMatched) {
-      const matchedCityIds = remainingOptions.map(o => o.cityId).filter(id => id && includeIds.has(id))
+      const matchedCityIds = remainingOptions
+        .filter(o => o.cityId && (includeIds.size === 0 || includeIds.has(o.cityId)))
+        .map(o => o.cityId)
       return { status: 'matched', matchedCityIds: [...new Set(matchedCityIds)], norm }
     }
     if (norm.locationKind === 'nationwide') return { status: 'nationwide', matchedCityIds: [], norm }
     if (norm.locationKind === 'unspecified') return { status: 'unspecified', matchedCityIds: [], norm }
     return { status: 'off_target', matchedCityIds: [], norm }
+  }
+
+  // No explicit city inclusion list (e.g. unset, remote allowed, or only excludeCities / remotePolicy=excluded):
+  // every remaining non-excluded on-site, nationwide, unspecified, or non-excluded remote posting stays eligible.
+  if (includeIds.size === 0) {
+    const matchedCityIds = [...new Set(remainingOptions.map(o => o.cityId).filter(Boolean))]
+    return { status: 'matched', matchedCityIds, norm }
   }
 
   const matchedCityIds = []
@@ -263,6 +262,7 @@ export function queryJobs(opportunities = [], {
   }
 
   const targetIncludeIds = new Set(normIntent.includeCities.map(resolveCityTokenToId).filter(Boolean))
+  const targetExcludeIds = new Set(normIntent.excludeCities.map(resolveCityTokenToId).filter(Boolean))
 
   for (const job of allOpenJobs) {
     const normLoc = normalizeJobLocation(job, locale)
@@ -291,7 +291,11 @@ export function queryJobs(opportunities = [], {
       else if (locationFit.status === 'unspecified') unspecifiedIds.push(job.id)
 
       for (const city of normLoc.cities) {
-        const isTargetCity = !hasLocationFilter || targetIncludeIds.has(city.id)
+        const isTargetCity = !targetExcludeIds.has(city.id) && (
+          targetIncludeIds.size > 0
+            ? targetIncludeIds.has(city.id)
+            : normIntent.remotePolicy !== 'only'
+        )
         const b = ensureCityBucket(city.id, city.label, city.addToken, isTargetCity)
         b.totalIds.push(job.id)
         b.fitIds.push(job.id)
@@ -303,7 +307,9 @@ export function queryJobs(opportunities = [], {
           'remote',
           isEn ? 'Remote' : '远程',
           isEn ? 'Remote' : '远程',
-          !hasLocationFilter || normIntent.remotePolicy === 'allowed' || normIntent.remotePolicy === 'only',
+          normIntent.remotePolicy === 'excluded'
+            ? false
+            : (targetIncludeIds.size === 0 || normIntent.remotePolicy === 'allowed' || normIntent.remotePolicy === 'only'),
         )
         b.totalIds.push(job.id)
         b.fitIds.push(job.id)
@@ -322,27 +328,45 @@ export function queryJobs(opportunities = [], {
     }
   }
 
-  // Compute exact net marginal additions T(intent + city) \ T(intent) per discovered city.
+  // Compute exact monotonic expansion T(intent + city) \ T(intent) per discovered off-target city.
+  // An expansion must never shrink T(intent) and is only offered when marginalAddIds.length > 0.
   const cityBreakdown = []
   for (const bucket of cityBuckets.values()) {
-    let marginalAddIds = []
+    const marginalAddIds = []
+    let canExpand = false
+    let expandPatch = null
     if (hasLocationFilter && !bucket.isTarget && bucket.addToken) {
-      const expandedIntent = applyIntentPatch(normIntent, { targetCityAdd: bucket.addToken })
+      expandPatch = targetIncludeIds.size === 0 && targetExcludeIds.has(bucket.id)
+        ? { excludeCityRemove: bucket.addToken }
+        : normIntent.remotePolicy === 'only'
+          ? { targetCityAdd: bucket.addToken, intent: { remotePolicy: 'allowed' } }
+          : { targetCityAdd: bucket.addToken }
+      const expandedIntent = applyIntentPatch(normIntent, expandPatch)
+      let dropsExisting = false
       for (const job of roleFitJobs) {
-        if (targetSet.has(job.id)) continue
         const meta = annotations.get(job.id)
         const locAfter = classifyLocationFit(job, {
           intent: expandedIntent,
           locale,
           normalizedLocation: meta.normLoc,
         })
-        if (locAfter.status === 'matched') marginalAddIds.push(job.id)
+        if (targetSet.has(job.id)) {
+          if (locAfter.status !== 'matched') {
+            dropsExisting = true
+            break
+          }
+        } else if (locAfter.status === 'matched') {
+          marginalAddIds.push(job.id)
+        }
       }
+      if (dropsExisting) marginalAddIds.length = 0
+      canExpand = !dropsExisting && marginalAddIds.length > 0
     }
     cityBreakdown.push({
       id: bucket.id,
       label: bucket.label,
-      addToken: bucket.addToken,
+      addToken: canExpand ? bucket.addToken : '',
+      expandPatch: canExpand ? expandPatch : null,
       isTarget: bucket.isTarget,
       fitCount: bucket.fitIds.length,
       verifiedCount: bucket.verifiedIds.length,

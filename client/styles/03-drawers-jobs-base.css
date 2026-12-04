@@ -1789,7 +1789,8 @@
 
 @container ca-page (max-width: 780px) {
   .ca-watch-time,
-  .ca-watch-summary-btn {
+  .ca-watch-summary-btn:not(.has-active-company),
+  .ca-watch-summary-btn.has-active-company .ca-watch-summary-base {
     display: none;
   }
 }

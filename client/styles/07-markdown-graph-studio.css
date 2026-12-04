@@ -1617,9 +1617,17 @@
   .ca-goal-anchor-pill {
     width: 100%;
     max-width: 100%;
+    flex-wrap: wrap;
+    border-radius: 14px;
+    row-gap: 4px;
   }
   .ca-goal-anchor-text {
     max-width: none;
+  }
+  .ca-goal-city-badge {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 @container ca-page (max-width: 420px) {

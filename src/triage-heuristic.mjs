@@ -158,7 +158,7 @@ export function scoreOpportunityHeuristicWithDeps(job, profile, locale = 'zh', d
   } else if (statedMarkets.length && !profile.targetCities.length) {
     cityDetail = isEn ? 'Country eligibility is unspecified' : '官网未注明是否接受目标国家的候选人'
   } else if (profile.targetCities.length > 0) {
-    const matchedCity = profile.targetCities.find(city => matchesCity(locLower, city) || matchesCity(titleLower, city))
+    const matchedCity = profile.targetCities.find(city => matchesCity(locLower, city))
     if (matchedCity) {
       cityPts = 12
       cityHit = typeof localizeCity === 'function' ? localizeCity(matchedCity, locale) : matchedCity

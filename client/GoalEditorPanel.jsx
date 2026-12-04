@@ -1,6 +1,6 @@
 import React from 'react'
 import { migrateBoardsToHiringScope, resolveDefaultHiringScope } from '../src/job-view-scope.mjs'
-import { addCityToList, removeCityFromList } from '../src/jobs-deck.mjs'
+import { addCityToList, removeCityFromList, stripCityTokensFromRoleGoal } from '../src/search-intent.mjs'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { DeepSeekMark } from './Emblems.jsx'
 import { hiringScopeLabel, list } from './shared.js'
@@ -16,11 +16,17 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
   const { t, locale } = useI18n()
   const inputRef = React.useRef(null)
   const initialScope = React.useMemo(() => resolveDefaultHiringScope(config), [config])
-  const [goal, setGoal] = React.useState(() => intent?.roleSummary || config.goal || '')
+  const initialIncludeCities = list(intent?.includeCities).length > 0 ? list(intent.includeCities) : list(config.targetCities)
+  const [goal, setGoal] = React.useState(() => {
+    const raw = intent?.roleSummary || config.goal || ''
+    if (initialIncludeCities.length > 0 && !intent?.migrationPendingReview) {
+      return stripCityTokensFromRoleGoal(raw, { allowEmpty: true })
+    }
+    return raw
+  })
   const [hiringScope, setHiringScope] = React.useState(() => initialScope)
   const [syncBoards, setSyncBoards] = React.useState(true)
   const [terms, setTerms] = React.useState(() => (list(intent?.searchTerms).length > 0 ? list(intent.searchTerms) : list(config.searchTerms)))
-  const initialIncludeCities = list(intent?.includeCities).length > 0 ? list(intent.includeCities) : list(config.targetCities)
   const [targetCities, setTargetCities] = React.useState(() => initialIncludeCities)
   const [excludeCities, setExcludeCities] = React.useState(() => list(intent?.excludeCities))
   const [remotePolicy, setRemotePolicy] = React.useState(() => intent?.remotePolicy || 'unset')
@@ -195,16 +201,20 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
     const finalRemoteCities = (remotePolicy === 'allowed' || remotePolicy === 'only')
       ? addCityToList(finalCities, '远程')
       : finalCities
+    const hasCityOrRemoteConstraint = finalCities.length > 0 || remotePolicy === 'allowed' || remotePolicy === 'only'
+    const cleanRoleGoal = hasCityOrRemoteConstraint
+      ? stripCityTokensFromRoleGoal(goal.trim(), { allowEmpty: true })
+      : goal.trim()
     setSaving(true)
     try {
       const runner = typeof act?.background === 'function' ? act.background : act
       const patch = {
-        goal: goal.trim(),
+        goal: cleanRoleGoal,
         hiringScope,
         searchTerms: finalTerms,
         targetCities: finalRemoteCities,
         intent: {
-          roleSummary: goal.trim(),
+          roleSummary: cleanRoleGoal,
           searchTerms: finalTerms,
           includeCities: finalCities.filter(c => c !== '远程' && c.toLowerCase() !== 'remote'),
           excludeCities: finalExcludeCities.filter(c => c !== '远程' && c.toLowerCase() !== 'remote'),

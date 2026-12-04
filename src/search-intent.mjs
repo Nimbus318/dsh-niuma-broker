@@ -96,7 +96,6 @@ export function emptySearchIntent() {
   return {
     version: 1,
     roleSummary: '',
-    legacyGoalText: '',
     searchTerms: [],
     includeCities: [],
     excludeCities: [],
@@ -221,10 +220,13 @@ export function migrateLegacyGoalToIntent({
   for (const c of explicitCities) pushInclude(c)
   if (parsed.remoteAllowed) remotePolicy = 'allowed'
 
+  const cleanRoleSummary = parsed.reviewNotes.length === 0
+    ? stripCityTokensFromRoleGoal(cleanGoal, { allowEmpty: true })
+    : cleanGoal
+
   return {
     version: 1,
-    roleSummary: cleanGoal,
-    legacyGoalText: cleanGoal,
+    roleSummary: cleanRoleSummary,
     searchTerms: normalizeSearchTerms(searchTerms),
     includeCities,
     excludeCities: [],
@@ -247,7 +249,6 @@ export function normalizeSearchIntent(raw, fallbackConfig = {}) {
   return {
     ...base,
     roleSummary: typeof raw.roleSummary === 'string' ? raw.roleSummary.trim().slice(0, 2000) : '',
-    legacyGoalText: typeof raw.legacyGoalText === 'string' ? raw.legacyGoalText.trim().slice(0, 2000) : '',
     searchTerms: normalizeSearchTerms(raw.searchTerms),
     includeCities: normalizeCitySet(raw.includeCities).filter(c => c !== '远程'),
     excludeCities: normalizeCitySet(raw.excludeCities).filter(c => c !== '远程'),
@@ -293,7 +294,7 @@ export function applyIntentPatch(currentIntent, patch = {}) {
     const cleanGoal = String(patch.goal || '').trim().slice(0, 2000)
     next.roleSummary = cleanGoal
     // When user edits goal text without providing explicit structured cities in the same patch,
-    // parse only unambiguous positive cities if no explicit includeCities override was given.
+    // parse only unambiguous positive cities and strip redundant city prefixes from roleSummary.
     if (!('targetCities' in patch) && !patch.intent) {
       const parsed = analyzeGoalClauses(cleanGoal)
       if (parsed.reviewNotes.length === 0) {
@@ -306,10 +307,15 @@ export function applyIntentPatch(currentIntent, patch = {}) {
           }
         }
         if (parsed.remoteAllowed && next.remotePolicy === 'unset') next.remotePolicy = 'allowed'
+        if (parsed.cities.length > 0 || parsed.remoteAllowed) {
+          next.roleSummary = stripCityTokensFromRoleGoal(cleanGoal, { allowEmpty: true })
+        }
       } else {
         next.migrationPendingReview = true
         next.migrationNotes = parsed.reviewNotes
       }
+    } else if (next.includeCities.length > 0 || next.remotePolicy === 'allowed' || next.remotePolicy === 'only') {
+      next.roleSummary = stripCityTokensFromRoleGoal(cleanGoal, { allowEmpty: true })
     }
   }
 
@@ -397,7 +403,7 @@ export function intentTargetCitiesForConfig(intent) {
   return out
 }
 
-export function stripCityTokensFromRoleGoal(goal = '') {
+export function stripCityTokensFromRoleGoal(goal = '', { allowEmpty = false } = {}) {
   const raw = String(goal || '').trim()
   if (!raw) return ''
   const clauses = raw
@@ -420,12 +426,32 @@ export function stripCityTokensFromRoleGoal(goal = '') {
         cleaned = cleaned.slice(deIdx + 1).trim()
       }
     }
-    // Also strip trailing " · 杭州" or leading standalone city tokens separated by whitespace
+    // Also strip trailing " · 杭州" or leading space/slash-delimited city lists ("上海 / 北京 / 远程 AI Infra")
     cleaned = cleaned.replace(/\s*[·|]\s*([^\s·|]+)$/u, (m, tail) => (resolveKnownCityOrRemote(tail) ? '' : m)).trim()
-    const words = cleaned.split(/\s+/u)
-    while (words.length > 1 && resolveKnownCityOrRemote(words[0])) words.shift()
-    cleaned = words.join(' ').trim()
+    const headParts = cleaned.replace(POSITIVE_STAY_PREFIX_RE, '').trim()
+    const words = headParts.split(/\s+/u).filter(Boolean)
+    const strippedCityPrefix = words.slice()
+    let sawPrefixCity = false
+    while (strippedCityPrefix.length > 0) {
+      const tok = strippedCityPrefix[0]
+      if (/^(?:\/|\||·|、|或|and|or)$/iu.test(tok)) {
+        if (!sawPrefixCity) break
+        strippedCityPrefix.shift()
+        continue
+      }
+      const subToks = tok.split(/[\/|、]+/u).filter(Boolean)
+      if (subToks.length > 0 && subToks.every(s => Boolean(resolveKnownCityOrRemote(s)))) {
+        sawPrefixCity = true
+        strippedCityPrefix.shift()
+        continue
+      }
+      break
+    }
+    if (sawPrefixCity) {
+      cleaned = strippedCityPrefix.join(' ').replace(/^(?:的|岗位|职位)\s*/u, '').trim()
+    }
     if (cleaned) out.push(cleaned)
   }
-  return out.join('，').slice(0, 600) || raw.slice(0, 600)
+  const joined = out.join('，').slice(0, 600)
+  return joined || (allowEmpty ? '' : raw.slice(0, 600))
 }

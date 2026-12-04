@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { PLACE_RULES, resolveCityTokenToId, PLACE_RULE_BY_ID } from './location-normalize.mjs'
-import { CITY_ALIAS_GROUPS, containsCityToken, intentTargetCitiesForConfig, normalizeSearchIntent, stripCityTokensFromRoleGoal } from './search-intent.mjs'
+import { CITY_ALIAS_GROUPS, canonicalCityToken, containsCityToken, intentTargetCitiesForConfig, normalizeSearchIntent, stripCityTokensFromRoleGoal } from './search-intent.mjs'
 export { CITY_ALIAS_GROUPS }
 import { modelJson } from './watch.mjs'
 import { uiLanguageDirective } from './i18n/prompt.mjs'
@@ -77,6 +77,44 @@ export function jobContentFingerprint(job = {}) {
     .update(JSON.stringify(parts))
     .digest('hex')
     .slice(0, 12)
+}
+
+export function legacyJobContentFingerprint(job = {}) {
+  const parts = [
+    String(job?.title || ''),
+    String(job?.location || ''),
+    String(job?.jd || '').slice(0, 12_000),
+  ]
+  if (job?.jdPreview === true) parts.push('preview')
+  return createHash('sha256')
+    .update(JSON.stringify(parts))
+    .digest('hex')
+    .slice(0, 12)
+}
+
+/**
+ * Rekeys pre-v0.2.1 jobMatches fingerprints (which included raw location) onto location-free
+ * jobContentFingerprint when upgrading, after verifying against each original posting.
+ */
+export function migrateLegacyJobMatchHashes(opportunities = [], jobMatches = {}) {
+  if (!Array.isArray(opportunities) || !jobMatches || typeof jobMatches !== 'object') return 0
+  let rekeyed = 0
+  for (const job of opportunities) {
+    if (!job?.id) continue
+    const match = jobMatches[job.id]
+    if (!match || typeof match !== 'object' || !match.jobFingerprint) continue
+    const currentFp = jobContentFingerprint(job)
+    if (match.jobFingerprint === currentFp) continue
+    const legacyFp = legacyJobContentFingerprint(job)
+    const rawLegacyFp = job.rawLocation && job.rawLocation !== job.location
+      ? legacyJobContentFingerprint({ ...job, location: job.rawLocation })
+      : ''
+    if (match.jobFingerprint === legacyFp || (rawLegacyFp && match.jobFingerprint === rawLegacyFp)) {
+      jobMatches[job.id] = { ...match, jobFingerprint: currentFp }
+      rekeyed += 1
+    }
+  }
+  return rekeyed
 }
 
 /**
@@ -1221,7 +1259,10 @@ export function extractTargetCities(goal = '', searchTerms = [], resumeHead = ''
   const hasExplicitNegation = normIntent.excludeCities.length > 0
     || (normIntent.migrationNotes || []).some(note => note?.kind === 'negated_city')
   if (hasExplicitNegation || !resumeHead) return []
-  const fromResume = CITY_TOKENS.filter(city => containsCityToken(String(resumeHead || '').toLowerCase(), city))
+  const fromResume = CITY_TOKENS
+    .filter(city => containsCityToken(String(resumeHead || '').toLowerCase(), city))
+    .map(city => canonicalCityToken(city))
+    .filter(Boolean)
   return [...new Set(fromResume)].slice(0, 3)
 }
 

@@ -1,6 +1,7 @@
 import React from 'react'
 import { DEFAULT_TRIAGE_BATCH_LIMIT, matchesJobFilter, reconcileJobSources, resolveDefaultHiringScope, TRIAGE_PROGRESS_CELLS } from '../src/job-view-scope.mjs'
 import { SAVED_STAGE_SET, exposureBucketOf, isSpotlightEligibleJob, localDayKey, recordBatchSkipExposure, selectSpotlightBatch } from '../src/jobs-deck.mjs'
+import { stripCityTokensFromRoleGoal } from '../src/search-intent.mjs'
 import { buildBoardsTogglePatch, formatBoardScanToast } from '../src/automation-toggles.mjs'
 import { Button, SegmentedControl, StateDot, Switch, Tag, TextShimmer, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives'
 import { buildCuaCollectPrompt } from '../src/cua-prompt.mjs'
@@ -296,10 +297,15 @@ function WatchTransparencyBar({ state, busy, act, compact = false, activeCompany
               {compact && !showDetails && boards.length > 0 && (
                 <button
                   type="button"
-                  className="ca-watch-summary-btn"
+                  className={`ca-watch-summary-btn${activeCompanyLabel ? ' has-active-company' : ''}`}
                   onClick={() => setFiltersOpen(true)}
                 >
-                  {t('jobs.watchingCount', { count: boards.length })}{terms.length > 0 ? ` · ${t('jobs.profileKeywords')} ${terms.length}` : ''}{activeCompanyLabel ? ` · ${activeCompanyLabel}` : ''}
+                  <span className="ca-watch-summary-base">
+                    {t('jobs.watchingCount', { count: boards.length })}{terms.length > 0 ? ` · ${t('jobs.profileKeywords')} ${terms.length}` : ''}
+                  </span>
+                  {activeCompanyLabel && (
+                    <span className="ca-watch-summary-filter"> · {activeCompanyLabel}</span>
+                  )}
                 </button>
               )}
             </span>
@@ -1064,7 +1070,14 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
           {hasGoal ? <>
             {trackTag && <span className={`ca-goal-track-badge${userScope === 'campus' ? ' is-campus' : ''}`}>{trackTag}</span>}
             <span className="ca-goal-anchor-text">
-              {(state.intent?.roleSummary || config.goal) ? (state.intent?.roleSummary || config.goal) : goalTerms.length > 0 ? goalTerms.slice(0, 3).join(' · ') : t('jobs.goalSetPrompt')}
+              {(() => {
+                const rawGoal = String(state.intent?.roleSummary || config.goal || '').trim()
+                const displayGoal = extraTargetCities.length > 0 && !state.intent?.migrationPendingReview
+                  ? stripCityTokensFromRoleGoal(rawGoal, { allowEmpty: true })
+                  : rawGoal
+                if (displayGoal) return displayGoal
+                return goalTerms.length > 0 ? goalTerms.slice(0, 3).join(' · ') : t('jobs.goalSetPrompt')
+              })()}
             </span>
             {extraTargetCities.length > 0 && (
               <span className="ca-goal-city-badge" title={t('jobs.goalCitiesTitle', { cities: extraTargetCities.join(' / ') })}>

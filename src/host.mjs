@@ -3154,7 +3154,7 @@ ${uiLanguageDirective(loc)}`, {
         case 'resume-branch-master': return store.branchMasterResume(body.id, body.title)
         case 'resume-archive': return store.archiveResume({ id: body.id, scope: body.scope })
         case 'resume-restore': return store.restoreResume({ id: body.id, scope: body.scope })
-        case 'resume-delete': return store.deleteArchivedResume(body.id)
+        case 'resume-delete': return profileStore.deleteResumeWithBackupScrub(body.id, () => store.deleteArchivedResume(body.id))
         case 'export': return { text: await store.exportResume(body.id) }
         case 'accept-intake': return acceptIntake(body.id)
         case 'dismiss-intake':

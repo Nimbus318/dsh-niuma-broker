@@ -15,9 +15,11 @@ import { normalizeJobNotesMap } from './job-notes.mjs'
 import { repairAtsPostingUrl } from './ats-hiring.mjs'
 import { currentSubscription } from './company-boards.mjs'
 import { validateBoardSource } from './opportunities.mjs'
+import { migrateLegacyJobMatchHashes } from './job-triage.mjs'
 
 export const PROFILE_SCHEMA_VERSION = 2
 export const LEGACY_SEALED_VERSION = 999
+export const BACKUP_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
 export class RevisionConflictError extends Error {
   constructor(expected, actual) {
@@ -250,9 +252,10 @@ function extractEvalsPayload(view) {
 }
 
 export class ProfileStore {
-  constructor({ dir, defaultConfig }) {
+  constructor({ dir, defaultConfig, backupTtlMs = BACKUP_TTL_MS } = {}) {
     this.dir = resolve(String(dir || ''))
     this.defaultConfig = structuredClone(defaultConfig)
+    this.backupTtlMs = Number.isFinite(backupTtlMs) && backupTtlMs > 0 ? backupTtlMs : BACKUP_TTL_MS
     this.stateFile = join(this.dir, 'state.json')
     this.blobsDir = join(this.dir, 'blobs')
     this.backupsDir = join(this.dir, 'backups')
@@ -541,6 +544,89 @@ export class ProfileStore {
     }
   }
 
+  async isLegacyFileSealed(filePath, versionKey) {
+    const raw = await readOptionalRaw(filePath)
+    if (raw === null) return false
+    try {
+      const parsed = JSON.parse(raw)
+      return parsed?.[versionKey] === LEGACY_SEALED_VERSION && Boolean(parsed?.migratedTo)
+    } catch {
+      return false
+    }
+  }
+
+  async scrubResumeFromBackups(resumeId) {
+    const cleanId = String(resumeId || '').trim()
+    if (!cleanId) return false
+    let entries
+    try {
+      entries = await readdir(this.backupsDir)
+    } catch (err) {
+      if (err.code === 'ENOENT') return false
+      throw err
+    }
+    let scrubbed = false
+    for (const name of entries) {
+      const subDir = join(this.backupsDir, name)
+      const careerFile = join(subDir, 'career.json')
+      const rawCareer = await readOptionalRaw(careerFile)
+      if (rawCareer === null) continue
+      const parsed = JSON.parse(rawCareer)
+      if (!Array.isArray(parsed?.resumes)) continue
+      const remaining = parsed.resumes.filter(r => r?.id !== cleanId)
+      if (remaining.length === parsed.resumes.length) continue
+      scrubbed = true
+      if (remaining.length === 0 && !(parsed.evidence?.length) && !(parsed.reflections?.length)) {
+        await rm(careerFile, { force: true })
+        const manifestFile = join(subDir, 'manifest.json')
+        const rawManifest = await readOptionalRaw(manifestFile)
+        if (rawManifest !== null) {
+          const manifest = JSON.parse(rawManifest)
+          manifest.hadCareer = false
+          manifest.careerSha256 = null
+          await writeAtomicText(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`)
+        }
+      } else {
+        const nextCareer = { ...parsed, resumes: remaining }
+        const serialized = `${JSON.stringify(nextCareer, null, 2)}\n`
+        await writeAtomicText(careerFile, serialized)
+        const manifestFile = join(subDir, 'manifest.json')
+        const rawManifest = await readOptionalRaw(manifestFile)
+        if (rawManifest !== null) {
+          const manifest = JSON.parse(rawManifest)
+          manifest.careerSha256 = sha256Hex(serialized)
+          await writeAtomicText(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`)
+        }
+      }
+    }
+    return scrubbed
+  }
+
+  async pruneExpiredBackups(nowMs = Date.now()) {
+    let entries
+    try {
+      entries = await readdir(this.backupsDir)
+    } catch (err) {
+      if (err.code === 'ENOENT') return 0
+      throw err
+    }
+    let removed = 0
+    for (const name of entries) {
+      const subDir = join(this.backupsDir, name)
+      const rawManifest = await readOptionalRaw(join(subDir, 'manifest.json'))
+      if (!rawManifest) continue
+      try {
+        const manifest = JSON.parse(rawManifest)
+        const migratedMs = Date.parse(manifest?.migratedAt || '')
+        if (Number.isFinite(migratedMs) && nowMs - migratedMs > this.backupTtlMs) {
+          await rm(subDir, { recursive: true, force: true })
+          removed += 1
+        }
+      } catch {}
+    }
+    return removed
+  }
+
   async init() {
     await mkdir(this.dir, { recursive: true, mode: 0o700 })
     return withFileLock(this.lockTarget, () =>
@@ -553,15 +639,41 @@ export class ProfileStore {
           if (existingRoot) {
             await this.readCatalog(existingRoot.catalogRef, { withJds: true })
             await this.readEvals(existingRoot.evalsRef)
-            if (migrationState && migrationState.stage !== 'sealed') {
+            const careerSealed = await this.isLegacyFileSealed(this.legacyCareerFile, 'schemaVersion')
+            const watchdogSealed = await this.isLegacyFileSealed(this.legacyWatchdogFile, 'version')
+            if (!careerSealed || !watchdogSealed) {
               await this.sealLegacyFiles({
-                hadCareer: Boolean(migrationState.hadCareer),
-                hadWatchdog: Boolean(migrationState.hadWatchdog),
-                migratedAt: migrationState.migratedAt || new Date().toISOString(),
+                hadCareer: !careerSealed,
+                hadWatchdog: !watchdogSealed,
+                migratedAt: migrationState?.migratedAt || existingRoot.updatedAt || new Date().toISOString(),
               })
+            }
+            if (migrationState && migrationState.stage !== 'sealed') {
               await writeAtomicText(this.migrationFile, `${JSON.stringify({ ...migrationState, stage: 'sealed' }, null, 2)}\n`)
             }
-            return existingRoot
+            let workingRoot = existingRoot
+            if (workingRoot.pendingBackupErase) {
+              await rm(this.backupsDir, { recursive: true, force: true })
+              const view = await this.hydrateSnapshot(workingRoot, { withCatalog: false, withEvals: false, withJds: false })
+              view.pendingBackupErase = false
+              workingRoot = await this.commitRootAndBlobs(view, workingRoot, { touchCatalog: false, touchEvals: false })
+            }
+            if (Array.isArray(workingRoot.pendingBackupScrubIds) && workingRoot.pendingBackupScrubIds.length > 0) {
+              for (const rid of workingRoot.pendingBackupScrubIds) {
+                await this.scrubResumeFromBackups(rid)
+              }
+              const view = await this.hydrateSnapshot(workingRoot, { withCatalog: false, withEvals: false, withJds: false })
+              view.pendingBackupScrubIds = []
+              workingRoot = await this.commitRootAndBlobs(view, workingRoot, { touchCatalog: false, touchEvals: false })
+            }
+            if (!workingRoot.matchHashesMigrated) {
+              const view = await this.hydrateSnapshot(workingRoot, { withJds: true })
+              const rekeyed = migrateLegacyJobMatchHashes(view.opportunities, view.jobMatches)
+              view.matchHashesMigrated = true
+              workingRoot = await this.commitRootAndBlobs(view, workingRoot, { touchCatalog: false, touchEvals: rekeyed > 0 })
+            }
+            await this.pruneExpiredBackups().catch(() => {})
+            return workingRoot
           }
 
           let rawCareerText = await readOptionalRaw(this.legacyCareerFile)
@@ -576,8 +688,10 @@ export class ProfileStore {
 
           const hasLegacy = rawCareerText !== null || rawWatchdogText !== null
           if (!hasLegacy) {
-            const fresh = emptyRootState(this.defaultConfig)
+            const createdAt = new Date().toISOString()
+            const fresh = { ...emptyRootState(this.defaultConfig), matchHashesMigrated: true }
             await writeAtomicText(this.stateFile, `${JSON.stringify(fresh)}\n`)
+            await this.sealLegacyFiles({ hadCareer: true, hadWatchdog: true, migratedAt: createdAt })
             return fresh
           }
 
@@ -639,10 +753,12 @@ export class ProfileStore {
             ...watchdog,
             career,
             intent,
+            matchHashesMigrated: true,
           }
+          migrateLegacyJobMatchHashes(migratedView.opportunities, migratedView.jobMatches)
           const committed = await this.commitRootAndBlobs(migratedView, null)
           await writeAtomicText(this.migrationFile, `${JSON.stringify({ ...manifest, stage: 'committed' }, null, 2)}\n`)
-          await this.sealLegacyFiles({ hadCareer: manifest.hadCareer, hadWatchdog: manifest.hadWatchdog, migratedAt })
+          await this.sealLegacyFiles({ hadCareer: true, hadWatchdog: true, migratedAt })
           await writeAtomicText(this.migrationFile, `${JSON.stringify({ ...manifest, stage: 'sealed' }, null, 2)}\n`)
           return committed
         })))
@@ -696,7 +812,7 @@ export class ProfileStore {
   }
 
   async forgetSourceAtomic({ sourceId, erase = false, isRecordingSource = false, rawRecId = '', sessionSourceId = 'dsh-session', now = new Date().toISOString() }) {
-    return this.transact((view) => {
+    return this.transact(async (view) => {
       const coreBefore = view.career
       const forgottenEvidenceIds = new Set(
         (coreBefore.evidence ?? []).filter(ev => ev.sourceId === sourceId).map(ev => ev.id),
@@ -760,13 +876,39 @@ export class ProfileStore {
         view.recordings = (view.recordings ?? []).filter(row => row.sourceId !== rawRecId)
         view.interviewNotes = (view.interviewNotes ?? []).filter(row => row.recordingSourceId !== rawRecId && row.sourceId !== sourceId)
       }
-      return { forgottenEvidenceIds, forgottenResumeIds }
-    }, { bumpAuthEpoch: true }).then(async out => {
       if (erase) {
-        await rm(this.backupsDir, { recursive: true, force: true }).catch(() => {})
+        await rm(this.backupsDir, { recursive: true, force: true })
+        view.pendingBackupErase = false
       }
-      return out
-    })
+      return { forgottenEvidenceIds, forgottenResumeIds }
+    }, { bumpAuthEpoch: true })
+  }
+
+  async deleteResumeWithBackupScrub(resumeId, deleteFn) {
+    const cleanId = String(resumeId || '').trim()
+    if (!cleanId) return deleteFn()
+    await this.transact(view => {
+      const list = Array.isArray(view.pendingBackupScrubIds) ? view.pendingBackupScrubIds : []
+      if (!list.includes(cleanId)) view.pendingBackupScrubIds = [...list, cleanId]
+    }, { withCatalog: false, withEvals: false, withJds: false })
+    let deleted
+    try {
+      deleted = await deleteFn()
+    } catch (err) {
+      await this.transact(view => {
+        if (Array.isArray(view.pendingBackupScrubIds)) {
+          view.pendingBackupScrubIds = view.pendingBackupScrubIds.filter(id => id !== cleanId)
+        }
+      }, { withCatalog: false, withEvals: false, withJds: false }).catch(() => {})
+      throw err
+    }
+    await this.scrubResumeFromBackups(cleanId)
+    await this.transact(view => {
+      if (Array.isArray(view.pendingBackupScrubIds)) {
+        view.pendingBackupScrubIds = view.pendingBackupScrubIds.filter(id => id !== cleanId)
+      }
+    }, { withCatalog: false, withEvals: false, withJds: false })
+    return deleted
   }
 }
 

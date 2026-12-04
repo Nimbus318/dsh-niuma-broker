@@ -673,7 +673,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
           type: Jobs,
           props: {
             inSidebar: true,
-            externalFilter: { company: { key: 'greenhouse:acme', label: 'Acme' }, nonce: 1 },
+            pendingJobFilter: { company: { key: 'greenhouse:acme', label: 'Acme' }, nonce: 1 },
             state: {
               config: { goal: 'AI Infra', targetCities: ['杭州'], mode: 'search', boards: [{ provider: 'greenhouse', slug: 'acme', company: 'Acme' }], searchTerms: ['GPU'] },
               opportunities: [{ id: 'o1', company: 'Acme', title: 'GPU Infra', stage: 'discovered', sourceId: 'greenhouse:acme' }],
@@ -976,7 +976,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
                 hasCityFilter: true,
                 hasEvaluated: true,
                 maxBarValue: 8,
-                offTargetHighlight: { id: 'hangzhou', label: '杭州', addToken: '杭州', isTarget: false, openNow: 12, fitCount: 6, fitJobIds: ['2'], allJobIds: ['2'] },
+                offTargetHighlight: { id: 'hangzhou', label: '杭州', addToken: '杭州', isTarget: false, openNow: 12, fitCount: 6, marginalAddCount: 2, marginalAddIds: ['2'], fitJobIds: ['2'], allJobIds: ['2'] },
               },
               skillBars: {
                 items: [
@@ -1081,7 +1081,8 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.equal(findAll(insTree, n => String(n.props?.className || '').includes('ca-ins-skill-delta')).length, 2, 'Only non-null non-zero deltaPct skills show delta pills')
     assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-skill-senior-badge').length, 1, '资深岗更看重 gated strictly to highSeniorPull === true')
     assert.equal(serializedIns.includes('api/career-agent/logo?domain=acme.example'), true)
-    assert.equal(serializedIns.includes('「杭州」不在你的目标城市里，但有 6 个对口岗位') || serializedIns.includes("杭州 isn't in your target cities yet, but has 6 matching roles"), true)
+    assert.equal(serializedIns.includes('「杭州」不在你的目标城市里，加入后净新增 2 个对口岗位') || serializedIns.includes("杭州 isn't in your targets yet — adding it unlocks 2 net new matching roles"), true)
+    assert.equal(serializedIns.includes('6 岗适合'), false, 'Off-target city bar uses marginalAddCount (+2 净新增) instead of gross fitCount (6 岗适合)')
     assert.equal(serializedIns.includes('加入目标') || serializedIns.includes('Add to target'), true)
     assert.equal(serializedIns.includes('聊聊值不值得扩目标') || serializedIns.includes('Worth expanding goal?'), true)
     assert.equal(serializedIns.includes('评估职级与方向') || serializedIns.includes('Review level & track'), true)

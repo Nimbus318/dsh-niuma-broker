@@ -901,16 +901,6 @@
   background: color-mix(in srgb, var(--ca-blue) 10%, transparent);
   flex: none;
 }
-.ca-ins-city-marginal {
-  margin-left: 5px;
-  padding: 1px 5px;
-  border-radius: 5px;
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--ca-success);
-  background: color-mix(in srgb, var(--ca-success) 10%, transparent);
-  white-space: nowrap;
-}
 .ca-ins-city-bucket-notes {
   display: flex;
   flex-wrap: wrap;
