@@ -10,6 +10,7 @@ import { SAVED_STAGE_SET } from '../src/jobs-deck.mjs'
 import { resolveDefaultHiringScope } from '../src/job-view-scope.mjs'
 import { boardForSourceId, contextualBoardChannelLabel, list, opportunityOriginLabel, readableDate, stageLabel } from './shared.js'
 import { listFilledNoteSlots } from '../src/job-notes.mjs'
+import { resolvePublicSalaryDisplay } from './JobNotesSection.jsx'
 import { useI18n } from './i18n.jsx'
 
 const PIN_SPARKS = Object.freeze([
@@ -155,6 +156,7 @@ function buildCardFactChips({
   displayCaution,
   originLabel,
   liveProgressText,
+  publicSalary,
   maxChips = 3,
   t,
 }) {
@@ -182,6 +184,11 @@ function buildCardFactChips({
 
   if (isDiscoveryStage && liveProgressText && chips.length < maxChips) {
     chips.push({ key: 'progress', tone: 'info', text: liveProgressText, title: liveProgressText })
+  }
+
+  if (publicSalary?.text && chips.length < maxChips) {
+    const label = `${publicSalary.prefix}${publicSalary.text}`
+    chips.push({ key: 'listed-salary', tone: 'neutral', text: label, title: label })
   }
 
   if (isEvaluated && chips.length < maxChips) {
@@ -331,6 +338,7 @@ export function JobCard({
   const liveProgressText = latestNote || nextStepNote
   const hasStageBadge = !isDiscoveryStage || receipts.length > 0
   const showScoreInFacts = hasStageBadge && (isDiscoveryStage || isEvaluated)
+  const publicSalary = resolvePublicSalaryDisplay(item, t, locale)
   const factChips = buildCardFactChips({
     item,
     match,
@@ -342,12 +350,16 @@ export function JobCard({
     displayCaution,
     originLabel,
     liveProgressText,
+    publicSalary,
     maxChips: showScoreInFacts ? 2 : 3,
     t,
   })
   const hasFacts = showScoreInFacts || factChips.length > 0
   const compSlot = item.jobNote?.slots?.comp
   const cardCompText = compSlot && compSlot.status !== 'unknown' ? String(compSlot.text || '').trim() : ''
+  const compSourceTag = cardCompText
+    ? (compSlot.source === 'manual' ? t('jobNotes.sourceManualTag') : t('jobNotes.sourceChatTag'))
+    : ''
   const extraNoteSlots = listFilledNoteSlots(item.jobNote).filter(s => s.slot !== 'comp' && s.text)
   const noteDotPreview = extraNoteSlots
     .slice(0, 2)
@@ -376,7 +388,11 @@ export function JobCard({
             className="ca-jc-avatar"
           />
           <span className="ca-jc-company-text" title={companyMetaText}>{companyMetaText}</span>
-          {cardCompText && <span className="ca-jc-comp-pill" title={cardCompText}>{cardCompText}</span>}
+          {cardCompText && (
+            <span className="ca-jc-comp-pill" title={`${cardCompText}${compSourceTag ? ` ${compSourceTag}` : ''}`}>
+              {cardCompText}{compSourceTag ? ` ${compSourceTag}` : ''}
+            </span>
+          )}
           {noteDotPreview && <span className="ca-jc-note-dot" title={noteDotPreview} aria-label={noteDotPreview} />}
           {liveOps.anyRunning && (
             <span className="ca-live-op-pill">

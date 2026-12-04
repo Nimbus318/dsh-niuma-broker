@@ -3,7 +3,7 @@ import { translate } from './i18n/index.mjs'
 import { isShareableEvidence } from './host-provenance.mjs'
 import { annotateJd } from './jd-highlight.mjs'
 import { localResumeTemplates } from './local-templates.mjs'
-import { projectOpportunityStage } from './opportunities.mjs'
+import { projectOpportunityStage, sanitizeListedSalary } from './opportunities.mjs'
 import { validateResumeEditLine } from './resume-fact-guard.mjs'
 import {
   applyChatJobFacts,
@@ -39,7 +39,9 @@ function splitLeadingBullet(line) {
   return { prefix: match[1], body: match[2].trim() }
 }
 
-function extractSalaryHint(jd) {
+export function extractSalaryHint(jd, listedSalary = '') {
+  const explicit = sanitizeListedSalary(listedSalary)
+  if (explicit) return explicit
   const text = String(jd || '')
   const patterns = [
     /(?:\d{1,3}\s*[-~～]\s*\d{1,3}\s*[kKwW万](?:\s*[×*·]\s*\d{1,2}\s*薪)?)/u,
@@ -51,6 +53,19 @@ function extractSalaryHint(jd) {
     if (m?.[0]) return m[0].trim().slice(0, 40)
   }
   return ''
+}
+
+function resolveJobSalary(job) {
+  const listedSalary = sanitizeListedSalary(job?.listedSalary)
+  if (listedSalary) {
+    return { listedSalary, salaryHint: listedSalary, salarySource: 'listed' }
+  }
+  const jdHint = extractSalaryHint(job?.jd)
+  return {
+    listedSalary: '',
+    salaryHint: jdHint,
+    salarySource: jdHint ? 'jd' : '',
+  }
 }
 
 function isEnLocale(locale = 'zh') {
@@ -202,7 +217,8 @@ export function createHostInspector({
       const match = matchesMap[job.id]
       const tierMeta = matchTierMeta(match, locale)
       const noteEntry = control?.jobNotes?.[job.id] || null
-      const comp = buildCompView(noteEntry, extractSalaryHint(job.jd), locale)
+      const { listedSalary, salaryHint, salarySource } = resolveJobSalary(job)
+      const comp = buildCompView(noteEntry, salaryHint, locale)
       const noteSlots = listFilledNoteSlots(noteEntry).map(s => ({ slot: s.slot, text: s.text, status: s.status }))
       rows.push({
         id: job.id,
@@ -221,6 +237,9 @@ export function createHostInspector({
         closed: Boolean(job.closedAt),
         updatedAt: rInfo?.latestAt || job.verifiedAt || job.firstSeenAt || '',
         url: job.url || '',
+        listedSalary,
+        salaryHint,
+        salarySource,
         comp,
         noteSlots,
       })
@@ -340,7 +359,7 @@ export function createHostInspector({
         id,
         stage: projectOpportunityStage(receipts, id)?.stage || 'discovered',
         location: job?.location || '',
-        salaryHint: extractSalaryHint(job?.jd),
+        salaryHint: extractSalaryHint(job?.jd, job?.listedSalary),
       }
     })
     const { askableByJobId, preInterviewSalaryHint } = computeAskableForJobs(askInputs, control?.jobNotes ?? {}, {
@@ -445,7 +464,7 @@ export function createHostInspector({
       const match = matchesMap[id] || null
       const tierMeta = matchTierMeta(match, locale)
       const stage = projectOpportunityStage(receipts, id)?.stage || 'discovered'
-      const salaryHint = extractSalaryHint(job.jd)
+      const { listedSalary, salaryHint, salarySource } = resolveJobSalary(job)
       const signals = buildLocalSignals(job, intel)
       const highlighted = annotateJd(job.jd || '', signals)
       const sentences = String(job.jd || '')
@@ -510,7 +529,9 @@ export function createHostInspector({
         matchTierLabel: tierMeta.label,
         matchReason: String(match?.reason || '').trim().slice(0, 180),
         matchCaution: String(match?.caution || '').trim().slice(0, 140),
+        listedSalary,
         salaryHint,
+        salarySource,
         comp,
         noteSlots,
         jobNote: noteEntry ? {

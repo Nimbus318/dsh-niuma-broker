@@ -61,6 +61,11 @@ function formatCareerLevelLabel(level, isEn) {
   return ''
 }
 
+const SALARY_RULE_EN = 'Capture `listedSalary` ONLY when the job page visibly displays a public salary range (e.g., BOSS直聘 / 猎聘 / 脉脉 / 拉勾 header salary bar like `30-50K·15薪`, or an ATS JD pay range like `$180k–$220k`). Leave `listedSalary` empty (`""`) if not shown on the page—NEVER guess, estimate, or infer salary.'
+const SALARY_RULE_ZH = '仅当岗位页面明确展示了公开薪资范围（例如 BOSS直聘 / 猎聘 / 脉脉 / 拉勾顶部薪资栏 `30-50K·15薪`，或官网 ATS JD 中标明的薪资范围）时，原样提取到 `listedSalary`；若页面未显示薪资，请将 `listedSalary` 留空（`""`），严禁猜测、估算或自行补全。'
+const SCHEMA_EXAMPLE_EN = 'Example `jobs[]` item schema: `{ "company": "Acme", "title": "Staff Infra", "location": "Shanghai", "url": "https://...", "listedSalary": "30-50K·15薪", "jd": "...", "sourceSite": "BOSS直聘" }` (use `""` for `listedSalary` if unlisted).'
+const SCHEMA_EXAMPLE_ZH = '传入 `career_broker_import_opportunity` 的字段示例：`{ "company": "示例公司", "title": "基础架构工程师", "location": "上海", "url": "https://...", "listedSalary": "30-50K·15薪", "jd": "...", "sourceSite": "BOSS直聘" }`（未标薪资时 `listedSalary` 留空 `""`）。'
+
 export function buildCuaCollectPrompt({
   locale = 'zh',
   mode = 'hunt',
@@ -123,7 +128,9 @@ export function buildCuaCollectPrompt({
         `1. Whether I have a single job detail page open OR a job search/list/favorites page, inspect the postings on screen and extract matching roles (up to ${limit}).`,
         '2. When viewing a list or search page, click into promising postings one by one so you capture the complete JD text and canonical URL rather than stopping at 1 card or truncated list snippets.',
         '3. NEVER ask for, inspect, or save passwords, cookies, or login credentials, and NEVER attempt to bypass login walls or slider CAPTCHAs. If blocked by login/CAPTCHA or missing permissions, pause immediately and ask me to complete that step.',
-        '4. Call `career_broker_import_opportunity` (up to 10 roles per call; use multiple batches if needed) to stage the extracted roles with company, title, location, canonical HTTPS url, full jd, and sourceSite into Niuma Broker\'s "Pending Import" drawer, then give me a short summary.',
+        '4. Call `career_broker_import_opportunity` (up to 10 roles per call; use multiple batches if needed) to stage the extracted roles with company, title, location, canonical HTTPS url, listedSalary (if visibly shown), full jd, and sourceSite into Niuma Broker\'s "Pending Import" drawer, then give me a short summary.',
+        `5. ${SALARY_RULE_EN}`,
+        `   ${SCHEMA_EXAMPLE_EN}`,
       ].join('\n')
     }
     return [
@@ -135,7 +142,9 @@ export function buildCuaCollectPrompt({
       `1. 如果当前页是单个岗位详情，直接提取完整信息；如果是岗位列表/搜索/收藏页，请逐个浏览并筛选最多 ${limit} 个高度相关的岗位（不要只抓 1 个就结束）。`,
       '2. 在列表页筛选时，请点进候选岗位详情页读取完整 JD 与准确链接，避免只记录列表页截断摘要。',
       '3. 严禁询问、读取或保存账号密码与登录 Cookie；严禁尝试绕过登录墙或滑块验证码。若遇到需要登录、滑块验证、未开启 Computer Use 或缺少屏幕权限，请立即暂停并提示我完成验证，待我确认后再继续。',
-      '4. 调用工具 `career_broker_import_opportunity`（单次可传入 1–10 个岗位，超过可分批调用）把岗位完整写入「待确认」抽屉（含公司、岗位、城市、URL、完整 JD、来源平台），并在回复里简短说明挑了哪些岗位。',
+      '4. 调用工具 `career_broker_import_opportunity`（单次可传入 1–10 个岗位，超过可分批调用）把岗位完整写入「待确认」抽屉（含公司、岗位、城市、URL、页面公开薪资 `listedSalary`、完整 JD、来源平台），并在回复里简短说明挑了哪些岗位。',
+      `5. ${SALARY_RULE_ZH}`,
+      `   ${SCHEMA_EXAMPLE_ZH}`,
     ].join('\n')
   }
 
@@ -159,7 +168,9 @@ export function buildCuaCollectPrompt({
       '2. If the site requires login or shows a slider CAPTCHA, pause immediately and tell me so I can log in / verify manually—NEVER ask for passwords or cookies, and NEVER try to bypass anti-bot checks.',
       '3. Use the site search bar and filters according to my keywords, hiring track, and preferences above. Browse through 2–3 pages of search results.',
       `4. Click into promising postings to inspect the full JD and filter out irrelevant or low-match listings (don't stop after reading just 1 posting). Curate up to ${limit} genuinely good matches.`,
-      '5. Call `career_broker_import_opportunity` (up to 10 roles per call; batch if needed) to stage all selected roles into Niuma Broker\'s "Pending Import" drawer with full JD, location, URL, and sourceSite, then summarize your picks in chat.',
+      '5. Call `career_broker_import_opportunity` (up to 10 roles per call; batch if needed) to stage all selected roles into Niuma Broker\'s "Pending Import" drawer with full JD, location, URL, listedSalary (if visibly shown), and sourceSite, then summarize your picks in chat.',
+      `6. ${SALARY_RULE_EN}`,
+      `   ${SCHEMA_EXAMPLE_EN}`,
     ].join('\n')
   }
 
@@ -176,6 +187,8 @@ export function buildCuaCollectPrompt({
     '2. 如果遇到需要登录或滑块验证码，请立即暂停并提示我手动完成登录/验证，我确认后你再继续；严禁询问、读取或保存账号密码/Cookie，严禁尝试绕过登录墙或验证码。',
     '3. 在网站内按我的求职方向、搜索关键词和补充条件进行搜索与筛选，向下浏览 2–3 页结果列表。',
     `4. 点开有潜力的岗位查看完整 JD，对照条件剔除明显不匹配的岗位（不要只读 1 个就停止），一共精选最多 ${limit} 个真正合适的岗位。`,
-    '5. 调用工具 `career_broker_import_opportunity`（每次支持暂存 1–10 个岗位，多于 10 个可分批调用）把选出的岗位写入牛马经纪人「待确认」抽屉（带上完整 JD、城市、链接与来源平台），最后在对话中简述筛选结果与推荐理由。',
+    '5. 调用工具 `career_broker_import_opportunity`（每次支持暂存 1–10 个岗位，多于 10 个可分批调用）把选出的岗位写入牛马经纪人「待确认」抽屉（带上完整 JD、城市、链接、页面公开薪资 `listedSalary` 与来源平台），最后在对话中简述筛选结果与推荐理由。',
+    `6. ${SALARY_RULE_ZH}`,
+    `   ${SCHEMA_EXAMPLE_ZH}`,
   ].join('\n')
 }

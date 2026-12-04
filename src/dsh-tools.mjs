@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { buildCuaCollectPrompt, CUA_PLATFORMS, MIN_CUA_DSH_LABEL, MIN_CUA_DSH_VERSION } from './cua-prompt.mjs'
+import { sanitizeListedSalary } from './opportunities.mjs'
 
 export { buildCuaCollectPrompt, CUA_PLATFORMS, MIN_CUA_DSH_LABEL, MIN_CUA_DSH_VERSION }
 export const CUA_SUPPORTED_PLATFORMS = new Set(['darwin', 'win32'])
@@ -179,6 +180,7 @@ export function registerBrokerDshTools({
   optionalService,
   exclusive,
   stageOpportunities,
+  addOpportunities = null,
   registerAtsBoard,
   setPatrolCadence = null,
   store,
@@ -214,6 +216,8 @@ export function registerBrokerDshTools({
                 url: { type: 'string', description: 'Canonical https:// posting URL if visible' },
                 jd: { type: 'string', description: 'Full visible job description text' },
                 sourceSite: { type: 'string', description: 'Source platform name (always pass when known, e.g. 牛客, BOSS直聘, 脉脉, 猎聘, LinkedIn, 官网)' },
+                listedSalary: { type: 'string', description: 'Public salary range visibly displayed on the job page (e.g. "30-50K·15薪" or "$180k-$220k"); leave empty if unlisted, NEVER guess' },
+                salary: { type: 'string', description: 'Optional alias for listedSalary (single-line visible public salary range, max 80 chars, never guessed)' },
               },
               required: ['company', 'title'],
             },
@@ -224,6 +228,8 @@ export function registerBrokerDshTools({
           url: { type: 'string', description: 'Single job shortcut: https:// URL' },
           jd: { type: 'string', description: 'Single job shortcut: JD body' },
           sourceSite: { type: 'string', description: 'Single job shortcut: source platform name (always pass when known, e.g. 牛客, BOSS直聘, 脉脉, 猎聘, LinkedIn, 官网)' },
+          listedSalary: { type: 'string', description: 'Single job shortcut: public salary range visibly displayed on the job page (leave empty if unlisted, NEVER guess)' },
+          salary: { type: 'string', description: 'Single job shortcut: optional alias for listedSalary' },
         },
       },
       output: makeStringOutput((args, value) => {
@@ -237,12 +243,32 @@ export function registerBrokerDshTools({
         }
       }),
       execute: async (rawArgs = {}) => exclusive(async () => {
-        const items = Array.isArray(rawArgs?.jobs)
+        const rawItems = Array.isArray(rawArgs?.jobs)
           ? rawArgs.jobs
           : (rawArgs?.company || rawArgs?.title ? [rawArgs] : [])
-        const { count } = await stageOpportunities(items, { captureMode: 'dsh-agent' })
+        const items = rawItems.map(item => {
+          if (!item || typeof item !== 'object') return item
+          const listedSalary = sanitizeListedSalary(item.listedSalary) || sanitizeListedSalary(item.salary)
+          const clean = { ...item }
+          delete clean.salary
+          if (listedSalary) clean.listedSalary = listedSalary
+          else delete clean.listedSalary
+          return clean
+        })
+        const stageFn = typeof stageOpportunities === 'function'
+          ? stageOpportunities
+          : (typeof addOpportunities === 'function' ? addOpportunities : null)
+        if (typeof stageFn !== 'function') {
+          throw new Error('当前环境未启用岗位暂存回调。')
+        }
+        const res = await stageFn(items, { captureMode: 'dsh-agent' })
+        const count = Number(res?.count ?? (Array.isArray(res?.staged) ? res.staged.length : items.length))
         if (count > 0) inspector?.bump?.('jobs')
-        return `已暂存 ${count} 个岗位到牛马经纪人「待确认」抽屉（含完整字段与来源标记），请前往牛马经纪人「岗位机会」页核对后点击入库。`
+        const capturedSalaries = items.map(it => it?.listedSalary).filter(Boolean)
+        const salarySummary = count > 0 && capturedSalaries.length > 0
+          ? `（含平台标示薪资：${capturedSalaries.slice(0, 3).join('、')}${capturedSalaries.length > 3 ? ' 等' : ''}）`
+          : ''
+        return `已暂存 ${count} 个岗位到牛马经纪人「待确认」抽屉（含完整字段与来源标记）${salarySummary}，请前往牛马经纪人「岗位机会」页核对后点击入库。`
       }),
     }
 

@@ -3,6 +3,31 @@ import { JOB_NOTE_SLOTS, estimateAnnualCash, isRumorText, listFilledNoteSlots } 
 import { useI18n } from './i18n.jsx'
 import { request } from './shared.js'
 
+function translateWithFallback(t, key, zhFallback, enFallback, locale) {
+  const val = t?.(key)
+  if (val && val !== key) return val
+  return String(locale || '').toLowerCase().startsWith('en') ? enFallback : zhFallback
+}
+
+export function resolvePublicSalaryDisplay(job, t, locale = 'zh') {
+  const listedSalary = String(
+    job?.listedSalary || (job?.salarySource === 'listed' ? (job?.salaryHint || job?.comp?.jd || '') : '') || '',
+  ).trim()
+  const jdSalary = !listedSalary
+    ? String(job?.salarySource === 'jd' ? (job?.salaryHint || job?.comp?.jd || '') : (job?.comp?.jd || job?.salaryHint || '')).trim()
+    : ''
+  const text = listedSalary || jdSalary
+  if (!text) return null
+  const isListed = Boolean(listedSalary)
+  const prefix = isListed
+    ? translateWithFallback(t, 'jobNotes.listedPrefix', '平台标示：', 'Listed: ', locale)
+    : translateWithFallback(t, 'jobNotes.jdPrefix', 'JD：', 'JD: ', locale)
+  const tag = isListed
+    ? translateWithFallback(t, 'jobNotes.listedSalaryTag', '平台标示', 'Listed', locale)
+    : translateWithFallback(t, 'jobNotes.jdPrefix', 'JD', 'JD', locale).replace(/[:：\s]+$/u, '')
+  return { text, isListed, source: isListed ? 'listed' : 'jd', prefix, tag }
+}
+
 function shortDate(iso, locale = 'zh') {
   if (!iso) return ''
   const ms = Date.parse(iso)
@@ -48,6 +73,7 @@ export default function JobNotesSection({ job, busy = false, focusNotes = false,
   const { t, locale } = useI18n()
   const note = job?.jobNote || null
   const slotsObj = note?.slots || {}
+  const publicSalary = React.useMemo(() => resolvePublicSalaryDisplay(job, t, locale), [job, t, locale])
   const filledRows = React.useMemo(() => listFilledNoteSlots(note), [note])
   const unfilledSlots = React.useMemo(
     () => JOB_NOTE_SLOTS.filter(s => !slotsObj[s] && !note?.pendingSuggestions?.[s]),
@@ -157,7 +183,7 @@ export default function JobNotesSection({ job, busy = false, focusNotes = false,
         )}
       </div>
 
-      {filledRows.length > 0 && (
+      {(filledRows.length > 0 || publicSalary) && (
         <div className="ca-jd-notes-list">
           {filledRows.map(row => {
             const isEditing = editingSlot === row.slot
@@ -238,6 +264,12 @@ export default function JobNotesSection({ job, busy = false, focusNotes = false,
                     </div>
                   )}
 
+                  {row.slot === 'comp' && publicSalary && (
+                    <div className="ca-jd-notes-meta" data-public-salary-source={publicSalary.source}>
+                      {`${publicSalary.prefix}${publicSalary.text}`}
+                    </div>
+                  )}
+
                   {row.pendingSuggestion && (
                     <div className="ca-jd-notes-suggest">
                       <span className="ca-jd-notes-suggest-dot" aria-hidden="true" />
@@ -280,6 +312,19 @@ export default function JobNotesSection({ job, busy = false, focusNotes = false,
               </div>
             )
           })}
+          {!slotsObj.comp && publicSalary && (
+            <div key="__public-salary" className="ca-jd-notes-row" data-public-salary-source={publicSalary.source}>
+              <span className="ca-jd-notes-label">{t('jobNotes.slot.comp')}</span>
+              <div className="ca-jd-notes-val-wrap">
+                <div className="ca-jd-notes-val-line">
+                  <span className="ca-jd-notes-meta">{`${publicSalary.prefix}${publicSalary.text}`}</span>
+                  <span className="ca-jd-notes-row-end">
+                    <span className="ca-jd-notes-meta">{publicSalary.tag}</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

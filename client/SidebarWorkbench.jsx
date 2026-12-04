@@ -1,6 +1,8 @@
 import React from 'react'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import CompanyAvatar from './CompanyAvatar.jsx'
+import { estimateAnnualCashFromJd } from '../src/job-notes.mjs'
+import { resolvePublicSalaryDisplay } from './JobNotesSection.jsx'
 import { useI18n } from './i18n.jsx'
 import { isSidebarGuideAutoSeenHeld, request, SIDEBAR_ENTRY_GUIDE_KEY } from './shared.js'
 import { getActiveProfileKey, subscribeProfileChange, writeProfileLocal } from './profile-storage.js'
@@ -114,7 +116,7 @@ function readJobsCompareState(snapshot) {
   return { jobsState, compareItems, watchouts, hasBanner }
 }
 
-function InspectorBridgeStrip({
+export function InspectorBridgeStrip({
   activeTab,
   compareState,
   error,
@@ -123,7 +125,7 @@ function InspectorBridgeStrip({
   postAction,
   onClearCompare,
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const { jobsState, compareItems, watchouts, hasBanner: hasCompareBanner } = compareState
   const [collapsed, setCollapsed] = React.useState(false)
   const [watchOpen, setWatchOpen] = React.useState(false)
@@ -258,7 +260,9 @@ function InspectorBridgeStrip({
                   const company = job.company || job.id
                   const fit = job.aiRow?.fit || job.matchTierLabel || ''
                   const comp = job.comp || {}
-                  const annualCash = comp.mine ? comp.mineCash : (comp.status === 'unknown' ? '' : comp.jdCash)
+                  const publicSalary = resolvePublicSalaryDisplay(job, t, locale)
+                  const publicCash = comp.jdCash || (publicSalary?.text ? estimateAnnualCashFromJd(publicSalary.text, locale) : '')
+                  const annualCash = comp.mine ? comp.mineCash : (comp.status === 'unknown' ? '' : publicCash)
                   const nonCompNotes = (job.noteSlots || []).filter(s => s.slot !== 'comp' && s.text)
                   const highlight = job.aiRow?.highlight || job.matchReason || ''
                   const gap = job.aiRow?.gap || job.matchCaution || ''
@@ -302,7 +306,7 @@ function InspectorBridgeStrip({
                               </button>
                             </div>
                           </div>
-                        ) : !comp.mine && !comp.jd && comp.status !== 'unknown' ? (
+                        ) : !comp.mine && !publicSalary && comp.status !== 'unknown' ? (
                           <div className="ca-sb-cmp-salary-unknown-row">
                             <span className="ca-sb-cmp-salary-unknown-left">
                               <span className="ca-sb-cmp-row-label">{t('jobNotes.slot.comp')}</span>
@@ -345,14 +349,15 @@ function InspectorBridgeStrip({
                                     {comp.mineSource === 'manual' ? t('jobNotes.sourceManualTag') : t('jobNotes.sourceChatTag')}
                                   </span>
                                 </button>
-                              ) : comp.jd ? (
+                              ) : publicSalary ? (
                                 <button
                                   type="button"
-                                  className="ca-sb-cmp-salary-btn"
+                                  className="ca-sb-cmp-salary-btn is-muted"
+                                  data-public-salary-source={publicSalary.source}
                                   title={t('jobNotes.clickToEdit')}
                                   onClick={() => openSalaryEdit(job.id, '')}
                                 >
-                                  <span>{t('jobNotes.jdPrefix')}{comp.jd}</span>
+                                  <span>{`${publicSalary.prefix}${publicSalary.text}`}</span>
                                 </button>
                               ) : (
                                 <button
@@ -374,6 +379,11 @@ function InspectorBridgeStrip({
                                 <CmpSalaryIcon kind="pen" />
                               </button>
                             </div>
+                            {(comp.mine || comp.status === 'unknown') && publicSalary && (
+                              <span className="ca-sb-cmp-salary-src" data-public-salary-source={publicSalary.source}>
+                                {`${publicSalary.prefix}${publicSalary.text}`}
+                              </span>
+                            )}
                             {annualCash && (
                               <span className="ca-sb-cmp-salary-cash">
                                 <span>≈ {annualCash}</span>
@@ -400,7 +410,7 @@ function InspectorBridgeStrip({
                             )}
                           </div>
                         )}
-                        {!comp.mine && !comp.jd && comp.status !== 'unknown' && editingSalaryJobId !== job.id && comp.pendingSuggestion && (
+                        {!comp.mine && !publicSalary && comp.status !== 'unknown' && editingSalaryJobId !== job.id && comp.pendingSuggestion && (
                           <div className="ca-sb-cmp-salary-suggest">
                             <span className="ca-sb-cmp-suggest-dot" aria-hidden="true" />
                             <span className="ca-sb-cmp-suggest-copy">

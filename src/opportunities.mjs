@@ -11,6 +11,7 @@ import { canonicalInterviewRoundKey, interviewGroupKey } from './interview-ident
 export { canonicalInterviewRoundKey, interviewGroupKey };
 
 export const MAX_SOURCES = 20;
+const MAX_LISTED_SALARY = 80;
 const MAX_BYTES = 8 * 1024 * 1024;
 const TIMEOUT_MS = 15_000;
 const MAX_DESCRIPTION = 12_000;
@@ -147,6 +148,50 @@ function plainText(value, limit, html = false) {
   }
   return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, limit);
+}
+
+export function sanitizeListedSalary(value) {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/[\r\n\t]+/gu, ' ')
+    .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .slice(0, MAX_LISTED_SALARY)
+    .trim();
+}
+
+export function mergeListedSalary(existingListedSalary, incomingListedSalary) {
+  const incoming = sanitizeListedSalary(incomingListedSalary);
+  if (incoming) return incoming;
+  return sanitizeListedSalary(existingListedSalary);
+}
+
+export function normalizeOpportunity(raw, prior = null) {
+  const base = prior && typeof prior === 'object' ? { ...prior } : {};
+  const input = raw && typeof raw === 'object' ? raw : {};
+  const next = { ...base, ...input };
+  delete next.salary;
+  delete next.jobNotes;
+  delete next.comp;
+  const incomingSalary = input.listedSalary ?? input.salary;
+  const listedSalary = mergeListedSalary(prior?.listedSalary, incomingSalary);
+  if (listedSalary) next.listedSalary = listedSalary;
+  else delete next.listedSalary;
+  return next;
+}
+
+export function upsertOpportunity(opportunities = [], raw) {
+  const list = Array.isArray(opportunities) ? opportunities : [];
+  const input = raw && typeof raw === 'object' ? raw : {};
+  const id = typeof input.id === 'string' ? input.id.trim() : '';
+  const url = typeof input.url === 'string' ? input.url.trim() : '';
+  const prior = list.find(item => item && ((id && item.id === id) || (url && item.url === url))) ?? null;
+  const job = normalizeOpportunity(input, prior);
+  const nextList = prior
+    ? list.map(item => (item === prior ? job : item))
+    : [...list, job];
+  return { job, updated: Boolean(prior), opportunities: nextList };
 }
 
 function normalizePosting(source, posting, checkedAt) {
@@ -343,10 +388,12 @@ function normalizePosting(source, posting, checkedAt) {
 
   title = plainText(title, 300, true).replace(/\s+/g, ' ');
   if (!title) return null;
+  const listedSalary = sanitizeListedSalary(posting.listedSalary) || sanitizeListedSalary(posting.salary);
   const sourceId = boardSourceId(source);
   return {
     id: `${sourceId}:${externalId}`, sourceId, provider, externalId, company, title,
     location: plainText(location, 300, true).replace(/\s+/g, ' '), jd, url,
+    ...(listedSalary ? { listedSalary } : {}),
     ...(publicId ? { publicId } : {}),
     ...(deptCodes ? { deptCodes } : {}),
     ...((provider === 'moka' || mihoyoSummaryOnly) ? { jdPreview: true } : {}),
