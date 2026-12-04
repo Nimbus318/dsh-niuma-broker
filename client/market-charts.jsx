@@ -359,7 +359,7 @@ export function SkillQuadrantChart({
           return [
             `<div style="font-weight:600;margin-bottom:5px;color:${tokens.ink}">${escapeHtml(item.label)}</div>`,
             `<div style="display:flex;justify-content:space-between;gap:14px"><span style="color:${tokens.muted}">${escapeHtml(isEn ? 'Frequency' : '普及度')}</span><b>${escapeHtml(freqVal)}</b></div>`,
-            `<div style="display:flex;justify-content:space-between;gap:14px"><span style="color:${tokens.muted}">${escapeHtml(isEn ? 'Senior pull' : '资深权重')}</span><b>${Number(item.seniorPct || 0)}%</b></div>`,
+            `<div style="display:flex;justify-content:space-between;gap:14px"><span style="color:${tokens.muted}">${escapeHtml(isEn ? 'Senior pull' : '资深岗占比')}</span><b>${Number(item.seniorPct || 0)}%</b></div>`,
             `<div style="display:flex;justify-content:space-between;gap:14px"><span style="color:${tokens.muted}">${escapeHtml(isEn ? 'Status' : '状态')}</span><b>${escapeHtml(statusLabel)}</b></div>`,
             orNote,
             aiNote,
@@ -440,7 +440,7 @@ export function SkillQuadrantChart({
               distance: 6,
               fontSize: 10,
               color: tokens.subtle,
-              formatter: isEn ? 'High Priority' : '核心高权区',
+              formatter: isEn ? 'High Priority' : '多数要 · 资深更重',
             },
             data: [[{ xAxis: midX, yAxis: 50 }, { xAxis: sufficient ? 100 : rawMaxX, yAxis: 100 }]],
           },

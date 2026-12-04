@@ -271,6 +271,7 @@ export default function MarketInsights({
   const [aiExpanded, setAiExpanded] = React.useState(false)
   const [containerWidth, setContainerWidth] = React.useState(960)
   const [chartMod, setChartMod] = React.useState(null)
+  const [chartLoadError, setChartLoadError] = React.useState(false)
 
   React.useEffect(() => {
     const el = rootRef.current
@@ -288,8 +289,16 @@ export default function MarketInsights({
   React.useEffect(() => {
     let cancelled = false
     void loadMarketChartsChunk().then(mod => {
-      if (!cancelled && mod) setChartMod(mod)
-    }).catch(() => {})
+      if (cancelled) return
+      if (mod) {
+        setChartMod(mod)
+        setChartLoadError(false)
+      } else {
+        setChartLoadError(true)
+      }
+    }).catch(() => {
+      if (!cancelled) setChartLoadError(true)
+    })
     return () => { cancelled = true }
   }, [])
 
@@ -1235,7 +1244,7 @@ export default function MarketInsights({
               </button>
             )}
           </div>
-          {trendSeries.length >= 2 ? (
+          {trendSeries.length >= 2 && !chartLoadError ? (
             chartMod?.MarketTrendChart ? (
               <chartMod.MarketTrendChart
                 series={trendSeries}
@@ -1288,7 +1297,7 @@ export default function MarketInsights({
               </div>
             </div>
 
-            {showSkillTable ? (
+            {showSkillTable || chartLoadError ? (
               <div className="ca-ins-skill-compact-grid">
                 {visibleSkillRows.map(skill => (
                   <button
@@ -1340,10 +1349,10 @@ export default function MarketInsights({
                     {selectedSkill.aiRole && (
                       <span className="ca-ins-subtle-badge">
                         {selectedSkill.aiRole === 'emerging'
-                          ? (isEn ? 'AI: Emerging' : 'AI · 新兴趋势')
+                          ? (isEn ? 'AI: Rising Demand' : 'AI：正在起量')
                           : selectedSkill.aiRole === 'differentiator'
-                            ? (isEn ? 'AI: Differentiator' : 'AI · 核心壁垒')
-                            : (isEn ? 'AI: Baseline' : 'AI · 基础标配')}
+                            ? (isEn ? 'AI: Key Differentiator' : 'AI：拉开差距的能力')
+                            : (isEn ? 'AI: Baseline' : 'AI：基础要求')}
                       </span>
                     )}
                   </div>
@@ -1371,7 +1380,7 @@ export default function MarketInsights({
                       onTrigger: () => dispatchInsightsChat({
                         prompt: buildGapStudyPrompt({
                           skill: selectedSkill.label,
-                          count: selectedSkill.count,
+                          count: selectedSkill.missingProofJobCount > 0 ? selectedSkill.missingProofJobCount : selectedSkill.count,
                           goal: displayGoal,
                           locale,
                         }),
@@ -1467,7 +1476,7 @@ export default function MarketInsights({
 
           {sortedCompanies.length === 0 ? (
             <p className="ca-meta">{t('insights.companyPulseEmpty')}</p>
-          ) : companyView === 'heatmap' && hasHeatmapMatrix && chartMod?.CompanyTrackHeatmapChart ? (
+          ) : companyView === 'heatmap' && hasHeatmapMatrix && !chartLoadError && chartMod?.CompanyTrackHeatmapChart ? (
             <chartMod.CompanyTrackHeatmapChart
               companies={heatmapCompanies}
               tracks={heatmapTracks}

@@ -2530,7 +2530,7 @@ test('OR-language clause (Python/C++/Rust 等至少一种) never emits false C++
 test('normalizeSearchIntent and ProfileStore strip redundant leading cities from existing v2 profiles', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'niuma-stale-goal-'))
   try {
-    const store = new ProfileStore(dir, { goal: '', searchTerms: [], targetCities: [] })
+    const store = new ProfileStore({ dir, defaultConfig: { goal: '', searchTerms: [], targetCities: [] } })
     await store.init()
     await store.transact(view => {
       view.config.goal = '上海 / 北京 / 远程的 AI 基础设施与 Agent 平台资深工程师'
@@ -2729,7 +2729,10 @@ test('Round 1 review fixes: mandatory lang gap, Remote Sensing intact, real-esta
     { id: 're4', company: 'HomesCo', title: 'Market Research Analyst', jd: 'Macro housing demand research and cap-rate modeling.', location: 'HK' },
   ]
   const reRes = analyzeMarketCorpus({ opportunities: reJobs, allRawOpportunities: reJobs, scope: 'all', locale: 'en' })
-  assert.equal(reRes.companyTrackMatrix.tracks.some(t => /Agent & AI|LLM Algorithms/i.test(t.label)), false, 'Non-tech roles must never be labeled as AI/LLM software tracks')
+  assert.equal(reRes.companyTrackMatrix.source, 'title_cluster', 'Real-estate 4-job corpus must derive dynamic title tracks instead of fallback software buckets')
+  const reLabels = reRes.companyTrackMatrix.tracks.map(t => t.label)
+  assert.ok(reLabels.includes('Real Estate Agent') && reLabels.includes('Market Research'), `Expected Real Estate Agent & Market Research tracks, got ${JSON.stringify(reLabels)}`)
+  assert.equal(reRes.companyTrackMatrix.tracks.some(t => /Agent & AI|LLM Algorithms|Full-Stack/i.test(t.label)), false, 'Non-tech roles must never be labeled as AI/LLM/Full-Stack software tracks')
 
   // 4. "Remote Sensing Scientist" with HK + remotePolicy unset keeps "Remote Sensing Scientist" intact
   const normRS = normalizeSearchIntent({

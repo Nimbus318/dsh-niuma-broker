@@ -24,7 +24,11 @@ export function isFullJdJob(job) {
 export function unwrapMarketReport(entry) {
   if (!entry || typeof entry !== 'object') return null
   if (entry.report && typeof entry.report === 'object') {
-    return { ...entry.report, generatedAt: entry.generatedAt || entry.report.generatedAt || null }
+    return {
+      ...entry.report,
+      generatedAt: entry.generatedAt || entry.report.generatedAt || null,
+      ...(entry.intentKey ? { _intentKey: entry.intentKey } : {}),
+    }
   }
   return entry
 }
@@ -547,7 +551,7 @@ const ROLE_CLUSTERS = [
     shortZh: 'AI 应用/全栈',
     en: 'AI Apps, Full-Stack & Frontend',
     shortEn: 'Apps/Web',
-    titleTerms: ['全栈', 'Full-Stack', 'Full Stack', '前端', 'Frontend', 'Web', '客户端', 'Client', 'iOS', 'Android', 'AI 应用', 'AI应用', 'Applied AI'],
+    titleTerms: ['全栈', 'Full-Stack', 'Full Stack', '前端', 'Frontend', 'Web', '客户端', 'Client Engineer', 'Client Developer', 'Mobile Client', 'iOS', 'Android', 'AI 应用', 'AI应用', 'Applied AI'],
   },
   {
     id: 'data_eval',
@@ -2198,7 +2202,7 @@ function findBaselineSnapshot(history, scope, nowMs, definitionKey = '') {
 
 const TITLE_WRAPPER_RE = /[（(【\[][^）)\]】]{1,28}[）)\]】]/gu
 const TITLE_LEVEL_RE = /\b(?:Senior|Sr\.?|Staff|Principal|Lead|Junior|Chief|Head\s+of|Director|Intern|Associate|P[5-9]|T\d+|I{1,3}|IV)\b|(?:资深|高级|中级|初级|专家|首席|合伙人|实习生?|应届|校招|社招|负责人|主管|总监)/giu
-const TITLE_ROLE_SUFFIX_RE = /(?:研发工程师|开发工程师|算法工程师|测试工程师|工程师|架构师|设计师|产品经理|项目经理|经理|专员|顾问|分析师|科学家|研究员|主管|总监|岗|岗位|方向)$/u
+const TITLE_ROLE_SUFFIX_RE = /(?:研发工程师|开发工程师|算法工程师|测试工程师|工程师|架构师|设计师|产品经理|项目经理|经理|专员|顾问|分析师|科学家|研究员|主管|总监|岗|岗位|方向)|\s+\b(?:Engineer|Developer|Architect|Manager|Specialist|Analyst|Consultant|Designer|Coordinator|Scientist|Representative)$/iu
 const TITLE_STOPWORDS = new Set([
   'engineer', 'developer', 'architect', 'manager', 'specialist', 'analyst', 'consultant',
   'designer', 'coordinator', 'director', 'lead', 'staff', 'principal', 'senior', 'junior',
@@ -2219,7 +2223,7 @@ function extractTitleTrackPhrases(title = '') {
   for (const part of chunks) {
     const norm = part.replace(/\s+/g, ' ').trim()
     const low = norm.toLowerCase()
-    if (norm.length < 2 || norm.length > 22 || TITLE_STOPWORDS.has(low)) continue
+    if (norm.length < 2 || norm.length > 36 || TITLE_STOPWORDS.has(low)) continue
     out.add(norm)
     // Split hybrid prefix + domain noun (e.g., "AI 推理平台" -> also consider compact 2+ char sub-tokens when spaced)
     const spaceParts = norm.split(/\s+/).filter(w => w.length >= 2 && !TITLE_STOPWORDS.has(w.toLowerCase()))
@@ -2619,6 +2623,7 @@ export function analyzeMarketCorpus({
     scope,
     intent: q.intent,
   })
+  const activeAiReport = aiReport && (!aiReport._intentKey || aiReport._intentKey === intentKey) ? aiReport : null
   const seniorSharePct = cohort.length > 0 ? Math.round((seniorCount / cohort.length) * 100) : 0
   const { baseline, historyPoints } = findBaselineSnapshot(history, scope, nowMs, definitionKey)
   const canComputeDelta = Boolean(baseline && Number(baseline.jdCount ?? 0) >= MIN_MARKET_INSIGHT_JDS)
@@ -2734,7 +2739,7 @@ export function analyzeMarketCorpus({
     }
   })
 
-  const aiSkillSeeds = collectAiSkillSeeds(aiReport)
+  const aiSkillSeeds = collectAiSkillSeeds(activeAiReport)
   const existingScoredNames = [...canonicalSpecs, ...dynamicScoredSkills]
   const aiSeedScoredSkills = []
   for (const label of aiSkillSeeds) {
@@ -2804,7 +2809,7 @@ export function analyzeMarketCorpus({
 
   const allScoredSkills = [...canonicalSpecs, ...dynamicScoredSkills, ...aiSeedScoredSkills]
     .map(s => {
-      const aiRole = resolveAiSkillRole(s.label, compactSkillShortLabel(s.label), aiReport)
+      const aiRole = resolveAiSkillRole(s.label, compactSkillShortLabel(s.label), activeAiReport)
       return aiRole ? { ...s, aiRole } : s
     })
     .sort((a, b) => (b.count - a.count) || (b.companyCount - a.companyCount) || a.id.localeCompare(b.id))
@@ -2912,7 +2917,7 @@ export function analyzeMarketCorpus({
 
   // Company × Track Heatmap Matrix (Priority: AI hotTrends -> Statistical title tracks -> ROLE_CLUSTERS fallback)
   const matrixCompanies = sortedCompanyObjs.slice(0, 7)
-  const aiTrendTracks = buildAiTrendTracks(aiReport, cohortFeatures)
+  const aiTrendTracks = buildAiTrendTracks(activeAiReport, cohortFeatures)
   const dynamicTitleTracks = buildDynamicTitleTracks(cohort)
   let matrixSourceKind = 'role_cluster'
   let matrixTracks = []

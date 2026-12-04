@@ -100,5 +100,6 @@ export async function buildMarketChartsBundle({
 }
 
 if (isCliEntry(import.meta.url)) {
-  await Promise.all([buildClientBundle(), buildMarketChartsBundle()])
+  await buildMarketChartsBundle()
+  await buildClientBundle()
 }
