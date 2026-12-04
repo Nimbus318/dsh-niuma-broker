@@ -1851,6 +1851,7 @@
     "companyStaleTag": "久未更新·疑挂岗",
     "companyChurningTag": "开得多关得快",
     "companyCheckStaleBtn": "查上新还是旧岗",
+    "companyCheckSurgeBtn": "排查为什么不匹配",
     "companyCheckChurnBtn": "查扩招还是换人",
     "companyShowMore": "展开其余 {count} 家",
     "companyShowLess": "收起公司列表",

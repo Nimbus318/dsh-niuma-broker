@@ -314,16 +314,46 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
   const stripDraftPunct = s => normDraft(s).replace(/[\p{P}\p{S}\s]+/gu, '')
   const lastSeededPromptBySession = new Map()
   const seededChatDrafts = []
+  const isSeededDraftLine = (line, entry) => {
+    const compactLine = stripDraftPunct(line)
+    if (compactLine.length < 4) return false
+    if (entry.compactParts.some(p => p.length >= 6 && (compactLine === p || compactLine.includes(p) || p.includes(compactLine)))) {
+      return true
+    }
+    return (entry.rawCompactLines || []).some(p => p.length >= 10 && (
+      compactLine.startsWith(p.slice(0, 6)) || compactLine.endsWith(p.slice(-6))
+    ))
+  }
+  const stripSeededDraftPortion = (rawDraft, entry) => {
+    if (rawDraft.includes(entry.rawText)) {
+      return rawDraft.replace(entry.rawText, '').replace(/\n{3,}/gu, '\n\n').trim()
+    }
+    const kept = []
+    for (const line of rawDraft.split(/\r?\n/u)) {
+      if (isSeededDraftLine(line, entry)) {
+        const anchor = (entry.rawAnchorLines || []).find(a => a.length >= 6 && line.indexOf(a) > 0)
+        if (anchor) kept.push(line.slice(0, line.indexOf(anchor)).trimEnd())
+        continue
+      }
+      kept.push(line)
+    }
+    return kept.join('\n').replace(/\n{3,}/gu, '\n\n').trim()
+  }
   const trackSeededDraft = (sid, text, sourceIds = []) => {
     const cleanIds = (Array.isArray(sourceIds) ? sourceIds : []).filter(Boolean)
     const rawText = String(text || '').trim()
-    if (!rawText || !cleanIds.length) return
+    if (!rawText || !cleanIds.length) return null
+    const rawLines = rawText.split(/\r?\n/u).map(s => s.trim()).filter(Boolean)
+    const rawCompactLines = rawLines.map(stripDraftPunct).filter(Boolean)
+    const rawAnchorLines = rawLines.map(s => s.slice(0, 8)).filter(s => s.length >= 6)
     const compactParts = rawText.split(/[\n。；;：:]+/u).map(stripDraftPunct).filter(p => p.length >= 6)
     const fullCompact = stripDraftPunct(rawText)
     if (fullCompact.length >= 6 && !compactParts.includes(fullCompact)) compactParts.push(fullCompact)
     if (!compactParts.length) compactParts.push(rawText)
-    seededChatDrafts.push({ sessionId: String(sid || ''), rawText, compactParts, sourceIds: cleanIds })
+    const entry = { sessionId: String(sid || ''), rawText, rawCompactLines, rawAnchorLines, compactParts, sourceIds: cleanIds }
+    seededChatDrafts.push(entry)
     if (seededChatDrafts.length > 32) seededChatDrafts.shift()
+    return entry
   }
   if (typeof window !== 'undefined') {
     const onForgotten = event => {
@@ -332,12 +362,16 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
       const uiConv = getService(ctx, 'conversation')
       const sr = getService(ctx, 'sidebarRight')
       const mountedSid = String(sr?.mounted?.getSnapshot?.() || '')
+      const rawList = typeof sessions?.list?.getSnapshot === 'function'
+        ? sessions.list.getSnapshot()
+        : (typeof sessions?.list === 'function' ? sessions.list() : [])
+      const listSids = (Array.isArray(rawList) ? rawList : []).map(s => s?.id || s?.sessionId || s)
       for (let i = seededChatDrafts.length - 1; i >= 0; i -= 1) {
         const entry = seededChatDrafts[i]
         if (!sourceMatchesForgotten(entry.sourceIds, forgottenId)) continue
         const targetSids = entry.sessionId
           ? [entry.sessionId]
-          : [mountedSid, ...(typeof sessions?.list === 'function' ? (sessions.list() || []).map(s => s?.id || s?.sessionId || s) : [])].filter(Boolean)
+          : [mountedSid, ...listSids].filter(Boolean)
         let clearedAny = false
         for (const sid of new Set(targetSids)) {
           try {
@@ -345,9 +379,13 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
             const input = binding?.ctx ? uiConv?.input?.for?.(binding.ctx) : null
             const rawDraft = String(input?.state?.getSnapshot?.()?.draft || '')
             const compactDraft = stripDraftPunct(rawDraft)
-            if (rawDraft && entry.compactParts.some(part => (compactDraft ? compactDraft.includes(part) : rawDraft.includes(part)))) {
-              const nextDraft = rawDraft.includes(entry.rawText) ? rawDraft.replace(entry.rawText, '').trim() : ''
-              input?.setDraft?.(nextDraft)
+            const hasSeeded = Boolean(rawDraft) && (
+              rawDraft.includes(entry.rawText)
+              || entry.compactParts.some(part => (compactDraft ? compactDraft.includes(part) : rawDraft.includes(part)))
+              || rawDraft.split(/\r?\n/u).some(line => isSeededDraftLine(line, entry))
+            )
+            if (hasSeeded) {
+              input?.setDraft?.(stripSeededDraftPortion(rawDraft, entry))
               clearedAny = true
             }
           } catch {}
@@ -591,9 +629,14 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
       .filter(Boolean)
       .join(' ')
     if (typeof ws?.startSession === 'function') {
-      ws.startSession(undefined, { prompt: fallbackPrompt, whenDraftExists: 'keep' })
+      const started = ws.startSession(undefined, { prompt: fallbackPrompt, whenDraftExists: 'keep' })
       if (fallbackPrompt && sourceIds.length > 0) {
-        trackSeededDraft(getService(ctx, 'sidebarRight')?.mounted?.getSnapshot?.() || '', fallbackPrompt, sourceIds)
+        const entry = trackSeededDraft(typeof started === 'string' ? started : '', fallbackPrompt, sourceIds)
+        if (started && typeof started.then === 'function' && entry) {
+          void started.then(newSid => {
+            if (typeof newSid === 'string' && newSid) entry.sessionId = newSid
+          }).catch(() => {})
+        }
       }
       return true
     }

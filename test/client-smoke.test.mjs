@@ -855,10 +855,12 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     let openedResumeId = ''
     let routedSourcesTarget = ''
     let startedPayload = null
+    let exploredFilters = []
+    let actCalls = []
     ReactShim.__reset()
     const buildMatureProps = sendToModel => ({
       state: {
-        config: { goal: '上海 / 北京产品运营', careerLevel: '资深', sendToModel },
+        config: { goal: '上海 / 北京产品运营', careerLevel: '资深', sendToModel, mode: 'search', boards: [{ provider: 'greenhouse', slug: 'acme' }] },
         resumes: [{ id: 'r1', title: '产品运营简历', status: 'approved', text: '负责核心业务留存体系建设' }],
         evidence: [
           { id: 'ev-approved', sourceId: 'src-shareable', title: '留存分析项目', text: 'SQL 数据分析留存体系', status: 'approved', shareable: true },
@@ -886,8 +888,10 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
                 totalCompanies: 8,
                 isDay1SeedOnly: false,
                 postSeed7dSeries: [0, 1, 2, 1, 3, 2, 4],
-                postSeedNew7d: 5,
-                postSeedNew7dIds: ['1'],
+                openedPostSeed7d: 5,
+                openedPostSeed7dIds: ['1', '4'],
+                newFit7dCount: 1,
+                newFit7dIds: ['1'],
                 stale14dCount: 7,
                 stale14dIds: ['2'],
                 topCount: 10,
@@ -903,13 +907,12 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
               hasShareableEvidence: true,
               companyFit: {
                 items: [
-                  { company: 'Acme', sampleUrl: 'https://acme.example/jobs/1', openNow: 6, evaluatedCount: 5, topCount: 4, goodCount: 1, fitCount: 5, openedPostSeed7d: 2, opened28d: 3, closed28d: null, stale14dCount: 0, trend: 'active', lowSample: false, fitJobIds: ['1'], allJobIds: ['1'] },
+                  { company: 'Acme', sampleUrl: 'https://acme.example/jobs/1', openNow: 6, evaluatedCount: 5, topCount: 4, goodCount: 1, fitCount: 5, openedPostSeed7d: 2, opened28d: 3, closed28d: null, stale14dCount: 0, trend: 'expanding', lowSample: false, fitJobIds: ['1'], allJobIds: ['1'] },
                   { company: 'SteadyCo', openNow: 5, evaluatedCount: 5, topCount: 2, goodCount: 2, fitCount: 4, openedPostSeed7d: 1, opened28d: 2, closed28d: null, stale14dCount: 0, trend: 'steady', lowSample: false, fitJobIds: ['1'], allJobIds: ['1'] },
                   { company: 'StaleCo', openNow: 4, evaluatedCount: 4, topCount: 0, goodCount: 1, fitCount: 1, openedPostSeed7d: 0, opened28d: 0, closed28d: null, stale14dCount: 4, trend: 'stale', lowSample: false, fitJobIds: ['2'], allJobIds: ['2'] },
                   { company: 'ChurnCo', openNow: 5, evaluatedCount: 5, topCount: 1, goodCount: 1, fitCount: 2, openedPostSeed7d: 3, opened28d: 6, closed28d: 4, stale14dCount: 0, trend: 'churning', lowSample: false, fitJobIds: ['3'], allJobIds: ['3'] },
+                  { company: 'SurgeCo', openNow: 4, evaluatedCount: 4, topCount: 0, goodCount: 0, fitCount: 0, openedPostSeed7d: 3, opened28d: 3, closed28d: null, stale14dCount: 0, trend: 'expanding', lowSample: false, fitJobIds: [], allJobIds: ['4'] },
                   { company: 'PeerCo1', openNow: 3, evaluatedCount: 3, topCount: 1, goodCount: 1, fitCount: 2, openedPostSeed7d: 1, opened28d: 1, closed28d: null, stale14dCount: 0, trend: 'steady', lowSample: true, fitJobIds: ['1'], allJobIds: ['1'] },
-                  { company: 'PeerCo2', openNow: 3, evaluatedCount: 3, topCount: 1, goodCount: 0, fitCount: 1, openedPostSeed7d: 0, opened28d: 1, closed28d: null, stale14dCount: 0, trend: 'steady', lowSample: true, fitJobIds: ['1'], allJobIds: ['1'] },
-                  { company: 'PeerCo3', openNow: 2, evaluatedCount: 2, topCount: 0, goodCount: 1, fitCount: 1, openedPostSeed7d: 0, opened28d: 0, closed28d: null, stale14dCount: 0, trend: 'steady', lowSample: true, fitJobIds: ['1'], allJobIds: ['1'] },
                 ],
                 totalCompanies: 7,
                 hasEvaluated: true,
@@ -950,9 +953,9 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
           all: { activeCount: 55, jdCount: 50 },
         },
       },
-      act: noopAct,
+      act: async (action, args) => { actCalls.push({ action, args }); return { ok: true } },
       busy: '',
-      onExploreJobs: () => {},
+      onExploreJobs: filter => { exploredFilters.push(filter) },
       onOpenJobs: () => {},
       onOpenResume: id => { openedResumeId = id || '' },
       onResumeWithPrompt: () => {},
@@ -969,6 +972,13 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.equal(findAll(lockedTree, n => n.props?.className === 'ca-ins-charts-grid').length, 1, 'Band 3 grid rendered')
     assert.equal(findAll(lockedTree, n => String(n.props?.className || '').includes('ca-ins-resume-card')).length, 1, 'Band 4 resume hits rendered')
 
+    // Refresh data with sendToModel=false runs local board patrol (NEVER market-insight LLM synthesis)
+    const refreshBtn = findAll(lockedTree, n => n.type === 'Button' && (n.props?.children === '刷新数据' || n.props?.children === 'Refresh'))[0]
+    assert.ok(refreshBtn, 'Refresh button rendered')
+    await refreshBtn.props.onClick()
+    assert.equal(actCalls.some(c => c.action === 'market-insight'), false, 'Refresh must NEVER invoke market-insight LLM')
+    assert.deepEqual(actCalls[0], { action: 'run', args: { scope: 'boards' } })
+
     const lockedCtas = findAll(lockedTree, n => n.props?.['data-locked'] === 'true')
     assert.ok(lockedCtas.length >= 4, 'Insights->Chat CTAs render muted/locked when sendToModel=false')
     lockedCtas[0].props.onClick()
@@ -977,6 +987,14 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
 
     ReactShim.__reset()
     const insTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: buildMatureProps(true) } } })
+    const new7dBtn = findAll(insTree, n => n.type === 'button' && n.props?.className === 'ca-ins-pulse-pill')[0]
+    assert.ok(new7dBtn)
+    new7dBtn.props.onClick()
+    assert.deepEqual(exploredFilters.at(-1)?.ids, ['1', '4'], '+N new pill must jump to openedPostSeed7dIds, not fit subset')
+    const staleBtn = findAll(insTree, n => n.type === 'button' && n.props?.className === 'ca-ins-pulse-muted-btn')[0]
+    assert.ok(staleBtn, 'Stale 14d count must be clickable when stale14dIds present')
+    staleBtn.props.onClick()
+    assert.deepEqual(exploredFilters.at(-1)?.ids, ['2'])
     assert.equal(findAll(insTree, n => n.props?.['data-locked'] === 'true').length, 0)
     assert.equal(findAll(insTree, n => typeof n.props?.className === 'string' && n.props.className.includes('ca-ins-help-anchor')).length, 1, 'Scope help tooltip anchor rendered')
     const helpPops = findAll(insTree, n => n.props?.role === 'tooltip' && String(n.props?.className || '').includes('ca-ins-help-pop'))
@@ -1009,14 +1027,25 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.equal(serializedIns.includes('暂无目标岗位引用') || serializedIns.includes('Not cited by target roles yet'), true)
     assert.equal(serializedIns.includes('{quote}') || serializedIns.includes('{city}') || serializedIns.includes('{count}'), false)
 
-    // Company CTAs appear ONLY on anomalous rows (StaleCo + ChurnCo = 2 buttons, never on Acme/SteadyCo/PeerCo)
+    // Company CTAs appear ONLY on anomalous rows (StaleCo + ChurnCo + SurgeCo = 3 buttons, never on Acme/SteadyCo/PeerCo)
     const companyCtas = findAll(insTree, n => n.type === 'button' && String(n.props?.className || '').includes('ca-ins-company-cta'))
-    assert.equal(companyCtas.length, 2, 'Company Chat CTAs gated strictly to anomalous rows')
+    assert.equal(companyCtas.length, 3, 'Company Chat CTAs gated strictly to anomalous rows')
     assert.equal(findAll(insTree, n => String(n.props?.className || '').split(/\s+/).includes('ca-ins-company-row')).length, 6, 'Top 6 companies shown before expand')
+    assert.equal(serializedIns.includes('近期上新活跃') || serializedIns.includes('Active new openings'), true, 'Server trend=expanding maps to active badge')
     assert.equal(serializedIns.includes('久未更新·疑挂岗') || serializedIns.includes('Stale · possibly aged'), true)
     assert.equal(serializedIns.includes('查上新还是旧岗') || serializedIns.includes('New or stale roles?'), true)
     assert.equal(serializedIns.includes('开得多关得快') || serializedIns.includes('High open & close churn'), true)
     assert.equal(serializedIns.includes('查扩招还是换人') || serializedIns.includes('Growth or backfill?'), true)
+    assert.equal(serializedIns.includes('排查为什么不匹配') || serializedIns.includes('Check why 0 fit'), true)
+    companyCtas[2].props.onClick()
+    assert.doesNotMatch(startedPayload.prompt, /两周未更新|aged\/mismatched/, 'surge_no_fit prompt must not mention aged listings')
+
+    // Band 4 tailor button on an independently imported resume must NOT attach unrelated work-evidence sourceIds
+    startedPayload = null
+    const band4Card = findAll(insTree, n => String(n.props?.className || '').includes('ca-ins-resume-card'))[0]
+    const tailorBtn = findAll(band4Card, n => n.type === 'Button')[0]
+    tailorBtn.props.onClick()
+    assert.equal(startedPayload.sourceIds, undefined, 'Independent resume tailor prompt must not tag unrelated shareableEvidence sources')
 
     // Covered skill row has zero action buttons; in_work_only & prioritized gap have max 1 CTA
     const skillRows = findAll(insTree, n => n.props?.className === 'ca-ins-skill-row')

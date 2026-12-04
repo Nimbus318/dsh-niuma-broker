@@ -1637,6 +1637,8 @@ export function computeInsightsV3({
   const funnelGoodIds = []
   const funnelInProgressIds = []
   const newFit7dIds = []
+  const openedPostSeed7dIds = []
+  const stale14dIds = []
   const newFit7dCompanies = new Set()
   const postSeedByDay = new Map()
   const companyFitMap = new Map()
@@ -1665,9 +1667,13 @@ export function computeInsightsV3({
     const isPostSeed7d = !isInitialSeed && Number.isFinite(openedMs) && openedMs >= cutoff7d
     const isJobStale14d = Number.isFinite(lastVerifiedMs) && (nowMs - lastVerifiedMs) >= 14 * DAY_MS
 
-    if (isJobStale14d) stale14dCount += 1
+    if (isJobStale14d) {
+      stale14dCount += 1
+      if (stale14dIds.length < 100) stale14dIds.push(job.id)
+    }
     if (isPostSeed7d) {
       openedPostSeed7d += 1
+      if (openedPostSeed7dIds.length < 100) openedPostSeed7dIds.push(job.id)
       const dk = dayKeyInUtc(openedMs)
       postSeedByDay.set(dk, (postSeedByDay.get(dk) || 0) + 1)
     }
@@ -1949,8 +1955,10 @@ export function computeInsightsV3({
     missingProofCount: missingProofIds.length,
     levelGapCount: levelGapIds.length,
     openedPostSeed7d,
+    openedPostSeed7dIds,
     newFit7dCount,
     stale14dCount,
+    stale14dIds,
     staleRatio,
     isDay1SeedOnly,
     postSeed7dSeries,

@@ -19,7 +19,7 @@ import { CareerStore, resumeEvidenceIds, tailorableResumeLines, withFileLock } f
 import { organizeResumeVersions } from './resume-versions.mjs'
 import {
   boardSourceId, canFetchOpportunityDetail, createInterviewIcs, fetchOpportunityDetail,
-  interviewGroupKey, MAX_SOURCES, prepareApplicationHandoff, projectOpportunityStage,
+  interviewGroupKey, MAX_SOURCES, mergeListedSalary, prepareApplicationHandoff, projectOpportunityStage,
   resolveOpportunityDetailTarget, validateBoardSource, validateReceipt,
 } from './opportunities.mjs'
 import {
@@ -1088,14 +1088,16 @@ export async function apply(ctx) {
       try {
         const core = await store.summary()
         const boardsPatrolOn = core.mode === 'search' && (control.config.boards?.length ?? 0) > 0
-        if (auto && (control.config.sendToModel !== true || !boardsPatrolOn)) {
-          return { skipped: true, reason: 'disabled' }
+        if (control.config.sendToModel !== true) {
+          if (auto) return { skipped: true, reason: 'disabled' }
+          throw new Error(isEn ? 'Enable model data sharing in Sources first.' : '请先在「数据与授权」开启允许向模型发送数据。')
         }
+        if (auto && !boardsPatrolOn) return { skipped: true, reason: 'disabled' }
         const { activeBoards, resumeDoc, resumeText, basisResume, visibleJobs } = await buildMarketSnapshotContext(core, loc)
-        // Strict privacy boundary: NEVER send private (`shareable !== true`) or pending/unapproved evidence to the model.
-        const shareableEvidence = (core.evidence ?? []).filter(isShareableEvidence)
+        // Strict privacy boundary: NEVER send private (`shareable !== true`) or revoked/ungranted evidence to the model.
+        const shareableEvidence = (core.evidence ?? []).filter(e => isShareableEvidence(e) && canIngest({ ...core, mode: 'observe' }, e.sourceId, e.projectId))
         const shareableEvIds = new Set(shareableEvidence.map(e => e.id))
-        const shareableReflections = (core.reflections ?? []).filter(r => isShareableReflection(r, shareableEvIds))
+        const shareableReflections = (core.reflections ?? []).filter(r => isShareableReflection(r, shareableEvIds) && (!r.sourceId || canIngest({ ...core, mode: 'observe' }, r.sourceId, r.projectId)))
         const analysis = analyzeMarketCorpus({
           opportunities: visibleJobs,
           allRawOpportunities: control.opportunities,
@@ -1160,7 +1162,7 @@ export async function apply(ctx) {
           return !revokedSourceIds.has(srcId)
         })
         const atRevision = revision
-        const llmConfig = llmCallConfig(control.config, resolvedModel, { sendToModel: true })
+        const llmConfig = llmCallConfig(control.config, resolvedModel)
         const input = buildMarketInsightInput({
           analysis,
           goal: control.config.goal,
@@ -1726,14 +1728,17 @@ export async function apply(ctx) {
     })
     await commit(next => {
       const existing = Array.isArray(next.pendingOpportunities) ? next.pendingOpportunities.slice() : []
-      for (const entry of normalized) {
+      normalized.forEach((entry, i) => {
+        let priorSalary = ''
         const filtered = existing.filter(item => {
-          const itemSeed = item.seedKey || createStagingSeed(item)
-          return item.id !== entry.id && itemSeed !== entry.seedKey && !(entry.url && item.url === entry.url)
+          const same = item.id === entry.id || (item.seedKey || createStagingSeed(item)) === entry.seedKey || Boolean(entry.url && item.url === entry.url)
+          if (same && !priorSalary) priorSalary = item.listedSalary || ''
+          return !same
         })
-        existing.length = 0
-        existing.push(...filtered, entry)
-      }
+        const listedSalary = mergeListedSalary(priorSalary, entry.listedSalary)
+        normalized[i] = listedSalary ? { ...entry, listedSalary } : entry
+        existing.splice(0, existing.length, ...filtered, normalized[i])
+      })
       next.pendingOpportunities = existing.slice(-30)
     })
     publish('opportunity.staged', { count: normalized.length })
@@ -3658,7 +3663,7 @@ ${uiLanguageDirective(loc)}`, {
       isSendToModelAllowed: () => !closed && control.config.sendToModel === true && pendingSendToModelOff === 0,
       getGateEpoch: () => revision, store, inspector,
       proposeProgress: (args, loc) => proposeProgressIntake(args, loc),
-      readMarketInsights: async opts => readMarketInsightsFromHost({ ...opts, core: await store.summary(), control, buildMarketSnapshotContext, analyzeMarketCorpus }),
+      readMarketInsights: async opts => readMarketInsightsFromHost({ ...opts, core: await store.summary(), control, buildMarketSnapshotContext, analyzeMarketCorpus, canIngest }),
       getLocale: () => activeLocale(),
     })
     const runBackgroundLoop = () => {

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { boardSourceId, collectOpportunities, MAX_SOURCES, validateBoardSource } from './opportunities.mjs'
+import { boardSourceId, collectOpportunities, MAX_SOURCES, mergeListedSalary, validateBoardSource } from './opportunities.mjs'
 import {
   extractEvidence, isLowSignalEpisode, modelRoute, observedInputs,
   resolveSessionProjects, SESSION_SOURCE, WORKSPACE_SCOPE_PREFIX,
@@ -896,12 +896,15 @@ export function mergeBoards(next, board) {
   for (const job of next.opportunities) {
     const current = seen.get(job.id)
     if (current) {
+      const listedSalary = mergeListedSalary(job.listedSalary, current.listedSalary)
       const merged = {
         ...current,
         ...(job.initialSeed ? { initialSeed: true } : {}),
+        ...(listedSalary ? { listedSalary } : {}),
         jd: current.jd?.trim() ? current.jd : (job.jd || ''),
         firstSeenAt: job.firstSeenAt,
       }
+      if (!listedSalary) delete merged.listedSalary
       if (!current.oneOff) delete merged.oneOff
       const currentTrim = (current.jd || '').trim()
       const jobTrim = (job.jd || '').trim()

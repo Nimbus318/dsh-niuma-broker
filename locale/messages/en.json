@@ -1851,6 +1851,7 @@
     "companyStaleTag": "Stale · possibly aged",
     "companyChurningTag": "High open & close churn",
     "companyCheckStaleBtn": "New or stale roles?",
+    "companyCheckSurgeBtn": "Check why 0 fit",
     "companyCheckChurnBtn": "Growth or backfill?",
     "companyShowMore": "Show {count} more",
     "companyShowLess": "Show fewer companies",

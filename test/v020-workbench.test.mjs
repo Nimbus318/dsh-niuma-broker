@@ -1451,6 +1451,50 @@ test('career_broker_read_market_insights enforces shareable-only isolation, gate
   assert.ok(recalParsed.recalibration?.all)
   assert.ok(recalParsed.recalibration.all.activeCount >= recalParsed.recalibration.target.activeCount)
 
+  // Narrowing source projects removes prior project's shareable evidence and linked reflections from insights tool
+  await callPost('action', {
+    action: 'configure',
+    config: { mode: 'observe', sources: [{ id: 'github', projects: ['proj-a', 'proj-b'] }, { id: 'manual', projects: ['personal'] }] },
+  })
+  const projAIng = await callPost('action', {
+    action: 'ingest',
+    event: {
+      id: 'ev-proj-a',
+      sourceId: 'github',
+      projectId: 'proj-a',
+      kind: 'commit',
+      occurredAt: '2026-12-01T10:00:00.000Z',
+      evidence: [{ title: 'PROJ_A_REMOVED_GRANT_TITLE', text: 'Built CUDA profiler in proj-a' }],
+    },
+  })
+  const projAEvId = projAIng.data.result?.evidence?.[0]?.id
+  assert.ok(projAEvId)
+  await callPost('action', { action: 'review', id: projAEvId, decision: 'approve', shareable: true })
+  const projARefl = await callPost('action', {
+    action: 'reflect',
+    reflection: {
+      sourceId: 'github',
+      projectId: 'proj-a',
+      dimension: 'strength',
+      title: 'PROJ_A_REFL_TITLE',
+      text: 'PROJ_A_REFL_BODY',
+      evidenceIds: [projAEvId],
+    },
+  })
+  const projAReflId = projARefl.data.result?.id
+  if (projAReflId) {
+    await callPost('action', { action: 'review', id: projAReflId, kind: 'reflection', decision: 'approve' })
+  }
+  await callPost('action', {
+    action: 'configure',
+    config: { sources: [{ id: 'github', projects: ['proj-b'] }, { id: 'manual', projects: ['personal'] }] },
+  })
+  const afterNarrowJson = await insightsTool.execute({ scope: 'target', focus: 'overview' })
+  assert.doesNotMatch(afterNarrowJson, /PROJ_A_REMOVED_GRANT_TITLE/, 'Evidence from removed project must not leak into insights tool')
+  const afterNarrowGapsJson = await insightsTool.execute({ scope: 'target', focus: 'gaps' })
+  assert.doesNotMatch(afterNarrowGapsJson, /PROJ_A_REMOVED_GRANT_TITLE/, 'Evidence from removed project must not leak into gaps focus')
+  assert.doesNotMatch(afterNarrowGapsJson, /PROJ_A_REFL_TITLE|PROJ_A_REFL_BODY/, 'Reflections from removed project must not leak into gaps focus')
+
   // Unit-level defense-in-depth: formatInsightsToolPayload downgrades non-shareable in_work_only skills
   const { formatInsightsToolPayload } = await import('../src/dsh-workbench-tools.mjs')
   const sanitized = formatInsightsToolPayload({
@@ -1580,7 +1624,22 @@ test('listedSalary persists cleanly through job-add, batch job-add, upsert prese
   assert.equal(updRes.status, 200)
   assert.equal(updRes.data.result.listedSalary, '55-85K×15薪')
 
-  const commitRes = await callPost('action', { action: 'staged-jobs-commit', ids: [updRes.data.result.id] })
+  // 5) Re-staging same URL with empty listedSalary preserves existing staged listedSalary
+  const restageRes = await callPost('action', {
+    action: 'staged-jobs-add',
+    jobs: [{
+      company: 'StageCo',
+      title: 'ML Infra',
+      location: '深圳',
+      url: 'https://stage.example/sal-3',
+      jd: 'GPU 推理框架研发（补充）。',
+      listedSalary: '',
+    }],
+  })
+  assert.equal(restageRes.status, 200)
+  assert.equal(restageRes.data.result.staged[0].listedSalary, '55-85K×15薪', 'Re-staging same URL without salary must preserve captured listedSalary')
+
+  const commitRes = await callPost('action', { action: 'staged-jobs-commit', ids: [restageRes.data.result.staged[0].id] })
   assert.equal(commitRes.status, 200)
   assert.equal(commitRes.data.result.opportunities[0].listedSalary, '55-85K×15薪')
 
@@ -1589,6 +1648,34 @@ test('listedSalary persists cleanly through job-add, batch job-add, upsert prese
   assert.equal(byCompany.get('AcmeSalary')?.listedSalary, '45-65K ×15薪')
   assert.equal(byCompany.get('BatchCo')?.listedSalary, '30-50K·16薪')
   assert.equal(byCompany.get('StageCo')?.listedSalary, '55-85K×15薪')
+
+  // 6) mergeBoards ATS patrol omitting listedSalary preserves captured listedSalary
+  const { mergeBoards } = await import('../src/host-watch.mjs')
+  const nextControl = {
+    config: { searchTerms: [] },
+    opportunities: [{
+      id: 'feishu:acme:101',
+      sourceId: 'feishu:acme',
+      company: 'Acme',
+      title: 'AI Infra',
+      jd: 'K8s',
+      listedSalary: '40-60K×16薪',
+      firstSeenAt: '2026-12-01T00:00:00Z',
+    }],
+    jobMatches: {},
+  }
+  mergeBoards(nextControl, {
+    results: [{ sourceId: 'feishu:acme', status: 'ok', complete: true }],
+    opportunities: [{
+      id: 'feishu:acme:101',
+      sourceId: 'feishu:acme',
+      company: 'Acme',
+      title: 'AI Infra',
+      jd: 'K8s & Go',
+      firstSeenAt: '2026-12-04T00:00:00Z',
+    }],
+  })
+  assert.equal(nextControl.opportunities[0].listedSalary, '40-60K×16薪', 'mergeBoards must preserve captured listedSalary when patrol omits it')
 })
 
 test('client bridge & index: TurnArtifacts skips insights hijack, structured { prompt, text, resume, jobs, sourceIds } scrubs on forget', async t => {
@@ -1869,4 +1956,83 @@ test('client bridge & index: TurnArtifacts skips insights hijack, structured { p
   assert.match(mainDraft, /结构化扩目标分析/)
   globalThis.window.dispatchEvent({ type: 'niuma:source-forgotten', detail: { sourceId: 'board:delta' } })
   assert.equal(mainDraft, '', 'startDshSession structured sourceIds must scrub via bridge trackSeededDraft')
+
+  // 5) Multi-session async startSession + sessions.list.getSnapshot() AND handwritten prefix + edited seeded prompt preservation
+  const sessionDrafts = new Map([['sess-A', 'keep-session-A-draft'], ['sess-B', '']])
+  let mountedMulti = 'sess-A'
+  const multiSlots = new Map()
+  const multiCleanup = apply({
+    inject: (deps, fn) => (Array.isArray(deps) && deps.includes('sidebarRightTabs')
+      ? fn({
+        sidebarRightTabs: { register: () => () => {} },
+        slots: {
+          inject: (_s, f) => f(),
+          register: (meta, comp) => { multiSlots.set(`${meta.name}:${meta.key || meta.id}`, { meta, comp }); return () => {} },
+        },
+      })
+      : () => {}),
+    get: k => (k === 'sidebarRight'
+      ? { mounted: { getSnapshot: () => mountedMulti }, openTab() {} }
+      : k === 'sidebarRightTabs'
+        ? { register: () => () => {} }
+        : k === 'uiWorkspace'
+          ? {
+            startSession: (_id, opts) => {
+              sessionDrafts.set('sess-B', opts?.prompt || '')
+            },
+          }
+          : k === 'sessions'
+            ? {
+              list: { getSnapshot: () => [{ id: 'sess-A' }, { id: 'sess-B' }] },
+              binding: sid => ({ ctx: { sid } }),
+            }
+            : k === 'conversation'
+              ? {
+                input: {
+                  for: ctxObj => ({
+                    state: { getSnapshot: () => ({ draft: sessionDrafts.get(ctxObj.sid) || '', occurrences: [] }) },
+                    setDraft: v => { sessionDrafts.set(ctxObj.sid, v) },
+                    canInsertReferences: () => ctxObj.sid !== 'sess-A',
+                  }),
+                requestDraftInitialization: (b, opts) => {
+                  const sid = b?.ctx?.sid || ''
+                  const prev = sessionDrafts.get(sid) || ''
+                  sessionDrafts.set(sid, opts?.whenDraftExists === 'append' && prev ? `${prev}\n${opts.prompt}` : (opts?.prompt || ''))
+                  return 'initialized'
+                },
+                },
+              }
+              : null),
+    slots: {
+      inject: (_s, f) => f(),
+      register: (meta, comp) => { multiSlots.set(`${meta.name}:${meta.key || meta.id}`, { meta, comp }); return () => {} },
+    },
+  })
+  t.after(() => { try { multiCleanup?.() } catch {} })
+  const multiPane = multiSlots.get('sidebar.right.pane.tab:dsh-niuma-broker/workbench').comp({ sessionId: 'sess-A' })
+  const multiWb = (Array.isArray(multiPane.children) ? multiPane.children : [multiPane.children]).find(c => typeof c?.type === 'function')
+  const multiSend = multiWb?.props?.onSendPrompt
+  // sess-A refuses references -> bridge falls back to ws.startSession -> creates sess-B while mountedMulti is still sess-A
+  assert.equal(multiSend({
+    prompt: '调查该公司近 7 天新开岗位是扩招还是补缺',
+    jobs: [{ id: 'j-multi', company: 'CoMulti', title: 'Infra' }],
+    sourceIds: ['board:multi'],
+  }), true)
+  assert.match(sessionDrafts.get('sess-B'), /调查该公司近 7 天新开岗位是扩招还是补缺/)
+  globalThis.window.dispatchEvent({ type: 'niuma:source-forgotten', detail: { sourceId: 'board:multi' } })
+  assert.equal(sessionDrafts.get('sess-B'), '', 'Async new session B must be scrubbed via sessions.list.getSnapshot()')
+  assert.equal(sessionDrafts.get('sess-A'), 'keep-session-A-draft', 'Unrelated session A draft must stay untouched')
+
+  // Handwritten user text survives even when 1 word of the appended seeded prompt is edited before forget
+  sessionDrafts.set('sess-B', '我手写的个人跟进备注')
+  mountedMulti = 'sess-B'
+  const multiPaneB = multiSlots.get('sidebar.right.pane.tab:dsh-niuma-broker/workbench').comp({ sessionId: 'sess-B' })
+  const multiWbB = (Array.isArray(multiPaneB.children) ? multiPaneB.children : [multiPaneB.children]).find(c => typeof c?.type === 'function')
+  assert.equal(multiWbB.props.onSendPrompt({
+    prompt: '请对照目标岗位 JD 帮我检查主简历并给出可落地的修改建议',
+    sourceIds: ['src-tailor'],
+  }), true)
+  sessionDrafts.set('sess-B', sessionDrafts.get('sess-B').replace('可落地的', '简洁的'))
+  globalThis.window.dispatchEvent({ type: 'niuma:source-forgotten', detail: { sourceId: 'src-tailor' } })
+  assert.equal(sessionDrafts.get('sess-B'), '我手写的个人跟进备注', 'Handwritten draft prefix must survive when edited seeded prompt is scrubbed')
 })

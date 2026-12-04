@@ -1,6 +1,5 @@
 import React from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
-import { AiTraceCard, useTrackedOperation } from './AiActivity.jsx'
 import CompanyAvatar from './CompanyAvatar.jsx'
 import { EmptySearchEmblem, ResumeChipBadge } from './Emblems.jsx'
 import { readableDate } from './shared.js'
@@ -71,10 +70,16 @@ function buildCompanyAnomalyPrompt({ company, kind, openNow, openedPostSeed7d, s
     if (kind === 'churning') {
       return `Notice on ${company}: ${openedPostSeed7d || openNow} recent openings and ${closed28d ?? 0} closed in 28d (fit: ${fitCount})${goal ? ` for ${goal}` : ''}. Help check these listings and distinguish real headcount expansion from churn/backfill before I invest time.`
     }
+    if (kind === 'surge_no_fit') {
+      return `Notice on ${company}: ${openedPostSeed7d} newly added roles in 7d (${openNow} open total), yet 0 currently match my target${goal ? ` (${goal})` : ''}. Help inspect why these new openings don't align—is the company hiring a different track/level, or should I adjust my search scope or resume framing?`
+    }
     return `Notice on ${company}: ${openNow} open roles (${stale14dCount} unchanged 14d+, ${openedPostSeed7d} new in 7d, fit: ${fitCount})${goal ? ` for ${goal}` : ''}. Help check whether these are fresh openings or aged/mismatched listings.`
   }
   if (kind === 'churning') {
     return `看到「${company}」最近新开与关闭都比较多（当前在招 ${openNow} 岗、近 28 天关闭 ${closed28d ?? 0} 岗、对口适合 ${fitCount} 岗）${goal ? `，我的目标是 ${goal}` : ''}。帮我对照看看这是业务扩招还是频繁换人补缺，值不值得重点跟进。`
+  }
+  if (kind === 'surge_no_fit') {
+    return `看到「${company}」近 7 天新开了 ${openedPostSeed7d} 个岗位（当前共在招 ${openNow} 岗），但目前没有匹配我目标的岗位${goal ? `（我的目标：${goal}）` : ''}。帮我排查一下是新开岗位方向/职级不对口，还是我的搜索词或简历表达可以调整。`
   }
   return `看到「${company}」当前在招 ${openNow} 岗（近 7 天新开 ${openedPostSeed7d} 岗，两周未更新 ${stale14dCount} 岗，对口适合 ${fitCount} 岗）${goal ? `，我的目标是 ${goal}` : ''}。帮我排查一下这里面哪些是真正在招的新岗、哪些可能是久未更新的旧岗。`
 }
@@ -129,9 +134,10 @@ function getCompanySignal(comp, hasEvaluated, day1SeedOnly) {
   const fitCount = comp.fitCount ?? 0
   const trend = comp.trend || ''
 
-  const hasExplicitNonSeedTrend = trend === 'stale' || trend === 'churning' || trend === 'active' || trend === 'up'
+  const hasExplicitNonSeedTrend = trend === 'stale' || trend === 'churning' || trend === 'expanding' || trend === 'active' || trend === 'up' || trend === 'steady'
   const isDay1 = !hasExplicitNonSeedTrend && Boolean(
-    day1SeedOnly
+    comp.isDay1SeedOnly
+    || day1SeedOnly
     || trend === 'seed'
     || (!hasEvaluated && openedPostSeed7d === 0 && opened28d === 0 && stale14dCount === 0 && closed28d == null),
   )
@@ -144,7 +150,9 @@ function getCompanySignal(comp, hasEvaluated, day1SeedOnly) {
     || (openedPostSeed7d === 0 && openNow >= 3 && stale14dCount / Math.max(1, openNow) >= 0.5)
   )
   const isSurgeNoFit = !isDay1 && openedPostSeed7d >= 3 && fitCount === 0
-  const isActive = !isDay1 && !isChurning && !isStale && (trend === 'active' || trend === 'up' || openedPostSeed7d >= 2)
+  const isActive = !isDay1 && !isChurning && !isStale && (
+    trend === 'expanding' || trend === 'active' || trend === 'up' || openedPostSeed7d >= 2
+  )
 
   let tagKey = 'insights.companySteadyTag'
   let tagTone = 'is-steady'
@@ -187,6 +195,7 @@ export default function MarketInsights({
   const [cityExpanded, setCityExpanded] = React.useState(false)
   const [skillExpanded, setSkillExpanded] = React.useState(false)
   const [addingCityId, setAddingCityId] = React.useState('')
+  const [refreshing, setRefreshing] = React.useState(false)
   const [isNarrowContainer, setIsNarrowContainer] = React.useState(false)
 
   React.useEffect(() => {
@@ -230,43 +239,32 @@ export default function MarketInsights({
     return found || { id: basisId, title: radar.basisResume.title || '' }
   }, [radar?.basisResume?.id, radar?.basisResume?.title, state?.resumes])
 
-  const insightOp = useTrackedOperation(act, {
-    scopeKey: `market-insight:${scope}`,
-    nonBlocking: true,
-    serverOps: state?.activeOperations,
-  })
+  const basisResumeSourceIds = React.useMemo(() => {
+    if (!basisResumeObj) return []
+    return [...new Set([
+      ...list(basisResumeObj.evidenceIds).map(eid => evidenceSourceById.get(eid)),
+      ...list(basisResumeObj.provenance?.sourceIds),
+      basisResumeObj.sourceId,
+    ].filter(Boolean))]
+  }, [basisResumeObj, evidenceSourceById])
 
-  const fallbackRunningActivity = React.useMemo(() => {
-    if (!radar?.running) return null
-    const serverMatch = list(state?.activeOperations).find(op => op?.kind === 'market-insight')
-    if (serverMatch) return serverMatch
-    return {
-      kind: 'market-insight',
-      phase: 'trends',
-      detail: t('insights.generatingTraceTitle'),
-      startedAt: Date.now(),
-    }
-  }, [radar?.running, state?.activeOperations, t])
-
-  const liveActivity = (insightOp.activity && insightOp.activity.phase !== 'ready')
-    ? insightOp.activity
-    : fallbackRunningActivity
-
-  const running = insightOp.running || Boolean(radar?.running)
+  const running = refreshing || busy === 'run' || Boolean(radar?.running)
   const totalActiveCount = allStats?.activeCount ?? stats?.activeCount ?? 0
   const hasAnyJobs = totalActiveCount > 0 || (v3?.companyFit?.items?.length ?? v3?.companyPulse?.items?.length ?? 0) > 0
 
   const refreshInsights = async () => {
-    if (running) return
-    await insightOp.run(
-      'market-insight',
-      { scope, force: true },
-      {
-        kind: 'market-insight',
-        label: scope === 'target' ? t('insights.scopeTarget') : t('insights.scopeAll'),
-        toast: t('insights.toastUpdated'),
-      },
-    )
+    if (running || busy) return
+    setRefreshing(true)
+    try {
+      if (config.mode === 'search' && list(config.boards).length > 0) {
+        await act?.('run', { scope: 'boards' }, t('insights.toastUpdated'))
+      } else {
+        await act?.reload?.()
+        act?.notify?.(t('insights.toastUpdated'))
+      }
+    } finally {
+      setRefreshing(false)
+    }
   }
 
   const jumpToTermJobs = (term, explicitIds = null) => {
@@ -280,7 +278,10 @@ export default function MarketInsights({
       onSources?.('model')
       return
     }
-    const allowedSources = new Set(shareableEvidence.map(e => e.sourceId).filter(Boolean))
+    const allowedSources = new Set([
+      ...shareableEvidence.map(e => e.sourceId),
+      ...basisResumeSourceIds,
+    ].filter(Boolean))
     const cleanSourceIds = [...new Set(list(sourceIds).filter(sid => sid && allowedSources.has(sid)))]
     const idSet = new Set(list(jobIds).filter(Boolean))
     const matchedJobs = idSet.size > 0
@@ -419,8 +420,13 @@ export default function MarketInsights({
     .map(pt => (typeof pt === 'number' ? pt : Number(pt?.added ?? pt?.count ?? pt?.value ?? 0)))
     .filter(n => Number.isFinite(n))
   const isDay1SeedOnly = Boolean(rawPulse.isDay1SeedOnly)
-  const postSeedNew7d = rawPulse.postSeedNew7d ?? rawPulse.newPostSeed7d ?? rawPulse.new7d ?? rawFunnel.newFit7dCount ?? 0
-  const postSeedNew7dIds = list(rawPulse.postSeedNew7dIds ?? rawPulse.newPostSeed7dIds ?? rawFunnel.newFit7dIds)
+  const hasPulseOpened = rawPulse.openedPostSeed7d != null || rawPulse.postSeedNew7d != null || rawPulse.newPostSeed7d != null
+  const postSeedNew7d = hasPulseOpened
+    ? Number(rawPulse.openedPostSeed7d ?? rawPulse.postSeedNew7d ?? rawPulse.newPostSeed7d ?? 0)
+    : (rawPulse.new7d ?? rawFunnel.newFit7dCount ?? 0)
+  const postSeedNew7dIds = list(
+    rawPulse.openedPostSeed7dIds ?? rawPulse.postSeedNew7dIds ?? rawPulse.newPostSeed7dIds ?? (hasPulseOpened ? [] : rawFunnel.newFit7dIds),
+  )
   const stale14dCount = rawPulse.stale14dCount ?? 0
   const stale14dIds = list(rawPulse.stale14dIds)
   const pulseFitIds = list(rawPulse.fitIds ?? rawFunnel.fitIds)
@@ -529,7 +535,7 @@ export default function MarketInsights({
   }
 
   const nextAction = v3?.nextAction ?? { kind: 'need_eval' }
-  const canRefresh = (stats?.jdCount ?? 0) > 0 || totalActiveCount > 0
+  const canRefresh = list(config.boards).length > 0 || (stats?.jdCount ?? 0) > 0 || totalActiveCount > 0
 
   const rh = v3?.resumeHighlights
   const showResumeHighlights = Boolean(
@@ -889,14 +895,6 @@ export default function MarketInsights({
         </div>
       )}
 
-      {liveActivity && (
-        <AiTraceCard
-          activity={liveActivity}
-          title={liveActivity.phase === 'error' ? t('insights.generateFailed') : t('insights.generatingTraceTitle')}
-          onDismiss={insightOp.dismiss}
-        />
-      )}
-
       {/* Band 1: Market Pulse + Single Best Next Move */}
       <section className="ca-ins-pulse-band" aria-label={t('insights.pulseAria')}>
         {pulseEvaluatedCount === 0 ? (
@@ -1246,7 +1244,11 @@ export default function MarketInsights({
                       {sig.isAnomalous && (
                         <div className="ca-ins-company-row-foot">
                           {renderChatBtn({
-                            label: sig.isChurning ? t('insights.companyCheckChurnBtn') : t('insights.companyCheckStaleBtn'),
+                            label: sig.isChurning
+                              ? t('insights.companyCheckChurnBtn')
+                              : (sig.anomalyKind === 'surge_no_fit'
+                                ? t('insights.companyCheckSurgeBtn')
+                                : t('insights.companyCheckStaleBtn')),
                             className: 'ca-ins-company-cta',
                             onTrigger: () => dispatchInsightsChat({
                               prompt: buildCompanyAnomalyPrompt({
@@ -1444,7 +1446,7 @@ export default function MarketInsights({
                 }),
                 jobIds: missingProofIds.length > 0 ? missingProofIds : pulseFitIds,
                 includeResume: true,
-                sourceIds: shareableEvidence.map(e => e.sourceId).filter(Boolean),
+                sourceIds: basisResumeSourceIds,
               }),
             })}
           </div>

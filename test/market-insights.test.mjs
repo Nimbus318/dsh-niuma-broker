@@ -329,6 +329,13 @@ test('host exposes live marketRadar, generates market-insight report, and purges
   assert.equal(gen.status, 200)
   assert.equal(gen.data.result.report.headline, 'AI Infra 市场向 Agent 沙箱与推理优化集中')
 
+  // Manual market-insight MUST refuse when sendToModel=false without calling LLM
+  await act({ action: 'configure', config: { sendToModel: false } })
+  const blockedManual = await act({ action: 'market-insight', scope: 'target', force: true })
+  assert.equal(blockedManual.status, 400)
+  assert.match(String(blockedManual.data?.error || ''), /send|发送/)
+  await act({ action: 'configure', config: { sendToModel: true } })
+
   const after = await getState()
   assert.ok(after.marketRadar.reports.target?.report?.headline)
   assert.ok(after.marketRadar.target.history.length >= 1)

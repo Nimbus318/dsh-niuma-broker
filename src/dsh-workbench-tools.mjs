@@ -9,22 +9,34 @@ function matchesInsightsTopic(text, topicLower) {
   return String(text || '').toLowerCase().includes(topicLower)
 }
 
+function isItemSourceAuthorized(item, sources, canIngest = null, core = null) {
+  if (!item) return false
+  if (!item.sourceId) return true
+  if (typeof canIngest === 'function' && core) {
+    return canIngest({ ...core, mode: 'observe' }, item.sourceId, item.projectId)
+  }
+  if (!Array.isArray(sources)) return true
+  return sources.some(s => s && !s.revokedAt && s.id === item.sourceId
+    && Array.isArray(s.projects) && (s.projects.includes('*') || s.projects.includes(item.projectId)))
+}
+
 export function formatInsightsToolPayload(rawData, { scope = 'target', focus = 'overview', topic = '', locale = 'zh' } = {}) {
   const normScope = scope === 'all' ? 'all' : 'target'
   const normFocus = VALID_INSIGHTS_FOCUS.has(focus) ? focus : 'overview'
   const cleanTopic = String(topic || '').trim().slice(0, 80)
   const topicLower = cleanTopic.toLowerCase()
+  const rawSources = Array.isArray(rawData?.sources) ? rawData.sources : null
 
   const rawEv = Array.isArray(rawData?.shareableEvidence)
     ? rawData.shareableEvidence
     : (Array.isArray(rawData?.evidence) ? rawData.evidence : [])
-  const safeEvidence = rawEv.filter(isShareableEvidence)
+  const safeEvidence = rawEv.filter(e => isShareableEvidence(e) && (!rawSources || isItemSourceAuthorized(e, rawSources)))
   const safeEvIds = new Set(safeEvidence.map(e => e.id).filter(Boolean))
   const safeEvTitles = new Set(safeEvidence.map(e => String(e.title || '').trim()).filter(Boolean))
   const rawRefl = Array.isArray(rawData?.shareableReflections)
     ? rawData.shareableReflections
     : (Array.isArray(rawData?.reflections) ? rawData.reflections : [])
-  const safeReflections = rawRefl.filter(r => isShareableReflection(r, safeEvIds))
+  const safeReflections = rawRefl.filter(r => isShareableReflection(r, safeEvIds) && (!rawSources || isItemSourceAuthorized(r, rawSources)))
 
   // If caller already passed a pre-shaped payload, strip any unsafe evidence/reflections and return.
   if (rawData && typeof rawData === 'object' && rawData.marketPulse && rawData.goalContext && !rawData.v3 && !rawData.targetAnalysis && !rawData.allAnalysis) {
@@ -273,6 +285,7 @@ export async function readMarketInsightsFromHost({
   control,
   buildMarketSnapshotContext,
   analyzeMarketCorpus,
+  canIngest = null,
   scope = 'target',
   focus = 'overview',
   locale = 'zh',
@@ -281,9 +294,14 @@ export async function readMarketInsightsFromHost({
   const normScope = scope === 'all' ? 'all' : 'target'
   const normFocus = VALID_INSIGHTS_FOCUS.has(focus) ? focus : 'overview'
   const { activeBoards, resumeText, basisResume, visibleJobs } = await buildMarketSnapshotContext(core, loc)
-  const shareableEvidence = (core?.evidence ?? []).filter(isShareableEvidence)
+  const rawSources = Array.isArray(core?.sources) ? core.sources : null
+  const shareableEvidence = (core?.evidence ?? []).filter(
+    e => isShareableEvidence(e) && isItemSourceAuthorized(e, rawSources, canIngest, core),
+  )
   const shareableEvIds = new Set(shareableEvidence.map(e => e.id).filter(Boolean))
-  const shareableReflections = (core?.reflections ?? []).filter(r => isShareableReflection(r, shareableEvIds))
+  const shareableReflections = (core?.reflections ?? []).filter(
+    r => isShareableReflection(r, shareableEvIds) && isItemSourceAuthorized(r, rawSources, canIngest, core),
+  )
   const runCorpus = targetScope => analyzeMarketCorpus({
     opportunities: visibleJobs,
     allRawOpportunities: control?.opportunities ?? [],
