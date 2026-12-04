@@ -241,7 +241,7 @@ test('JD highlighter works dynamically across Finance, Legal, Medical & Supply C
   const signals = buildUserJdSignals({
     resumes: [{ status: 'approved', text: '# 李四\n8年财务主管，持有 CPA，精通 IFRS、合并报表与 SAP。' }],
     evidence: [{ status: 'approved', title: '跨国税务筹划', text: '主导海外子公司税务筹划与合同审核。' }],
-    config: { goal: '上海 合规财务与知识产权管理', searchTerms: ['S&OP'] },
+    config: { goal: '上海 合规财务与知识产权', searchTerms: ['S&OP'] },
     job: { company: 'MedGroup', title: '合规财务专家', jd: nonTechJd },
     tailoredGaps: '简历暂缺「IATF16949」与 院感防控 经验。',
   })
@@ -326,4 +326,95 @@ test('JD highlighter works dynamically across Finance, Legal, Medical & Supply C
     job: { company: 'RetailCo', title: 'Ops', jd: roleJd },
   }))
   assert.deepEqual(roleRes.summary.matched, [], 'stripped role/system suffixes must not cause false 2-char matches')
+
+  // Round 2 P1 regressions (Codex + Grok):
+  // A) Unacquired license ("尚未取得...") & email address ("julia@acme.com") never turn into false resume matches
+  const credRes = annotateJd('持有医师执业资格证书。要求熟悉 Julia。', buildUserJdSignals({
+    resumes: [{ status: 'approved', text: '联系人：julia@acme.com\n尚未取得医师执业资格证书。' }],
+    job: { company: 'Clinic', title: 'Doctor', jd: '持有医师执业资格证书。要求熟悉 Julia。' },
+    tailoredGaps: '尚未取得「医师执业资格」。',
+  }))
+  assert.deepEqual(credRes.summary.matched, [], '尚未取得 credential & email prefix must not match')
+  assert.ok(credRes.summary.gaps.some(g => g.term === '医师执业资格'), '医师执业资格 remains in gaps')
+
+  // B) Comma-joined negative list vs sentence period / "without" / "lack ... but ..." contrast
+  assert.deepEqual(
+    annotateJd('Python, Phlebotomy and Triage required.', buildUserJdSignals({
+      resumes: [{ status: 'approved', text: 'No experience with python, phlebotomy or triage.' }],
+      job: { jd: 'Python, Phlebotomy and Triage required.' },
+    })).summary.matched,
+    [],
+    'comma-separated negative list must suppress all listed items',
+  )
+  assert.deepEqual(
+    annotateJd('Python and Rust required.', buildUserJdSignals({
+      resumes: [{ status: 'approved', text: 'I use Python daily. No experience with Rust.' }],
+      job: { jd: 'Python and Rust required.' },
+    })).summary.matched.map(m => m.term),
+    ['Python'],
+    'period cleanly terminates prior positive clause before No experience with ...',
+  )
+  assert.deepEqual(
+    annotateJd('Kubernetes and Docker required.', buildUserJdSignals({
+      resumes: [{ status: 'approved', text: 'Kubernetes without prior Docker experience in production.' }],
+      job: { jd: 'Kubernetes and Docker required.' },
+    })).summary.matched.map(m => m.term),
+    ['Kubernetes'],
+    'Kubernetes before without stays matched while Docker after without is suppressed',
+  )
+  assert.deepEqual(
+    annotateJd('Python required for this role.', buildUserJdSignals({
+      resumes: [{ status: 'approved', text: 'Python skills lack documentation but are strong.' }],
+      job: { jd: 'Python required for this role.' },
+    })).summary.matched.map(m => m.term),
+    ['Python'],
+    'clause before lack stays matched',
+  )
+
+  // C) Rejected location in goal ("Hybrid only, no Remote work.") never highlights Remote
+  const locFocused = annotateJd('Location: Remote or Hybrid.', buildUserJdSignals({
+    config: { goal: 'Hybrid only, no Remote work.' },
+    job: { jd: 'Location: Remote or Hybrid.' },
+  })).summary.focused.map(f => f.term)
+  assert.deepEqual(locFocused, ['Hybrid'], 'negated Remote must not focus')
+
+  // D) 2-letter TitleCase tools (Qt, Rx, Go) match cleanly
+  const twoCharMatched = annotateJd('Experience with Qt and Go required.', buildUserJdSignals({
+    resumes: [{ status: 'approved', text: 'Built desktop tools in Qt and services in Go.' }],
+    job: { jd: 'Experience with Qt and Go required.' },
+  })).summary.matched.map(m => m.term).sort()
+  assert.deepEqual(twoCharMatched, ['Go', 'Qt'], '2-char TitleCase tools Qt and Go must match')
+
+  // E) CJK word integrity & length >= 13 & no prefix/suffix over-stripping
+  assert.deepEqual(
+    annotateJd('负责地营销推广。', buildUserJdSignals({
+      resumes: [{ status: 'approved', text: '擅长旅游目的地营销。' }],
+      job: { jd: '负责地营销推广。' },
+    })).summary.matched,
+    [],
+    '旅游目的地营销 must not split on 的 to match 地营销',
+  )
+  assert.deepEqual(
+    annotateJd('要求精通大规模分布式数据库性能调优。', buildUserJdSignals({
+      resumes: [{ status: 'approved', text: '擅长大规模分布式数据库性能调优。' }],
+      job: { jd: '要求精通大规模分布式数据库性能调优。' },
+    })).summary.matched.map(m => m.term),
+    ['大规模分布式数据库性能调优'],
+    '13-char exact CJK skill must match intact',
+  )
+  for (const [resumeLine, jdLine] of [
+    ['熟悉财务的系统建设。', '公司财务状况稳定。'],
+    ['推进报销的流程优化。', '财务报销及时。'],
+    ['负责供应链管理工作。', '熟悉供应链上下游协同。'],
+    ['主导客户关系管理。', '客户关系维护。'],
+    ['负责生产环境安全。', '重视安全保障与合规。'],
+    ['负责线上环境监控。', '需要监控告警能力。'],
+    ['生产环境合规整改。', '熟悉合规要求。'],
+  ]) {
+    assert.deepEqual(
+      annotateJd(jdLine, buildUserJdSignals({ resumes: [{ status: 'approved', text: resumeLine }], job: { jd: jdLine } })).summary.matched,
+      [],
+      `"${resumeLine}" must not falsely match "${jdLine}"`,
+    )
+  }
 })

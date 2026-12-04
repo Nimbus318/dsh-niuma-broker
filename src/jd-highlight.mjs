@@ -39,7 +39,7 @@ const ASCII_STOPWORDS = new Set([
   'org', 'net', 'email', 'example', 'github', 'linkedin',
   'looking', 'seeking', 'closing', 'cross-functional', 'go-to-market', 'real-time', 'long-term', 'short-term',
   'day-to-day', 'hands-on', 'end-to-end', 'fast-paced', 'passion', 'passionate',
-  'in', 'at', 'as', 'on', 'to', 'of', 'by', 'or', 'if', 'is', 'it', 'an', 'be', 'do', 'we', 'my', 'so', 'up',
+  'in', 'at', 'as', 'on', 'to', 'of', 'by', 'or', 'if', 'is', 'it', 'an', 'be', 'do', 'we', 'my', 'so', 'up', 'he', 'me', 'us', 'hi', 'oh',
   'able', 'actually', 'although', 'always', 'among', 'another', 'any', 'anyone', 'anything', 'around', 'away',
   'back', 'became', 'become', 'becomes', 'began', 'begin', 'behind', 'below', 'besides', 'better', 'beyond',
   'bring', 'brought', 'came', 'come', 'comes', 'concerning', 'could', 'current', 'currently', 'daily', 'day',
@@ -64,8 +64,8 @@ const ASCII_STOPWORDS = new Set([
 
 const ZH_PREFIXES = [
   '熟练掌握', '熟练使用', '熟练运用', '深入理解', '深刻理解', '独立完成', '独立负责', '全面负责', '优先考虑',
-  '生产环境', '线上环境', '熟悉的', '良好的', '优秀的', '较强的', '丰富的', '扎实的', '多区域',
-  '生产级', '熟悉', '掌握', '精通', '具备', '拥有', '具有', '持有', '通过', '了解', '擅长', '负责', '主导', '参与', '协助', '能够',
+  '要求具备', '要求熟悉', '要求掌握', '要求精通', '熟悉的', '良好的', '优秀的', '较强的', '丰富的', '扎实的', '多区域',
+  '要求', '需要', '熟悉', '掌握', '精通', '具备', '拥有', '具有', '持有', '通过', '了解', '擅长', '负责', '主导', '参与', '协助', '能够',
   '使用', '运用', '采用', '进行', '开展', '推进', '良好', '优秀', '较强', '丰富', '扎实', '相关', '核心', '主要', '独立',
   '跨部门', '大型', '复杂', '日常', '专业', '资深', '高级',
 ]
@@ -97,9 +97,6 @@ function stripZhEdges(str, list, atEnd) {
       }
     }
     if (!hit) break
-  }
-  if (atEnd && out.endsWith('管理') && out.length >= 5) {
-    out = out.slice(0, -2)
   }
   return out
 }
@@ -163,17 +160,12 @@ function isNearDuplicateCopy(a, b) {
   return overlap / (ba.size + bb.size - overlap) >= 0.72
 }
 
-const NEGATIVE_GAP_CLAUSE_RE = /(?:缺少|缺乏|暂缺|暂无|尚缺|未掌握|未接触|不具备|没有|无相关|\blacks?\b|\bmissing\b|\bwithout\b|\bno\s+experience\b)/iu
-
 function stripGapNegativeClauses(text) {
   if (!text) return ''
   return String(text || '')
-    .split(/([。；;\r\n，,]+)/u)
-    .filter((chunk, idx, arr) => {
-      if (idx % 2 === 1) return true
-      return !NEGATIVE_GAP_CLAUSE_RE.test(chunk)
-    })
-    .join('')
+    .replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}/giu, ' ')
+    .replace(/(?:缺少|缺乏|暂缺|暂无|尚缺|尚未取得|暂未取得|未取得|未获得|未持有|未掌握|未接触|不具备|没有|无相关|不考虑|不要)[^。；;！!？?\r\n，,但]*/gu, ' ')
+    .replace(/\b(?:no\s+experience(?:\s+(?:with|in))?|without|lacks?|missing|not?\s+(?:interested|looking|open)|no\s+(?!\d))[\s\S]*?(?=\.(?:\s|$)|[;!?\r\n]|\b(?:but|however|though|yet)\b|$)/giu, ' ')
 }
 
 function extractDynamicAsciiTerms(text, { allowLowercase = false } = {}) {
@@ -189,7 +181,7 @@ function extractDynamicAsciiTerms(text, { allowLowercase = false } = {}) {
     const isAllCaps = /^[A-Z][A-Z0-9+#&.-]{1,16}$/u.test(clean)
     const hasDigitOrSym = /[0-9+#&.]/u.test(clean)
     const isCamelOrMixed = /[a-z][A-Z]|[A-Z][a-z]+[^a-z\s]*[A-Z]|[A-Z]{2,}-[A-Z]/u.test(clean)
-    const isTitleTool = /^[A-Z][a-z]{2,17}$/u.test(clean) || clean === 'Go'
+    const isTitleTool = /^[A-Z][a-z]{1,17}$/u.test(clean)
     if (isAllCaps || hasDigitOrSym || isCamelOrMixed || isTitleTool || (allowLowercase && clean.length >= 3)) {
       out.add(clean)
     }
@@ -205,7 +197,7 @@ function extractDynamicZhTerms(text) {
     .map(s => s.trim())
     .filter(Boolean)
   for (const seg of segments) {
-    const subs = seg.split(/(?<=[\u4e00-\u9fff]{2})(?:[与和及]|的)(?=[\u4e00-\u9fff]{2})/u).map(s => s.trim()).filter(Boolean)
+    const subs = seg.split(/(?<=[\u4e00-\u9fff]{2})[与和及](?=[\u4e00-\u9fff]{2})/u).map(s => s.trim()).filter(Boolean)
     for (const sub of subs) {
       for (const zm of sub.matchAll(/[\u4e00-\u9fff]{2,24}/gu)) {
         const raw = zm[0].slice(0, 28)
@@ -223,7 +215,7 @@ function extractDynamicZhTerms(text) {
             if (s === prev) break
           }
         }
-        if (/^[\u4e00-\u9fff]{2,12}$/u.test(s) && !ZH_STOPWORDS.has(s)) {
+        if (/^[\u4e00-\u9fff]{2,24}$/u.test(s) && !ZH_STOPWORDS.has(s)) {
           out.add(s)
         }
       }
@@ -294,20 +286,23 @@ export function buildUserJdSignals({
   }
 
   // 1. User's explicit search terms & goal direction (focus)
+  const safeGoalText = stripGapNegativeClauses(goalText)
   for (const term of searchTerms) {
     put(term, 'focus', isEn ? 'From your search keywords' : '来自你的寻岗关键词', 2, { explicit: true })
   }
   for (const loc of LOCATION_TERMS) {
-    if (containsTerm(goalText, loc)) put(loc, 'focus', isEn ? 'Matches your target location' : '符合你的目标工作地点', 2, { explicit: true })
+    if (containsTerm(safeGoalText, loc)) put(loc, 'focus', isEn ? 'Matches your target location' : '符合你的目标工作地点', 2, { explicit: true })
   }
-  const safeGoalText = stripGapNegativeClauses(goalText)
   const safeReflectionText = stripGapNegativeClauses(reflectionText)
   const safeResumeText = stripGapNegativeClauses(resumeText)
   const safeEvidenceText = stripGapNegativeClauses(evidenceText)
 
   const allowLower = Boolean(jdText)
   const jdTerms = jdText
-    ? [...extractDynamicAsciiTerms(jdText, { allowLowercase: true }), ...extractDynamicZhTerms(jdText)]
+    ? [
+        ...extractDynamicAsciiTerms(jdText, { allowLowercase: true }),
+        ...extractDynamicZhTerms(jdText).filter(t => t.length >= 3),
+      ]
     : []
 
   for (const term of new Set([...extractDynamicAsciiTerms(safeGoalText, { allowLowercase: allowLower }), ...extractDynamicZhTerms(safeGoalText), ...jdTerms])) {
