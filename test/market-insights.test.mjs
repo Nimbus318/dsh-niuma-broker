@@ -1608,4 +1608,89 @@ test('dynamic JD audit fixes: isolates duties/boilerplate, preserves credentials
   assert.equal(revokeRes.status, 200)
   const afterRevoke = await harness.call('GET', '/api/career-agent/state')
   assert.equal(afterRevoke.data.marketRadar?.reports?.all, null, 'revoking dynamic-skill-matched note #41 must invalidate saved report')
+
+  // Round 2 Codex audit edge cases:
+  // a) Unlinked note #41 outside recentWorkEvidence? Actually 41 notes without CPA match: newest note 41 is in prompt -> still revoked!
+  const ing41 = await harness.call('POST', '/api/career-agent/action', {
+    action: 'ingest',
+    event: {
+      id: 'ev-dyn-unlinked-last',
+      sourceId: 'manual',
+      projectId: 'personal',
+      kind: 'manual',
+      occurredAt: '2026-11-28T08:00:00.000Z',
+      evidence: [{ title: 'Unlinked newest win 41', text: 'Closed quarterly governance audit safely.' }],
+    },
+  })
+  const eid41 = ing41.data.result.evidence[0].id
+  await harness.call('POST', '/api/career-agent/action', { action: 'review', id: eid41, decision: 'approve', shareable: true })
+  await harness.call('POST', '/api/career-agent/action', { action: 'market-insight', scope: 'all', force: true })
+  await harness.call('POST', '/api/career-agent/action', { action: 'review', id: eid41, decision: 'approve', shareable: false })
+  assert.equal((await harness.call('GET', '/api/career-agent/state')).data.marketRadar?.reports?.all, null)
+
+  // b) Empty goal reports qualifyingCount=0
+  const noGoalRes = analyzeMarketCorpus({ opportunities: fallbackPool, goal: '', searchTerms: [], scope: 'target', locale: 'zh' })
+  assert.equal(noGoalRes.hasGoal, false)
+  assert.equal(noGoalRes.fallbackToAll, true)
+  assert.equal(noGoalRes.qualifyingCount, 0)
+
+  // c) Bracketed 【公司介绍】 & duty-only sections with 熟悉 GDPR never leak; About Us -> Minimum Qualifications works
+  const bracketedAndMinQual = [
+    {
+      id: 'bk-1',
+      company: 'MedCo',
+      title: '行政专员',
+      jd: '岗位职责：\n1. 熟悉 GDPR 与 PIPL 归档流程。\n【公司介绍】\n公司已全面落实 GDPR 和 PIPL。',
+    },
+    {
+      id: 'gh-1',
+      company: 'FinCo',
+      title: 'Accounting Lead',
+      jd: 'About Us\nWe build global financial infrastructure.\nMinimum Qualifications\n- CPA certification required and strong IFRS reporting experience.',
+    },
+    {
+      id: 'en-cue-1',
+      company: 'OpsCo',
+      title: 'Controller',
+      jd: 'Minimum Qualifications\n- Proficient in Xero.\n- Experience with Workday.\n- Familiar with Primavera.',
+    },
+  ]
+  const bkTerms = extractDynamicJdTerms(bracketedAndMinQual[0].jd)
+  assert.equal(bkTerms.has('gdpr'), false)
+  assert.equal(bkTerms.has('pipl'), false)
+  const ghTerms = extractDynamicJdTerms(bracketedAndMinQual[1].jd)
+  assert.equal(ghTerms.has('cpa'), true)
+  assert.equal(ghTerms.has('ifrs'), true)
+  const enCueTerms = extractDynamicJdTerms(bracketedAndMinQual[2].jd)
+  assert.equal(enCueTerms.has('xero'), true)
+  assert.equal(enCueTerms.has('workday'), true)
+  assert.equal(enCueTerms.has('primavera'), true)
+
+  const bkRes = analyzeMarketCorpus({
+    opportunities: [
+      ...bracketedAndMinQual,
+      {
+        id: 'bk-2',
+        company: 'MedCo2',
+        title: '后勤主管',
+        jd: '岗位职责：\n1. 熟悉 GDPR 与 PIPL。\n【公司介绍】\n已全面落实 GDPR 和 PIPL。',
+      },
+      {
+        id: 'gh-2',
+        company: 'FinCo2',
+        title: 'Senior Accountant',
+        jd: 'About Us\nScale fintech.\nMinimum Qualifications\n- CPA preferred, IFRS knowledge, Proficient in Xero, Experience with Workday, Familiar with Primavera.',
+      },
+    ],
+    scope: 'all',
+    locale: 'en',
+  })
+  const bkLabels = bkRes.topSkills.map(s => s.label)
+  assert.equal(bkLabels.includes('GDPR'), false)
+  assert.equal(bkLabels.includes('PIPL'), false)
+  assert.equal(bkLabels.includes('CPA'), true)
+  assert.equal(bkLabels.includes('IFRS'), true)
+  assert.equal(bkLabels.includes('Xero'), true)
+  assert.equal(bkLabels.includes('Workday'), true)
+  assert.equal(bkLabels.includes('Primavera'), true)
 })

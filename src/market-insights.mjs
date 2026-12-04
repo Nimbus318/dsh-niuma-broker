@@ -801,13 +801,13 @@ export function extractPersonalSkillCoverage({ resumeText = '', evidence = [] } 
   }
 }
 
-const REQ_SECTION_HEAD_RE = /^(?:[一二三四五六七八九十0-9、.)】\]#*]*\s*)?(?:\*{1,2})?(?:任职要求|岗位要求|职位要求|任职资格|能力要求|加分项|加分条件|优先条件|requirements?|qualifications?|what\s+you(?:'ll|\s+will)\s+bring|what\s+we\s+look\s+for|must[- ]have|skills?|preferred)(?:\*{1,2})?\s*[:：]?(.*)$/iu
-const NON_REQ_SECTION_HEAD_RE = /^(?:[一二三四五六七八九十0-9、.)】\]#*]*\s*)?(?:\*{1,2})?(?:岗位职责|工作职责|核心职责|主要职责|工作内容|职位描述|核心工作|你将负责|岗位描述|职责描述|role\s+overview|responsibilities|duties|key\s+responsibilities|what\s+you(?:'ll|\s+will)\s+do)(?:\*{1,2})?\s*[:：]?(.*)$/iu
-const FOOTER_SECTION_HEAD_RE = /^(?:[一二三四五六七八九十0-9、.)】\]#*]*\s*)?(?:\*{1,2})?(?:公司介绍|公司简介|企业介绍|企业简介|关于我们|团队介绍|福利待遇|薪资福利|员工福利|公司福利|工作地点|投递方式|about\s+us|about\s+the\s+company|who\s+we\s+are|company\s+overview|perks|benefits|compensation|equal\s+opportunity)(?:\*{1,2})?\s*[:：]?(.*)$/iu
+const REQ_SECTION_HEAD_RE = /^(?:[一二三四五六七八九十0-9、.)#*]*\s*)?(?:【|\[)?(?:\*{1,2})?(?:任职要求|岗位要求|职位要求|任职资格|能力要求|核心能力|基本要求|加分项|加分条件|优先条件|(?:minimum|preferred|basic|key)\s+qualifications?|requirements?|qualifications?|what\s+you(?:'ll|\s+will)\s+bring|what\s+we\s+look\s+for|must[- ]have|skills?|preferred)(?:\*{1,2})?(?:】|\])?\s*[:：]?(.*)$/iu
+const NON_REQ_SECTION_HEAD_RE = /^(?:[一二三四五六七八九十0-9、.)#*]*\s*)?(?:【|\[)?(?:\*{1,2})?(?:岗位职责|工作职责|核心职责|主要职责|工作内容|职位描述|核心工作|你将负责|岗位描述|职责描述|role\s+overview|responsibilities|duties|key\s+responsibilities|what\s+you(?:'ll|\s+will)\s+do)(?:\*{1,2})?(?:】|\])?\s*[:：]?(.*)$/iu
+const FOOTER_SECTION_HEAD_RE = /^(?:[一二三四五六七八九十0-9、.)#*]*\s*)?(?:【|\[)?(?:\*{1,2})?(?:公司介绍|公司简介|企业介绍|企业简介|关于我们|团队介绍|福利待遇|薪资福利|员工福利|公司福利|工作地点|投递方式|about\s+us|about\s+the\s+company|who\s+we\s+are|company\s+overview|perks|benefits|compensation|equal\s+opportunity)(?:\*{1,2})?(?:】|\])?\s*[:：]?(.*)$/iu
 const REQ_CAPABILITY_LINE_RE = /(?:熟悉|熟练|掌握|精通|具备|持有|了解|擅长|proficient|familiar|experience\s+(?:in|with)|knowledge\s+of|expertise\s+in)/iu
 const REQ_BULLET_LINE_RE = /^(?:[-*•▪●]|\d+\s*[.、)）])\s*/u
 const REQ_CUE_EXTRACT_RE = /(?:熟练掌握|熟练使用|熟练运用|深入理解|熟悉|掌握|精通|具备|拥有|具有|持有|通过|了解|擅长)\s*([^。；;！!\n]{2,42})/gu
-const EN_CUE_TITLE_RE = /(?:proficient\s+(?:in|with)|familiar\s+with|experience\s+(?:in|with)|expertise\s+in|knowledge\s+of|using|熟悉|熟练使用|熟练掌握|掌握|精通)\s+(?:the\s+|an?\s+)?([A-Z][A-Za-z0-9+#&._-]{1,17})\b/gu
+const EN_CUE_TITLE_RE = /(?:(?:[Pp]roficient|[Ee]xperience)\s+(?:in|with)|(?:[Ff]amiliar|[Kk]nowledge)\s+(?:with|of)|[Ee]xpertise\s+in|[Uu]sing|熟悉|熟练使用|熟练掌握|掌握|精通)\s+(?:the\s+|an?\s+)?([A-Z][A-Za-z0-9+#&._-]{1,17})\b/gu
 const EN_PHRASE_CUE_RE = /\b(?:experience|proficient|proficiency|familiar|expertise|background|knowledge|skills?)\s+(?:in|with|of)\s+([A-Za-z][A-Za-z0-9&-]{2,18}\s+[A-Za-z][A-Za-z0-9&-]{2,18})(?![A-Za-z0-9_])/giu
 
 const DYNAMIC_EN_STOPWORDS = new Set([
@@ -943,9 +943,9 @@ export function extractDynamicJdTerms(jdText = '') {
     if (sectionKind === 'footer') continue
     if (sectionKind === 'req') {
       reqLines.push(line)
-    } else {
+    } else if (sectionKind === 'neutral') {
       if (REQ_CAPABILITY_LINE_RE.test(line)) cueFallbackLines.push(line)
-      if (sectionKind !== 'resp' && (REQ_BULLET_LINE_RE.test(line) || line.length >= 8)) {
+      if (REQ_BULLET_LINE_RE.test(line) || line.length >= 8) {
         bulletFallbackLines.push(line)
       }
     }
@@ -1813,7 +1813,7 @@ export function analyzeMarketCorpus({
 
   let cohort = activeJobs
   let fallbackToAll = false
-  let qualifyingCount = activeJobs.length
+  let qualifyingCount = hasGoal ? activeJobs.length : 0
   if (scope === 'target') {
     if (hasGoal) {
       const relevant = activeJobs.filter(job => isTargetRelevantJob(job, true))
