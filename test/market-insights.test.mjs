@@ -2275,6 +2275,25 @@ test('Round 1 review regressions:九龙坡/九龙湖 separation, New Territories
   const ntMatch = resolveCachedJobMatch(null, jlCorpus[1], hkProfile, 'zh')
   assert.match((ntMatch.match?.factSignals || []).map(f => f.detail).join(' '), /香港/, 'New Territories must match HK target in job-triage')
 
+  // Round 2 boundary: English HK aliases in goal ("Shanghai / Kowloon ML Infra") & hyphenated location ("Kowloon-East, China")
+  const kowloonGoalInsights = analyzeMarketCorpus({
+    opportunities: [{ id: 'hk-2', company: 'HarborAI', title: 'ML Infra', location: 'Hong Kong', jd: 'Distributed training on Kubernetes.' }],
+    goal: 'Shanghai / Kowloon ML Infra',
+    searchTerms: ['Kubernetes'],
+    scope: 'target',
+    locale: 'zh',
+  })
+  assert.equal(kowloonGoalInsights.v3.cityFit.items.find(c => c.id === 'hongkong')?.isTarget, true)
+  const kowloonEastCached = resolveCachedJobMatch(null, {
+    id: 'hk-east', company: 'HarborAI', title: 'ML Infra', location: 'Kowloon-East, China', jd: 'Kubernetes distributed systems.',
+  }, buildPatrolSearchProfile({
+    resumeText: '- 5 年 Kubernetes 研发经验',
+    goal: '美国 / 上海 ML Infra',
+    searchTerms: ['Kubernetes'],
+    targetCities: ['香港'],
+  }), 'zh')
+  assert.doesNotMatch(kowloonEastCached.match?.caution || '', /目标国家以外/, 'Hyphenated Kowloon-East must match target HK')
+
   // Cached outsideTargetCountry stretch downgrade restores to top once Hangzhou is added via targetCities
   const hzJob = {
     id: 'hz-restore-1',

@@ -27,7 +27,7 @@ export const CITY_ALIAS_GROUPS = [
 const REMOTE_CITY_ALIASES = new Set(['远程', 'remote', '居家办公'])
 const ALL_CITY_ALIASES = CITY_ALIAS_GROUPS.flat().sort((a, b) => b.length - a.length)
 
-function containsCityToken(textLower, alias) {
+export function containsCityToken(textLower, alias) {
   if (alias === '九龙') return /九龙(?!(?:坡|湖|山|镇|村|关))/u.test(textLower)
   const escaped = alias.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
   if (/^[a-z]/iu.test(alias)) {

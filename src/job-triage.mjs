@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { CITY_ALIAS_GROUPS } from './jobs-deck.mjs'
+import { CITY_ALIAS_GROUPS, containsCityToken } from './jobs-deck.mjs'
 export { CITY_ALIAS_GROUPS }
 import { modelJson } from './watch.mjs'
 import { uiLanguageDirective } from './i18n/prompt.mjs'
@@ -1038,7 +1038,9 @@ export function resolveCachedJobMatch(cached, job, profile, locale = 'zh', { cur
 
 export const CITY_TOKENS = [
   '上海', '北京', '深圳', '杭州', '广州', '成都', '南京', '苏州', '武汉', '西安', '厦门', '重庆', '珠海', '香港', '新加坡',
-  'shanghai', 'beijing', 'shenzhen', 'hangzhou', 'guangzhou', 'chengdu', 'singapore', 'remote', '远程', '居家办公',
+  '新界', '九龙', '港岛', '香港岛',
+  'shanghai', 'beijing', 'shenzhen', 'hangzhou', 'guangzhou', 'chengdu', 'singapore',
+  'hong kong', 'new territories', 'kowloon', 'hong kong island', 'remote', '远程', '居家办公',
 ]
 
 function cityVariants(city) {
@@ -1048,7 +1050,7 @@ function cityVariants(city) {
 }
 
 function matchesCity(haystackLower, city) {
-  return cityVariants(city).some(alias => hasTerm(haystackLower, alias))
+  return cityVariants(city).some(alias => containsCityToken(haystackLower, alias))
 }
 
 // Employers often publish city-only locations for jobs with country restrictions.
@@ -1174,7 +1176,6 @@ function escapeRegExp(str) {
 function hasTerm(haystackLower, term) {
   const needle = String(term || '').toLowerCase().trim()
   if (!needle) return false
-  if (needle === '九龙') return /九龙(?!(?:坡|湖|山|镇|村|关))/u.test(haystackLower)
   if (/^[a-z0-9.+#_-]+$/i.test(needle)) {
     const boundaryChars = /[+#]/.test(needle) ? 'a-z0-9_+#.-' : 'a-z0-9_.-'
     const re = new RegExp(`(?:^|[^${boundaryChars}])${escapeRegExp(needle)}(?:$|[^${boundaryChars}])`, 'i')
@@ -1218,7 +1219,7 @@ export function extractTargetCities(goal = '', searchTerms = [], resumeHead = ''
     ? extraTargetCities.map(c => String(c || '').trim().replace(/市$/u, '').trim()).filter(Boolean)
     : []
   const explicitText = `${goal} ${(searchTerms || []).join(' ')} ${extraArr.join(' ')}`.toLowerCase()
-  const explicit = CITY_TOKENS.filter(city => hasTerm(explicitText, city))
+  const explicit = CITY_TOKENS.filter(city => containsCityToken(explicitText, city))
   const seen = new Set(explicit)
   const out = [...explicit]
   for (const raw of extraArr) {
@@ -1230,7 +1231,7 @@ export function extractTargetCities(goal = '', searchTerms = [], resumeHead = ''
     }
   }
   if (out.length) return [...new Set(out)]
-  const fromResume = CITY_TOKENS.filter(city => hasTerm(String(resumeHead || '').toLowerCase(), city))
+  const fromResume = CITY_TOKENS.filter(city => containsCityToken(String(resumeHead || '').toLowerCase(), city))
   return [...new Set(fromResume)].slice(0, 3)
 }
 
