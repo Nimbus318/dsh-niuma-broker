@@ -1957,10 +1957,13 @@ test('client bridge & index: TurnArtifacts skips insights hijack, structured { p
   globalThis.window.dispatchEvent({ type: 'niuma:source-forgotten', detail: { sourceId: 'board:delta' } })
   assert.equal(mainDraft, '', 'startDshSession structured sourceIds must scrub via bridge trackSeededDraft')
 
-  // 5) Multi-session async startSession + sessions.list.getSnapshot() AND handwritten prefix + edited seeded prompt preservation
+  // 5) Multi-session async startSession + sessions.list.getSnapshot() { ids } + pre-init forget + short handwritten lines preservation
   const sessionDrafts = new Map([['sess-A', 'keep-session-A-draft'], ['sess-B', '']])
   let mountedMulti = 'sess-A'
+  let sessionIdsSnapshot = ['sess-A']
+  const listSubscribers = new Set()
   const multiSlots = new Map()
+  let pendingStartOpts = null
   const multiCleanup = apply({
     inject: (deps, fn) => (Array.isArray(deps) && deps.includes('sidebarRightTabs')
       ? fn({
@@ -1978,12 +1981,15 @@ test('client bridge & index: TurnArtifacts skips insights hijack, structured { p
         : k === 'uiWorkspace'
           ? {
             startSession: (_id, opts) => {
-              sessionDrafts.set('sess-B', opts?.prompt || '')
+              pendingStartOpts = opts
             },
           }
           : k === 'sessions'
             ? {
-              list: { getSnapshot: () => [{ id: 'sess-A' }, { id: 'sess-B' }] },
+              list: {
+                getSnapshot: () => ({ ids: sessionIdsSnapshot }),
+                subscribe: fn => { listSubscribers.add(fn); return () => listSubscribers.delete(fn) },
+              },
               binding: sid => ({ ctx: { sid } }),
             }
             : k === 'conversation'
@@ -1994,12 +2000,12 @@ test('client bridge & index: TurnArtifacts skips insights hijack, structured { p
                     setDraft: v => { sessionDrafts.set(ctxObj.sid, v) },
                     canInsertReferences: () => ctxObj.sid !== 'sess-A',
                   }),
-                requestDraftInitialization: (b, opts) => {
-                  const sid = b?.ctx?.sid || ''
-                  const prev = sessionDrafts.get(sid) || ''
-                  sessionDrafts.set(sid, opts?.whenDraftExists === 'append' && prev ? `${prev}\n${opts.prompt}` : (opts?.prompt || ''))
-                  return 'initialized'
-                },
+                  requestDraftInitialization: (b, opts) => {
+                    const sid = b?.ctx?.sid || ''
+                    const prev = sessionDrafts.get(sid) || ''
+                    sessionDrafts.set(sid, opts?.whenDraftExists === 'append' && prev ? `${prev}\n${opts.prompt}` : (opts?.prompt || ''))
+                    return 'initialized'
+                  },
                 },
               }
               : null),
@@ -2012,19 +2018,35 @@ test('client bridge & index: TurnArtifacts skips insights hijack, structured { p
   const multiPane = multiSlots.get('sidebar.right.pane.tab:dsh-niuma-broker/workbench').comp({ sessionId: 'sess-A' })
   const multiWb = (Array.isArray(multiPane.children) ? multiPane.children : [multiPane.children]).find(c => typeof c?.type === 'function')
   const multiSend = multiWb?.props?.onSendPrompt
-  // sess-A refuses references -> bridge falls back to ws.startSession -> creates sess-B while mountedMulti is still sess-A
+  // Case 5a: forget fires AFTER B initialized with { ids: ['sess-A', 'sess-B'] } while sess-A is mounted
   assert.equal(multiSend({
     prompt: '调查该公司近 7 天新开岗位是扩招还是补缺',
     jobs: [{ id: 'j-multi', company: 'CoMulti', title: 'Infra' }],
     sourceIds: ['board:multi'],
   }), true)
+  sessionIdsSnapshot = ['sess-A', 'sess-B']
+  sessionDrafts.set('sess-B', pendingStartOpts?.prompt || '')
   assert.match(sessionDrafts.get('sess-B'), /调查该公司近 7 天新开岗位是扩招还是补缺/)
   globalThis.window.dispatchEvent({ type: 'niuma:source-forgotten', detail: { sourceId: 'board:multi' } })
-  assert.equal(sessionDrafts.get('sess-B'), '', 'Async new session B must be scrubbed via sessions.list.getSnapshot()')
+  assert.equal(sessionDrafts.get('sess-B'), '', 'Async new session B must be scrubbed via { ids } snapshot')
   assert.equal(sessionDrafts.get('sess-A'), 'keep-session-A-draft', 'Unrelated session A draft must stay untouched')
 
-  // Handwritten user text survives even when 1 word of the appended seeded prompt is edited before forget
-  sessionDrafts.set('sess-B', '我手写的个人跟进备注')
+  // Case 5b: forget fires BEFORE B initializes asynchronously, then B initializes & list subscriber fires
+  sessionIdsSnapshot = ['sess-A']
+  sessionDrafts.set('sess-B', '')
+  assert.equal(multiSend({
+    prompt: '异步初始化前撤销的来源文本',
+    jobs: [{ id: 'j-pre', company: 'PreCo', title: 'Infra' }],
+    sourceIds: ['board:pre-init'],
+  }), true)
+  globalThis.window.dispatchEvent({ type: 'niuma:source-forgotten', detail: { sourceId: 'board:pre-init' } })
+  sessionIdsSnapshot = ['sess-A', 'sess-B']
+  sessionDrafts.set('sess-B', pendingStartOpts?.prompt || '')
+  for (const sub of listSubscribers) sub()
+  assert.equal(sessionDrafts.get('sess-B'), '', 'Pending forget must scrub B as soon as async initialization finishes')
+
+  // Short handwritten lines ("目标岗位" / "周五约 HR") survive when edited seeded prompt is scrubbed
+  sessionDrafts.set('sess-B', '目标岗位\n周五约 HR')
   mountedMulti = 'sess-B'
   const multiPaneB = multiSlots.get('sidebar.right.pane.tab:dsh-niuma-broker/workbench').comp({ sessionId: 'sess-B' })
   const multiWbB = (Array.isArray(multiPaneB.children) ? multiPaneB.children : [multiPaneB.children]).find(c => typeof c?.type === 'function')
@@ -2032,7 +2054,7 @@ test('client bridge & index: TurnArtifacts skips insights hijack, structured { p
     prompt: '请对照目标岗位 JD 帮我检查主简历并给出可落地的修改建议',
     sourceIds: ['src-tailor'],
   }), true)
-  sessionDrafts.set('sess-B', sessionDrafts.get('sess-B').replace('可落地的', '简洁的'))
+  sessionDrafts.set('sess-B', sessionDrafts.get('sess-B').replace('可落地的', '可行的'))
   globalThis.window.dispatchEvent({ type: 'niuma:source-forgotten', detail: { sourceId: 'src-tailor' } })
-  assert.equal(sessionDrafts.get('sess-B'), '我手写的个人跟进备注', 'Handwritten draft prefix must survive when edited seeded prompt is scrubbed')
+  assert.equal(sessionDrafts.get('sess-B'), '目标岗位\n周五约 HR', 'Short handwritten lines must survive when edited seeded prompt is scrubbed')
 })

@@ -316,12 +316,16 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
   const seededChatDrafts = []
   const isSeededDraftLine = (line, entry) => {
     const compactLine = stripDraftPunct(line)
-    if (compactLine.length < 4) return false
-    if (entry.compactParts.some(p => p.length >= 6 && (compactLine === p || compactLine.includes(p) || p.includes(compactLine)))) {
+    if (compactLine.length < 6) return false
+    if (entry.compactParts.some(p => {
+      if (p.length < 6) return false
+      if (compactLine === p || compactLine.includes(p)) return true
+      return compactLine.length >= Math.max(12, Math.floor(p.length * 0.6)) && p.includes(compactLine)
+    })) {
       return true
     }
-    return (entry.rawCompactLines || []).some(p => p.length >= 10 && (
-      compactLine.startsWith(p.slice(0, 6)) || compactLine.endsWith(p.slice(-6))
+    return (entry.rawCompactLines || []).some(p => p.length >= 12 && (
+      compactLine.startsWith(p.slice(0, 8)) || compactLine.endsWith(p.slice(-8))
     ))
   }
   const stripSeededDraftPortion = (rawDraft, entry) => {
@@ -339,6 +343,44 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     }
     return kept.join('\n').replace(/\n{3,}/gu, '\n\n').trim()
   }
+  const readSessionListIds = sessions => {
+    const rawList = typeof sessions?.list?.getSnapshot === 'function'
+      ? sessions.list.getSnapshot()
+      : (typeof sessions?.list === 'function' ? sessions.list() : [])
+    const items = Array.isArray(rawList)
+      ? rawList
+      : (Array.isArray(rawList?.ids) ? rawList.ids : [])
+    return items.map(s => s?.id || s?.sessionId || s).filter(Boolean)
+  }
+  const scrubSeededEntry = entry => {
+    const sessions = getService(ctx, 'sessions')
+    const uiConv = getService(ctx, 'conversation')
+    const sr = getService(ctx, 'sidebarRight')
+    const mountedSid = String(sr?.mounted?.getSnapshot?.() || '')
+    const listSids = readSessionListIds(sessions)
+    const targetSids = entry.sessionId
+      ? [entry.sessionId]
+      : [mountedSid, ...listSids].filter(Boolean)
+    let clearedAny = false
+    for (const sid of new Set(targetSids)) {
+      try {
+        const binding = sessions?.binding?.(sid)
+        const input = binding?.ctx ? uiConv?.input?.for?.(binding.ctx) : null
+        const rawDraft = String(input?.state?.getSnapshot?.()?.draft || '')
+        const compactDraft = stripDraftPunct(rawDraft)
+        const hasSeeded = Boolean(rawDraft) && (
+          rawDraft.includes(entry.rawText)
+          || entry.compactParts.some(part => (compactDraft ? compactDraft.includes(part) : rawDraft.includes(part)))
+          || rawDraft.split(/\r?\n/u).some(line => isSeededDraftLine(line, entry))
+        )
+        if (hasSeeded) {
+          input?.setDraft?.(stripSeededDraftPortion(rawDraft, entry))
+          clearedAny = true
+        }
+      } catch {}
+    }
+    return clearedAny
+  }
   const trackSeededDraft = (sid, text, sourceIds = []) => {
     const cleanIds = (Array.isArray(sourceIds) ? sourceIds : []).filter(Boolean)
     const rawText = String(text || '').trim()
@@ -350,47 +392,59 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
     const fullCompact = stripDraftPunct(rawText)
     if (fullCompact.length >= 6 && !compactParts.includes(fullCompact)) compactParts.push(fullCompact)
     if (!compactParts.length) compactParts.push(rawText)
-    const entry = { sessionId: String(sid || ''), rawText, rawCompactLines, rawAnchorLines, compactParts, sourceIds: cleanIds }
+    const entry = { sessionId: String(sid || ''), rawText, rawCompactLines, rawAnchorLines, compactParts, sourceIds: cleanIds, pendingForgetAt: 0 }
     seededChatDrafts.push(entry)
     if (seededChatDrafts.length > 32) seededChatDrafts.shift()
     return entry
   }
   if (typeof window !== 'undefined') {
+    const pendingTimers = new Set()
+    const sweepPendingForgotten = () => {
+      const now = Date.now()
+      for (let i = seededChatDrafts.length - 1; i >= 0; i -= 1) {
+        const entry = seededChatDrafts[i]
+        if (!entry.pendingForgetAt) continue
+        if (scrubSeededEntry(entry) || (now - entry.pendingForgetAt) > 15_000) {
+          seededChatDrafts.splice(i, 1)
+        }
+      }
+    }
+    const sessionsSvc = getService(ctx, 'sessions')
+    const srSvc = getService(ctx, 'sidebarRight')
+    for (const sub of [sessionsSvc?.list?.subscribe, srSvc?.mounted?.subscribe]) {
+      if (typeof sub === 'function') {
+        try {
+          const unsub = sub(() => sweepPendingForgotten())
+          if (typeof unsub === 'function') disposers.push(unsub)
+        } catch {}
+      }
+    }
+    disposers.push(() => {
+      for (const timer of pendingTimers) clearTimeout(timer)
+      pendingTimers.clear()
+    })
     const onForgotten = event => {
       const forgottenId = typeof event?.detail?.sourceId === 'string' ? event.detail.sourceId.trim() : ''
-      const sessions = getService(ctx, 'sessions')
-      const uiConv = getService(ctx, 'conversation')
-      const sr = getService(ctx, 'sidebarRight')
-      const mountedSid = String(sr?.mounted?.getSnapshot?.() || '')
-      const rawList = typeof sessions?.list?.getSnapshot === 'function'
-        ? sessions.list.getSnapshot()
-        : (typeof sessions?.list === 'function' ? sessions.list() : [])
-      const listSids = (Array.isArray(rawList) ? rawList : []).map(s => s?.id || s?.sessionId || s)
+      let hasPending = false
       for (let i = seededChatDrafts.length - 1; i >= 0; i -= 1) {
         const entry = seededChatDrafts[i]
         if (!sourceMatchesForgotten(entry.sourceIds, forgottenId)) continue
-        const targetSids = entry.sessionId
-          ? [entry.sessionId]
-          : [mountedSid, ...listSids].filter(Boolean)
-        let clearedAny = false
-        for (const sid of new Set(targetSids)) {
-          try {
-            const binding = sessions?.binding?.(sid)
-            const input = binding?.ctx ? uiConv?.input?.for?.(binding.ctx) : null
-            const rawDraft = String(input?.state?.getSnapshot?.()?.draft || '')
-            const compactDraft = stripDraftPunct(rawDraft)
-            const hasSeeded = Boolean(rawDraft) && (
-              rawDraft.includes(entry.rawText)
-              || entry.compactParts.some(part => (compactDraft ? compactDraft.includes(part) : rawDraft.includes(part)))
-              || rawDraft.split(/\r?\n/u).some(line => isSeededDraftLine(line, entry))
-            )
-            if (hasSeeded) {
-              input?.setDraft?.(stripSeededDraftPortion(rawDraft, entry))
-              clearedAny = true
-            }
-          } catch {}
+        const clearedAny = scrubSeededEntry(entry)
+        if (clearedAny || !entry.compactParts.length) {
+          seededChatDrafts.splice(i, 1)
+        } else if (!entry.sessionId) {
+          entry.pendingForgetAt = Date.now()
+          hasPending = true
         }
-        if (clearedAny || !entry.compactParts.length) seededChatDrafts.splice(i, 1)
+      }
+      if (hasPending) {
+        for (const delay of [30, 150, 500]) {
+          const t = setTimeout(() => {
+            pendingTimers.delete(t)
+            sweepPendingForgotten()
+          }, delay)
+          pendingTimers.add(t)
+        }
       }
     }
     window.addEventListener('niuma:source-forgotten', onForgotten)
