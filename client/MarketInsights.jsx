@@ -148,22 +148,26 @@ function buildRecalibratePrompt({
   ].join('\n')
 }
 
-function buildTailorResumePrompt({ topLines, unusedLines, goal, locale }) {
+function buildTailorResumePrompt({ topLines, goal, locale }) {
   const cited = list(topLines).map(l => l.text).filter(Boolean).slice(0, 2)
-  const uncited = list(unusedLines).map(l => l.text).filter(Boolean).slice(0, 2)
+  const jdCites = list(topLines)
+    .flatMap(l => list(l.sampleJobs))
+    .map(j => `${j.company || ''} ${j.title || ''}`.trim())
+    .filter(Boolean)
+    .slice(0, 3)
   if (locale === 'en') {
     return [
       `Please inspect my main resume against target JDs${goal ? ` (${goal})` : ''} and propose concise edits without fabricating facts.`,
-      cited.length ? `Already resonating: ${cited.join(' | ')}` : '',
-      uncited.length ? `Not cited by target roles yet: ${uncited.join(' | ')}` : '',
-      'Focus on tightening or reframing uncited sections to better surface relevant outcomes.',
+      cited.length ? `Top resonating resume points: ${cited.join(' | ')}` : '',
+      jdCites.length ? `Matching target roles citing these: ${jdCites.join(' · ')}` : '',
+      'Help sharpen measurable outcomes aligned with the JD requirements above.',
     ].filter(Boolean).join('\n')
   }
   return [
     `请对照目标岗位 JD${goal ? `（${goal}）` : ''}帮我检查主简历并给出可落地的修改建议，严格基于已有事实不编造。`,
-    cited.length ? `目前最吃香的经历：${cited.join(' ｜ ')}` : '',
-    uncited.length ? `暂无目标岗位引用的段落：${uncited.join(' ｜ ')}` : '',
-    '请重点看看未被引用的段落是该精简、还是换一种更贴合岗位要求的表达方式。',
+    cited.length ? `目前最受目标岗位认可的经历：${cited.join(' ｜ ')}` : '',
+    jdCites.length ? `引用到这些经历的代表岗位：${jdCites.join(' · ')}` : '',
+    '请结合这些岗位 JD 的具体要求，帮我进一步突出可量化的业务或技术成果。',
   ].filter(Boolean).join('\n')
 }
 
@@ -600,7 +604,7 @@ export default function MarketInsights({
   const maxResumeLineHits = Math.max(1, ...list(rh?.topLines).map(l => l?.jobCount ?? 0))
 
   const careerLevelLabel = formatCareerLevelLabel(config.careerLevel, t)
-  const targetOpenCount = targetStats?.fallbackToAll ? (targetStats?.qualifyingCount ?? 0) : (targetStats?.activeCount ?? 0)
+  const targetOpenCount = targetStats?.activeCount ?? 0
   const allOpenCount = allStats?.activeCount ?? 0
   const targetFitForRecal = targetStats?.v3?.pulse?.readyCount ?? targetStats?.v3?.pulse?.fitCount ?? targetStats?.v3?.funnel?.fitCount ?? displayReadyCount
   const allFitForRecal = allStats?.v3?.pulse?.readyCount ?? allStats?.v3?.pulse?.fitCount ?? allStats?.v3?.funnel?.fitCount ?? targetFitForRecal
@@ -945,10 +949,15 @@ export default function MarketInsights({
                 <div className="ca-ins-dock-cell-head">
                   <PatrolEmblem size={22} active />
                   <span className="ca-ins-pulse-label">
-                    {(scope === 'target' && !stats?.fallbackToAll) ? t('insights.pulseTileTarget') : t('insights.pulseTileAll')}
+                    {scope === 'target' ? t('insights.pulseTileTarget') : t('insights.pulseTileAll')}
                   </span>
                 </div>
                 <strong className="ca-ins-pulse-num">{pulseOpenCount.toLocaleString()}</strong>
+                {(stats?.verifiedCount !== undefined || stats?.candidateCount !== undefined) && scope === 'target' && (
+                  <span className="ca-ins-pulse-sub">
+                    {t('insights.pulseRoleFitBreakdown', { verified: stats?.verifiedCount ?? 0, candidate: stats?.candidateCount ?? 0 })}
+                  </span>
+                )}
                 <span className="ca-ins-pulse-sub">
                   {postSeedNew7d > 0 && !isDay1SeedOnly
                     ? t('insights.pulseDay1PostSeed', { count: postSeedNew7d, companies: totalCompaniesCount })
@@ -972,7 +981,7 @@ export default function MarketInsights({
                   <div className="ca-ins-dock-cell-head">
                     <PatrolEmblem size={24} active />
                     <span className="ca-ins-pulse-label">
-                      {(scope === 'target' && !stats?.fallbackToAll) ? t('insights.pulseTileTarget') : t('insights.pulseTileAll')}
+                      {scope === 'target' ? t('insights.pulseTileTarget') : t('insights.pulseTileAll')}
                     </span>
                     {showSparkline && (
                       <Sparkline7d series={postSeed7dSeries} ariaLabel={t('insights.pulseSparklineAria')} />
@@ -981,6 +990,11 @@ export default function MarketInsights({
                   <strong className="ca-ins-pulse-num">{pulseOpenCount.toLocaleString()}</strong>
                 </button>
                 <div className="ca-ins-pulse-meta-row">
+                  {(stats?.verifiedCount !== undefined || stats?.candidateCount !== undefined) && scope === 'target' && (
+                    <span className="ca-ins-pulse-sub">
+                      {t('insights.pulseRoleFitBreakdown', { verified: stats?.verifiedCount ?? 0, candidate: stats?.candidateCount ?? 0 })}
+                    </span>
+                  )}
                   {postSeedNew7d > 0 && !isDay1SeedOnly && (
                     <button
                       type="button"
@@ -1428,6 +1442,11 @@ export default function MarketInsights({
                               ? t('insights.companyFitMeta', { fit: city.fitCount })
                               : t('insights.companyOpenMeta', { count: city.openNow })}
                           </strong>
+                          {!city.isTarget && (city.marginalAddCount ?? 0) > 0 && city.marginalAddCount !== val && (
+                            <span className="ca-ins-city-marginal">
+                              {t('insights.cityMarginalAdd', { count: city.marginalAddCount })}
+                            </span>
+                          )}
                         </span>
                       </button>
                       {!city.isTarget && city.addToken && (!cityFit.offTargetHighlight || cityFit.offTargetHighlight.id !== city.id) && (
@@ -1462,6 +1481,28 @@ export default function MarketInsights({
                 >
                   {cityExpanded ? t('insights.cityShowLess') : t('insights.cityShowMore')}
                 </button>
+              )}
+              {cityFit.hasCityFilter && ((cityFit.nationwideCount ?? 0) > 0 || (cityFit.unspecifiedCount ?? 0) > 0) && (
+                <div className="ca-ins-city-bucket-notes">
+                  {(cityFit.nationwideCount ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      className="ca-text-button"
+                      onClick={() => jumpToTermJobs(t('insights.cityNationwideNote', { count: cityFit.nationwideCount }), list(cityFit.nationwideIds))}
+                    >
+                      {t('insights.cityNationwideNote', { count: cityFit.nationwideCount })}
+                    </button>
+                  )}
+                  {(cityFit.unspecifiedCount ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      className="ca-text-button"
+                      onClick={() => jumpToTermJobs(t('insights.cityUnspecifiedNote', { count: cityFit.unspecifiedCount }), list(cityFit.unspecifiedIds))}
+                    >
+                      {t('insights.cityUnspecifiedNote', { count: cityFit.unspecifiedCount })}
+                    </button>
+                  )}
+                </div>
               )}
             </>
           )}
@@ -1520,6 +1561,7 @@ export default function MarketInsights({
             <div className="ca-ins-resume-lines">
               {list(rh.topLines).map(line => {
                 const hitPct = Math.max(8, Math.round(((line.jobCount ?? 0) / maxResumeLineHits) * 100))
+                const sampleJobs = list(line.sampleJobs)
                 return (
                   <button
                     key={line.id}
@@ -1536,6 +1578,15 @@ export default function MarketInsights({
                     <span className="ca-ins-bar-track is-slim" aria-hidden="true">
                       <span className="ca-ins-bar-seg is-skill-covered" style={{ width: `${hitPct}%` }} />
                     </span>
+                    {sampleJobs.length > 0 && (
+                      <div className="ca-ins-resume-evidence">
+                        {sampleJobs.slice(0, 2).map(sj => (
+                          <span key={sj.id} className="ca-ins-resume-ev-chip">
+                            {sj.company ? `${sj.company} · ` : ''}{sj.jdQuote || sj.title}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </button>
                 )
               })}

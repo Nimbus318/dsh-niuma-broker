@@ -250,9 +250,16 @@
   background: var(--ca-hover);
   color: var(--ca-ink);
 }
+.ca-watch-head.is-collapsible {
+  cursor: pointer;
+}
 .ca-watch-fold-btn {
-  width: 26px;
-  height: 26px;
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  min-width: 28px;
+  width: 28px;
+  height: 28px;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -262,6 +269,30 @@
   justify-content: center;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
+}
+.ca-goal-city-badge.is-exclude,
+.ca-term-chip.is-excluded {
+  background: color-mix(in srgb, var(--ca-error) 10%, transparent);
+  color: var(--ca-error);
+  border-color: color-mix(in srgb, var(--ca-error) 24%, transparent);
+}
+.ca-goal-migration-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ca-warn) 8%, var(--ca-bg));
+  border: 0.5px solid color-mix(in srgb, var(--ca-warn) 28%, transparent);
+  font-size: 12px;
+}
+.ca-goal-migration-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  color: var(--ca-ink-2);
 }
 .ca-watch-fold-btn svg {
   transition: transform 160ms ease;

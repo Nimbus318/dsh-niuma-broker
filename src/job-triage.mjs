@@ -890,8 +890,8 @@ export function localizeCachedMatch(cached, job, profile, locale = 'zh') {
   } else {
     if (!mismatchFactor && hadCountryMark) resolvedCaution = ''
     if (!hiddenCompany && hadHiddenMark) resolvedCaution = ''
-    // Derive canonical tier directly from Rubric v2 dimensions rather than prose regexes.
-    if (isRubricV2Record && cached.rubric) {
+    // Restore cached Rubric v2 downgrade cleanly from dimensions when constraint lifts.
+    if (isRubricV2Record && cached.rubric && (cached.tier === 'stretch' || (!hiddenCompany && hadHiddenMark) || (!mismatchFactor && (hadCountryMark)))) {
       resolvedTier = classifyRubricTierOptionA({
         D: normalizeRubricDimension(cached.rubric.D),
         E: normalizeRubricDimension(cached.rubric.E, { allowUnknown: true }),

@@ -925,6 +925,8 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
           basisResume: { id: 'r1', title: '产品运营简历' },
           target: {
             activeCount: 40,
+            verifiedCount: 28,
+            candidateCount: 12,
             jdCount: 36,
             v3: {
               meta: { evaluatedCount: 28, evaluatedD2: 20, totalOpenCount: 40, jdCount: 36, hasResume: true, resumeTooShort: false, pendingEvidenceCount: 0, lastEvaluatedAt: '2026-12-03T06:29:00Z' },
@@ -967,8 +969,8 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
               },
               cityFit: {
                 items: [
-                  { id: 'beijing', label: '北京', addToken: '北京', isTarget: true, openNow: 18, evaluatedCount: 14, topCount: 5, goodCount: 3, fitCount: 8, fitJobIds: ['1'], allJobIds: ['1'] },
-                  { id: 'hangzhou', label: '杭州', addToken: '杭州', isTarget: false, openNow: 12, evaluatedCount: 10, topCount: 4, goodCount: 2, fitCount: 6, fitJobIds: ['2'], allJobIds: ['2'] },
+                  { id: 'beijing', label: '北京', addToken: '北京', isTarget: true, openNow: 18, evaluatedCount: 14, topCount: 5, goodCount: 3, fitCount: 8, marginalAddCount: 0, fitJobIds: ['1'], allJobIds: ['1'] },
+                  { id: 'hangzhou', label: '杭州', addToken: '杭州', isTarget: false, openNow: 12, evaluatedCount: 10, topCount: 4, goodCount: 2, fitCount: 6, marginalAddCount: 2, marginalAddIds: ['2'], fitJobIds: ['2'], allJobIds: ['2'] },
                 ],
                 totalCities: 2,
                 hasCityFilter: true,
@@ -990,7 +992,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
                 resumeTooShort: false,
                 matchedEvalCount: 20,
                 staleEvalCount: 0,
-                topLines: [{ id: 'rl1', text: '主导核心留存体系改版，次月留存提升 8%', jobCount: 14, jobIds: ['1'] }],
+                topLines: [{ id: 'rl1', text: '主导核心留存体系改版，次月留存提升 8%', jobCount: 14, jobIds: ['1'], sampleJobs: [{ id: '1', company: 'Acme', title: '高级产品运营', jdQuote: '具备大型商业化产品核心指标留存优化经验' }] }],
                 unusedCount: 1,
                 unusedLines: [{ id: 'rl2', text: '负责日常周报与部门行政协调' }],
               },
@@ -1084,6 +1086,9 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.equal(serializedIns.includes('聊聊值不值得扩目标') || serializedIns.includes('Worth expanding goal?'), true)
     assert.equal(serializedIns.includes('评估职级与方向') || serializedIns.includes('Review level & track'), true)
     assert.equal(serializedIns.includes('14 岗看中') || serializedIns.includes('14 roles'), true)
+    assert.equal(serializedIns.includes('+2 净新增') || serializedIns.includes('+2 net new'), true)
+    assert.equal(serializedIns.includes('已确认 28 · 本地候选 12') || serializedIns.includes('28 verified · 12 candidates'), true)
+    assert.equal(serializedIns.includes('具备大型商业化产品核心指标留存优化经验'), true)
     assert.equal(serializedIns.includes('暂无目标岗位引用') || serializedIns.includes('Not cited by target roles yet'), true)
     assert.equal(serializedIns.includes('{quote}') || serializedIns.includes('{city}') || serializedIns.includes('{count}'), false)
 
