@@ -46,7 +46,7 @@ import { mergeEvidenceIntoResume, rebaseTailoredResume } from './resume-merge.mj
 import { buildPatrolSearchProfile, isOpportunityJdIncomplete, resolveCachedJobMatch } from './job-triage.mjs'
 import { createHostTriageController, sortOpportunitiesForView } from './host-triage.mjs'
 import { annotateJd, buildJobIntelSystemPrompt, buildUserJdSignals, normalizeJobIntelOutput } from './jd-highlight.mjs'
-import { analyzeMarketCorpus, buildMarketInsightInput, buildMarketInsightSystem, normalizeMarketInsightReport, recordMarketHistorySnapshot, shouldAutoRefreshMarketInsight } from './market-insights.mjs'
+import { analyzeMarketCorpus, buildMarketInsightInput, buildMarketInsightSystem, normalizeMarketInsightReport, recordMarketHistorySnapshot, shouldAutoRefreshMarketInsight, unwrapMarketReport } from './market-insights.mjs'
 import { normalizeDomain } from './company-domains.mjs'
 import { fetchCompanyLogo } from './company-logos.mjs'
 import { interviewTranscript, RECORDING_PREFIX, RECORDING_PROJECT } from './recordings.mjs'
@@ -464,8 +464,15 @@ export async function apply(ctx) {
   }
 
   function canIngest(summary, sourceId, projectId) {
-    return summary.mode !== 'off' && summary.sources.some(source => !source.revokedAt && source.id === sourceId
+    return summary.mode !== 'off' && (summary.sources ?? []).some(source => !source.revokedAt && source.id === sourceId
+      && Array.isArray(source.projects)
       && (source.projects.includes('*') || source.projects.includes(projectId) || resolveProjects(source)?.has(projectId)))
+  }
+
+  function isEvidenceGranted(coreObj, item) {
+    if (!item?.sourceId) return true
+    if (item.sourceId === 'manual') return !(coreObj.sources ?? []).some(s => s?.id === 'manual' && s.revokedAt)
+    return canIngest({ ...coreObj, mode: 'observe' }, item.sourceId, item.projectId)
   }
 
   function exclusive(work) {
@@ -847,6 +854,7 @@ export async function apply(ctx) {
       basisResume,
     })
     const stripCohort = ({ cohort: _drop, ...rest }) => rest
+    const grantedEvidence = (core.evidence ?? []).filter(item => isEvidenceGranted(core, item))
     const computeMarketSnapshot = () => {
       if (cachedMarket?.key === marketKey) return cachedMarket
       const rawTarget = analyzeMarketCorpus({
@@ -855,14 +863,14 @@ export async function apply(ctx) {
         activeBoardIds: activeBoards,
         watchResults: control.watch?.results ?? [],
         resumeText: primaryResumeText,
-        evidence: core.evidence,
+        evidence: grantedEvidence,
         intent: control.intent ?? control.config.intent ?? null,
         goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
         history: control.marketHistory ?? [],
         scope: 'target',
         locale,
         basisResume,
-        aiReport: control.marketInsights?.target ?? null,
+        aiReport: unwrapMarketReport(control.marketInsights?.target ?? null),
       })
       const rawAll = analyzeMarketCorpus({
         opportunities: visibleOpportunities,
@@ -870,14 +878,14 @@ export async function apply(ctx) {
         activeBoardIds: activeBoards,
         watchResults: control.watch?.results ?? [],
         resumeText: primaryResumeText,
-        evidence: core.evidence,
+        evidence: grantedEvidence,
         intent: control.intent ?? control.config.intent ?? null,
         goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
         history: control.marketHistory ?? [],
         scope: 'all',
         locale,
         basisResume,
-        aiReport: control.marketInsights?.all ?? null,
+        aiReport: unwrapMarketReport(control.marketInsights?.all ?? null),
       })
       cachedMarket = {
         key: marketKey,
@@ -996,7 +1004,7 @@ export async function apply(ctx) {
           ? { ...item, previewText: ['pending', 'approved'].includes(item.status) && typeof item.text === 'string' ? item.text : null }
           : item
       )),
-      evidence: corePublic.evidence.map(item => ({ ...release(item), sourceName: recordingNames.get(item.sourceId) })),
+      evidence: corePublic.evidence.map(item => ({ ...release(item), sourceName: recordingNames.get(item.sourceId), granted: isEvidenceGranted(core, item) })),
       config: { ...control.config, ...corePublic.preferences, evidenceExclusions: coreExclusions, mode: corePublic.mode,
         sources: corePublic.sources.filter(source => !source.revokedAt && !source.id.startsWith(RECORDING_PREFIX)) },
       notifications: coreNotifications,
@@ -1235,13 +1243,14 @@ export async function apply(ctx) {
         }
 
         const otherScope = normalizedScope === 'target' ? 'all' : 'target'
+        const grantedOtherEvidence = (core.evidence ?? []).filter(item => isEvidenceGranted(core, item))
         const otherAnalysis = analyzeMarketCorpus({
           opportunities: visibleJobs,
           allRawOpportunities: control.opportunities,
           activeBoardIds: activeBoards,
           watchResults: control.watch?.results ?? [],
           resumeText,
-          evidence: core.evidence,
+          evidence: grantedOtherEvidence,
           intent: control.intent ?? control.config.intent ?? null,
           goal: control.config.goal,
           searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
@@ -1249,6 +1258,7 @@ export async function apply(ctx) {
           scope: otherScope,
           locale: loc,
           basisResume,
+          aiReport: unwrapMarketReport(control.marketInsights?.[otherScope] ?? null),
         })
 
         const saved = await exclusive(async () => {

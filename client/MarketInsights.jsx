@@ -302,13 +302,18 @@ export default function MarketInsights({
   const stats = radar?.[scope] ?? radar?.target ?? null
   const targetStats = radar?.target ?? null
   const allStats = radar?.all ?? null
-  const activeReport = radar?.reports?.[scope] ?? null
+  const rawReport = radar?.reports?.[scope] ?? null
+  const activeReport = rawReport && typeof rawReport === 'object'
+    ? (rawReport.report && typeof rawReport.report === 'object'
+      ? { ...rawReport.report, generatedAt: rawReport.generatedAt || rawReport.report.generatedAt || null }
+      : rawReport)
+    : null
   const v3 = stats?.v3 ?? null
   const sendToModelAllowed = config?.sendToModel === true
   const aiSynthBusy = busy === 'market-insight'
 
   const shareableEvidence = React.useMemo(
-    () => list(state?.evidence).filter(e => e && e.status === 'approved' && e.shareable === true),
+    () => list(state?.evidence).filter(e => e && e.status === 'approved' && e.shareable === true && e.granted !== false),
     [state?.evidence],
   )
 
@@ -623,7 +628,6 @@ export default function MarketInsights({
   const hasShareableEvidence = v3?.hasShareableEvidence !== undefined
     ? Boolean(v3.hasShareableEvidence)
     : shareableEvidence.length > 0
-  const showWorkOnlyLegend = Boolean(v3?.hasShareableEvidence) || skillQuadrant.items.some(s => s.coverage === 'in_work_only')
 
   const quadrantById = new Map(skillQuadrant.items.map(s => [s.id, s]))
   const selectedSkill = (selectedSkillId && quadrantById.get(selectedSkillId))
@@ -663,7 +667,6 @@ export default function MarketInsights({
   const baseSkillLimit = isNarrowContainer ? 6 : 8
   const visibleSkillRows = showSkillTable ? skillQuadrant.items : skillQuadrant.items.slice(0, baseSkillLimit)
 
-  const isShareableWorkSkill = s => s.coverage === 'in_work_only' && v3?.hasShareableEvidence !== false && s.shareable !== false
   const nextAction = v3?.nextAction ?? { kind: 'need_eval' }
   const canRefresh = list(config.boards).length > 0 || (stats?.jdCount ?? 0) > 0 || totalActiveCount > 0
 

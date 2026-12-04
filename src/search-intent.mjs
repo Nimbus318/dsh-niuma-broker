@@ -29,8 +29,13 @@ const NEGATION_OR_QUALIFIER_RE = /(?:不考虑|不要|不去|不想去|暂不|�
 const PAST_HISTORY_CITY_RE = /(?:以前|之前|此前|曾经|曾在|过去|原先|worked|lived|previously|formerly)/iu
 const POSITIVE_STAY_PREFIX_RE = /^(?:想留|想在|只在|只看|意向|目标|期望|寻找|在|去|到|找|看|优先|base|based\s+in|in|at|for|looking\s+for|seeking|prefer|want|target)\s*/iu
 
+const ENGLISH_REMOTE_COMPOUND_NOUN_RE = /^(?:sensing|control|desktop|access|monitoring|patient|operation|operations|robotics|vehicle|surgery|telemetry|support|deployment|assist|assistance)\b/iu
+
 export function containsCityToken(textLower, alias) {
   if (alias === '九龙') return /九龙(?!(?:坡|湖|山|镇|村|关))/u.test(textLower)
+  if (alias === 'remote') {
+    return /\bremote(?!\s+(?:sensing|control|desktop|access|monitoring|patient|operation|operations|robotics|vehicle|surgery|telemetry|support|deployment|assist|assistance)\b)(?![a-z0-9])/iu.test(textLower)
+  }
   const escaped = alias.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
   if (/^[a-z]/iu.test(alias)) {
     return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'iu').test(textLower)
@@ -253,14 +258,12 @@ export function normalizeSearchIntent(raw, fallbackConfig = {}) {
   if (!migrationPendingReview && roleSummary && (includeCities.length > 0 || remotePolicy === 'allowed' || remotePolicy === 'only')) {
     const parsedRole = analyzeGoalClauses(roleSummary)
     const includeSet = new Set(includeCities.map(c => c.toLowerCase()))
-    const allMentionedCitiesSynced = parsedRole.cities.every(c => (
-      c === '远程'
-        ? (remotePolicy === 'allowed' || remotePolicy === 'only')
-        : includeSet.has(c.toLowerCase())
-    ))
+    const remoteSynced = !parsedRole.remoteAllowed || remotePolicy === 'allowed' || remotePolicy === 'only'
+    const allMentionedCitiesSynced = parsedRole.cities.every(c => includeSet.has(c.toLowerCase())) && remoteSynced
+    const hasMatchedToken = parsedRole.cities.length > 0 || (parsedRole.remoteAllowed && (remotePolicy === 'allowed' || remotePolicy === 'only'))
     if (
       parsedRole.reviewNotes.length === 0
-      && (parsedRole.cities.length > 0 || parsedRole.remoteAllowed)
+      && hasMatchedToken
       && allMentionedCitiesSynced
     ) {
       roleSummary = stripCityTokensFromRoleGoal(roleSummary, { allowEmpty: true })
@@ -335,7 +338,12 @@ export function applyIntentPatch(currentIntent, patch = {}) {
         next.migrationNotes = parsed.reviewNotes
       }
     } else if (next.includeCities.length > 0 || next.remotePolicy === 'allowed' || next.remotePolicy === 'only') {
-      next.roleSummary = stripCityTokensFromRoleGoal(cleanGoal, { allowEmpty: true })
+      const parsedGoal = analyzeGoalClauses(cleanGoal)
+      const hasSyncedLocToken = parsedGoal.cities.length > 0
+        || (parsedGoal.remoteAllowed && (next.remotePolicy === 'allowed' || next.remotePolicy === 'only'))
+      if (parsedGoal.reviewNotes.length === 0 && hasSyncedLocToken) {
+        next.roleSummary = stripCityTokensFromRoleGoal(cleanGoal, { allowEmpty: true })
+      }
     }
   }
 
@@ -460,7 +468,11 @@ export function stripCityTokensFromRoleGoal(goal = '', { allowEmpty = false } = 
         continue
       }
       const subToks = tok.split(/[\/|、]+/u).filter(Boolean)
-      if (subToks.length > 0 && subToks.every(s => Boolean(resolveKnownCityOrRemote(s)))) {
+      const isCompoundRemoteNoun = subToks.length === 1
+        && subToks[0].toLowerCase() === 'remote'
+        && strippedCityPrefix.length > 1
+        && ENGLISH_REMOTE_COMPOUND_NOUN_RE.test(strippedCityPrefix[1])
+      if (!isCompoundRemoteNoun && subToks.length > 0 && subToks.every(s => Boolean(resolveKnownCityOrRemote(s)))) {
         sawPrefixCity = true
         strippedCityPrefix.shift()
         continue

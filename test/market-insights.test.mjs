@@ -2630,7 +2630,163 @@ test('analyzeMarketCorpus derives companyTrackMatrix from real job titles and AI
     ['肿瘤临床监查', '药物安全警戒', 'IND/NDA 药政申报'],
   )
   assert.ok(aiRes.companyTrackMatrix.maxCell >= 1)
+  // Verify Grok #1: b3 (药物警戒专员 mentioning GCP) must belong strictly to 药物安全警戒, NEVER pollute 肿瘤临床监查
+  const tumorColIdx = aiRes.companyTrackMatrix.tracks.findIndex(t => t.label === '肿瘤临床监查')
+  const tumorJobsAll = aiRes.companyTrackMatrix.cells.flatMap(row => row[tumorColIdx]?.jobIds || [])
+  assert.equal(tumorJobsAll.includes('b3'), false, 'b3 (药物警戒专员) must not be misassigned to 肿瘤临床监查 via single GCP keyword')
+
   const ectdBubble = aiRes.v3.skillQuadrant.items.find(s => String(s.label).toLowerCase().includes('ectd'))
   assert.equal(ectdBubble?.aiRole, 'emerging')
   assert.ok((ectdBubble?.count ?? 0) >= 2, 'AI seed capability counts real matching JDs strictly')
+})
+
+test('Round 1 review fixes: mandatory lang gap, Remote Sensing intact, real-estate non-tech matrix, wrapped report & grant isolation', async () => {
+  const { unwrapMarketReport } = await import('../src/market-insights.mjs')
+  const { normalizeSearchIntent, applyIntentPatch } = await import('../src/search-intent.mjs')
+  const { createCareerHost } = await import('../src/host.mjs')
+  const { ProfileStore } = await import('../src/profile-store.mjs')
+
+  // 1. Mandatory 3y Rust must stay gap (not OR-satisfied) when candidate knows Go + Python
+  const mandatoryRustJobs = Array.from({ length: 8 }, (_, i) => ({
+    id: `rust-${i}`,
+    company: i % 2 === 0 ? 'SystemsCo' : 'CoreCo',
+    title: 'Senior Systems Engineer',
+    location: 'Shanghai',
+    jd: 'Requirements: 3+ years of production Rust systems programming and Distributed Systems architecture.',
+    firstSeenAt: '2026-11-20T08:00:00.000Z',
+    verifiedAt: '2026-11-21T08:00:00.000Z',
+    match: { zone: 'rubric_v2', tier: 'stretch', rubric: { D: 3, E: 1, L: 2, jdEvidence: [{ id: 'J1', text: '3+ years of production Rust' }] } },
+  }))
+  const mandRes = analyzeMarketCorpus({
+    opportunities: mandatoryRustJobs,
+    allRawOpportunities: mandatoryRustJobs,
+    resumeText: '6 years Go and Python distributed systems backend engineering.',
+    scope: 'all',
+    locale: 'en',
+  })
+  const rustQ = mandRes.v3.skillQuadrant.items.find(s => s.id === 'rust')
+  assert.equal(rustQ?.coverage, 'gap', 'Mandatory Rust requirement must remain gap when no OR clause exists')
+  assert.equal(rustQ?.isOrGroup, false)
+
+  // 2. "精通 Python/Rust 至少一种编程语言" must never leak dyn:一种编程语言 as top missing_proof
+  const orPyRustJobs = Array.from({ length: 8 }, (_, i) => ({
+    id: `orpr-${i}`,
+    company: i % 2 === 0 ? 'CloudA' : 'CloudB',
+    title: 'Senior Platform Engineer',
+    location: '北京',
+    jd: '要求：精通 Python/Rust 至少一种编程语言，具备 Kubernetes 分布式系统架构设计经验。',
+    firstSeenAt: '2026-11-20T08:00:00.000Z',
+    verifiedAt: '2026-11-21T08:00:00.000Z',
+    match: { zone: 'rubric_v2', tier: 'stretch', rubric: { D: 3, E: 1, L: 2, jdEvidence: [{ id: 'J1', text: '精通 Python/Rust 至少一种编程语言' }] } },
+  }))
+  const orRes = analyzeMarketCorpus({
+    opportunities: orPyRustJobs,
+    allRawOpportunities: orPyRustJobs,
+    resumeText: '5 年 Python 服务端研发经验。',
+    scope: 'all',
+    locale: 'zh',
+  })
+  assert.equal(orRes.v3.blockerBreakdown.recurringMissingProofs.some(q => q.text.includes('一种编程语言')), false, 'Generic phrase 一种编程语言 must not become top gap')
+
+  // 3. Real Estate Agent & Market Research Analyst (4 jobs) must NOT invent software tracks
+  const reJobs = [
+    { id: 're1', company: 'PropCo', title: 'Real Estate Agent', jd: 'Residential property leasing and client advisory across districts.', location: 'HK' },
+    { id: 're2', company: 'HomesCo', title: 'Real Estate Agent', jd: 'Commercial real estate brokerage and lease negotiation.', location: 'HK' },
+    { id: 're3', company: 'PropCo', title: 'Market Research Analyst', jd: 'Property valuation research reports and quarterly yield analysis.', location: 'HK' },
+    { id: 're4', company: 'HomesCo', title: 'Market Research Analyst', jd: 'Macro housing demand research and cap-rate modeling.', location: 'HK' },
+  ]
+  const reRes = analyzeMarketCorpus({ opportunities: reJobs, allRawOpportunities: reJobs, scope: 'all', locale: 'en' })
+  assert.equal(reRes.companyTrackMatrix.tracks.some(t => /Agent & AI|LLM Algorithms/i.test(t.label)), false, 'Non-tech roles must never be labeled as AI/LLM software tracks')
+
+  // 4. "Remote Sensing Scientist" with HK + remotePolicy unset keeps "Remote Sensing Scientist" intact
+  const normRS = normalizeSearchIntent({
+    roleSummary: 'Remote Sensing Scientist',
+    includeCities: ['香港'],
+    remotePolicy: 'unset',
+  })
+  assert.equal(normRS.roleSummary, 'Remote Sensing Scientist')
+  const patchedRS = applyIntentPatch(null, { goal: 'Remote Sensing Scientist', targetCities: ['香港'] })
+  assert.equal(patchedRS.roleSummary, 'Remote Sensing Scientist')
+
+  // 5. unwrapMarketReport unwraps saved { generatedAt, report } cleanly AND host honors narrowed grants
+  const unwrapped = unwrapMarketReport({ generatedAt: '2026-12-04T10:00:00Z', report: { headline: 'Wrapped headline', hotTrends: [] } })
+  assert.equal(unwrapped?.headline, 'Wrapped headline')
+  assert.equal(unwrapped?.generatedAt, '2026-12-04T10:00:00Z')
+
+  const { mkdir, mkdtemp, rm, writeFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-grant-unwrap-'))
+  const brokerDir = join(dir, 'career-broker')
+  await mkdir(brokerDir, { recursive: true })
+  await writeFile(join(brokerDir, 'career.json'), JSON.stringify({
+    schemaVersion: 1,
+    mode: 'observe',
+    sources: [{ id: 'dsh:sessions', label: 'Sessions', projects: ['workspace:ws-a', 'workspace:ws-b'], authorizedAt: '2026-12-01T00:00:00Z' }],
+    preferences: { goal: 'AI Systems' },
+    events: [],
+    evidence: [{
+      id: 'ev-ws-a',
+      sourceId: 'dsh:sessions',
+      projectId: 'ws-a-sess',
+      title: 'SecretWS_A_Rust_Engine',
+      text: 'Built production Rust engine.',
+      status: 'approved',
+      shareable: true,
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+    }],
+    reflections: [],
+    suggestions: [],
+    resumes: [],
+  }))
+  const harness = createFetchHarness()
+  let dispose
+  try {
+    await apply({
+      profileContext: { dir },
+      connection: harness.connection,
+      sessionQuery: {
+        listSessions: async () => [],
+        readTitleSnapshots: async () => [],
+        readSession: async () => { throw new Error('no session') },
+      },
+      get: key => (key === 'workspaceRegistry'
+        ? {
+            get: id => (id === 'ws-a' || id === 'ws-b' ? { id, name: id, sessionIds: [`${id}-sess`] } : null),
+            listWorkspaces: () => [{ id: 'ws-a', name: 'WS-A' }, { id: 'ws-b', name: 'WS-B' }],
+          }
+        : undefined),
+      on() {},
+      emit() {},
+      provide() {},
+      effect(fn) { dispose = fn() },
+    })
+    const jobRes = await harness.call('POST', '/api/career-agent/action', {
+      action: 'job-add',
+      job: {
+        company: 'Acme',
+        title: 'Systems Engineer',
+        location: 'Shanghai',
+        jd: 'Requirements: 3+ years Rust systems engineering and distributed storage.',
+      },
+    })
+    assert.equal(jobRes.status, 200, jobRes.raw)
+    // Narrow grant from [workspace:ws-a, workspace:ws-b] -> [workspace:ws-b]
+    const cfgRes = await harness.call('POST', '/api/career-agent/action', {
+      action: 'session-scope',
+      projects: ['workspace:ws-b'],
+    })
+    assert.equal(cfgRes.status, 200, cfgRes.raw)
+    const stateRes = await harness.call('GET', '/api/career-agent/state')
+    assert.equal(stateRes.status, 200)
+    const stateAfterNarrow = stateRes.json
+    const rustItem = stateAfterNarrow.marketRadar?.all?.v3?.skillQuadrant?.items?.find(s => s.id === 'rust')
+    assert.notEqual(rustItem?.coverage, 'in_work_only', 'Narrowed workspace grant must exclude ws-a evidence from skillQuadrant')
+    const leakedEv = stateAfterNarrow.evidence.find(e => e.title === 'SecretWS_A_Rust_Engine')
+    assert.equal(leakedEv?.granted, false, 'Public evidence payload marks narrowed workspace note granted=false for client gating')
+  } finally {
+    await dispose?.()
+    await rm(dir, { recursive: true, force: true })
+  }
 })

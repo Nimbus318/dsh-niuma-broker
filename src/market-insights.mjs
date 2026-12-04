@@ -21,6 +21,14 @@ export function isFullJdJob(job) {
   return Boolean(job && job.jdPreview !== true && String(job.jd || '').trim().length >= 40)
 }
 
+export function unwrapMarketReport(entry) {
+  if (!entry || typeof entry !== 'object') return null
+  if (entry.report && typeof entry.report === 'object') {
+    return { ...entry.report, generatedAt: entry.generatedAt || entry.report.generatedAt || null }
+  }
+  return entry
+}
+
 function boundaryAscii(raw) {
   const escaped = raw.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
   const startWord = /^[A-Za-z0-9]/u.test(raw)
@@ -491,7 +499,7 @@ const ROLE_CLUSTERS = [
     shortZh: 'Agent 平台',
     en: 'Agent & AI Platform',
     shortEn: 'Agent',
-    titleTerms: ['Agent', '智能体', 'MCP', 'Workflow', 'Copilot', 'AI 平台', 'AI平台', 'AI Platform', 'AI 应用平台'],
+    titleTerms: ['AI Agent', 'AI 智能体', '智能体', 'Multi-Agent', '多智能体', 'Agent 平台', 'Agentic', 'MCP', 'Copilot', 'AI 平台', 'AI平台', 'AI Platform', 'AI 应用平台'],
   },
   {
     id: 'inference_serving',
@@ -523,7 +531,7 @@ const ROLE_CLUSTERS = [
     shortZh: '模型算法',
     en: 'LLM Algorithms & Post-Training',
     shortEn: 'Models',
-    titleTerms: ['大模型算法', '算法工程师', '算法专家', '多模态', '强化学习', 'RLHF', '后训练', '预训练', 'Research', '研究员', 'Scientist', 'NLP', 'CV', '搜广推', '推荐算法'],
+    titleTerms: ['大模型算法', '算法工程师', '算法专家', '多模态', '强化学习', 'RLHF', '后训练', '预训练', 'AI Research', 'ML Research', 'Research Scientist', '算法研究员', 'NLP', 'CV', '搜广推', '推荐算法'],
   },
   {
     id: 'backend_arch',
@@ -555,7 +563,7 @@ const ROLE_CLUSTERS = [
     shortZh: 'SRE/安全',
     en: 'SRE, Observability & Security',
     shortEn: 'SRE/Sec',
-    titleTerms: ['SRE', '运维', '稳定性', '可观测', '监控', '安全', 'Security', 'DevOps'],
+    titleTerms: ['SRE', '运维', '稳定性', '可观测', '监控', '信息安全', '网络安全', '安全工程师', '安全研发', '安全架构', 'Security', 'DevOps'],
   },
   {
     id: 'product_solutions',
@@ -619,7 +627,7 @@ const ROLE_CLUSTERS = [
     shortZh: '供应链',
     en: 'Supply Chain & Logistics',
     shortEn: 'Supply Chain',
-    titleTerms: ['供应链', '采购', '物流', '仓储', '关务', '计划', 'S&OP', 'APS', 'MRP', 'WMS', 'Supply Chain', 'Procurement', 'Logistics', 'Sourcing'],
+    titleTerms: ['供应链', '采购', '物流', '仓储', '关务', '需求计划', '生产计划', '供应链计划', 'S&OP', 'APS', 'MRP', 'WMS', 'Supply Chain', 'Procurement', 'Logistics', 'Sourcing'],
   },
   {
     id: 'medical_pharma',
@@ -885,6 +893,7 @@ function cleanDynamicZhPhrase(raw = '') {
   if (ZH_BOILERPLATE_PREFIX_RE.test(s)) return ''
   if (s.length <= 6 && ZH_SOFT_SKILL_PREFIX_RE.test(s)) return ''
   if (ZH_SOFT_SKILL_SUFFIX_RE.test(s)) return ''
+  if (GENERIC_BOILERPLATE_DYN_RE.test(s)) return ''
   if (DYNAMIC_ZH_STOPWORDS.has(s)) return ''
   return s
 }
@@ -1180,7 +1189,7 @@ function classifyCompanyTrend({
 const INTERCHANGEABLE_LANG_IDS = new Set(['python', 'golang', 'cpp', 'java', 'rust'])
 const OR_LANGUAGE_CLAUSE_RE = /(?:(?:Python|Go|Golang|C\+\+|CPP|Rust|Java|TypeScript|JS|Scala|Kotlin|C#)\s*[\/／、或|]\s*)+(?:Python|Go|Golang|C\+\+|CPP|Rust|Java|TypeScript|JS|Scala|Kotlin|C#)[^。\n]{0,20}(?:等)?(?:至少|任意?)[一1][门种项个]|(?:at\s+least\s+one|any\s+one)\s+of\s+[^.;\n]{0,50}\b(?:or|\/)\b|(?:精通|熟练掌握|熟悉)[^。\n]{0,40}(?:等)?至少[一1][门种]编程语言/iu
 const DEGREE_LANG_BOILERPLATE_RE = /(?:计算机|软件|人工智能|电子|数学|理工|CS|related)[^。\n]{0,20}(?:专业)?(?:本科|硕士|博士|学历|Degree)[^。\n]{0,45}(?:编程语言|Python|C\+\+|Rust|Go|Java)|^[^。\n]{0,20}(?:至少[一1][门种]编程语言|one\s+of\s+(?:Python|Go|C\+\+|Rust|Java))/iu
-const GENERIC_BOILERPLATE_DYN_RE = /^(?:系统架构设计|架构设计|系统设计|软件开发|程序设计|计算机科学|计算机相关|人工智能|编程能力|编码能力)$/u
+const GENERIC_BOILERPLATE_DYN_RE = /^(?:系统架构设计|架构设计|系统设计|软件开发|程序设计|计算机科学|计算机相关|人工智能|编程能力|编码能力|一种编程语言|编程语言|至少一种编程语言|至少一种|任选一种|任意一种|主流编程语言)$/u
 
 function extractLangIdsFromText(text = '') {
   const out = []
@@ -1233,7 +1242,7 @@ function extractQuoteClusterKeys(rawQuote = '', dynamicPatterns = [], { coveredL
   for (const dyn of dynamicPatterns) {
     if (matchesAny(rawQuote, dyn.patterns)) {
       const dynTerm = String(dyn.id || '').replace(/^dyn:/u, '')
-      if (isSatisfiedBoilerplate && GENERIC_BOILERPLATE_DYN_RE.test(dynTerm)) continue
+      if ((isSatisfiedBoilerplate || orClauseAlreadySatisfied) && GENERIC_BOILERPLATE_DYN_RE.test(dynTerm)) continue
       matchedSkillIds.add(dyn.id)
       if (clusters.length === 0) {
         clusters.push({ key: dyn.id, skillId: dyn.id, priority: 2 })
@@ -1243,6 +1252,7 @@ function extractQuoteClusterKeys(rawQuote = '', dynamicPatterns = [], { coveredL
   if (clusters.length === 0 && !isSatisfiedBoilerplate) {
     const dynTerms = extractDynamicTermsFromLines([rawQuote], { usingExplicitReq: false, allowUncuedZh: true })
     for (const [lowKey] of dynTerms.entries()) {
+      if (orClauseAlreadySatisfied && GENERIC_BOILERPLATE_DYN_RE.test(lowKey)) continue
       const skillId = `dyn:${lowKey}`
       matchedSkillIds.add(skillId)
       clusters.push({ key: skillId, skillId, priority: 2 })
@@ -1932,11 +1942,7 @@ export function computeInsightsV3({
     .filter(s => (s?.count ?? 0) > 0)
     .slice(0, 14)
     .map(s => {
-      const isOrSatisfied = s.coverage === 'gap' && (
-        Boolean(s.isOrSatisfied)
-        || orSatisfiedLangSet.has(s.id)
-        || (INTERCHANGEABLE_LANG_IDS.has(s.id) && coveredLangIds.size >= 2)
-      )
+      const isOrSatisfied = s.coverage === 'gap' && orSatisfiedLangSet.has(s.id)
       const effectiveCoverage = isOrSatisfied ? 'covered' : (s.coverage || 'gap')
       return {
         id: s.id,
@@ -2225,9 +2231,9 @@ function extractTitleTrackPhrases(title = '') {
   return [...out]
 }
 
-function buildDynamicTitleTracks(cohort, new7dIds) {
+function buildDynamicTitleTracks(cohort) {
   const total = Math.max(1, cohort.length)
-  const minCount = cohort.length >= 6 ? 2 : 99
+  const minCount = cohort.length >= 2 ? 2 : 99
   if (minCount > cohort.length) return []
   const byLow = new Map()
   for (const job of cohort) {
@@ -2258,51 +2264,69 @@ function buildDynamicTitleTracks(cohort, new7dIds) {
     .map(c => ({
       id: `dyn_track:${c.low}`,
       label: c.label,
-      shortLabel: compactSkillShortLabel(c.label, 12),
+      shortLabel: compactSkillShortLabel(c.label),
       count: c.count,
-      compiled: compilePatterns([c.label]),
       jobIds: c.jobIds,
     }))
 }
 
 function buildAiTrendTracks(aiReport, cohortFeatures) {
-  const trends = Array.isArray(aiReport?.hotTrends) ? aiReport.hotTrends : []
-  if (trends.length < 2) return []
-  const tracks = []
+  const rawTrends = Array.isArray(aiReport?.hotTrends) ? aiReport.hotTrends : []
+  if (rawTrends.length < 2) return []
+  const defs = []
   const seen = new Set()
-  for (let i = 0; i < trends.length && tracks.length < 6; i += 1) {
-    const tr = trends[i]
+  for (let i = 0; i < rawTrends.length && defs.length < 6; i += 1) {
+    const tr = rawTrends[i]
     const title = String(tr?.title || '').trim()
     if (!title) continue
     const key = title.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
-    const keywords = [
-      ...(Array.isArray(tr.skills) ? tr.skills : []),
-      ...extractTitleTrackPhrases(title),
-    ]
-      .map(s => String(s || '').trim())
+    const titlePhrases = [...new Set(extractTitleTrackPhrases(title))]
       .filter(s => s.length >= 2 && s.length <= 28)
-    if (keywords.length === 0) continue
-    const compiled = compilePatterns([...new Set(keywords)])
-    const jobIds = []
-    for (const { job } of cohortFeatures) {
-      const text = `${job.title || ''}\n${job.jd || ''}`
-      if (matchesAny(text, compiled)) jobIds.push(job.id)
-    }
-    if (jobIds.length > 0) {
-      tracks.push({
-        id: `ai_trend:${i}`,
-        label: title,
-        shortLabel: compactSkillShortLabel(title, 12),
-        count: jobIds.length,
-        compiled,
-        jobIds: jobIds.slice(0, INSIGHTS_ID_CAP),
-        heat: tr.heat || 'hot',
-      })
+    const skillTerms = [...new Set((Array.isArray(tr.skills) ? tr.skills : []).map(s => String(s || '').trim()))]
+      .filter(s => s.length >= 2 && s.length <= 28)
+    if (titlePhrases.length === 0 && skillTerms.length === 0) continue
+    defs.push({
+      id: `ai_trend:${i}`,
+      label: title,
+      shortLabel: compactSkillShortLabel(title),
+      titlePatterns: compilePatterns(titlePhrases),
+      skillPatterns: compilePatterns(skillTerms),
+      jobIds: [],
+    })
+  }
+  if (defs.length < 2) return []
+
+  for (const { job } of cohortFeatures) {
+    const titleText = String(job.title || '')
+    const fullText = `${titleText}\n${job.jd || ''}`
+    const scores = defs.map(d => ({
+      def: d,
+      titleHit: d.titlePatterns.some(re => re.test(titleText)),
+      skillHits: d.skillPatterns.reduce((n, re) => n + (re.test(fullText) ? 1 : 0), 0),
+    }))
+    const hasTitleMatch = scores.some(s => s.titleHit)
+    const maxSkillHits = Math.max(0, ...scores.map(s => s.skillHits))
+    for (const s of scores) {
+      if (s.titleHit) {
+        if (s.def.jobIds.length < INSIGHTS_ID_CAP) s.def.jobIds.push(job.id)
+      } else if (!hasTitleMatch && maxSkillHits > 0 && s.skillHits === maxSkillHits && (s.skillHits >= 2 || s.def.skillPatterns.length === 1)) {
+        if (s.def.jobIds.length < INSIGHTS_ID_CAP) s.def.jobIds.push(job.id)
+      }
     }
   }
-  return tracks.length >= 2 ? tracks : []
+
+  const populated = defs
+    .filter(d => d.jobIds.length > 0)
+    .map(d => ({
+      id: d.id,
+      label: d.label,
+      shortLabel: d.shortLabel,
+      count: d.jobIds.length,
+      jobIds: d.jobIds,
+    }))
+  return populated.length >= 2 ? populated : []
 }
 
 function collectAiSkillSeeds(aiReport) {
@@ -2889,7 +2913,7 @@ export function analyzeMarketCorpus({
   // Company × Track Heatmap Matrix (Priority: AI hotTrends -> Statistical title tracks -> ROLE_CLUSTERS fallback)
   const matrixCompanies = sortedCompanyObjs.slice(0, 7)
   const aiTrendTracks = buildAiTrendTracks(aiReport, cohortFeatures)
-  const dynamicTitleTracks = buildDynamicTitleTracks(cohort, new7dJobIds)
+  const dynamicTitleTracks = buildDynamicTitleTracks(cohort)
   let matrixSourceKind = 'role_cluster'
   let matrixTracks = []
   let matrixCells = []
@@ -3006,7 +3030,7 @@ export function analyzeMarketCorpus({
   const orSatisfiedLangIds = new Set()
   for (const [lid, orCount] of orAltCoveredCounts.entries()) {
     const totalCount = skillCounts.get(lid) || 0
-    if (orCount > 0 && (orCount >= Math.ceil(totalCount * 0.4) || coveredLangIds.size >= 2)) {
+    if (orCount > 0 && orCount >= Math.max(1, Math.ceil(totalCount * 0.5))) {
       orSatisfiedLangIds.add(lid)
     }
   }

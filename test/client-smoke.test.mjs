@@ -1236,6 +1236,28 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.deepEqual(startedPayload.jobs?.map(j => j.id), ['2'])
     assert.deepEqual(startedPayload.sourceIds, ['src-shareable'], 'Only approved+shareable evidence sourceIds pass through')
 
+    // Wrapped { report: { headline, ... } } shape from live host + granted=false evidence isolation in MarketInsights
+    ReactShim.__reset()
+    const wrappedProps = buildMatureProps(true)
+    wrappedProps.state.evidence = wrappedProps.state.evidence.map(e => (e.id === 'e-share' ? { ...e, granted: false } : e))
+    wrappedProps.state.marketRadar.target.reports = undefined
+    wrappedProps.state.marketRadar.reports = {
+      target: {
+        generatedAt: '2026-12-04T15:00:00Z',
+        report: {
+          headline: 'Wrapped Report Headline Visible',
+          marketSummary: 'Live host wrapper test',
+          personalAlignment: { verdict: 'Wrapped verdict' },
+          hotTrends: [],
+        },
+      },
+    }
+    const wrappedTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: wrappedProps } } })
+    assert.equal(JSON.stringify(wrappedTree).includes('Wrapped Report Headline Visible'), true, 'MarketInsights must unwrap host { report } envelope')
+    const wrappedDetail = findAll(wrappedTree, n => n.props?.className === 'ca-ins-skill-detail')[0]
+    const leakedWeaveBtn = wrappedDetail ? findAll(wrappedDetail, n => String(n.props?.className || '').includes('ca-ins-skill-cta') && String(n.props?.children || '').includes('写进简历')) : []
+    assert.equal(leakedWeaveBtn.length, 0, 'Evidence with granted=false must never expose weave CTA')
+
     // Band 4 hidden when staleEvalCount > 0 and matchedEvalCount < 5
     ReactShim.__reset()
     const staleBand4Props = buildMatureProps(true)
