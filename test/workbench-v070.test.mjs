@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { createFetchHarness } from './_fetch-harness.mjs'
 import { CareerStore } from '../src/career.mjs'
 import { apply } from '../src/host.mjs'
+import { mutateProfileDiskState } from '../src/profile-store.mjs'
 import { localResumeTemplates, renderLocalResume } from '../src/local-templates.mjs'
 import { isValidPdfBuffer, renderLocalResumePdf } from '../src/local-pdf.mjs'
 import { applyTailoredSelection, proposeResumeConversation } from '../src/resume-conversation.mjs'
@@ -1930,22 +1931,21 @@ test('F07 regression: triageSummary exposes factual evaluatedCount & eligibleCou
     await disposeHost?.()
     disposeHost = null
 
-    const controlPath = join(dir, 'career-broker', 'watchdog.json')
-    const ctrl = JSON.parse(await rf(controlPath, 'utf8'))
-    ctrl.watch.nextRun = new Date(Date.now() + 8 * 3600_000).toISOString()
-    ctrl.opportunities = ['b-1', 'b-2', 'b-3'].map(id => ({
-      id: `greenhouse:acme:${id}`,
-      provider: 'greenhouse',
-      sourceId: 'greenhouse:acme',
-      company: 'Acme',
-      title: `AI Infra Engineer ${id}`,
-      location: 'Shanghai',
-      jd: 'Build distributed vLLM inference clusters and GPU scheduling runtime.',
-      oneOff: true,
-      firstSeenAt: '2026-11-22T01:00:00.000Z',
-      verifiedAt: '2026-11-22T01:00:00.000Z',
-    }))
-    await wf(controlPath, JSON.stringify(ctrl, null, 2))
+    await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+      ctrl.watch.nextRun = new Date(Date.now() + 8 * 3600_000).toISOString()
+      ctrl.opportunities = ['b-1', 'b-2', 'b-3'].map(id => ({
+        id: `greenhouse:acme:${id}`,
+        provider: 'greenhouse',
+        sourceId: 'greenhouse:acme',
+        company: 'Acme',
+        title: `AI Infra Engineer ${id}`,
+        location: 'Shanghai',
+        jd: 'Build distributed vLLM inference clusters and GPU scheduling runtime.',
+        oneOff: true,
+        firstSeenAt: '2026-11-22T01:00:00.000Z',
+        verifiedAt: '2026-11-22T01:00:00.000Z',
+      }))
+    })
     await apply(hostCtx)
 
     const before = await harness.call('GET', '/api/career-agent/state')
@@ -2368,22 +2368,20 @@ test('job-intel honors mid-flight sendToModel revocation, blocks private-evidenc
     })
     const jobId = addRes.data.result.id
 
-    // Seed a valid rubric_v2 match into control.json directly on jobMatches[jobId] (no `.zone` persisted)
-    const { readFile } = await import('node:fs/promises')
-    const controlPath = join(dir, 'career-broker', 'watchdog.json')
-    const ctrl = JSON.parse(await readFile(controlPath, 'utf8'))
-    ctrl.jobMatches ||= {}
-    ctrl.jobMatches[jobId] = {
-      opportunityId: jobId,
-      mode: 'llm',
-      protocolVersion: 'rubric-v2',
-      tier: 'top',
-      reason: '已有卡片短评理由 CARD_SHOWN_99',
-      caution: '需确认团队规模',
-      rubric: { D: 3, E: 3, L: 1, jdEvidence: [{ id: 'J1', text: 'RDMA' }], resumeEvidence: [{ id: 'R1', text: 'RDMA' }] },
-    }
+    // Seed a valid rubric_v2 match into profile disk store directly on jobMatches[jobId] (no `.zone` persisted)
     await disposeHost?.()
-    await writeFile(controlPath, JSON.stringify(ctrl, null, 2))
+    await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+      ctrl.jobMatches ||= {}
+      ctrl.jobMatches[jobId] = {
+        opportunityId: jobId,
+        mode: 'llm',
+        protocolVersion: 'rubric-v2',
+        tier: 'top',
+        reason: '已有卡片短评理由 CARD_SHOWN_99',
+        caution: '需确认团队规模',
+        rubric: { D: 3, E: 3, L: 1, jdEvidence: [{ id: 'J1', text: 'RDMA' }], resumeEvidence: [{ id: 'R1', text: 'RDMA' }] },
+      }
+    })
     const harness = createFetchHarness()
     await apply(makeHostOpts(harness.connection))
 

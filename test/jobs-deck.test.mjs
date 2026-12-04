@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { apply } from '../src/host.mjs'
+import { mutateProfileDiskState, readProfileDiskState } from '../src/profile-store.mjs'
 import { sortOpportunitiesForView } from '../src/host-triage.mjs'
 import { buildPatrolSearchProfile, resolveCachedJobMatch, triageBatchWithLlm } from '../src/job-triage.mjs'
 import { RUBRIC_PROTOCOL_VERSION } from '../src/triage-rubric.mjs'
@@ -349,41 +350,40 @@ test('dismiss feedback keeps profile.fingerprint stable, applies live hiddenComp
   assert.equal(st0Res.status, 200)
   const st0 = st0Res.json
   const fp = st0.triageSummary.fingerprint
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
   await dispose()
   dispose = null
-  const ctrl = JSON.parse(await readFile(controlPath, 'utf8'))
-  ctrl.opportunities.push(jV2, jLeg)
-  ctrl.jobMatches = {
-    [jV2.id]: {
-      opportunityId: jV2.id,
-      mode: 'llm',
-      protocolVersion: RUBRIC_PROTOCOL_VERSION,
-      tier: 'top',
-      reason: '高度契合',
-      caution: '',
-      rubric: {
-        version: RUBRIC_PROTOCOL_VERSION,
-        D: 3,
-        E: 2,
-        L: null,
-        incomplete: false,
-        jdEvidence: [{ id: 'J1', text: jV2.jd }],
-        resumeEvidence: [{ id: 'R1', text: '# Candidate' }],
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.opportunities.push(jV2, jLeg)
+    ctrl.jobMatches = {
+      [jV2.id]: {
+        opportunityId: jV2.id,
+        mode: 'llm',
+        protocolVersion: RUBRIC_PROTOCOL_VERSION,
+        tier: 'top',
+        reason: '高度契合',
+        caution: '',
+        rubric: {
+          version: RUBRIC_PROTOCOL_VERSION,
+          D: 3,
+          E: 2,
+          L: null,
+          incomplete: false,
+          jdEvidence: [{ id: 'J1', text: jV2.jd }],
+          resumeEvidence: [{ id: 'R1', text: '# Candidate' }],
+        },
+        fingerprint: fp,
       },
-      fingerprint: fp,
-    },
-    [jLeg.id]: {
-      opportunityId: jLeg.id,
-      mode: 'llm',
-      tier: 'top',
-      score: 91,
-      roleQuote: '负责服务后端架构研发',
-      reason: '旧版高分',
-      fingerprint: fp,
-    },
-  }
-  await writeFile(controlPath, JSON.stringify(ctrl, null, 2))
+      [jLeg.id]: {
+        opportunityId: jLeg.id,
+        mode: 'llm',
+        tier: 'top',
+        score: 91,
+        roleQuote: '负责服务后端架构研发',
+        reason: '旧版高分',
+        fingerprint: fp,
+      },
+    }
+  })
   await apply(hostCtx())
 
   const stBefore = (await harness.call('GET', '/api/career-agent/state?locale=zh')).json
@@ -414,7 +414,6 @@ test('dismiss feedback keeps profile.fingerprint stable, applies live hiddenComp
   await action({ action: 'job-feedback', id: jV2.id, status: 'pinned' })
   await dispose()
   dispose = null
-  const ctrlMig = JSON.parse(await readFile(controlPath, 'utf8'))
   const preDismissFp = buildPatrolSearchProfile({
     resumeText: '# Candidate\n\n6 年 Kubernetes 与大规模 GPU 推理系统研发经验。',
     goal: 'AI Infra',
@@ -423,23 +422,24 @@ test('dismiss feedback keeps profile.fingerprint stable, applies live hiddenComp
       'old-dismissed': { status: 'dismissed', reason: 'company', company: 'SkipCo', title: 'QA', location: '北京' },
     },
   }).legacyDismissFingerprint
-  ctrlMig.opportunities.push(legPinnedOpp)
-  ctrlMig.jobFeedback = {
-    ...ctrlMig.jobFeedback,
-    'old-dismissed': { status: 'dismissed', reason: 'company', company: 'SkipCo', title: 'QA', location: '北京' },
-    [legPinnedOpp.id]: { status: 'pinned', company: legPinnedOpp.company, title: legPinnedOpp.title, location: legPinnedOpp.location },
-  }
-  ctrlMig.jobMatches[jV2.id].fingerprint = preDismissFp
-  ctrlMig.jobMatches[legPinnedOpp.id] = {
-    opportunityId: legPinnedOpp.id,
-    mode: 'llm',
-    tier: 'top',
-    score: 90,
-    roleQuote: '负责分布式服务端平台架构研发',
-    reason: '已收藏旧版评分应保留',
-    fingerprint: preDismissFp,
-  }
-  await writeFile(controlPath, JSON.stringify(ctrlMig, null, 2))
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrlMig => {
+    ctrlMig.opportunities.push(legPinnedOpp)
+    ctrlMig.jobFeedback = {
+      ...ctrlMig.jobFeedback,
+      'old-dismissed': { status: 'dismissed', reason: 'company', company: 'SkipCo', title: 'QA', location: '北京' },
+      [legPinnedOpp.id]: { status: 'pinned', company: legPinnedOpp.company, title: legPinnedOpp.title, location: legPinnedOpp.location },
+    }
+    ctrlMig.jobMatches[jV2.id].fingerprint = preDismissFp
+    ctrlMig.jobMatches[legPinnedOpp.id] = {
+      opportunityId: legPinnedOpp.id,
+      mode: 'llm',
+      tier: 'top',
+      score: 90,
+      roleQuote: '负责分布式服务端平台架构研发',
+      reason: '已收藏旧版评分应保留',
+      fingerprint: preDismissFp,
+    }
+  })
   await apply(hostCtx())
 
   // Boot sees upgraded legacyDismissFingerprint as valid rubric_v2 AND legacyCount ignores pinned role
@@ -448,29 +448,30 @@ test('dismiss feedback keeps profile.fingerprint stable, applies live hiddenComp
   assert.equal(stUpgraded.triageSummary.legacyCount, 0)
 
   // Adding another feedback migrates legacyDismissFingerprint in-place AND purge skips pinned & prior-goal legacy entries
-  ctrlMig.opportunities.push({
-    id: 'oneoff:prior-goal-leg',
-    provider: 'greenhouse',
-    sourceId: 'greenhouse:acme',
-    company: 'PriorGoalCo',
-    title: '架构师',
-    location: '北京',
-    jd: '负责服务端架构。',
-    oneOff: true,
-    verifiedAt: '2026-11-28T00:00:00Z',
-  })
-  ctrlMig.jobMatches['oneoff:prior-goal-leg'] = {
-    opportunityId: 'oneoff:prior-goal-leg',
-    mode: 'llm',
-    tier: 'top',
-    score: 88,
-    roleQuote: '负责服务端架构',
-    reason: '旧目标评分不应被当前目标清理删除',
-    fingerprint: 'stale-other-goal-fp',
-  }
   await dispose()
   dispose = null
-  await writeFile(controlPath, JSON.stringify(ctrlMig, null, 2))
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrlMig => {
+    ctrlMig.opportunities.push({
+      id: 'oneoff:prior-goal-leg',
+      provider: 'greenhouse',
+      sourceId: 'greenhouse:acme',
+      company: 'PriorGoalCo',
+      title: '架构师',
+      location: '北京',
+      jd: '负责服务端架构。',
+      oneOff: true,
+      verifiedAt: '2026-11-28T00:00:00Z',
+    })
+    ctrlMig.jobMatches['oneoff:prior-goal-leg'] = {
+      opportunityId: 'oneoff:prior-goal-leg',
+      mode: 'llm',
+      tier: 'top',
+      score: 88,
+      roleQuote: '负责服务端架构',
+      reason: '旧目标评分不应被当前目标清理删除',
+      fingerprint: 'stale-other-goal-fp',
+    }
+  })
   await apply(hostCtx())
 
   await action({ action: 'job-feedback', id: jLeg.id, status: 'dismissed', reason: 'other' })
@@ -478,7 +479,7 @@ test('dismiss feedback keeps profile.fingerprint stable, applies live hiddenComp
   assert.equal(stPostDismiss.opportunities.find(o => o.id === jV2.id).match.zone, 'rubric_v2')
   const purgeEmpty = await action({ action: 'purge-legacy-matches' })
   assert.equal(purgeEmpty.purgedCount, 0, 'purge must ignore pinned and prior-goal legacy entries excluded from triageSummary.legacyCount')
-  const ctrlAfterPurge = JSON.parse(await readFile(controlPath, 'utf8'))
+  const ctrlAfterPurge = await readProfileDiskState(join(dir, 'career-broker'))
   assert.ok(ctrlAfterPurge.jobMatches[legPinnedOpp.id], 'pinned legacy match stays preserved')
   assert.ok(ctrlAfterPurge.jobMatches['oneoff:prior-goal-leg'], 'prior-goal legacy match stays preserved')
 

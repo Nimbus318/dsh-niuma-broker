@@ -72,7 +72,7 @@ function shortId(...parts) {
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24);
 }
 
-function emptyState() {
+export function emptyCareerState() {
   return {
     schemaVersion: 1,
     mode: 'off',
@@ -85,6 +85,19 @@ function emptyState() {
     suggestions: [],
     workBricks: [],
     exclusions: [],
+  };
+}
+
+export function normalizeCareerData(raw) {
+  if (!raw || raw.schemaVersion !== 1 || !modes.has(raw.mode) ||
+      !['sources', 'events', 'evidence', 'reflections', 'resumes', 'suggestions'].every((key) => Array.isArray(raw[key]))) {
+    throw new Error('Career state file has an unsupported format.');
+  }
+  return {
+    ...raw,
+    preferences: { ...defaults, ...raw.preferences },
+    workBricks: Array.isArray(raw.workBricks) ? raw.workBricks : [],
+    exclusions: Array.isArray(raw.exclusions) ? raw.exclusions : [],
   };
 }
 
@@ -580,6 +593,175 @@ async function acquireLock(lockPath) {
   }
 }
 
+export function applyRevokeSourceToCareerState(state, id, now) {
+  const source = findRecord(state.sources, id, 'source');
+  source.revokedAt ??= now;
+  for (const item of state.evidence) {
+    if (item.sourceId === id && ['pending', 'approved'].includes(item.status)) {
+      review(item, 'revoke', now);
+      item.shareable = false;
+    }
+  }
+  for (const item of state.reflections) {
+    if (item.sourceId === id && ['pending', 'approved'].includes(item.status)) {
+      review(item, 'revoke', now);
+    }
+  }
+  return source;
+}
+
+export function applyForgetSourceToCareerState(state, id, now) {
+  const source = findRecord(state.sources, id, 'source');
+  const forgottenEvidence = new Set(state.evidence.filter((row) => row.sourceId === id).map((row) => row.id));
+  const forgottenReflections = new Set(state.reflections
+    .filter((row) => row.sourceId === id || row.evidenceIds.some((evidenceId) => forgottenEvidence.has(evidenceId)))
+    .map((row) => row.id));
+  state.events = state.events.filter((row) => row.sourceId !== id);
+  state.evidence = state.evidence.filter((row) => !forgottenEvidence.has(row.id));
+  state.reflections = state.reflections.filter((row) => !forgottenReflections.has(row.id));
+  const removedResumes = includeDependentResumes(state.resumes, new Set(state.resumes
+    .filter(row => resumeDirectlyUsesEvidence(row, evidenceId => forgottenEvidence.has(evidenceId)))
+    .map(row => row.id)));
+  state.resumes = state.resumes.filter(row => !removedResumes.has(row.id));
+  state.suggestions = state.suggestions.filter((row) =>
+    !row.reflectionIds.some((reflectionId) => forgottenReflections.has(reflectionId)));
+  state.workBricks = (state.workBricks ?? []).filter((brick) => brick?.sourceId !== id);
+  state.exclusions = (state.exclusions ?? []).filter((entry) =>
+    entry?.sourceId !== id && (!entry?.evidenceId || !forgottenEvidence.has(entry.evidenceId)));
+  source.projects = [];
+  source.revokedAt ??= now;
+  source.forgottenAt = now;
+  return { source, forgottenEvidence, removedResumes };
+}
+
+export function applyLegacyCalibrationToCareerState(state, { workBricks = [], exclusions = [], exclusionOrigins = {} } = {}, now) {
+  if (state.legacyCalibrationMigrated) return { migrated: false };
+  const existingBricks = Array.isArray(state.workBricks) ? state.workBricks : [];
+  const existingByKey = new Set(existingBricks.map((b) => b?.key).filter(Boolean));
+  const importedBricks = [];
+  for (const raw of Array.isArray(workBricks) ? workBricks : []) {
+    if (!raw || typeof raw !== 'object' || !raw.key || !raw.title || !raw.text || !raw.sourceId || !raw.projectId) continue;
+    if (existingByKey.has(raw.key)) continue;
+    const occurredAt = (() => {
+      try { return dateString(raw.occurredAt); } catch { return ''; }
+    })();
+    if (!occurredAt) continue;
+    const source = state.sources.find((s) => s.id === raw.sourceId);
+    if (source?.forgottenAt && occurredAt <= source.forgottenAt) continue;
+    existingByKey.add(raw.key);
+    importedBricks.push({
+      ...raw,
+      id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : shortId(raw.sourceId, raw.projectId, raw.key),
+      occurredAt,
+    });
+  }
+  state.workBricks = pruneWorkBricks([...existingBricks, ...importedBricks], Date.parse(now))
+    .filter((b) => !isBrickPreErasure(state, b));
+
+  const mergedExclusions = [];
+  const seen = new Set();
+  const pushEntry = (entry) => {
+    if (!entry || typeof entry.text !== 'string') return;
+    const text = entry.text.trim().slice(0, 80);
+    if (!text) return;
+    const low = text.toLowerCase();
+    if (seen.has(low)) return;
+    if (entry.sourceId) {
+      const source = state.sources.find((s) => s.id === entry.sourceId);
+      if (source?.forgottenAt && (!entry.createdAt || entry.createdAt <= source.forgottenAt)) return;
+      if (entry.evidenceId && !state.evidence.some((ev) => ev.id === entry.evidenceId)) return;
+    }
+    seen.add(low);
+    mergedExclusions.push({ ...entry, text });
+  };
+  for (const existing of state.exclusions ?? []) pushEntry(existing);
+  const origins = exclusionOrigins && typeof exclusionOrigins === 'object' && !Array.isArray(exclusionOrigins)
+    ? exclusionOrigins
+    : {};
+  for (const rawRule of Array.isArray(exclusions) ? exclusions : []) {
+    const text = typeof rawRule === 'string' ? rawRule.trim() : (typeof rawRule?.text === 'string' ? rawRule.text.trim() : '');
+    if (!text) continue;
+    const origin = origins[text.toLowerCase()];
+    const evidenceRow = origin?.evidenceId ? state.evidence.find((ev) => ev.id === origin.evidenceId) : null;
+    if (origin?.sourceId) {
+      pushEntry({
+        text,
+        sourceId: origin.sourceId,
+        projectId: origin.projectId || evidenceRow?.projectId || '',
+        evidenceId: origin.evidenceId || '',
+        createdAt: now,
+      });
+    } else {
+      pushEntry({ text });
+    }
+  }
+  state.exclusions = mergedExclusions.slice(-MAX_EXCLUSION_RULES);
+  state.legacyCalibrationMigrated = true;
+  return { migrated: true };
+}
+
+export function applyModeToCareerState(state, mode) {
+  choice(mode, modes, 'Mode');
+  state.mode = mode;
+  return mode;
+}
+
+export function applyAuthorizeSourceToCareerState(state, input, now) {
+  const id = requiredString(input?.id, 'Source ID', 128);
+  const projects = [...new Set(values(input.projects, 'Projects', 100).map(id => requiredString(id, 'Project ID', 128)))];
+  if (projects.length === 0) throw new Error('At least one project must be explicitly authorized.');
+  const previous = state.sources.find((source) => source.id === id);
+  const entry = { id, projects, authorizedAt: now };
+  if (previous) return Object.assign(previous, { ...entry, revokedAt: undefined });
+  state.sources.push(entry);
+  return entry;
+}
+
+export function applyExclusionsToCareerState(state, rawRules) {
+  const listRules = values(rawRules, 'Exclusions', MAX_EXCLUSION_RULES);
+  const existingByLow = new Map(
+    (Array.isArray(state.exclusions) ? state.exclusions : [])
+      .filter((item) => item && typeof item.text === 'string')
+      .map((item) => [item.text.trim().toLowerCase(), item]),
+  );
+  const next = [];
+  const seen = new Set();
+  for (const raw of listRules) {
+    const text = requiredString(raw, 'Exclusion rule', 80);
+    const low = text.toLowerCase();
+    if (seen.has(low)) continue;
+    seen.add(low);
+    const prior = existingByLow.get(low);
+    next.push(prior ? { ...prior, text } : { text });
+  }
+  state.exclusions = next;
+  return activeExclusions(state).map((item) => item.text);
+}
+
+export function validatePreferencesPatch(patch) {
+  const settings = {};
+  for (const key of Object.keys(defaults)) {
+    if (!Object.hasOwn(patch, key)) continue;
+    const value = patch[key];
+    if (key === 'timezone') {
+      new Intl.DateTimeFormat('en-US', { timeZone: requiredString(value, 'Timezone', 80) });
+    } else if (key.endsWith('Hour')) {
+      if (!Number.isInteger(value) || value < 0 || value > 23) throw new Error(`${key} must be an integer from 0 to 23.`);
+    } else if (typeof value !== 'boolean') {
+      throw new Error(`${key} must be a boolean.`);
+    }
+    settings[key] = value;
+  }
+  return settings;
+}
+
+export function applyPreferencesToCareerState(state, patch, now) {
+  const settings = validatePreferencesPatch(patch);
+  Object.assign(state.preferences, settings);
+  if (state.mode !== 'off') updateSuggestions(state, now);
+  return state.preferences;
+}
+
 export async function withFileLock(targetFile, action) {
   await mkdir(dirname(targetFile), { mode: 0o700, recursive: true });
   const lockPath = `${targetFile}.lock`;
@@ -593,7 +775,8 @@ export async function withFileLock(targetFile, action) {
 
 export class CareerStore {
   constructor(options) {
-    this.file = resolve(requiredString(options?.file, 'State file'));
+    this.engine = options?.engine ?? null;
+    this.file = this.engine ? (options?.file ? resolve(options.file) : '') : resolve(requiredString(options?.file, 'State file'));
     this.now = options.now ?? (() => new Date());
     this.resolveProjects = options.resolveProjects;
   }
@@ -602,33 +785,38 @@ export class CareerStore {
     return dateString(this.now(), 'Clock');
   }
 
+  attachScoped(state) {
+    if (this.resolveProjects) {
+      // Live membership participates in approval and export, but durable grants
+      // keep workspace IDs so newly attached conversations need no reauthorization.
+      state[scopedProjects] = new Map(state.sources.filter(source => !source.revokedAt)
+        .map(source => [source.id, this.resolveProjects(source)]));
+    }
+    return state;
+  }
+
   async state() {
+    if (this.engine) {
+      const state = normalizeCareerData(await this.engine.readCareer());
+      return this.attachScoped(state);
+    }
     try {
       const raw = JSON.parse(await readFile(this.file, 'utf8'));
-      if (raw.schemaVersion !== 1 || !modes.has(raw.mode) ||
-          !['sources', 'events', 'evidence', 'reflections', 'resumes', 'suggestions'].every((key) => Array.isArray(raw[key]))) {
-        throw new Error('Career state file has an unsupported format.');
-      }
-      const state = {
-        ...raw,
-        preferences: { ...defaults, ...raw.preferences },
-        workBricks: Array.isArray(raw.workBricks) ? raw.workBricks : [],
-        exclusions: Array.isArray(raw.exclusions) ? raw.exclusions : [],
-      };
-      if (this.resolveProjects) {
-        // Live membership participates in approval and export, but durable grants
-        // keep workspace IDs so newly attached conversations need no reauthorization.
-        state[scopedProjects] = new Map(state.sources.filter(source => !source.revokedAt)
-          .map(source => [source.id, this.resolveProjects(source)]));
-      }
-      return state;
+      return this.attachScoped(normalizeCareerData(raw));
     } catch (error) {
-      if (error.code === 'ENOENT') return emptyState();
+      if (error.code === 'ENOENT') return emptyCareerState();
       throw error;
     }
   }
 
   async transact(change) {
+    if (this.engine) {
+      return this.engine.transactCareer((careerRaw, now) => {
+        const state = this.attachScoped(normalizeCareerData(careerRaw));
+        const out = change(state, now);
+        return { state, out };
+      }, () => this.timestamp());
+    }
     await mkdir(dirname(this.file), { mode: 0o700, recursive: true });
     const lockPath = `${this.file}.lock`;
     // The lock serializes mutations across DSH processes as well as within one host.
@@ -655,136 +843,23 @@ export class CareerStore {
 
   async setMode(mode) {
     choice(mode, modes, 'Mode');
-    return this.transact((state) => {
-      state.mode = mode;
-      return mode;
-    });
+    return this.transact((state) => applyModeToCareerState(state, mode));
   }
 
   async authorizeSource(input) {
-    const id = requiredString(input?.id, 'Source ID', 128);
-    const projects = [...new Set(values(input.projects, 'Projects', 100).map(id => requiredString(id, 'Project ID', 128)))];
-    if (projects.length === 0) throw new Error('At least one project must be explicitly authorized.');
-    return this.transact((state, now) => {
-      const previous = state.sources.find((source) => source.id === id);
-      const entry = { id, projects, authorizedAt: now };
-      if (previous) return Object.assign(previous, { ...entry, revokedAt: undefined });
-      state.sources.push(entry);
-      return entry;
-    });
+    return this.transact((state, now) => applyAuthorizeSourceToCareerState(state, input, now));
   }
 
   async revokeSource(id) {
-    return this.transact((state, now) => {
-      const source = findRecord(state.sources, id, 'source');
-      source.revokedAt ??= now;
-      for (const item of state.evidence) {
-        if (item.sourceId === id && ['pending', 'approved'].includes(item.status)) {
-          review(item, 'revoke', now);
-          item.shareable = false;
-        }
-      }
-      for (const item of state.reflections) {
-        if (item.sourceId === id && ['pending', 'approved'].includes(item.status)) {
-          review(item, 'revoke', now);
-        }
-      }
-      return source;
-    });
+    return this.transact((state, now) => applyRevokeSourceToCareerState(state, id, now));
   }
 
   async forgetSource(id) {
-    return this.transact((state, now) => {
-      const source = findRecord(state.sources, id, 'source');
-      const forgottenEvidence = new Set(state.evidence.filter((row) => row.sourceId === id).map((row) => row.id));
-      const forgottenReflections = new Set(state.reflections
-        .filter((row) => row.sourceId === id || row.evidenceIds.some((evidenceId) => forgottenEvidence.has(evidenceId)))
-        .map((row) => row.id));
-      state.events = state.events.filter((row) => row.sourceId !== id);
-      state.evidence = state.evidence.filter((row) => !forgottenEvidence.has(row.id));
-      state.reflections = state.reflections.filter((row) => !forgottenReflections.has(row.id));
-      const removedResumes = includeDependentResumes(state.resumes, new Set(state.resumes
-        .filter(row => resumeDirectlyUsesEvidence(row, evidenceId => forgottenEvidence.has(evidenceId)))
-        .map(row => row.id)));
-      state.resumes = state.resumes.filter(row => !removedResumes.has(row.id));
-      state.suggestions = state.suggestions.filter((row) =>
-        !row.reflectionIds.some((reflectionId) => forgottenReflections.has(reflectionId)));
-      state.workBricks = (state.workBricks ?? []).filter((brick) => brick?.sourceId !== id);
-      state.exclusions = (state.exclusions ?? []).filter((entry) =>
-        entry?.sourceId !== id && (!entry?.evidenceId || !forgottenEvidence.has(entry.evidenceId)));
-      source.projects = [];
-      source.revokedAt ??= now;
-      source.forgottenAt = now;
-      return source;
-    });
+    return this.transact((state, now) => applyForgetSourceToCareerState(state, id, now).source);
   }
 
-  async importLegacyCalibration({ workBricks = [], exclusions = [], exclusionOrigins = {} } = {}) {
-    return this.transact((state, now) => {
-      if (state.legacyCalibrationMigrated) return { migrated: false };
-      const existingBricks = Array.isArray(state.workBricks) ? state.workBricks : [];
-      const existingByKey = new Set(existingBricks.map((b) => b?.key).filter(Boolean));
-      const importedBricks = [];
-      for (const raw of Array.isArray(workBricks) ? workBricks : []) {
-        if (!raw || typeof raw !== 'object' || !raw.key || !raw.title || !raw.text || !raw.sourceId || !raw.projectId) continue;
-        if (existingByKey.has(raw.key)) continue;
-        const occurredAt = (() => {
-          try { return dateString(raw.occurredAt); } catch { return ''; }
-        })();
-        if (!occurredAt) continue;
-        const source = state.sources.find((s) => s.id === raw.sourceId);
-        if (source?.forgottenAt && occurredAt <= source.forgottenAt) continue;
-        existingByKey.add(raw.key);
-        importedBricks.push({
-          ...raw,
-          id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : shortId(raw.sourceId, raw.projectId, raw.key),
-          occurredAt,
-        });
-      }
-      state.workBricks = pruneWorkBricks([...existingBricks, ...importedBricks], Date.parse(now))
-        .filter((b) => !isBrickPreErasure(state, b));
-
-      const mergedExclusions = [];
-      const seen = new Set();
-      const pushEntry = (entry) => {
-        if (!entry || typeof entry.text !== 'string') return;
-        const text = entry.text.trim().slice(0, 80);
-        if (!text) return;
-        const low = text.toLowerCase();
-        if (seen.has(low)) return;
-        if (entry.sourceId) {
-          const source = state.sources.find((s) => s.id === entry.sourceId);
-          if (source?.forgottenAt && (!entry.createdAt || entry.createdAt <= source.forgottenAt)) return;
-          if (entry.evidenceId && !state.evidence.some((ev) => ev.id === entry.evidenceId)) return;
-        }
-        seen.add(low);
-        mergedExclusions.push({ ...entry, text });
-      };
-      for (const existing of state.exclusions ?? []) pushEntry(existing);
-      const origins = exclusionOrigins && typeof exclusionOrigins === 'object' && !Array.isArray(exclusionOrigins)
-        ? exclusionOrigins
-        : {};
-      for (const rawRule of Array.isArray(exclusions) ? exclusions : []) {
-        const text = typeof rawRule === 'string' ? rawRule.trim() : (typeof rawRule?.text === 'string' ? rawRule.text.trim() : '');
-        if (!text) continue;
-        const origin = origins[text.toLowerCase()];
-        const evidenceRow = origin?.evidenceId ? state.evidence.find((ev) => ev.id === origin.evidenceId) : null;
-        if (origin?.sourceId) {
-          pushEntry({
-            text,
-            sourceId: origin.sourceId,
-            projectId: origin.projectId || evidenceRow?.projectId || '',
-            evidenceId: origin.evidenceId || '',
-            createdAt: now,
-          });
-        } else {
-          pushEntry({ text });
-        }
-      }
-      state.exclusions = mergedExclusions.slice(-MAX_EXCLUSION_RULES);
-      state.legacyCalibrationMigrated = true;
-      return { migrated: true };
-    });
+  async importLegacyCalibration(legacyPayload = {}) {
+    return this.transact((state, now) => applyLegacyCalibrationToCareerState(state, legacyPayload, now));
   }
 
   async ingestBricksAndRollup(rawBricks = [], { locale = 'zh' } = {}) {
@@ -905,26 +980,8 @@ export class CareerStore {
   }
 
   async setExclusions(rawRules) {
-    const listRules = values(rawRules, 'Exclusions', MAX_EXCLUSION_RULES);
-    return this.transact((state) => {
-      const existingByLow = new Map(
-        (Array.isArray(state.exclusions) ? state.exclusions : [])
-          .filter((item) => item && typeof item.text === 'string')
-          .map((item) => [item.text.trim().toLowerCase(), item]),
-      );
-      const next = [];
-      const seen = new Set();
-      for (const raw of listRules) {
-        const text = requiredString(raw, 'Exclusion rule', 80);
-        const low = text.toLowerCase();
-        if (seen.has(low)) continue;
-        seen.add(low);
-        const prior = existingByLow.get(low);
-        next.push(prior ? { ...prior, text } : { text });
-      }
-      state.exclusions = next;
-      return activeExclusions(state).map((item) => item.text);
-    });
+    values(rawRules, 'Exclusions', MAX_EXCLUSION_RULES);
+    return this.transact((state) => applyExclusionsToCareerState(state, rawRules));
   }
 
   async removeExclusion(rule) {
@@ -938,24 +995,8 @@ export class CareerStore {
   }
 
   async setPreferences(patch) {
-    const settings = {};
-    for (const key of Object.keys(defaults)) {
-      if (!Object.hasOwn(patch, key)) continue;
-      const value = patch[key];
-      if (key === 'timezone') {
-        new Intl.DateTimeFormat('en-US', { timeZone: requiredString(value, 'Timezone', 80) });
-      } else if (key.endsWith('Hour')) {
-        if (!Number.isInteger(value) || value < 0 || value > 23) throw new Error(`${key} must be an integer from 0 to 23.`);
-      } else if (typeof value !== 'boolean') {
-        throw new Error(`${key} must be a boolean.`);
-      }
-      settings[key] = value;
-    }
-    return this.transact((state, now) => {
-      Object.assign(state.preferences, settings);
-      if (state.mode !== 'off') updateSuggestions(state, now);
-      return state.preferences;
-    });
+    validatePreferencesPatch(patch);
+    return this.transact((state, now) => applyPreferencesToCareerState(state, patch, now));
   }
 
   async ingestEvents(input, { explicitManual = false } = {}) {

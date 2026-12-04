@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../src/host.mjs'
+import { readProfileDiskState } from '../src/profile-store.mjs'
 import { createFetchHarness } from './_fetch-harness.mjs'
 import {
   INSIGHTS_METHOD_VERSION,
@@ -1910,7 +1911,7 @@ test('insights truthfulness: version=2, 40-skill history with dyn:* deltas, jdCo
   assert.equal(runRes.status, 200)
 
   const stateRes = (await harness.call('GET', '/api/career-agent/state')).data
-  const rawCtrl = JSON.parse(await readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8'))
+  const rawCtrl = await readProfileDiskState(join(dir, 'career-broker'))
   const targetSnap = (rawCtrl.marketHistory ?? []).find(h => (h.scope || 'target') === 'target')
   assert.ok(targetSnap, 'background board patrol must write target marketHistory snapshot')
   assert.equal(targetSnap.activeCount, stateRes.marketRadar.target.activeCount)

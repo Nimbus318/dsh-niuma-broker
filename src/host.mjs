@@ -2,8 +2,7 @@ import { repairAtsPostingUrl } from './ats-hiring.mjs'
 import { createStagingSeed, detectCuaCapability, inferSourceSiteFromUrl, registerBrokerDshTools } from './dsh-tools.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 
 const PLUGIN_VERSION = (() => {
   try {
@@ -13,7 +12,18 @@ const PLUGIN_VERSION = (() => {
   }
 })()
 
-import { CareerStore, resumeEvidenceIds, tailorableResumeLines, withFileLock } from './career.mjs'
+import {
+  applyAuthorizeSourceToCareerState,
+  applyExclusionsToCareerState,
+  applyModeToCareerState,
+  applyPreferencesToCareerState,
+  applyRevokeSourceToCareerState,
+  CareerStore,
+  resumeEvidenceIds,
+  tailorableResumeLines,
+} from './career.mjs'
+import { ProfileStore } from './profile-store.mjs'
+import { applyIntentPatch, intentTargetCitiesForConfig } from './search-intent.mjs'
 import { organizeResumeVersions } from './resume-versions.mjs'
 import {
   boardSourceId, canFetchOpportunityDetail, createInterviewIcs, fetchOpportunityDetail,
@@ -88,78 +98,6 @@ const DESTINATIONS = ['calendar', 'reminders', 'things']
 const RESUME_ACTIVITY_TTL = 5 * MINUTE
 const activityIdPattern = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/iu
 const MAX_RECORDINGS = 5000
-const LEGACY_CALIBRATION = Symbol('legacyCalibration')
-
-function normalizeControlState(raw) {
-  if (!raw) {
-    return {
-      version: 1, config: structuredClone(DEFAULT_CONFIG), cursors: {}, opportunities: [], pendingOpportunities: [], receipts: [],
-      drafts: [], jobNotes: {}, watch: { lastRun: null, lastBoardRun: null, nextRun: null, sessionNextRun: null, pendingSessionIds: [], lastError: null, results: [] },
-    }
-  }
-  const state = structuredClone(raw)
-  if (state.version !== 1) throw new Error('牛马经纪人的工作状态格式不受支持。')
-  const legacyBricks = Array.isArray(state.workBricks) ? state.workBricks : []
-  const legacyOrigins = state.exclusionOrigins && typeof state.exclusionOrigins === 'object' && !Array.isArray(state.exclusionOrigins)
-    ? state.exclusionOrigins
-    : {}
-  const rawConfig = state.config && typeof state.config === 'object' ? state.config : null
-  const legacyExclusions = Array.isArray(rawConfig?.evidenceExclusions) ? rawConfig.evidenceExclusions : []
-  delete state.workBricks
-  delete state.exclusionOrigins
-  state.pendingOpportunities = Array.isArray(state.pendingOpportunities)
-    ? state.pendingOpportunities.filter(item => item && typeof item === 'object').slice(-30)
-    : []
-  state.jobNotes = normalizeJobNotesMap(state.jobNotes)
-  const hasExplicitTabAuto = Boolean(rawConfig && Object.hasOwn(rawConfig, 'tabAutocomplete'))
-  state.config = { ...structuredClone(DEFAULT_CONFIG), ...(rawConfig || {}) }
-  state.config.targetCities = Array.isArray(state.config.targetCities) ? state.config.targetCities : []
-  delete state.config.evidenceExclusions
-  if (!hasExplicitTabAuto) {
-    // Preserve prior consent semantics for existing profiles upgraded from before tabAutocomplete existed.
-    state.config.tabAutocomplete = state.config.sendToModel === true
-  }
-  if (legacyBricks.length || legacyExclusions.length || Object.keys(legacyOrigins).length) {
-    state[LEGACY_CALIBRATION] = {
-      workBricks: legacyBricks,
-      exclusions: legacyExclusions,
-      exclusionOrigins: legacyOrigins,
-    }
-  }
-  if (Array.isArray(state.config?.boards)) {
-    const boards = state.config.boards.map(board => {
-      const current = currentSubscription(board)
-      return current === board ? board : validateBoardSource(current)
-    })
-    if (boards.some((board, index) => board !== state.config.boards[index]))
-      state.config.boards = [...new Map(boards.map(board => [board.provider + ':' + board.slug, board])).values()]
-  }
-  for (const job of state.opportunities || []) {
-    const url = repairAtsPostingUrl(job)
-    if (job && url !== job.url) job.url = url
-  }
-  return state
-}
-
-async function readState(file) {
-  try {
-    return normalizeControlState(JSON.parse(await readFile(file, 'utf8')))
-  } catch (err) {
-    if (err.code !== 'ENOENT') throw err
-    return normalizeControlState(null)
-  }
-}
-
-async function saveState(file, value) {
-  await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-  const tmp = `${file}.${randomUUID()}.tmp`
-  try {
-    await writeFile(tmp, JSON.stringify(value), { mode: 0o600, flag: 'wx' })
-    await rename(tmp, file)
-  } finally {
-    await unlink(tmp).catch(() => {})
-  }
-}
 
 const COMP_SIGNAL_RE = new RegExp(
   [
@@ -299,6 +237,11 @@ function validateConfig(patch, previous) {
   if ('targetCities' in patch) next.targetCities = normalizeTargetCitiesPatch(patch.targetCities)
   if ('targetCityAdd' in patch) string(patch.targetCityAdd, 48, '目标城市')
   if ('targetCityRemove' in patch) string(patch.targetCityRemove, 48, '目标城市')
+  if ('excludeCityAdd' in patch) string(patch.excludeCityAdd, 48, '排除城市')
+  if ('excludeCityRemove' in patch) string(patch.excludeCityRemove, 48, '排除城市')
+  if ('targetSeniority' in patch && patch.targetSeniority != null && patch.targetSeniority !== '') {
+    string(patch.targetSeniority, 40, '目标职级')
+  }
   if ('hiringScope' in patch) {
     const raw = typeof patch.hiringScope === 'string' ? patch.hiringScope.trim().toLowerCase() : ''
     if (raw !== 'all' && !HIRING_SCOPES.has(raw)) throw new Error('招聘类型设置无效。')
@@ -431,7 +374,6 @@ export async function apply(ctx) {
   const dir = join(ctx.profileContext.dir, 'career-broker')
   // Collision-resistant namespace for same-origin browser storage isolation (not a security boundary).
   const profileKey = createHash('sha256').update(String(ctx.profileContext.dir || '')).digest('hex').slice(0, 12)
-  const file = join(dir, 'watchdog.json')
   // Never read uninjected services directly on ctx when ctx.get exists: Cordis throws when optional services are disabled.
   const optionalService = key => {
     try {
@@ -444,20 +386,11 @@ export async function apply(ctx) {
   const resolveProjects = source => source.id === SESSION_SOURCE
     && !source.projects.includes('*') && source.projects.some(project => project.startsWith(WORKSPACE_SCOPE_PREFIX))
       ? resolveSessionProjects(source.projects, registry()) : undefined
-  const store = new CareerStore({ file: join(dir, 'career.json'), resolveProjects })
-  let control = await readState(file)
+  const profileStore = new ProfileStore({ dir, defaultConfig: DEFAULT_CONFIG })
+  await profileStore.init()
+  const store = new CareerStore({ file: join(dir, 'career.json'), engine: profileStore.careerEngine(), resolveProjects })
+  let control = await profileStore.snapshot({ withJds: true })
   let controlEpoch = 0
-  if (control[LEGACY_CALIBRATION]) {
-    await store.importLegacyCalibration(control[LEGACY_CALIBRATION])
-    await withFileLock(file, async () => {
-      const latestDisk = await readState(file)
-      const diskStillLegacy = Boolean(latestDisk[LEGACY_CALIBRATION])
-      delete latestDisk[LEGACY_CALIBRATION]
-      control = latestDisk
-      if (diskStillLegacy) await saveState(file, control)
-    })
-    controlEpoch += 1
-  }
   const CUA_CACHE_TTL_MS = 30_000
   let cachedCua = null
   let cuaProbeGen = 0
@@ -541,20 +474,41 @@ export async function apply(ctx) {
     return result
   }
 
-  async function commit(change, { touchInspector = true } = {}) {
-    const out = await withFileLock(file, async () => {
-      const latest = await readState(file)
-      delete latest[LEGACY_CALIBRATION]
-      const next = structuredClone(latest)
-      await change(next)
-      await saveState(file, next)
-      control = next
+  async function syncControlIfRevisionChanged() {
+    const root = await profileStore.readRootRaw()
+    if (root && root.revision !== control.revision) {
+      control = await profileStore.hydrateSnapshot(root, { withJds: true })
       controlEpoch += 1
       cachedView = null
       cachedMarket = null
+    }
+  }
+
+  async function commit(change, {
+    touchInspector = true,
+    expectedRevision = null,
+    bumpAuthEpoch = false,
+    withCatalog = true,
+    withEvals = true,
+    withJds = true,
+  } = {}) {
+    const { view, result } = await profileStore.transact(change, {
+      expectedRevision,
+      bumpAuthEpoch,
+      withCatalog,
+      withEvals,
+      withJds,
     })
+    if (withCatalog && withEvals && withJds) {
+      control = view
+    } else {
+      control = await profileStore.snapshot({ withJds: true })
+    }
+    controlEpoch += 1
+    cachedView = null
+    cachedMarket = null
     if (touchInspector) inspector?.touch?.()
-    return out
+    return result
   }
 
   function publish(type, facts = {}) {
@@ -717,6 +671,7 @@ export async function apply(ctx) {
   })
 
   async function summary(req = null, { deferMarket = false } = {}) {
+    await syncControlIfRevisionChanged()
     const locale = activeLocale(req)
     const isEn = locale === 'en'
     const core = await store.summary()
@@ -972,6 +927,9 @@ export async function apply(ctx) {
     }
     return {
       ...corePublic,
+      revision: control.revision,
+      authEpoch: control.authEpoch,
+      intent: control.intent,
       profileKey,
       pluginVersion: PLUGIN_VERSION,
       marketProfile,
@@ -1424,97 +1382,133 @@ export async function apply(ctx) {
     for (const controller of activeChatAborts) controller.abort()
   }
 
-  async function configure(patch, sessionProjects, { refreshWatch = true } = {}) {
+  async function configure(patch, sessionProjects, { refreshWatch = true, expectedRevision = null } = {}) {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('设置格式无效。')
-    const next = validateConfig(patch, control.config)
+    await syncControlIfRevisionChanged()
+    validateConfig(patch, control.config)
     const validatedExclusions = 'evidenceExclusions' in patch ? validateExclusionsList(patch.evidenceExclusions) : null
     const sources = 'sources' in patch ? authorizeList(patch.sources) : null
     if ('mode' in patch && !MODES.has(patch.mode)) throw new Error('请选择牛马经纪人的工作方式。')
+    const explicitRev = expectedRevision ?? (Number.isInteger(patch.expectedRevision) ? patch.expectedRevision : null)
     const disablingSendToModel = patch.sendToModel === false
     if (disablingSendToModel) {
       if (control.config.sendToModel === true) invalidate()
       pendingSendToModelOff += 1
     }
     try {
-    const preferences = Object.fromEntries(['timezone', 'notificationHour', 'notificationEndHour',
-      'notificationsEnabled', 'allowReflections'].filter(key => key in patch).map(key => [key, patch[key]]))
-    const patchKeys = Object.keys(patch)
-    const isDisplayOnly = !sessionProjects
-      && !('sources' in patch)
-      && !('mode' in patch)
-      && Object.keys(preferences).length === 0
-      && patchKeys.length > 0
-      && patchKeys.every(key => key === 'locale' || key === 'autoJobIntel' || key === 'tabAutocomplete' || key === 'reasoningEffort' || key === 'tabReasoningEffort' || key === 'dismissedTerms' || key === 'careerLevel' || key === 'evidenceExclusions' || key === 'targetCities' || key === 'targetCityAdd' || key === 'targetCityRemove')
-    const preserveWatchSchedule = !sessionProjects
-      && !('sources' in patch)
-      && !('mode' in patch)
-      && Object.keys(preferences).length === 0
-      && patchKeys.length > 0
-      && patchKeys.every(key => key === 'locale' || key === 'autoJobIntel' || key === 'tabAutocomplete' || key === 'reasoningEffort' || key === 'tabReasoningEffort' || key === 'boards'
-        || key === 'goal' || key === 'hiringScope' || key === 'searchTerms' || key === 'targetCities' || key === 'targetCityAdd' || key === 'targetCityRemove' || key === 'dismissedTerms' || key === 'discoverFromWeb' || key === 'personalSchedule' || key === 'careerLevel' || key === 'evidenceExclusions' || key === 'intervalMinutes')
-    const shouldRefreshWatch = refreshWatch && !preserveWatchSchedule
-    const current = await store.summary()
-    if (!preserveWatchSchedule) invalidate()
-    else if (!isDisplayOnly && ('boards' in patch || 'goal' in patch || 'hiringScope' in patch || 'searchTerms' in patch)) {
-      triage.abort()
-      marketInsightAbort?.abort()
-    }
-    if (Object.keys(preferences).length) await store.setPreferences(preferences)
-    if (sessionProjects) {
-      if (sessionProjects.length) await store.authorizeSource({ id: SESSION_SOURCE, projects: sessionProjects })
-      else if (sessionGrant) await store.revokeSource(SESSION_SOURCE)
-    } else if (sources) {
-      for (const source of current.sources) {
-        if (!source.revokedAt && !source.id.startsWith('recording:') && !sources.some(row => row.id === source.id)) {
-          await store.revokeSource(source.id)
+      const preferences = Object.fromEntries(['timezone', 'notificationHour', 'notificationEndHour',
+        'notificationsEnabled', 'allowReflections'].filter(key => key in patch).map(key => [key, patch[key]]))
+      const patchKeys = Object.keys(patch)
+      const isDisplayOnly = !sessionProjects
+        && !('sources' in patch)
+        && !('mode' in patch)
+        && Object.keys(preferences).length === 0
+        && patchKeys.length > 0
+        && patchKeys.every(key => key === 'locale' || key === 'autoJobIntel' || key === 'tabAutocomplete'
+          || key === 'reasoningEffort' || key === 'tabReasoningEffort' || key === 'dismissedTerms'
+          || key === 'careerLevel' || key === 'evidenceExclusions' || key === 'targetCities'
+          || key === 'targetCityAdd' || key === 'targetCityRemove' || key === 'excludeCityAdd'
+          || key === 'excludeCityRemove' || key === 'targetSeniority' || key === 'dismissMigrationReview'
+          || key === 'intent' || key === 'expectedRevision')
+      const preserveWatchSchedule = !sessionProjects
+        && !('sources' in patch)
+        && !('mode' in patch)
+        && Object.keys(preferences).length === 0
+        && patchKeys.length > 0
+        && patchKeys.every(key => key === 'locale' || key === 'autoJobIntel' || key === 'tabAutocomplete'
+          || key === 'reasoningEffort' || key === 'tabReasoningEffort' || key === 'boards'
+          || key === 'goal' || key === 'hiringScope' || key === 'searchTerms' || key === 'targetCities'
+          || key === 'targetCityAdd' || key === 'targetCityRemove' || key === 'excludeCityAdd'
+          || key === 'excludeCityRemove' || key === 'targetSeniority' || key === 'dismissMigrationReview'
+          || key === 'intent' || key === 'dismissedTerms' || key === 'discoverFromWeb'
+          || key === 'personalSchedule' || key === 'careerLevel' || key === 'evidenceExclusions'
+          || key === 'intervalMinutes' || key === 'expectedRevision')
+      const shouldRefreshWatch = refreshWatch && !preserveWatchSchedule
+      if (!preserveWatchSchedule) invalidate()
+      else if (!isDisplayOnly && ('boards' in patch || 'goal' in patch || 'hiringScope' in patch || 'searchTerms' in patch)) {
+        triage.abort()
+        marketInsightAbort?.abort()
+      }
+
+      const bumpAuthEpoch = Boolean(sessionProjects || sources || 'mode' in patch)
+      const txOut = await commit(nextState => {
+        const nowIso = store.timestamp()
+        const careerState = store.attachScoped(nextState.career)
+        const prevCareerMode = careerState.mode
+        const prevActiveSources = careerState.sources
+          .filter(row => !row.revokedAt && !row.id.startsWith('recording:'))
+          .map(({ id, projects }) => ({ id, projects }))
+        const existingSessionGrant = careerState.sources.find(row => row.id === SESSION_SOURCE && !row.revokedAt)
+
+        if (Object.keys(preferences).length) applyPreferencesToCareerState(careerState, preferences, nowIso)
+        if (sessionProjects) {
+          if (sessionProjects.length) applyAuthorizeSourceToCareerState(careerState, { id: SESSION_SOURCE, projects: sessionProjects }, nowIso)
+          else if (existingSessionGrant) applyRevokeSourceToCareerState(careerState, SESSION_SOURCE, nowIso)
+        } else if (sources) {
+          for (const source of careerState.sources) {
+            if (!source.revokedAt && !source.id.startsWith('recording:') && !sources.some(row => row.id === source.id)) {
+              applyRevokeSourceToCareerState(careerState, source.id, nowIso)
+            }
+          }
+          for (const row of sources) applyAuthorizeSourceToCareerState(careerState, row, nowIso)
         }
-      }
-      for (const row of sources) await store.authorizeSource(row)
-    }
-    if ('mode' in patch) await store.setMode(patch.mode)
-    if (validatedExclusions !== null) await store.setExclusions(validatedExclusions)
-    const updated = await store.summary()
-    currentMode = updated.mode
-    sessionGrant = updated.sources.find(row => row.id === SESSION_SOURCE && !row.revokedAt)
-    const prevGoalTrimmed = (control.config.goal || '').trim()
-    const nextGoalTrimmed = (next.goal || '').trim()
-    const modelChanged = (next.model || '') !== (control.config.model || '') || (next.tabModel || '') !== (control.config.tabModel || '')
-    await commit(nextState => {
-      nextState.config = ('targetCityAdd' in patch || 'targetCityRemove' in patch)
-        ? { ...(patchKeys.every(k => k === 'targetCityAdd' || k === 'targetCityRemove') ? nextState.config : next), targetCities: applyTargetCitiesConfigPatch(nextState.config?.targetCities, patch, 'targetCities' in patch ? next.targetCities : null) }
-        : next
-      if (nextGoalTrimmed !== prevGoalTrimmed) {
-        nextState.discoveryDirections = null
-      }
-      if (modelChanged && nextState.jobMatches) {
-        for (const [oppId, match] of Object.entries(nextState.jobMatches)) {
-          if (match?.uncertaintyCode === 'context_window_exceeded') delete nextState.jobMatches[oppId]
+        if ('mode' in patch) applyModeToCareerState(careerState, patch.mode)
+        if (validatedExclusions !== null) applyExclusionsToCareerState(careerState, validatedExclusions)
+
+        const prevConfig = nextState.config
+        const nextConfig = validateConfig(patch, prevConfig)
+        nextState.intent = applyIntentPatch(nextState.intent, patch)
+        nextConfig.targetCities = intentTargetCitiesForConfig(nextState.intent)
+        nextConfig.searchTerms = [...nextState.intent.searchTerms]
+        delete nextConfig.expectedRevision
+        nextState.config = nextConfig
+
+        const prevGoalTrimmed = (prevConfig.goal || '').trim()
+        const nextGoalTrimmed = (nextConfig.goal || '').trim()
+        const modelChanged = (nextConfig.model || '') !== (prevConfig.model || '')
+          || (nextConfig.tabModel || '') !== (prevConfig.tabModel || '')
+        if (nextGoalTrimmed !== prevGoalTrimmed) {
+          nextState.discoveryDirections = null
         }
-        if (nextState.triageMeta?.autoKey) nextState.triageMeta = { ...nextState.triageMeta, autoKey: '' }
-      }
-      if (isDisplayOnly) return
-      if (sessionProjects || (sources
-        && JSON.stringify(current.sources.filter(row => !row.revokedAt && !row.id.startsWith('recording:'))
-          .map(({ id, projects }) => ({ id, projects }))) !== JSON.stringify(sources))) nextState.drafts = []
-      if ((next.historyDays ?? Infinity) > (control.config.historyDays ?? Infinity)) nextState.cursors = {}
-      if ((patch.mode ?? current.mode) === 'off') {
-        nextState.watch.nextRun = null
-        nextState.watch.sessionNextRun = null
-        nextState.watch.pendingSessionIds = []
-      } else if (current.mode !== 'off' || patch.mode) {
-        if (shouldRefreshWatch) nextState.watch.nextRun = new Date().toISOString()
-        else if ('intervalMinutes' in patch) {
-          const anchorRaw = nextState.watch.lastBoardRun !== undefined ? nextState.watch.lastBoardRun : nextState.watch.lastRun
-          const previous = Date.parse(anchorRaw ?? '')
-          const anchor = Number.isFinite(previous) ? previous : Date.now()
-          nextState.watch.nextRun = new Date(anchor + next.intervalMinutes * MINUTE).toISOString()
+        if (modelChanged && nextState.jobMatches) {
+          for (const [oppId, match] of Object.entries(nextState.jobMatches)) {
+            if (match?.uncertaintyCode === 'context_window_exceeded') delete nextState.jobMatches[oppId]
+          }
+          if (nextState.triageMeta?.autoKey) nextState.triageMeta = { ...nextState.triageMeta, autoKey: '' }
         }
-      }
-    })
-    if (!isDisplayOnly && (shouldRefreshWatch || patch.mode === 'off')) wakeAt = null
-    if (sessionProjects || sources || patch.mode === 'off') pendingTurns.clear()
-    publish('settings.changed')
-    return { mode: patch.mode ?? current.mode }
+        const effectiveMode = careerState.mode
+        if (!isDisplayOnly) {
+          if (sessionProjects || (sources && JSON.stringify(prevActiveSources) !== JSON.stringify(sources))) {
+            nextState.drafts = []
+          }
+          if ((nextConfig.historyDays ?? Infinity) > (prevConfig.historyDays ?? Infinity)) nextState.cursors = {}
+          if (effectiveMode === 'off') {
+            nextState.watch.nextRun = null
+            nextState.watch.sessionNextRun = null
+            nextState.watch.pendingSessionIds = []
+          } else if (prevCareerMode !== 'off' || patch.mode) {
+            if (shouldRefreshWatch) nextState.watch.nextRun = new Date().toISOString()
+            else if ('intervalMinutes' in patch) {
+              const anchorRaw = nextState.watch.lastBoardRun !== undefined ? nextState.watch.lastBoardRun : nextState.watch.lastRun
+              const previous = Date.parse(anchorRaw ?? '')
+              const anchor = Number.isFinite(previous) ? previous : Date.now()
+              nextState.watch.nextRun = new Date(anchor + nextConfig.intervalMinutes * MINUTE).toISOString()
+            }
+          }
+        }
+        return {
+          mode: effectiveMode,
+          sessionGrant: careerState.sources.find(row => row.id === SESSION_SOURCE && !row.revokedAt),
+          revision: (nextState.revision ?? 0) + 1,
+        }
+      }, { expectedRevision: explicitRev, bumpAuthEpoch, withCatalog: false, withEvals: true, withJds: false })
+
+      currentMode = txOut.mode
+      sessionGrant = txOut.sessionGrant
+      if (!isDisplayOnly && (shouldRefreshWatch || patch.mode === 'off')) wakeAt = null
+      if (sessionProjects || sources || patch.mode === 'off') pendingTurns.clear()
+      publish('settings.changed')
+      return { mode: txOut.mode, revision: control.revision }
     } finally {
       if (disablingSendToModel) pendingSendToModelOff = Math.max(0, pendingSendToModelOff - 1)
     }
@@ -2956,7 +2950,9 @@ ${uiLanguageDirective(loc)}`, {
     }
     return exclusive(async () => {
       switch (body?.action) {
-        case 'configure': return configure(body.config)
+        case 'configure': return configure(body.config, undefined, {
+          expectedRevision: Number.isInteger(body?.expectedRevision) ? body.expectedRevision : null,
+        })
         case 'recording-source': return setRecordingSource(body.id, body.enabled)
         case 'recording-dismiss': {
           pendingInterview(body.id)
@@ -3296,75 +3292,22 @@ ${uiLanguageDirective(loc)}`, {
           if (!SOURCES.has(sourceId) && !isRecordingSource) {
             throw new Error(loc === 'en' ? 'Please select a valid source to revoke.' : '请选择一个要撤销的来源。')
           }
-          const coreBefore = await store.summary()
-          const forgottenEvidenceIds = new Set(
-            (coreBefore.evidence ?? []).filter(ev => ev.sourceId === sourceId).map(ev => ev.id),
-          )
-          const forgottenResumeIds = new Set(
-            (coreBefore.resumes ?? [])
-              .filter(r => [...resumeEvidenceIds(coreBefore.resumes, r.id)].some(eid => forgottenEvidenceIds.has(eid)))
-              .map(r => r.id),
-          )
           invalidate()
           recentChatProvenance.clear()
-          if (body.erase) {
-            await store.forgetSource(sourceId)
-          } else {
-            await store.revokeSource(sourceId)
-          }
           const rawRecId = isRecordingSource ? sourceId.slice(RECORDING_PREFIX.length) : ''
-          await commit(next => {
-            next.drafts = []
-            if (body.erase) {
-              next.jobMatches = {}
-              next.triageMeta = null
-              next.jdProbes = {}
-              next.discoveryDirections = null
-              next.discoveredCompanies = null
-              // Remove any job intel whose provenance references the erased source/evidence/resumes,
-              // plus legacy untagged intels that may have included the erased source.
-              next.intels = (next.intels ?? []).filter(row => {
-                if (!row) return false
-                if (!Array.isArray(row.sourceIds)) return false
-                if (row.sourceIds.includes(sourceId)) return false
-                if (Array.isArray(row.evidenceIds) && row.evidenceIds.some(eid => forgottenEvidenceIds.has(eid))) return false
-                if (row.resumeId && forgottenResumeIds.has(row.resumeId)) return false
-                return true
-              })
-              if (next.marketInsights && typeof next.marketInsights === 'object') {
-                const kept = {}
-                for (const [scopeKey, entry] of Object.entries(next.marketInsights)) {
-                  const prov = entry?.provenance
-                  if (!prov || !Array.isArray(prov.sourceIds)) continue
-                  if (prov.sourceIds.includes(sourceId)) continue
-                  if (Array.isArray(prov.evidenceIds) && prov.evidenceIds.some(eid => forgottenEvidenceIds.has(eid))) continue
-                  if (prov.resumeId && forgottenResumeIds.has(prov.resumeId)) continue
-                  kept[scopeKey] = entry
-                }
-                next.marketInsights = kept
-              }
-            } else if (next.discoveryDirections) {
-              const dirProv = next.discoveryDirections.provenance
-              if (
-                !dirProv
-                || !Array.isArray(dirProv.sourceIds)
-                || dirProv.sourceIds.includes(sourceId)
-                || (Array.isArray(dirProv.evidenceIds) && dirProv.evidenceIds.some(eid => forgottenEvidenceIds.has(eid)))
-                || (dirProv.resumeId && forgottenResumeIds.has(dirProv.resumeId))
-              ) {
-                next.discoveryDirections = null
-              }
-            }
-            if (sourceId === SESSION_SOURCE) {
-              next.cursors = {}
-              if (next.watch) next.watch = { ...next.watch, sessionNextRun: null, pendingSessionIds: [] }
-            }
-            if (sourceId === 'transcript' && body.erase) next.interviewNotes = []
-            if (isRecordingSource && body.erase) {
-              next.recordings = (next.recordings ?? []).filter(row => row.sourceId !== rawRecId)
-              next.interviewNotes = (next.interviewNotes ?? []).filter(row => row.recordingSourceId !== rawRecId && row.sourceId !== sourceId)
-            }
+          const { view } = await profileStore.forgetSourceAtomic({
+            sourceId,
+            erase: Boolean(body.erase),
+            isRecordingSource,
+            rawRecId,
+            sessionSourceId: SESSION_SOURCE,
+            now: store.timestamp(),
           })
+          control = view
+          controlEpoch += 1
+          cachedView = null
+          cachedMarket = null
+          inspector?.touch?.()
           if (sourceId === SESSION_SOURCE) {
             sessionGrant = undefined
             pendingTurns.clear()

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { apply, inject } from '../src/host.mjs'
+import { readProfileDiskState } from '../src/profile-store.mjs'
 import { modelJson } from '../src/watch.mjs'
 
 function createHostHarness(dir, {
@@ -139,7 +140,7 @@ test('per-profile isolation: clean profile B cannot see profile A data, grants, 
     await hostA1.stop()
 
     // Verify per-profile files reside strictly under profile-a directory
-    const watchdogA = JSON.parse(await readFile(join(dirA, 'career-broker', 'watchdog.json'), 'utf8'))
+    const watchdogA = await readProfileDiskState(join(dirA, 'career-broker'))
     assert.equal(watchdogA.config.goal, 'Profile A Confidential Goal')
 
     // 2) Clean Profile B must see ZERO resumes, ZERO sources, empty goal

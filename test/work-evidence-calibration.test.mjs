@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createFetchHarness } from './_fetch-harness.mjs'
+import { readProfileDiskState } from '../src/profile-store.mjs'
 import {
   BRICK_TTL_MS,
   buildEvidenceSystem,
@@ -273,13 +274,12 @@ test('brick buffer stays silent below 3, auto-rolls up at >=3, expires after 30d
   assert.equal(st1.workBricksSummary.totalBuffered, 2)
   assert.equal(st1.evidence.length, 1)
 
-  // Verify bricks & exclusions live in career.json (CareerStore) and NOT watchdog.json
-  const careerBeforeDismiss = JSON.parse(await readFile(join(dir, 'career-broker', 'career.json'), 'utf8'))
-  const watchdogBeforeDismiss = JSON.parse(await readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8'))
-  assert.equal((careerBeforeDismiss.workBricks ?? []).length, 2)
-  assert.equal('workBricks' in watchdogBeforeDismiss, false)
-  assert.equal('exclusionOrigins' in watchdogBeforeDismiss, false)
-  assert.equal('evidenceExclusions' in (watchdogBeforeDismiss.config ?? {}), false)
+  // Verify bricks & exclusions live inside career state (not watchdog config) in profile store
+  const diskBeforeDismiss = await readProfileDiskState(join(dir, 'career-broker'))
+  assert.equal((diskBeforeDismiss.career.workBricks ?? []).length, 2)
+  assert.equal('workBricks' in diskBeforeDismiss, false)
+  assert.equal('exclusionOrigins' in diskBeforeDismiss, false)
+  assert.equal('evidenceExclusions' in (diskBeforeDismiss.config ?? {}), false)
 
   // Taste dismissal: rejects pending card & saves exclusion (preserving drafts!)
   const dismissRes = await action({ action: 'evidence-dismiss-taste', id: st1.evidence[0].id })
@@ -341,8 +341,8 @@ test('brick buffer stays silent below 3, auto-rolls up at >=3, expires after 30d
   assert.equal(stAfterForget.config.evidenceExclusions.includes('临时推导排除词'), false)
   assert.equal(stAfterForget.config.evidenceExclusions.includes(rollupEv.title.toUpperCase()), true)
   assert.equal(stAfterForget.config.evidenceExclusions.includes('手动保留规则'), true)
-  const careerAfterForget = JSON.parse(await readFile(join(dir, 'career-broker', 'career.json'), 'utf8'))
-  assert.equal((careerAfterForget.workBricks ?? []).filter(b => b.sourceId === 'dsh-session').length, 0)
+  const diskAfterForget = await readProfileDiskState(join(dir, 'career-broker'))
+  assert.equal((diskAfterForget.career.workBricks ?? []).filter(b => b.sourceId === 'dsh-session').length, 0)
 })
 
 test('legacy watchdog.json bricks & exclusions migrate once into CareerStore and scrub legacy fields', async t => {
@@ -427,13 +427,16 @@ test('legacy watchdog.json bricks & exclusions migrate once into CareerStore and
   await harness.call('POST', '/api/career-agent/action', { action: 'configure', config: { mode: 'observe' } })
   assert.equal((await harness.call('GET', '/api/career-agent/state')).data.workBricksSummary.totalBuffered, 1)
 
-  const careerDisk = JSON.parse(await readFile(join(dir, 'career-broker', 'career.json'), 'utf8'))
-  const watchdogDisk = JSON.parse(await readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8'))
-  assert.equal(careerDisk.legacyCalibrationMigrated, true)
-  assert.equal(careerDisk.workBricks.length, 1)
-  assert.equal('workBricks' in watchdogDisk, false)
-  assert.equal('exclusionOrigins' in watchdogDisk, false)
-  assert.equal('evidenceExclusions' in watchdogDisk.config, false)
+  const careerSeal = JSON.parse(await readFile(join(dir, 'career-broker', 'career.json'), 'utf8'))
+  const watchdogSeal = JSON.parse(await readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8'))
+  assert.equal(careerSeal.schemaVersion, 999)
+  assert.equal(watchdogSeal.version, 999)
+  const migratedDisk = await readProfileDiskState(join(dir, 'career-broker'))
+  assert.equal(migratedDisk.career.legacyCalibrationMigrated, true)
+  assert.equal(migratedDisk.career.workBricks.length, 1)
+  assert.equal('workBricks' in migratedDisk, false)
+  assert.equal('exclusionOrigins' in migratedDisk, false)
+  assert.equal('evidenceExclusions' in migratedDisk.config, false)
 
   // Forget source deletes derived rule while keeping manual legacy rule intact
   await harness.call('POST', '/api/career-agent/action', { action: 'forget', source: 'dsh-session', erase: true })

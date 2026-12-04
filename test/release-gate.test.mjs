@@ -7,6 +7,7 @@ import { createFetchHarness } from './_fetch-harness.mjs'
 
 import { CareerStore } from '../src/career.mjs'
 import { apply, hasCompensationSignal, personalScheduleItems } from '../src/host.mjs'
+import { mutateProfileDiskState } from '../src/profile-store.mjs'
 import { buildPatrolSearchProfile, triageBatchWithLlm } from '../src/job-triage.mjs'
 import { renderLocalResumePdf } from '../src/local-pdf.mjs'
 import { localResumeTemplates, renderLocalResume } from '../src/local-templates.mjs'
@@ -255,32 +256,30 @@ test('Release Gate 1b: unquoted legacy cache downgrades safely to localized pend
   await host1.close()
 
   // Inject one unquoted legacy entry and one verified quoted legacy_v1 entry
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
-  const { readFile } = await import('node:fs/promises')
-  const ctrl = JSON.parse(await readFile(controlPath, 'utf8'))
-  ctrl.jobMatches = {
-    [unquotedId]: {
-      opportunityId: unquotedId,
-      score: 91,
-      tier: 'top',
-      reason: '和你千卡 GPU 推理集群经验高度匹配',
-      caution: '需确认团队规模',
-      mode: 'llm',
-      fingerprint: fp,
-      updatedAt: '2026-11-20T00:00:00.000Z',
-    },
-    [quotedId]: {
-      opportunityId: quotedId,
-      score: 91,
-      tier: 'top',
-      roleQuote: 'Lead disaggregated GPU inference clusters and scheduling runtime',
-      reason: 'Direct GPU inference systems ownership',
-      mode: 'llm',
-      fingerprint: fp,
-      updatedAt: '2026-11-20T00:00:00.000Z',
-    },
-  }
-  await writeFile(controlPath, JSON.stringify(ctrl, null, 2))
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.jobMatches = {
+      [unquotedId]: {
+        opportunityId: unquotedId,
+        score: 91,
+        tier: 'top',
+        reason: '和你千卡 GPU 推理集群经验高度匹配',
+        caution: '需确认团队规模',
+        mode: 'llm',
+        fingerprint: fp,
+        updatedAt: '2026-11-20T00:00:00.000Z',
+      },
+      [quotedId]: {
+        opportunityId: quotedId,
+        score: 91,
+        tier: 'top',
+        roleQuote: 'Lead disaggregated GPU inference clusters and scheduling runtime',
+        reason: 'Direct GPU inference systems ownership',
+        mode: 'llm',
+        fingerprint: fp,
+        updatedAt: '2026-11-20T00:00:00.000Z',
+      },
+    }
+  })
 
   // Reboot host in English: unquoted legacy downgrades to localized pending_local (no Chinese leak); quoted legacy_v1 stays valid
   const host2 = await createMockHost({ dir, llm })

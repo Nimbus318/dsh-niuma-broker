@@ -1,3 +1,17 @@
+export {
+  CITY_ALIAS_GROUPS,
+  addCityToList,
+  applyTargetCitiesConfigPatch,
+  containsCityToken,
+  normalizeTargetCitiesPatch,
+  removeCityFromList,
+} from './search-intent.mjs'
+import {
+  CITY_ALIAS_GROUPS,
+  REMOTE_CITY_ALIASES,
+  containsCityToken,
+} from './search-intent.mjs'
+
 export const SPOTLIGHT_BATCH_SIZE = 6
 export const SPOTLIGHT_MAX_PER_COMPANY = 2
 export const SPOTLIGHT_DEMOTE_THRESHOLD = 3
@@ -5,78 +19,7 @@ export const SAVED_STAGE_SET = new Set(['discovered', 'opened', 'prepared'])
 const SPOTLIGHT_ELIGIBLE_TIERS = new Set(['top', 'good', 'stretch'])
 const EXPOSURE_RETENTION_DAYS = 60
 
-export const CITY_ALIAS_GROUPS = [
-  ['上海', 'shanghai'],
-  ['北京', 'beijing'],
-  ['深圳', 'shenzhen'],
-  ['杭州', 'hangzhou'],
-  ['广州', 'guangzhou'],
-  ['成都', 'chengdu'],
-  ['南京', 'nanjing'],
-  ['苏州', 'suzhou'],
-  ['武汉', 'wuhan'],
-  ['西安', 'xian', "xi'an"],
-  ['厦门', 'xiamen'],
-  ['重庆', 'chongqing'],
-  ['珠海', 'zhuhai'],
-  ['香港', 'hong kong', '新界', '九龙', '港岛', '香港岛', 'new territories', 'kowloon', 'hong kong island'],
-  ['新加坡', 'singapore'],
-  ['远程', 'remote', '居家办公'],
-]
-
-const REMOTE_CITY_ALIASES = new Set(['远程', 'remote', '居家办公'])
 const ALL_CITY_ALIASES = CITY_ALIAS_GROUPS.flat().sort((a, b) => b.length - a.length)
-
-export function containsCityToken(textLower, alias) {
-  if (alias === '九龙') return /九龙(?!(?:坡|湖|山|镇|村|关))/u.test(textLower)
-  const escaped = alias.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
-  if (/^[a-z]/iu.test(alias)) {
-    return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'iu').test(textLower)
-  }
-  return textLower.includes(alias)
-}
-
-export function normalizeTargetCitiesPatch(rawList) {
-  if (!Array.isArray(rawList)) throw new Error('目标城市列表格式无效。')
-  if (rawList.length > 24) throw new Error('最多同时保存 24 个目标城市。')
-  const out = []
-  const seenKeys = new Set()
-  for (const item of rawList) {
-    if (typeof item !== 'string') throw new Error('目标城市必须为字符串。')
-    const clean = item.trim().slice(0, 48).replace(/市$/u, '').trim()
-    if (!clean) continue
-    const low = clean.toLowerCase()
-    const group = CITY_ALIAS_GROUPS.find(g => g.includes(low))
-    const key = group ? group[0] : low
-    if (seenKeys.has(key)) continue
-    seenKeys.add(key)
-    out.push(clean)
-  }
-  return out
-}
-
-export function addCityToList(cities = [], cityToken = '') {
-  const clean = String(cityToken || '').trim().slice(0, 48).replace(/市$/u, '').trim()
-  if (!clean) return normalizeTargetCitiesPatch(Array.isArray(cities) ? cities : [])
-  return normalizeTargetCitiesPatch([...(Array.isArray(cities) ? cities : []), clean])
-}
-
-export function applyTargetCitiesConfigPatch(baseCities = [], patch = {}, nextCities = null) {
-  let out = Array.isArray(nextCities) ? nextCities : (Array.isArray(baseCities) ? baseCities : [])
-  if (typeof patch?.targetCityAdd === 'string') out = addCityToList(out, patch.targetCityAdd)
-  if (typeof patch?.targetCityRemove === 'string') out = removeCityFromList(out, patch.targetCityRemove)
-  return normalizeTargetCitiesPatch(out)
-}
-
-export function removeCityFromList(cities = [], cityToken = '') {
-  const clean = String(cityToken || '').trim().replace(/市$/u, '').trim().toLowerCase()
-  const targetGroup = CITY_ALIAS_GROUPS.find(g => g.includes(clean))
-  const removeSet = new Set(targetGroup || (clean ? [clean] : []))
-  return (Array.isArray(cities) ? cities : []).filter(item => {
-    const low = String(item || '').trim().replace(/市$/u, '').trim().toLowerCase()
-    return Boolean(low) && !removeSet.has(low)
-  })
-}
 
 export function appendCityToGoal(goal = '', cityToken = '') {
   const cleanCity = String(cityToken || '').trim().replace(/市$/u, '')

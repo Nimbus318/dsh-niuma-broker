@@ -6,6 +6,7 @@ import test from 'node:test'
 import { createFetchHarness } from './_fetch-harness.mjs'
 
 import { apply } from '../src/host.mjs'
+import { mutateProfileDiskState, ProfileStore, readProfileDiskState } from '../src/profile-store.mjs'
 import {
   attachStagedReviewProvenance, buildUnifiedPlaybackSteps, computeReviewableLineChanges,
   rebaseReviewDecisions, resolveAcceptedReviewEvidenceIds, suggestEvidencePlacement,
@@ -210,7 +211,7 @@ test('Blocker 1: jobs board fetch (scope=boards) never reads work sessions, curs
   assert.equal(afterBoards.opportunities[0].title, 'Staff Distributed Systems Engineer')
   assert.equal(afterBoards.evidence.length, 0, 'evidence baseline must remain untouched')
 
-  const watchdogAfterBoards = JSON.parse(await readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8'))
+  const watchdogAfterBoards = await readProfileDiskState(join(dir, 'career-broker'))
   assert.deepEqual(watchdogAfterBoards.cursors, {}, 'session cursors on disk must stay empty after scope=boards')
 
   // 2) POSITIVE CASE: Library manual distill (`scope: 'sessions'`)
@@ -228,7 +229,7 @@ test('Blocker 1: jobs board fetch (scope=boards) never reads work sessions, curs
   assert.equal(afterSessions.evidence.length, 1, 'authorized session should produce 1 evidence proposal')
   assert.ok(afterSessions.evidence[0].text.includes(marker))
 
-  const watchdogAfterSessions = JSON.parse(await readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8'))
+  const watchdogAfterSessions = await readProfileDiskState(join(dir, 'career-broker'))
   assert.ok(watchdogAfterSessions.cursors['sess-synth-1'], 'session cursor should advance after scope=sessions')
 })
 
@@ -641,7 +642,7 @@ test('0.30.1 Blocker 1 (observe): board-only Save and Save-and-Fetch preserve qu
   assert.equal(sessionReadCalls, baseReadCalls, 'board-only Save must not trigger session reads')
   assert.equal(distillCalls.length, baseDistillCount, 'board-only Save must not trigger distill LLM')
   assert.equal(boardFetchCalls, baseBoardCalls, 'board-only Save must not fetch boards')
-  const watchdogAfterSave = JSON.parse(await readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8'))
+  const watchdogAfterSave = await readProfileDiskState(join(dir, 'career-broker'))
   assert.equal(watchdogAfterSave.cursors['sess-obs-2'], undefined, 'second session cursor must stay untouched')
 
   // 2) Board "保存并拉取": configure({ boards }) + explicit run({ scope: 'boards' })
@@ -669,7 +670,7 @@ test('0.30.1 Blocker 1 (observe): board-only Save and Save-and-Fetch preserve qu
   assert.equal(sessionListCalls, baseListCalls, 'Save-and-Fetch must not trigger session listing')
   assert.equal(sessionReadCalls, baseReadCalls, 'Save-and-Fetch must not trigger session reads')
   assert.equal(distillCalls.length, baseDistillCount, 'Save-and-Fetch must not trigger distill LLM')
-  const watchdogAfterPull = JSON.parse(await readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8'))
+  const watchdogAfterPull = await readProfileDiskState(join(dir, 'career-broker'))
   assert.equal(watchdogAfterPull.cursors['sess-obs-2'], undefined, 'second session cursor must remain untouched after board pull')
 
   // 3) Positive check: once clock reaches scheduled wakeAt, background tick DOES distill sess-obs-2 normally
@@ -704,7 +705,10 @@ test('0.30.1 Blocker 2: sequential evidence previews from distinct sources prese
     },
   })
   const { CareerStore } = await import('../src/career.mjs')
-  const store = new CareerStore({ file: join(dir, 'career-broker', 'career.json') })
+  const store = new CareerStore({
+    file: join(dir, 'career-broker', 'career.json'),
+    engine: new ProfileStore({ dir: join(dir, 'career-broker'), defaultConfig: {} }).careerEngine(),
+  })
   const ingA = await store.ingestEvents([{
     id: 'ev-seq-a',
     sourceId: 'dsh-session',
@@ -1121,18 +1125,16 @@ test('restarted priority session backlog resumes before idle sessions and legacy
   await legHost.action('session-scope', { projects: ['*'], mode: 'search', watchSessions: true, sendToModel: true, model: 'fixture:mock' })
   await legHost.close()
 
-  const { readFile, writeFile } = await import('node:fs/promises')
-  const legStatePath = join(legDir, 'career-broker', 'watchdog.json')
-  const legState = JSON.parse(await readFile(legStatePath, 'utf8'))
-  legState.config.intervalMinutes = 360
-  legState.config.boards = [{ provider: 'greenhouse', slug: 'legacy-board', company: 'Legacy' }]
-  legState.watch = {
-    lastRun: new Date(tLegacy).toISOString(),
-    nextRun: new Date(tLegacy + 360 * 60_000).toISOString(),
-    lastError: null,
-    results: [],
-  }
-  await writeFile(legStatePath, JSON.stringify(legState))
+  await mutateProfileDiskState(join(legDir, 'career-broker'), legState => {
+    legState.config.intervalMinutes = 360
+    legState.config.boards = [{ provider: 'greenhouse', slug: 'legacy-board', company: 'Legacy' }]
+    legState.watch = {
+      lastRun: new Date(tLegacy).toISOString(),
+      nextRun: new Date(tLegacy + 360 * 60_000).toISOString(),
+      lastError: null,
+      results: [],
+    }
+  })
 
   legHost = await createHost({ dir: legDir, llm, sessionQuery: legSessionQuery, captureTimer: true })
   t.after(() => legHost.close())

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -13,6 +13,8 @@ import {
   extractJobMarketFeatures,
   shouldAutoRefreshMarketInsight,
 } from '../src/market-insights.mjs'
+import { ProfileStore, readProfileDiskState } from '../src/profile-store.mjs'
+import { migrateLegacyGoalToIntent } from '../src/search-intent.mjs'
 import { segmentTextForRubric } from '../src/triage-rubric.mjs'
 
 function makeTestCtx(dir, harness) {
@@ -285,8 +287,165 @@ test('Wave 0 baseline: two host instances interleaving partial configure patches
   })
   assert.equal(r2.status, 200)
 
-  const disk = JSON.parse(await readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8'))
-  // WAVE 1 CONTRACT: disk state must preserve BOTH locale === 'en' AND intervalMinutes === 70!
+  const disk = await readProfileDiskState(join(dir, 'career-broker'))
   assert.equal(disk.config.intervalMinutes, 70)
-  assert.equal(disk.config.locale, 'auto', 'Baseline bug reproduces: hostB clobbered hostA persisted locale=en back to auto')
+  assert.equal(disk.config.locale, 'en', 'Wave 1 fixed: hostB preserves hostA persisted locale=en across concurrent configure writes')
+})
+
+test('Wave 1: legacy migration, sealed placeholders, idempotent crash recovery, SearchIntent, 409 conflict, and atomic erase forget', async t => {
+  // 1. SearchIntent safe migration: unambiguous positive vs negated prose + careerLevel separation
+  const positiveIntent = migrateLegacyGoalToIntent({
+    goal: '上海 / 北京 / 远程的 AI 基础设施与 Agent 平台资深工程师',
+    searchTerms: ['AI Infra', 'Kubernetes'],
+    targetCities: ['杭州'],
+  })
+  assert.deepEqual(positiveIntent.includeCities, ['上海', '北京', '杭州'])
+  assert.equal(positiveIntent.remotePolicy, 'allowed')
+  assert.equal(positiveIntent.targetSeniority, null)
+  assert.equal(positiveIntent.migrationPendingReview, false)
+
+  const negatedIntent = migrateLegacyGoalToIntent({
+    goal: '想找 Kubernetes GPU 调度工程师，不考虑北京',
+    searchTerms: ['Kubernetes'],
+    targetCities: [],
+  })
+  assert.deepEqual(negatedIntent.includeCities, [], 'Negated city in prose must NOT become positive includeCity')
+  assert.equal(negatedIntent.migrationPendingReview, true)
+  assert.equal(negatedIntent.migrationNotes[0]?.kind, 'negated_city')
+  assert.equal(negatedIntent.migrationNotes[0]?.city, '北京')
+
+  const travelMixedIntent = migrateLegacyGoalToIntent({
+    goal: '北京出差，想留上海',
+    searchTerms: [],
+    targetCities: [],
+  })
+  assert.deepEqual(travelMixedIntent.includeCities, ['上海'])
+  assert.equal(travelMixedIntent.migrationPendingReview, true)
+  assert.equal(travelMixedIntent.migrationNotes[0]?.city, '北京')
+
+  // 2. Legacy career.json + watchdog.json migration -> sealed 999 placeholders, idempotent restart, & recovery error on corrupt state
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-wave1-mig-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const brokerDir = join(dir, 'career-broker')
+  await mkdir(brokerDir, { recursive: true })
+  const nowIso = '2026-11-20T08:00:00.000Z'
+  await writeFile(join(brokerDir, 'career.json'), JSON.stringify({
+    schemaVersion: 1,
+    mode: 'search',
+    sources: [{ id: 'github', projects: ['repo-1'], authorizedAt: nowIso }],
+    preferences: { timezone: 'Asia/Shanghai', notificationHour: 20, notificationEndHour: 23, notificationsEnabled: false, allowReflections: false },
+    events: [],
+    evidence: [{
+      id: 'ev-mig-1', sourceId: 'github', projectId: 'repo-1', status: 'approved', shareable: true,
+      title: 'GPU Scheduler', text: 'Built gang scheduler for multi-node training.', occurredAt: nowIso, reviewedAt: nowIso,
+    }],
+    reflections: [],
+    resumes: [],
+    suggestions: [],
+    workBricks: [],
+    exclusions: [],
+  }))
+  await writeFile(join(brokerDir, 'watchdog.json'), JSON.stringify({
+    version: 1,
+    config: {
+      goal: '上海 / 北京 / 远程的 AI Infra 资深工程师',
+      searchTerms: ['GPU'],
+      targetCities: ['杭州'],
+      careerLevel: 'ic',
+      sendToModel: true,
+      model: 'mock:fast',
+    },
+    cursors: {},
+    opportunities: [{
+      id: 'manual:mig-1',
+      provider: 'manual',
+      sourceId: 'manual',
+      company: 'MigCo',
+      title: 'AI Infra 架构师',
+      location: '上海',
+      jd: '负责千卡集群调度研发与 Kubernetes 平台建设。',
+      firstSeenAt: nowIso,
+      verifiedAt: nowIso,
+    }],
+    jobMatches: { 'manual:mig-1': { opportunityId: 'manual:mig-1', mode: 'llm', tier: 'top' } },
+    intels: [{ opportunityId: 'manual:mig-1', sourceIds: ['github'], evidenceIds: ['ev-mig-1'], summary: 'cached' }],
+    marketInsights: { target: { generatedAt: nowIso, provenance: { sourceIds: ['github'], evidenceIds: ['ev-mig-1'] }, report: {} } },
+    receipts: [{ id: 'r-mig-1', opportunityId: 'manual:mig-1', type: 'opened', source: 'manual', occurredAt: nowIso }],
+    drafts: [],
+    jobNotes: {},
+    watch: { lastRun: nowIso, lastBoardRun: nowIso, nextRun: null, sessionNextRun: null, pendingSessionIds: [], lastError: null, results: [] },
+  }))
+
+  const h1 = createFetchHarness()
+  const host1 = makeTestCtx(dir, h1)
+  await apply(host1.ctx)
+
+  // Verify sealed refusal placeholders on legacy paths
+  const careerSeal = JSON.parse(await readFile(join(brokerDir, 'career.json'), 'utf8'))
+  const watchdogSeal = JSON.parse(await readFile(join(brokerDir, 'watchdog.json'), 'utf8'))
+  assert.equal(careerSeal.schemaVersion, 999)
+  assert.equal(watchdogSeal.version, 999)
+
+  // Verify hydrated state, SearchIntent, externalized JD blob, and revision
+  const st1Res = await h1.call('GET', '/api/career-agent/state')
+  assert.equal(st1Res.status, 200, st1Res.raw)
+  const st1 = st1Res.json
+  assert.deepEqual(st1.intent.includeCities, ['上海', '北京', '杭州'])
+  assert.equal(st1.intent.remotePolicy, 'allowed')
+  assert.equal(st1.intent.targetSeniority, null)
+  assert.equal(st1.config.careerLevel, 'ic')
+  assert.equal(st1.opportunities[0].jd, '负责千卡集群调度研发与 Kubernetes 平台建设。')
+  assert.equal(st1.receipts?.length ?? (await readProfileDiskState(brokerDir)).receipts.length, 1)
+
+  // Removing 北京 persists across restart and never resurrects from legacyGoalText
+  await h1.call('POST', '/api/career-agent/action', {
+    action: 'configure',
+    config: { targetCityRemove: '北京' },
+  })
+  const revAfterRemove = (await h1.call('GET', '/api/career-agent/state')).json.revision
+  // Stale expectedRevision rejected with 409 CONFLICT without overwriting state
+  const staleConflict = await h1.call('POST', '/api/career-agent/action', {
+    action: 'configure',
+    expectedRevision: revAfterRemove - 1,
+    config: { intervalMinutes: 120 },
+  })
+  assert.equal(staleConflict.status, 409)
+  assert.equal(staleConflict.json.code, 'REVISION_CONFLICT')
+
+  await host1.dispose()
+
+  // Simulate mid-seal crash interruption cleanly (reset migration.json stage='committed' and restart)
+  const migState = JSON.parse(await readFile(join(brokerDir, 'migration.json'), 'utf8'))
+  await writeFile(join(brokerDir, 'migration.json'), JSON.stringify({ ...migState, stage: 'committed' }))
+
+  const h2 = createFetchHarness()
+  const host2 = makeTestCtx(dir, h2)
+  await apply(host2.ctx)
+  const st2 = (await h2.call('GET', '/api/career-agent/state')).json
+  assert.deepEqual(st2.intent.includeCities, ['上海', '杭州'], 'Removed 北京 must stay removed across restart')
+  assert.equal(JSON.parse(await readFile(join(brokerDir, 'migration.json'), 'utf8')).stage, 'sealed')
+
+  // Atomic forget(erase=true) sweeps career evidence + evals + backups + unreachable blobs in one commit
+  const forgetRes = await h2.call('POST', '/api/career-agent/action', {
+    action: 'forget',
+    source: 'github',
+    erase: true,
+  })
+  assert.equal(forgetRes.status, 200)
+  const postForget = await readProfileDiskState(brokerDir)
+  assert.equal(postForget.career.evidence.length, 0)
+  assert.deepEqual(postForget.jobMatches, {})
+  assert.equal(postForget.intels.length, 0)
+  assert.deepEqual(postForget.marketInsights, {})
+  const blobFiles = await readdir(join(brokerDir, 'blobs'))
+  assert.equal(blobFiles.some(f => f.startsWith('evals-')), false, 'Erased evals blob must be GC cleaned')
+  await host2.dispose()
+
+  // Corrupt state.json throws loud recovery error instead of resetting to empty
+  const dirCorrupt = await mkdtemp(join(tmpdir(), 'niuma-wave1-corrupt-'))
+  t.after(() => rm(dirCorrupt, { recursive: true, force: true }))
+  await mkdir(join(dirCorrupt, 'career-broker'), { recursive: true })
+  await writeFile(join(dirCorrupt, 'career-broker', 'state.json'), '{not-valid-json')
+  const corruptStore = new ProfileStore({ dir: join(dirCorrupt, 'career-broker'), defaultConfig: {} })
+  await assert.rejects(() => corruptStore.init(), /Corrupted profile state\.json/)
 })

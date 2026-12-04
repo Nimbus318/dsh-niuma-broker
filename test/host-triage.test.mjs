@@ -6,6 +6,7 @@ import { join } from 'node:path'
 
 import { CareerStore } from '../src/career.mjs'
 import { apply } from '../src/host.mjs'
+import { mutateProfileDiskState, readProfileDiskState } from '../src/profile-store.mjs'
 import {
   buildEvalBasisMeta,
   createHostTriageController,
@@ -307,7 +308,6 @@ test('triage preview and confirmed execution read live control across async resu
 
 test('host dispose completes promptly without waiting on hung listModels and leaves no late writes or calls', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'career-host-triage-dispose-fast-'))
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
   let gate = Promise.withResolvers()
   let listModelsEntered = Promise.withResolvers()
   let dispose
@@ -399,7 +399,7 @@ test('host dispose completes promptly without waiting on hung listModels and lea
   assert.equal(llmCalls, 0)
   await new Promise(r => setTimeout(r, 30))
 
-  const disk = JSON.parse(await readFile(controlPath, 'utf8'))
+  const disk = await readProfileDiskState(join(dir, 'career-broker'))
   assert.equal(Object.keys(disk.jobMatches ?? {}).length, 0)
 })
 
@@ -495,7 +495,6 @@ test('sortOpportunitiesForView sinks evaluated skip roles below positive legacy_
 
 test('mergeBoards drops zero-overlap patrol noise, closes >=14d unseen unprotected domestic jobs, protects user/positive jobs, and reopens re-sighted jobs', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'career-host-merge-noise-'))
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
   t.after(async () => { await rm(dir, { recursive: true, force: true }) })
 
   const origFetch = globalThis.fetch
@@ -542,19 +541,19 @@ test('mergeBoards drops zero-overlap patrol noise, closes >=14d unseen unprotect
 
   const staleIso = new Date(Date.now() - 16 * 24 * 60 * 60 * 1000).toISOString()
   const recentIso = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString()
-  const ctrl = JSON.parse(await readFile(controlPath, 'utf8'))
-  ctrl.opportunities.push(
-    { id: 'jd:social:OLDUNSEEN', sourceId: 'jd:social', provider: 'jd', externalId: 'OLDUNSEEN', company: '京东', title: '旧硬件工程师', location: '北京', url: 'https://zhaopin.jd.com/web/job/job_info_list/3', jd: '负责硬件设计', firstSeenAt: staleIso, verifiedAt: staleIso },
-    { id: 'jd:social:RECENT', sourceId: 'jd:social', provider: 'jd', externalId: 'RECENT', company: '京东', title: '近期后端工程师', location: '北京', url: 'https://zhaopin.jd.com/web/job/job_info_list/3', jd: '负责后端服务', firstSeenAt: recentIso, verifiedAt: recentIso },
-    { id: 'jd:social:PROTRCT', sourceId: 'jd:social', provider: 'jd', externalId: 'PROTRCT', company: '京东', title: '受保护回执岗', location: '北京', url: 'https://zhaopin.jd.com/web/job/job_info_list/3', jd: '负责系统研发', firstSeenAt: staleIso, verifiedAt: staleIso },
-    { id: 'jd:social:PROTFB', sourceId: 'jd:social', provider: 'jd', externalId: 'PROTFB', company: '京东', title: '受保护反馈岗', location: '北京', url: 'https://zhaopin.jd.com/web/job/job_info_list/3', jd: '负责系统研发', firstSeenAt: staleIso, verifiedAt: staleIso },
-    { id: 'jd:social:PROTLLM', sourceId: 'jd:social', provider: 'jd', externalId: 'PROTLLM', company: '京东', title: '受保护正向LLM岗', location: '北京', url: 'https://zhaopin.jd.com/web/job/job_info_list/3', jd: '负责GPU调度', firstSeenAt: staleIso, verifiedAt: staleIso },
-    { id: 'jd:social:OLDCLOSED', sourceId: 'jd:social', provider: 'jd', externalId: 'OLDCLOSED', company: '京东', title: 'Kubernetes 调度研发', location: '上海', url: 'https://zhaopin.jd.com/web/job/job_info_list/3', jd: '负责 Kubernetes 资源调度', firstSeenAt: staleIso, verifiedAt: staleIso, closedAt: staleIso },
-  )
-  ;(ctrl.receipts ||= []).push({ id: 'rcpt-1', opportunityId: 'jd:social:PROTRCT', type: 'opened', source: 'user', occurredAt: staleIso })
-  ;(ctrl.jobFeedback ||= {})['jd:social:PROTFB'] = { status: 'saved', updatedAt: staleIso }
-  ;(ctrl.jobMatches ||= {})['jd:social:PROTLLM'] = { opportunityId: 'jd:social:PROTLLM', mode: 'llm', zone: 'rubric_v2', tier: 'good', score: 80, rubric: { D: 3, E: 2, L: 3 } }
-  await writeFile(controlPath, JSON.stringify(ctrl, null, 2))
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.opportunities.push(
+      { id: 'jd:social:OLDUNSEEN', sourceId: 'jd:social', provider: 'jd', externalId: 'OLDUNSEEN', company: '京东', title: '旧硬件工程师', location: '北京', url: 'https://zhaopin.jd.com/web/job/job_info_list/3', jd: '负责硬件设计', firstSeenAt: staleIso, verifiedAt: staleIso },
+      { id: 'jd:social:RECENT', sourceId: 'jd:social', provider: 'jd', externalId: 'RECENT', company: '京东', title: '近期后端工程师', location: '北京', url: 'https://zhaopin.jd.com/web/job/job_info_list/3', jd: '负责后端服务', firstSeenAt: recentIso, verifiedAt: recentIso },
+      { id: 'jd:social:PROTRCT', sourceId: 'jd:social', provider: 'jd', externalId: 'PROTRCT', company: '京东', title: '受保护回执岗', location: '北京', url: 'https://zhaopin.jd.com/web/job/job_info_list/3', jd: '负责系统研发', firstSeenAt: staleIso, verifiedAt: staleIso },
+      { id: 'jd:social:PROTFB', sourceId: 'jd:social', provider: 'jd', externalId: 'PROTFB', company: '京东', title: '受保护反馈岗', location: '北京', url: 'https://zhaopin.jd.com/web/job/job_info_list/3', jd: '负责系统研发', firstSeenAt: staleIso, verifiedAt: staleIso },
+      { id: 'jd:social:PROTLLM', sourceId: 'jd:social', provider: 'jd', externalId: 'PROTLLM', company: '京东', title: '受保护正向LLM岗', location: '北京', url: 'https://zhaopin.jd.com/web/job/job_info_list/3', jd: '负责GPU调度', firstSeenAt: staleIso, verifiedAt: staleIso },
+      { id: 'jd:social:OLDCLOSED', sourceId: 'jd:social', provider: 'jd', externalId: 'OLDCLOSED', company: '京东', title: 'Kubernetes 调度研发', location: '上海', url: 'https://zhaopin.jd.com/web/job/job_info_list/3', jd: '负责 Kubernetes 资源调度', firstSeenAt: staleIso, verifiedAt: staleIso, closedAt: staleIso },
+    )
+    ;(ctrl.receipts ||= []).push({ id: 'rcpt-1', opportunityId: 'jd:social:PROTRCT', type: 'opened', source: 'user', occurredAt: staleIso })
+    ;(ctrl.jobFeedback ||= {})['jd:social:PROTFB'] = { status: 'saved', updatedAt: staleIso }
+    ;(ctrl.jobMatches ||= {})['jd:social:PROTLLM'] = { opportunityId: 'jd:social:PROTLLM', mode: 'llm', zone: 'rubric_v2', tier: 'good', score: 80, rubric: { D: 3, E: 2, L: 3 } }
+  })
 
   const h1 = createFetchHarness()
   let dispose1
@@ -573,7 +572,7 @@ test('mergeBoards drops zero-overlap patrol noise, closes >=14d unseen unprotect
 
   const scan1 = await h1.call('POST', '/api/career-agent/action', { action: 'run', scope: 'boards' })
   assert.equal(scan1.status, 200)
-  const after1 = JSON.parse(await readFile(controlPath, 'utf8'))
+  const after1 = await readProfileDiskState(join(dir, 'career-broker'))
   const byId1 = new Map(after1.opportunities.map(o => [o.id, o]))
 
   assert.equal(byId1.has('jd:social:NEWZERO'), false, 'Zero-overlap incoming noise must be dropped before insertion')
@@ -589,7 +588,7 @@ test('mergeBoards drops zero-overlap patrol noise, closes >=14d unseen unprotect
   resightClosed = true
   const scan2 = await h1.call('POST', '/api/career-agent/action', { action: 'run', scope: 'boards' })
   assert.equal(scan2.status, 200)
-  const after2 = JSON.parse(await readFile(controlPath, 'utf8'))
+  const after2 = await readProfileDiskState(join(dir, 'career-broker'))
   const reopened = after2.opportunities.find(o => o.id === 'jd:social:OLDCLOSED')
   assert.equal(reopened.closedAt, undefined, 'Re-sighted previously closed domestic job must reopen automatically')
 })
@@ -597,7 +596,6 @@ test('mergeBoards drops zero-overlap patrol noise, closes >=14d unseen unprotect
 
 test('mergeBoards preserves nonempty jdPreview, skips partial international feeds from 14d TTL, and discards in-flight patrol after config change', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'career-host-p1-patrol-'))
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
   t.after(async () => { await rm(dir, { recursive: true, force: true }) })
 
   const origFetch = globalThis.fetch
@@ -669,11 +667,12 @@ test('mergeBoards preserves nonempty jdPreview, skips partial international feed
   await dispose0()
 
   const staleIso = new Date(Date.now() - 16 * 24 * 60 * 60 * 1000).toISOString()
-  const ctrl = JSON.parse(await readFile(controlPath, 'utf8'))
-  ctrl.config.boards = [
-    { provider: 'mihoyo', slug: 'social', company: '米哈游', label: '米哈游' },
-    { provider: 'greenhouse', slug: 'anthropic__experienced', company: 'Anthropic', label: 'Anthropic' },
-  ]
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.config.boards = [
+      { provider: 'mihoyo', slug: 'social', company: '米哈游', label: '米哈游' },
+      { provider: 'greenhouse', slug: 'anthropic__experienced', company: 'Anthropic', label: 'Anthropic' },
+    ]
+  })
 
   const origFetch2 = globalThis.fetch
   const oversizedBuf = new Uint8Array(8 * 1024 * 1024 + 32)
@@ -685,12 +684,13 @@ test('mergeBoards preserves nonempty jdPreview, skips partial international feed
     return origFetch2(url)
   }
 
-  ctrl.opportunities.push({
-    id: 'greenhouse:anthropic__experienced:99999', sourceId: 'greenhouse:anthropic__experienced', provider: 'greenhouse', externalId: '99999',
-    company: 'Anthropic', title: 'GPU Infra Engineer', location: 'San Francisco', url: 'https://job-boards.greenhouse.io/anthropic/jobs/99999',
-    jd: 'CUDA & GPU', firstSeenAt: staleIso, verifiedAt: staleIso,
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.opportunities.push({
+      id: 'greenhouse:anthropic__experienced:99999', sourceId: 'greenhouse:anthropic__experienced', provider: 'greenhouse', externalId: '99999',
+      company: 'Anthropic', title: 'GPU Infra Engineer', location: 'San Francisco', url: 'https://job-boards.greenhouse.io/anthropic/jobs/99999',
+      jd: 'CUDA & GPU', firstSeenAt: staleIso, verifiedAt: staleIso,
+    })
   })
-  await writeFile(controlPath, JSON.stringify(ctrl, null, 2))
 
   const h1 = createFetchHarness()
   let dispose1
@@ -709,7 +709,7 @@ test('mergeBoards preserves nonempty jdPreview, skips partial international feed
 
   const scan1 = await h1.call('POST', '/api/career-agent/action', { action: 'run', scope: 'boards' })
   assert.equal(scan1.status, 200)
-  const after1 = JSON.parse(await readFile(controlPath, 'utf8'))
+  const after1 = await readProfileDiskState(join(dir, 'career-broker'))
   const mihoyoPreview = after1.opportunities.find(o => o.id === 'mihoyo:social:9001')
   const staleIntl = after1.opportunities.find(o => o.id === 'greenhouse:anthropic__experienced:99999')
   assert.ok(mihoyoPreview, 'Non-empty jdPreview excerpt with 0 BM25F overlap must NOT be dropped before hydration')
@@ -730,7 +730,7 @@ test('mergeBoards preserves nonempty jdPreview, skips partial international feed
   })
   gate.resolve()
   await patrolReq
-  const afterRace = JSON.parse(await readFile(controlPath, 'utf8'))
+  const afterRace = await readProfileDiskState(join(dir, 'career-broker'))
   assert.equal(afterRace.opportunities.some(o => o.externalId === 'K8SJ'), false, 'Superseded in-flight patrol must not admit old-query results')
   assert.equal(afterRace.opportunities.some(o => o.externalId === 'PYJ'), false, 'Superseded in-flight patrol must not commit stale merge')
 })

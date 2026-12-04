@@ -13,6 +13,7 @@ import {
 } from '../src/job-triage.mjs'
 import { buildBm25fQuery, parseJdSections } from '../src/triage-recall.mjs'
 import { apply } from '../src/host.mjs'
+import { mutateProfileDiskState, readProfileDiskState } from '../src/profile-store.mjs'
 import { createFetchHarness } from './_fetch-harness.mjs'
 import { compareReports, evaluateDataset } from '../scripts/eval/run-eval.mjs'
 
@@ -68,22 +69,17 @@ async function makeHostFixture(t, { jobs = [], goal = '', searchTerms = [], resu
     await action({ action: 'resume-review', id: r1.id, decision: 'approve' })
   }
 
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
   if (typeof dispose === 'function') await dispose()
-  const ctrl = JSON.parse(readFileSync(controlPath, 'utf8'))
-  ctrl.opportunities.push(...jobs)
-  writeFileSync(controlPath, JSON.stringify(ctrl, null, 2))
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.opportunities.push(...jobs)
+  })
   await apply(ctx)
 
   return {
     action,
     getState,
-    readControl: () => JSON.parse(readFileSync(controlPath, 'utf8')),
-    mutateControl: fn => {
-      const next = JSON.parse(readFileSync(controlPath, 'utf8'))
-      fn(next)
-      writeFileSync(controlPath, JSON.stringify(next, null, 2))
-    },
+    readControl: () => readProfileDiskState(join(dir, 'career-broker')),
+    mutateControl: fn => mutateProfileDiskState(join(dir, 'career-broker'), fn),
     reapply: async () => {
       if (typeof dispose === 'function') await dispose()
       await apply(ctx)
@@ -388,7 +384,7 @@ test('host pending_local display order equals selectTriageCandidates order and p
   const pendingOrder = state.opportunities
     .filter(j => (j.match?.zone || 'pending_local') === 'pending_local')
     .map(j => j.id)
-  const ctrl = fx.readControl()
+  const ctrl = await fx.readControl()
   const profile = buildPatrolSearchProfile({
     goal: hostGoal,
     searchTerms: hostTerms,
@@ -448,7 +444,7 @@ test('host pending_local display order equals selectTriageCandidates order and p
   assert.equal(preview.confirmToken, '')
 
   // Batch triage-preview with recheck:true MUST NOT bypass Stage 0 explicit outsource; only single id override can.
-  hydFx.mutateControl(next => {
+  await hydFx.mutateControl(next => {
     next.opportunities[0].jd = '待补全'
     next.opportunities[0].jdPreview = true
   })
@@ -458,7 +454,7 @@ test('host pending_local display order equals selectTriageCandidates order and p
   assert.equal(batchRecheckPreview.confirmToken, '')
 
   // Reset job back to preview state and test batch runJobTriage direct invocation (`sendToModel: true`, no `confirmed`, even recheck:true)
-  hydFx.mutateControl(next => {
+  await hydFx.mutateControl(next => {
     next.opportunities[0].jd = '待补全'
     next.opportunities[0].jdPreview = true
   })

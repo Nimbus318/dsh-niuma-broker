@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createFetchHarness } from './_fetch-harness.mjs'
+import { mutateProfileDiskState, readProfileDiskState } from '../src/profile-store.mjs'
 import {
   buildCuaCollectPrompt,
   compareSemver,
@@ -281,28 +282,24 @@ test('Scheme B staging drawer, duplicate in-place updates, DSH native tools, and
   assert.equal((await state()).opportunities.filter(o => o.company === 'miHoYo').length, 2)
 
   // 3) In-place update preserves oneOff / externalId metadata on untracked board roles
-  await writeFile(join(dir, 'career-broker', 'watchdog.json'), JSON.stringify({
-    ...JSON.parse(await (await import('node:fs/promises')).readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8')),
-    drafts: [{ opportunityId: existing.id, message: 'Keep this outreach draft intact' }],
-    opportunities: [
-      ...JSON.parse(await (await import('node:fs/promises')).readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8')).opportunities,
-      {
-        id: 'greenhouse:acme:42',
-        provider: 'greenhouse',
-        sourceId: 'greenhouse:acme',
-        externalId: '42',
-        oneOff: true,
-        jdPreview: true,
-        jdPreviewHash: 'deadbeef',
-        closedAt: '2026-11-25T00:00:00.000Z',
-        company: 'AcmeOneOff',
-        title: 'Staff Systems',
-        url: 'https://job-boards.greenhouse.io/acme/jobs/42',
-        jd: 'Initial JD',
-        firstSeenAt: '2026-11-20T00:00:00.000Z',
-      },
-    ],
-  }))
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.drafts = [{ opportunityId: existing.id, message: 'Keep this outreach draft intact' }]
+    ctrl.opportunities.push({
+      id: 'greenhouse:acme:42',
+      provider: 'greenhouse',
+      sourceId: 'greenhouse:acme',
+      externalId: '42',
+      oneOff: true,
+      jdPreview: true,
+      jdPreviewHash: 'deadbeef',
+      closedAt: '2026-11-25T00:00:00.000Z',
+      company: 'AcmeOneOff',
+      title: 'Staff Systems',
+      url: 'https://job-boards.greenhouse.io/acme/jobs/42',
+      jd: 'Initial JD',
+      firstSeenAt: '2026-11-20T00:00:00.000Z',
+    })
+  })
   // Restart host to load persisted oneOff job & outreach draft
   await dispose()
   toolDisposed.length = 0
@@ -328,26 +325,22 @@ test('Scheme B staging drawer, duplicate in-place updates, DSH native tools, and
   const acmePreviewRow = (await state()).pendingOpportunities.find(i => i.company === 'AcmeOneOff')
   // Prepare a preview row on disk first
   await action({ action: 'staged-jobs-dismiss', ids: [acmePreviewRow.id] })
-  await writeFile(join(dir, 'career-broker', 'watchdog.json'), JSON.stringify({
-    ...JSON.parse(await (await import('node:fs/promises')).readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8')),
-    opportunities: [
-      ...JSON.parse(await (await import('node:fs/promises')).readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8')).opportunities,
-      {
-        id: 'greenhouse:acme:43',
-        provider: 'greenhouse',
-        sourceId: 'greenhouse:acme',
-        externalId: '43',
-        oneOff: true,
-        jdPreview: true,
-        jdPreviewHash: 'beefdead',
-        company: 'AcmePreview',
-        title: 'Preview Role',
-        url: 'https://job-boards.greenhouse.io/acme/jobs/43',
-        jd: 'Summary only',
-        firstSeenAt: '2026-11-20T00:00:00.000Z',
-      },
-    ],
-  }))
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.opportunities.push({
+      id: 'greenhouse:acme:43',
+      provider: 'greenhouse',
+      sourceId: 'greenhouse:acme',
+      externalId: '43',
+      oneOff: true,
+      jdPreview: true,
+      jdPreviewHash: 'beefdead',
+      company: 'AcmePreview',
+      title: 'Preview Role',
+      url: 'https://job-boards.greenhouse.io/acme/jobs/43',
+      jd: 'Summary only',
+      firstSeenAt: '2026-11-20T00:00:00.000Z',
+    })
+  })
   await dispose()
   toolDisposed.length = 0
   await apply(ctx)
@@ -386,7 +379,7 @@ test('Scheme B staging drawer, duplicate in-place updates, DSH native tools, and
   assert.equal(afterWin.evidence.length, 1)
   assert.equal(afterWin.evidence[0].status, 'pending')
   assert.equal(afterWin.evidence[0].shareable, false)
-  const persistedWatchdog = JSON.parse(await (await import('node:fs/promises')).readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8'))
+  const persistedWatchdog = await readProfileDiskState(join(dir, 'career-broker'))
   assert.equal(persistedWatchdog.drafts.length, 1)
 
   // Verify clean teardown disposes registered tools & skills
