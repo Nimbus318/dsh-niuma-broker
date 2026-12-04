@@ -260,4 +260,70 @@ test('JD highlighter works dynamically across Finance, Legal, Medical & Supply C
   for (const term of ['IATF16949', '院感防控']) {
     assert.ok(gaps.includes(term), `expected gap "${term}", got ${gaps}`)
   }
+
+  // Codex R1 P1 regressions:
+  // 1) Explicit gap statements & mismatched license types never turn into false-positive matched skills
+  const negRes = annotateJd('任职要求：\n1. 精通合同审核，持有医师执业资格证书。', buildUserJdSignals({
+    resumes: [{ status: 'approved', text: '# 候选人\n缺少合同审核经验。持有护士执业资格证书。' }],
+    job: { company: 'Clinic', title: '法务/合规', jd: '任职要求：\n1. 精通合同审核，持有医师执业资格证书。' },
+  }))
+  assert.deepEqual(negRes.summary.matched, [], 'negated experience & mismatched license must produce 0 matches')
+
+  // 2) Lowercase English domain terms match while sentence-initial In/At/As stay out
+  const lcSignals = buildUserJdSignals({
+    resumes: [{ status: 'approved', text: 'Performed phlebotomy, venipuncture and triage daily. Used python, kubernetes, rust and docker.\nIn closing, At times, As needed.' }],
+    job: { company: 'Lab', title: 'Clinical Ops', jd: 'Requirements:\n- Phlebotomy, Venipuncture, and Triage required.\n- Python, Kubernetes, Rust and Docker helpful.\n- In addition, At scale, As required.' },
+  })
+  const lcMatched = annotateJd('Requirements:\n- Phlebotomy, Venipuncture, and Triage required.\n- Python, Kubernetes, Rust and Docker helpful.\n- In addition, At scale, As required.', lcSignals).summary.matched.map(m => m.term.toLowerCase())
+  for (const t of ['phlebotomy', 'venipuncture', 'triage', 'python', 'kubernetes', 'rust', 'docker']) {
+    assert.ok(lcMatched.includes(t), `lowercase term "${t}" should match`)
+  }
+  for (const sw of ['in', 'at', 'as']) {
+    assert.equal(lcMatched.includes(sw), false, `preposition "${sw}" must never match`)
+  }
+
+  // 3) Explicit user searchTerms / location preferences are never filtered by ASCII_STOPWORDS
+  const prefJd = 'Location: Remote or Hybrid. Teams: Sales, English, Finance.'
+  const prefFocused = annotateJd(prefJd, buildUserJdSignals({
+    config: { goal: 'Remote or Hybrid', searchTerms: ['Sales', 'English', 'Finance'] },
+    job: { company: 'Global', title: 'Sales Ops', jd: prefJd },
+  })).summary.focused.map(f => f.term)
+  for (const pref of ['Remote', 'Hybrid', 'Sales', 'English', 'Finance']) {
+    assert.ok(prefFocused.includes(pref), `explicit user preference "${pref}" must highlight`)
+  }
+
+  // 4) Long Chinese compound clauses split on 的 and extract inner exact skills cleanly
+  const compoundJd = '要求具备分布式系统、容量规划和可观测性经验。'
+  const compoundMatched = annotateJd(compoundJd, buildUserJdSignals({
+    resumes: [{ status: 'approved', text: '负责分布式系统的容量规划与生产环境可观测性建设。' }],
+    job: { company: 'Cloud', title: 'SRE', jd: compoundJd },
+  })).summary.matched.map(m => m.term)
+  for (const c of ['分布式系统', '容量规划', '可观测性']) {
+    assert.ok(compoundMatched.includes(c), `compound clause term "${c}" should match`)
+  }
+
+  // Grok R1 P1 regressions:
+  // 1) Hyphenated cliché words & sentence-initial filler words never match; genuine acronyms (IFRS, SAP) still match
+  const clicheJd = 'Cross-functional, Go-to-market, Real-time, Looking, We, IFRS, SAP'
+  const clicheMatched = annotateJd(clicheJd, buildUserJdSignals({
+    resumes: [{ status: 'approved', text: clicheJd }],
+    job: { company: 'FinCorp', title: 'Finance Lead', jd: clicheJd },
+  })).summary.matched.map(m => m.term)
+  assert.deepEqual(clicheMatched.sort(), ['IFRS', 'SAP'], 'hyphenated cliches & Looking/We must not match')
+
+  // 2) No arbitrary 4-char head/tail slicing (e.g. "国际财务报告准则" must not match "国际财务团队")
+  const sliceJd = '要求加入国际财务团队，参与筹划方案评审。'
+  const sliceRes = annotateJd(sliceJd, buildUserJdSignals({
+    resumes: [{ status: 'approved', text: '熟悉国际财务报告准则、税务筹划方案。' }],
+    job: { company: 'FinCorp', title: 'Accounting', jd: sliceJd },
+  }))
+  assert.deepEqual(sliceRes.summary.matched, [], 'no 4-char substring false matches on distinct multi-char terms')
+
+  // 3) Role/system nouns like 经理/系统 stay attached so "财务经理/财务系统/报销系统" never degrade into generic "财务/报销"
+  const roleJd = '公司财务状况稳定，财务报销及时。'
+  const roleRes = annotateJd(roleJd, buildUserJdSignals({
+    resumes: [{ status: 'approved', text: '曾任财务经理，主导财务系统与报销系统建设。' }],
+    job: { company: 'RetailCo', title: 'Ops', jd: roleJd },
+  }))
+  assert.deepEqual(roleRes.summary.matched, [], 'stripped role/system suffixes must not cause false 2-char matches')
 })

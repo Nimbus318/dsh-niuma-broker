@@ -37,12 +37,35 @@ const ASCII_STOPWORDS = new Set([
   'china', 'usa', 'uk', 'eu', 'benefits', 'salary', 'equity', 'health', 'apply', 'join', 'jd', 'hr',
   'ok', 'id', 'no', 'vs', 'am', 'pm', 'pc', 'pdf', 'ppt', 'doc', 'etc', 'http', 'https', 'www', 'com',
   'org', 'net', 'email', 'example', 'github', 'linkedin',
+  'looking', 'seeking', 'closing', 'cross-functional', 'go-to-market', 'real-time', 'long-term', 'short-term',
+  'day-to-day', 'hands-on', 'end-to-end', 'fast-paced', 'passion', 'passionate',
+  'in', 'at', 'as', 'on', 'to', 'of', 'by', 'or', 'if', 'is', 'it', 'an', 'be', 'do', 'we', 'my', 'so', 'up',
+  'able', 'actually', 'although', 'always', 'among', 'another', 'any', 'anyone', 'anything', 'around', 'away',
+  'back', 'became', 'become', 'becomes', 'began', 'begin', 'behind', 'below', 'besides', 'better', 'beyond',
+  'bring', 'brought', 'came', 'come', 'comes', 'concerning', 'could', 'current', 'currently', 'daily', 'day',
+  'days', 'despite', 'did', 'different', 'does', 'doing', 'done', 'down', 'due', 'during', 'early', 'easily',
+  'easy', 'either', 'else', 'enough', 'even', 'ever', 'every', 'everyone', 'everything', 'except', 'few',
+  'first', 'five', 'following', 'four', 'frequently', 'further', 'gave', 'general', 'generally', 'get',
+  'gets', 'getting', 'give', 'given', 'gives', 'going', 'gone', 'got', 'here', 'higher', 'highest', 'hour',
+  'hours', 'however', 'important', 'instead', 'keep', 'kept', 'know', 'known', 'knows', 'last', 'late',
+  'later', 'least', 'left', 'less', 'let', 'little', 'long', 'longer', 'look', 'looks', 'made', 'makes',
+  'may', 'might', 'month', 'monthly', 'months', 'much', 'must', 'near', 'need', 'needed', 'needs', 'never',
+  'next', 'nine', 'nobody', 'none', 'nothing', 'now', 'often', 'once', 'one', 'only', 'others', 'otherwise',
+  'out', 'outside', 'perhaps', 'please', 'put', 'quite', 'rather', 'really', 'recent', 'recently',
+  'regarding', 'right', 'said', 'same', 'saw', 'say', 'says', 'see', 'seem', 'seems', 'seen', 'several',
+  'should', 'show', 'shown', 'shows', 'since', 'six', 'small', 'smaller', 'someone', 'something',
+  'somewhere', 'still', 'sure', 'take', 'taken', 'takes', 'taking', 'tell', 'ten', 'thank', 'their',
+  'theirs', 'them', 'there', 'these', 'they', 'thing', 'things', 'think', 'three', 'throughout', 'thus',
+  'today', 'together', 'too', 'took', 'toward', 'towards', 'tried', 'tries', 'try', 'trying', 'turn',
+  'turned', 'two', 'unless', 'until', 'upon', 'useful', 'usually', 'various', 'want', 'wanted', 'wants',
+  'way', 'ways', 'week', 'weekly', 'weeks', 'went', 'whatever', 'whether', 'whom', 'whose', 'without',
+  'would', 'yearly', 'yet',
 ])
 
 const ZH_PREFIXES = [
   '熟练掌握', '熟练使用', '熟练运用', '深入理解', '深刻理解', '独立完成', '独立负责', '全面负责', '优先考虑',
-  '熟悉的', '良好的', '优秀的', '较强的', '丰富的', '扎实的', '千卡级', '万卡级', '多区域',
-  '熟悉', '掌握', '精通', '具备', '拥有', '具有', '持有', '通过', '了解', '擅长', '负责', '主导', '参与', '协助', '能够',
+  '生产环境', '线上环境', '熟悉的', '良好的', '优秀的', '较强的', '丰富的', '扎实的', '多区域',
+  '生产级', '熟悉', '掌握', '精通', '具备', '拥有', '具有', '持有', '通过', '了解', '擅长', '负责', '主导', '参与', '协助', '能够',
   '使用', '运用', '采用', '进行', '开展', '推进', '良好', '优秀', '较强', '丰富', '扎实', '相关', '核心', '主要', '独立',
   '跨部门', '大型', '复杂', '日常', '专业', '资深', '高级',
 ]
@@ -50,8 +73,7 @@ const ZH_SUFFIXES = [
   '相关工作经验', '工作经验', '从业经验', '项目经验', '实战经验', '实践经验', '相关经验',
   '经验者优先', '经验优先', '能力优先', '优先', '流程', '编制', '规范', '认证', '证书',
   '能力', '经验', '经历', '背景', '知识', '意识', '素质', '技巧', '技能', '工具', '软件', '方法',
-  '工作', '职责', '要求', '标准', '水平', '以上', '相关', '方向', '架构', '平台', '系统', '服务', '集群',
-  '工程师', '专家', '经理', '总监', '主管', '专员', '工程',
+  '工作', '职责', '要求', '标准', '水平', '以上', '相关', '方向',
 ]
 const ZH_STOPWORDS = new Set([
   '沟通', '协作', '团队', '抗压', '学习', '责任心', '自驱', '执行', '表达', '本科', '硕士', '博士', '学历', '专业',
@@ -75,6 +97,9 @@ function stripZhEdges(str, list, atEnd) {
       }
     }
     if (!hit) break
+  }
+  if (atEnd && out.endsWith('管理') && out.length >= 5) {
+    out = out.slice(0, -2)
   }
   return out
 }
@@ -138,7 +163,20 @@ function isNearDuplicateCopy(a, b) {
   return overlap / (ba.size + bb.size - overlap) >= 0.72
 }
 
-function extractDynamicAsciiTerms(text) {
+const NEGATIVE_GAP_CLAUSE_RE = /(?:缺少|缺乏|暂缺|暂无|尚缺|未掌握|未接触|不具备|没有|无相关|\blacks?\b|\bmissing\b|\bwithout\b|\bno\s+experience\b)/iu
+
+function stripGapNegativeClauses(text) {
+  if (!text) return ''
+  return String(text || '')
+    .split(/([。；;\r\n，,]+)/u)
+    .filter((chunk, idx, arr) => {
+      if (idx % 2 === 1) return true
+      return !NEGATIVE_GAP_CLAUSE_RE.test(chunk)
+    })
+    .join('')
+}
+
+function extractDynamicAsciiTerms(text, { allowLowercase = false } = {}) {
   if (!text) return []
   const cleaned = String(text || '').replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}/giu, ' ')
   const matches = cleaned.match(/(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9+#&._-]{1,24}(?![A-Za-z0-9_])/gu) || []
@@ -149,10 +187,12 @@ function extractDynamicAsciiTerms(text) {
     if (/^\d+$|^(?:[jrp]|jr)\d{4,}$/iu.test(clean)) continue
     if (ASCII_STOPWORDS.has(clean.toLowerCase())) continue
     const isAllCaps = /^[A-Z][A-Z0-9+#&.-]{1,16}$/u.test(clean)
-    const hasDigitOrSym = /[0-9+#&.-]/u.test(clean)
-    const isCamelOrMixed = /[a-z][A-Z]|[A-Z][a-z]+[A-Z]/u.test(clean)
-    const isTitleTool = /^[A-Z][a-z]{1,17}$/u.test(clean)
-    if (isAllCaps || hasDigitOrSym || isCamelOrMixed || isTitleTool) out.add(clean)
+    const hasDigitOrSym = /[0-9+#&.]/u.test(clean)
+    const isCamelOrMixed = /[a-z][A-Z]|[A-Z][a-z]+[^a-z\s]*[A-Z]|[A-Z]{2,}-[A-Z]/u.test(clean)
+    const isTitleTool = /^[A-Z][a-z]{2,17}$/u.test(clean) || clean === 'Go'
+    if (isAllCaps || hasDigitOrSym || isCamelOrMixed || isTitleTool || (allowLowercase && clean.length >= 3)) {
+      out.add(clean)
+    }
   }
   return [...out]
 }
@@ -165,13 +205,14 @@ function extractDynamicZhTerms(text) {
     .map(s => s.trim())
     .filter(Boolean)
   for (const seg of segments) {
-    const subs = seg.split(/(?<=[\u4e00-\u9fff]{2})[与和及](?=[\u4e00-\u9fff]{2})/u).map(s => s.trim()).filter(Boolean)
+    const subs = seg.split(/(?<=[\u4e00-\u9fff]{2})(?:[与和及]|的)(?=[\u4e00-\u9fff]{2})/u).map(s => s.trim()).filter(Boolean)
     for (const sub of subs) {
       for (const zm of sub.matchAll(/[\u4e00-\u9fff]{2,24}/gu)) {
         const raw = zm[0].slice(0, 28)
         if (/(?:学历|学位|年龄|性别|统招|全日制|大专|本科|硕士|博士)/u.test(raw)) continue
         let s = raw.replace(/^[的与和及并或在于将把由从到以对为给向]+|[的与和及并或等]+$/gu, '')
-        if (/(?:执业资格|从业资格|职业资格|资格证书|上岗证)/u.test(s)) {
+        const isCredential = /(?:执业资格|从业资格|职业资格|资格证书|上岗证)/u.test(s)
+        if (isCredential) {
           s = stripZhEdges(s.replace(/(?:证书|书)$/u, '').trim(), ZH_PREFIXES, false)
         } else {
           for (let i = 0; i < 3; i += 1) {
@@ -182,14 +223,8 @@ function extractDynamicZhTerms(text) {
             if (s === prev) break
           }
         }
-        if (/^[\u4e00-\u9fff]{2,8}$/u.test(s) && !ZH_STOPWORDS.has(s)) {
+        if (/^[\u4e00-\u9fff]{2,12}$/u.test(s) && !ZH_STOPWORDS.has(s)) {
           out.add(s)
-          if (s.length >= 5) {
-            const head4 = s.slice(0, 4)
-            const tail4 = s.slice(-4)
-            if (!ZH_STOPWORDS.has(head4)) out.add(head4)
-            if (!ZH_STOPWORDS.has(tail4)) out.add(tail4)
-          }
         }
       }
     }
@@ -248,7 +283,7 @@ export function buildUserJdSignals({
   const put = (term, kind, reason, priority, meta = {}) => {
     const clean = String(term || '').trim()
     if (!clean || clean.length < 2 || clean.length > 40) return
-    if (kind !== 'risk' && isAsciiTerm(clean) && ASCII_STOPWORDS.has(clean.toLowerCase())) return
+    if (!meta.explicit && kind !== 'risk' && isAsciiTerm(clean) && ASCII_STOPWORDS.has(clean.toLowerCase())) return
     const key = clean.toLowerCase()
     const prev = map.get(key)
     if (!prev || priority > prev.priority) {
@@ -260,33 +295,44 @@ export function buildUserJdSignals({
 
   // 1. User's explicit search terms & goal direction (focus)
   for (const term of searchTerms) {
-    put(term, 'focus', isEn ? 'From your search keywords' : '来自你的寻岗关键词', 2)
+    put(term, 'focus', isEn ? 'From your search keywords' : '来自你的寻岗关键词', 2, { explicit: true })
   }
   for (const loc of LOCATION_TERMS) {
-    if (containsTerm(goalText, loc)) put(loc, 'focus', isEn ? 'Matches your target location' : '符合你的目标工作地点', 2)
+    if (containsTerm(goalText, loc)) put(loc, 'focus', isEn ? 'Matches your target location' : '符合你的目标工作地点', 2, { explicit: true })
   }
-  for (const term of new Set([...extractDynamicAsciiTerms(goalText), ...extractDynamicZhTerms(goalText)])) {
-    if (!jdText || containsTerm(jdText, term)) {
+  const safeGoalText = stripGapNegativeClauses(goalText)
+  const safeReflectionText = stripGapNegativeClauses(reflectionText)
+  const safeResumeText = stripGapNegativeClauses(resumeText)
+  const safeEvidenceText = stripGapNegativeClauses(evidenceText)
+
+  const allowLower = Boolean(jdText)
+  const jdTerms = jdText
+    ? [...extractDynamicAsciiTerms(jdText, { allowLowercase: true }), ...extractDynamicZhTerms(jdText)]
+    : []
+
+  for (const term of new Set([...extractDynamicAsciiTerms(safeGoalText, { allowLowercase: allowLower }), ...extractDynamicZhTerms(safeGoalText), ...jdTerms])) {
+    if (containsTerm(safeGoalText, term) && (!jdText || containsTerm(jdText, term))) {
       put(term, 'focus', isEn ? 'Matches your target direction' : '来自你的求职方向目标', 2)
     }
   }
-  for (const term of new Set([...extractDynamicAsciiTerms(reflectionText), ...extractDynamicZhTerms(reflectionText)])) {
-    if (!jdText || containsTerm(jdText, term)) {
+  for (const term of new Set([...extractDynamicAsciiTerms(safeReflectionText, { allowLowercase: allowLower }), ...extractDynamicZhTerms(safeReflectionText), ...jdTerms])) {
+    if (containsTerm(safeReflectionText, term) && (!jdText || containsTerm(jdText, term))) {
       put(term, 'focus', isEn ? 'From your career notes' : '来自你的职业思考记忆', 2)
     }
   }
 
   // 2. User's verified resume + work achievements (industry-agnostic dynamic intersection)
   const candidateTerms = new Set([
-    ...extractDynamicAsciiTerms(resumeText),
-    ...extractDynamicZhTerms(resumeText),
-    ...extractDynamicAsciiTerms(evidenceText),
-    ...extractDynamicZhTerms(evidenceText),
+    ...extractDynamicAsciiTerms(safeResumeText, { allowLowercase: allowLower }),
+    ...extractDynamicZhTerms(safeResumeText),
+    ...extractDynamicAsciiTerms(safeEvidenceText, { allowLowercase: allowLower }),
+    ...extractDynamicZhTerms(safeEvidenceText),
+    ...jdTerms,
   ])
   for (const term of candidateTerms) {
     if (jdText && !containsTerm(jdText, term)) continue
-    const inResume = containsTerm(resumeText, term)
-    const inEvidence = containsTerm(evidenceText, term)
+    const inResume = containsTerm(safeResumeText, term)
+    const inEvidence = containsTerm(safeEvidenceText, term)
     if (inResume && inEvidence) {
       put(term, 'match', isEn ? 'Matched in resume & distilled achievements' : '命中简历与对话工作成果', 3)
     } else if (inEvidence) {
