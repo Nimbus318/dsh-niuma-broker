@@ -80,15 +80,11 @@
   .ca-dsh-page-head .ca-tip-anchor.ca-ins-basis-anchor {
     position: static;
   }
-  .ca-page .ca-ins-help-anchor .ca-tip-pop.ca-ins-help-pop {
+  .ca-page .ca-ins-help-anchor .ca-tip-pop.ca-ins-help-pop,
+  .ca-page .ca-ins-basis-anchor .ca-tip-pop.ca-ins-basis-pop {
     left: 0;
     right: 0;
     width: auto;
-    max-width: 100%;
-  }
-  .ca-page .ca-ins-basis-anchor .ca-tip-pop.ca-ins-basis-pop {
-    right: 0;
-    left: auto;
     max-width: 100%;
   }
 }
