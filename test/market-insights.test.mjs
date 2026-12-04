@@ -1347,3 +1347,78 @@ test('v3 countable charts compute funnel, companyFit, normalized cityFit off-tar
   assert.equal(resolvePrimaryCity('远程 北京')?.id, 'beijing')
   assert.equal(resolvePrimaryCity('Remote')?.id, 'remote')
 })
+
+test('dynamic JD extraction makes skillBars industry-agnostic for Finance, Legal & Supply Chain roles', () => {
+  const nonTechJobs = [
+    {
+      id: 'fin-1',
+      company: 'FinGroup',
+      title: '高级财务经理',
+      jd: `岗位职责：\n负责集团季度结账。\n任职要求：\n1、持有 CPA 或 ACCA 证书，熟悉 IFRS 准则与合并报表；\n2、熟练使用 SAP、ERP 进行成本核算与税务筹划。`,
+    },
+    {
+      id: 'fin-2',
+      company: 'MedCo',
+      title: '财务分析与报告专家',
+      jd: `任职资格：\n1、具备 CPA 资质，精通 IFRS 国际会计准则及合并报表编制；\n2、熟练使用 SAP 及税务筹划流程。`,
+    },
+    {
+      id: 'fin-3',
+      company: 'AutoParts',
+      title: '供应链与财务合规专员',
+      jd: `岗位要求：\n1、熟悉 SAP 系统、IATF16949 质量体系与 S&OP 产销协同；\n2、具备合并报表、合同审核与知识产权管理经验优先。`,
+    },
+    {
+      id: 'leg-1',
+      company: 'AutoParts',
+      title: '法务经理',
+      jd: `任职要求：\n1、负责日常合同审核与知识产权管理及风险排查；\n2、熟悉制造行业 IATF16949 及 S&OP 流程规范。`,
+    },
+    {
+      id: 'title-only-fin',
+      company: 'OtherCo',
+      title: 'CFO / 财务总监 (CPA / IFRS)',
+      jd: '',
+    },
+  ]
+
+  const res = analyzeMarketCorpus({
+    opportunities: nonTechJobs,
+    resumeText: '8年跨国企业财务经验，持有 CPA 证书，长期主导季度合并报表与 IFRS 披露。',
+    evidence: [
+      {
+        id: 'ev-sap',
+        title: '主导集团 SAP 财税一体化上线与税务筹划',
+        text: '独立推进 SAP 总账配置并优化跨区税务筹划机制。',
+        status: 'approved',
+        shareable: true,
+      },
+      {
+        id: 'ev-priv',
+        title: '合同审核与知识产权内部纠纷处理（私有）',
+        text: '仅个人可见的敏感合同审核记录。',
+        status: 'approved',
+        shareable: false,
+      },
+    ],
+    scope: 'all',
+    locale: 'zh',
+  })
+
+  assert.equal(res.v3.skillBars.items.length, 8)
+  const byLabel = new Map(res.topSkills.map(s => [s.label, s]))
+  assert.equal(byLabel.get('CPA')?.coverage, 'covered')
+  assert.equal(byLabel.get('CPA')?.count, 2, 'title-only job must NOT inflate dynamic skill counts')
+  assert.equal(byLabel.get('IFRS')?.coverage, 'covered')
+  assert.equal(byLabel.get('合并报表')?.coverage, 'covered')
+  assert.equal(byLabel.get('合并报表')?.count, 3)
+  assert.equal(byLabel.get('SAP')?.coverage, 'in_work_only')
+  assert.equal(byLabel.get('税务筹划')?.coverage, 'in_work_only')
+  assert.equal(byLabel.get('合同审核')?.coverage, 'gap', 'private shareable:false evidence must NEVER leak into in_work_only')
+  assert.equal(byLabel.has('知识产权管理'), true)
+  assert.equal(byLabel.has('IATF16949'), true)
+  assert.equal(byLabel.has('S&OP'), true)
+  for (const item of res.v3.skillBars.items) {
+    assert.doesNotMatch(item.label, /Kubernetes|Python|Golang|PyTorch|vLLM/i)
+  }
+})

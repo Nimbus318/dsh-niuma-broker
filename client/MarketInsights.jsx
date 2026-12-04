@@ -72,6 +72,7 @@ export default function MarketInsights({
   const [companyExpanded, setCompanyExpanded] = React.useState(false)
   const [cityExpanded, setCityExpanded] = React.useState(false)
   const [addingCityId, setAddingCityId] = React.useState('')
+  const [scopeHelpOpen, setScopeHelpOpen] = React.useState(false)
   const [strategyCollapsed, setStrategyCollapsedState] = React.useState(() => readProfileSession('insightBriefCollapsed') !== '0')
   React.useEffect(() => subscribeProfileChange(() => {
     setStrategyCollapsedState(readProfileSession('insightBriefCollapsed') !== '0')
@@ -474,6 +475,15 @@ export default function MarketInsights({
               {t('insights.scopeAll')} <b>{allStats?.activeCount ?? 0}</b>
             </button>
           </div>
+          <button
+            type="button"
+            className={`ca-ins-help-trigger${scopeHelpOpen ? ' is-open' : ''}`}
+            aria-label={t('insights.scopeHelpAria')}
+            aria-expanded={scopeHelpOpen}
+            onClick={() => setScopeHelpOpen(cur => !cur)}
+          >
+            ?
+          </button>
         </div>
         <div className="ca-inline">
           <Button
@@ -495,7 +505,6 @@ export default function MarketInsights({
         <span>
           {[
             radar?.basisResume?.title ? t('insights.basisResume', { title: radar.basisResume.title }) : t('insights.noBasisResumeShort'),
-            meta.evaluatedCount > 0 ? t('insights.evaluatedCountLine', { count: meta.evaluatedCount }) : t('insights.openCountLine', { count: meta.totalOpenCount }),
             meta.lastEvaluatedAt ? t('insights.updatedAt', { time: readableDate(meta.lastEvaluatedAt, config.timezone, locale) }) : '',
           ].filter(Boolean).join(' · ')}
         </span>
@@ -514,6 +523,19 @@ export default function MarketInsights({
           </div>
         )}
       </div>
+
+      {scopeHelpOpen && (
+        <div className="ca-ins-scope-help" role="note">
+          <span>{t('insights.scopeHelpBody')}</span>
+          <button
+            type="button"
+            className="ca-text-button ca-nowrap-btn"
+            onClick={() => setScopeHelpOpen(false)}
+          >
+            {t('common.collapse')}
+          </button>
+        </div>
+      )}
 
       {liveActivity && (
         <AiTraceCard
@@ -535,7 +557,7 @@ export default function MarketInsights({
               <PatrolEmblem size={30} active={funnel.openCount > 0} />
             </span>
             <span className="ca-ins-funnel-copy">
-              <span className="ca-ins-funnel-label">{t('insights.funnelOpen')}</span>
+              <span className="ca-ins-funnel-label">{scope === 'target' ? t('insights.funnelTargetOpen') : t('insights.funnelOpen')}</span>
               <strong className="ca-ins-funnel-val">{funnel.openCount.toLocaleString()}</strong>
               <span className="ca-ins-funnel-sub">
                 {companyFit.totalCompanies > 0 ? t('insights.funnelOpenSub', { count: companyFit.totalCompanies }) : '\u00A0'}
@@ -652,10 +674,7 @@ export default function MarketInsights({
         {/* Chart A: Best-Fit Companies */}
         <section className="ca-ins-card" aria-label={t('insights.companyChartTitle')}>
           <div className="ca-ins-chart-head">
-            <div className="ca-ins-chart-titles">
-              <h4>{t('insights.companyChartTitle')}</h4>
-              <p className="ca-ins-chart-sub">{t('insights.companyChartSub')}</p>
-            </div>
+            <h4>{t('insights.companyChartTitle')}</h4>
             {companyFit.hasEvaluated && (
               <div className="ca-ins-chart-legend" aria-hidden="true">
                 <span className="ca-ins-legend-item">
@@ -759,10 +778,7 @@ export default function MarketInsights({
         {/* Chart B: City Opportunity Map + Off-Target Discovery */}
         <section className="ca-ins-card" aria-label={t('insights.cityChartTitle')}>
           <div className="ca-ins-chart-head">
-            <div className="ca-ins-chart-titles">
-              <h4>{t('insights.cityChartTitle')}</h4>
-              <p className="ca-ins-chart-sub">{t('insights.cityChartSub')}</p>
-            </div>
+            <h4>{t('insights.cityChartTitle')}</h4>
             {cityFit.hasCityFilter && (
               <div className="ca-ins-chart-legend" aria-hidden="true">
                 <span className="ca-ins-legend-item">
@@ -867,10 +883,7 @@ export default function MarketInsights({
       {skillBars.items.length > 0 && (
         <section className="ca-ins-card" aria-label={t('insights.skillsChartTitle')}>
           <div className="ca-ins-chart-head">
-            <div className="ca-ins-chart-titles">
-              <h4>{t('insights.skillsChartTitle')}</h4>
-              <p className="ca-ins-chart-sub">{t('insights.skillsChartSub')}</p>
-            </div>
+            <h4>{t('insights.skillsChartTitle')}</h4>
             <div className="ca-ins-chart-legend">
               <span className="ca-ins-legend-item">
                 <i className="ca-ins-legend-dot is-skill-covered" />
