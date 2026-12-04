@@ -456,55 +456,82 @@
   flex: none;
 }
 
-/* Market Overview Funnel Strip */
+/* Market Overview Funnel Dock (matches .ca-sm-dock Architectural Mineral Craft) */
 .ca-ins-funnel {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 14px;
+  padding: 5px;
   border-radius: 15px;
-  border: 0.5px solid var(--ca-line);
-  background: var(--ca-layer-3);
+  background: color-mix(in srgb, var(--ca-layer) 76%, var(--ca-bg));
+  box-shadow:
+    inset 0 1px 2px rgba(15, 23, 42, 0.045),
+    inset 0 0 0 0.5px var(--ca-line);
 }
 .ca-ins-funnel-steps {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1.2fr) auto minmax(0, 1fr);
-  align-items: center;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1.15fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 4px;
 }
 .ca-ins-funnel-step {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
+  align-items: center;
+  gap: 11px;
   min-width: 0;
-  padding: 10px 12px;
-  border-radius: 11px;
-  border: 0.5px solid var(--ca-line-subtle);
-  background: var(--ca-layer);
+  height: 100%;
+  padding: 10px 13px;
+  border: 0;
+  border-radius: 10.5px;
+  background: transparent;
+  color: var(--ca-ink);
   text-align: left;
   cursor: pointer;
-  transition: border-color 120ms var(--ca-out), background 120ms var(--ca-out);
+  transition: background-color 180ms ease, box-shadow 200ms ease, transform 180ms var(--ca-out);
 }
-.ca-ins-funnel-step:hover {
-  border-color: var(--ca-line-strong);
-  background: var(--ca-bg);
+@media (hover: hover) {
+  .ca-ins-funnel-step:hover {
+    background: color-mix(in srgb, var(--ca-bg) 86%, transparent);
+    box-shadow:
+      0 2px 8px rgba(15, 23, 42, 0.055),
+      inset 0 0 0 0.5px color-mix(in srgb, var(--ca-line) 90%, transparent);
+    transform: translateY(-1px);
+  }
+  .ca-ins-funnel-step:hover .ca-ins-funnel-emblem {
+    transform: translateY(-1px) scale(1.06);
+  }
+}
+.ca-ins-funnel-step:active {
+  transform: translateY(0) scale(0.988);
 }
 .ca-ins-funnel-step.is-highlight {
-  border-color: color-mix(in srgb, var(--ca-blue) 36%, var(--ca-line));
-  background: color-mix(in srgb, var(--ca-blue) 7%, var(--ca-layer));
+  background: var(--ca-bg);
+  box-shadow:
+    0 2px 8px rgba(37, 99, 235, 0.06),
+    0 1px 2px rgba(15, 23, 42, 0.035),
+    inset 0 0 0 0.5px color-mix(in srgb, var(--ca-blue) 28%, var(--ca-line));
 }
-.ca-ins-funnel-step.is-progress {
-  border-color: color-mix(in srgb, var(--ca-success) 34%, var(--ca-line));
-  background: color-mix(in srgb, var(--ca-success) 6%, var(--ca-layer));
+.ca-ins-funnel-emblem {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 200ms var(--ca-out);
+}
+.ca-ins-funnel-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
 }
 .ca-ins-funnel-label {
-  font-size: 11.8px;
+  font-size: 11.5px;
   font-weight: 560;
   color: var(--ca-muted);
+  white-space: nowrap;
 }
 .ca-ins-funnel-val {
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 680;
   line-height: 1.15;
   letter-spacing: -0.02em;
@@ -514,19 +541,32 @@
 .ca-ins-funnel-step.is-highlight .ca-ins-funnel-val { color: var(--ca-blue); }
 .ca-ins-funnel-step.is-progress .ca-ins-funnel-val { color: var(--ca-success); }
 .ca-ins-funnel-sub {
-  font-size: 11.2px;
-  color: var(--ca-ink-2);
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--ca-subtle);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
 }
+.ca-ins-funnel-step.is-highlight .ca-ins-funnel-sub {
+  color: var(--ca-ink-2);
+}
 .ca-ins-funnel-arrow {
-  font-size: 16px;
-  line-height: 1;
-  color: var(--ca-subtle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: color-mix(in srgb, var(--ca-subtle) 68%, transparent);
   user-select: none;
+}
+[data-ds-dark-theme] .ca-ins-funnel {
+  background: color-mix(in srgb, var(--ca-layer) 82%, var(--ca-bg));
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22), inset 0 0 0 0.5px var(--ca-line);
+}
+[data-ds-dark-theme] .ca-ins-funnel-step.is-highlight {
+  background: color-mix(in srgb, var(--ca-blue) 12%, var(--ca-layer-3));
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--ca-blue) 38%, var(--ca-line));
 }
 .ca-ins-funnel-aside {
   display: flex;
@@ -988,6 +1028,17 @@
   }
   .ca-ins-funnel-steps {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .ca-ins-funnel-step {
+    padding: 9px 10px;
+    gap: 9px;
+    background: var(--ca-bg);
+    box-shadow: inset 0 0 0 0.5px var(--ca-line-subtle);
+  }
+  .ca-ins-funnel-emblem svg {
+    width: 26px;
+    height: 26px;
   }
   .ca-ins-funnel-arrow {
     display: none;

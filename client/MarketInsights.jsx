@@ -2,7 +2,7 @@ import React from 'react'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AiTraceCard, useTrackedOperation } from './AiActivity.jsx'
 import CompanyAvatar from './CompanyAvatar.jsx'
-import { DeepSeekMark, EmptySearchEmblem } from './Emblems.jsx'
+import { DeepSeekMark, EmptySearchEmblem, FitTargetEmblem, IntelEmblem, JourneyBadgeEmblem, PatrolEmblem } from './Emblems.jsx'
 import { readableDate } from './shared.js'
 import { useI18n } from './i18n.jsx'
 import { appendCityToGoal } from '../src/jobs-deck.mjs'
@@ -523,7 +523,7 @@ export default function MarketInsights({
         />
       )}
 
-      {/* Top Market Overview Funnel */}
+      {/* Top Market Overview Dock with Bespoke Emblems */}
       <section className="ca-ins-funnel" aria-label={t('insights.funnelAria')}>
         <div className="ca-ins-funnel-steps">
           <button
@@ -531,10 +531,22 @@ export default function MarketInsights({
             className="ca-ins-funnel-step"
             onClick={() => onOpenJobs?.()}
           >
-            <span className="ca-ins-funnel-label">{t('insights.funnelOpen')}</span>
-            <strong className="ca-ins-funnel-val">{funnel.openCount.toLocaleString()}</strong>
+            <span className="ca-ins-funnel-emblem">
+              <PatrolEmblem size={30} active={funnel.openCount > 0} />
+            </span>
+            <span className="ca-ins-funnel-copy">
+              <span className="ca-ins-funnel-label">{t('insights.funnelOpen')}</span>
+              <strong className="ca-ins-funnel-val">{funnel.openCount.toLocaleString()}</strong>
+              <span className="ca-ins-funnel-sub">
+                {companyFit.totalCompanies > 0 ? t('insights.funnelOpenSub', { count: companyFit.totalCompanies }) : '\u00A0'}
+              </span>
+            </span>
           </button>
-          <span className="ca-ins-funnel-arrow" aria-hidden="true">›</span>
+          <span className="ca-ins-funnel-arrow" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
+              <path d="M2 10h13m-3.2-3.2L15.4 10l-3.6 3.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </span>
           <button
             type="button"
             className="ca-ins-funnel-step"
@@ -544,10 +556,26 @@ export default function MarketInsights({
                 : onOpenJobs?.()
             )}
           >
-            <span className="ca-ins-funnel-label">{t('insights.funnelEvaluated')}</span>
-            <strong className="ca-ins-funnel-val">{funnel.evaluatedCount.toLocaleString()}</strong>
+            <span className="ca-ins-funnel-emblem">
+              <IntelEmblem size={30} active={funnel.evaluatedCount > 0} />
+            </span>
+            <span className="ca-ins-funnel-copy">
+              <span className="ca-ins-funnel-label">{t('insights.funnelEvaluated')}</span>
+              <strong className="ca-ins-funnel-val">{funnel.evaluatedCount.toLocaleString()}</strong>
+              <span className="ca-ins-funnel-sub">
+                {funnel.openCount > 0
+                  ? (funnel.evaluatedCount >= funnel.openCount
+                    ? t('insights.funnelEvalSubAll')
+                    : t('insights.funnelEvalSubPct', { pct: Math.round((funnel.evaluatedCount / funnel.openCount) * 100) }))
+                  : '\u00A0'}
+              </span>
+            </span>
           </button>
-          <span className="ca-ins-funnel-arrow" aria-hidden="true">›</span>
+          <span className="ca-ins-funnel-arrow" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
+              <path d="M2 10h13m-3.2-3.2L15.4 10l-3.6 3.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </span>
           <button
             type="button"
             className="ca-ins-funnel-step is-highlight"
@@ -557,15 +585,24 @@ export default function MarketInsights({
                 : onOpenJobs?.()
             )}
           >
-            <span className="ca-ins-funnel-label">{t('insights.funnelFit')}</span>
-            <strong className="ca-ins-funnel-val">{funnel.fitCount.toLocaleString()}</strong>
-            {funnel.fitCount > 0 && (
+            <span className="ca-ins-funnel-emblem">
+              <FitTargetEmblem size={30} />
+            </span>
+            <span className="ca-ins-funnel-copy">
+              <span className="ca-ins-funnel-label">{t('insights.funnelFit')}</span>
+              <strong className="ca-ins-funnel-val">{funnel.fitCount.toLocaleString()}</strong>
               <span className="ca-ins-funnel-sub">
-                {t('insights.funnelFitSub', { top: funnel.topCount, good: funnel.goodCount })}
+                {funnel.fitCount > 0
+                  ? t('insights.funnelFitSub', { top: funnel.topCount, good: funnel.goodCount })
+                  : '\u00A0'}
               </span>
-            )}
+            </span>
           </button>
-          <span className="ca-ins-funnel-arrow" aria-hidden="true">›</span>
+          <span className="ca-ins-funnel-arrow" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
+              <path d="M2 10h13m-3.2-3.2L15.4 10l-3.6 3.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </span>
           <button
             type="button"
             className={`ca-ins-funnel-step${funnel.inProgressCount > 0 ? ' is-progress' : ''}`}
@@ -575,8 +612,16 @@ export default function MarketInsights({
                 : onOpenJobs?.()
             )}
           >
-            <span className="ca-ins-funnel-label">{t('insights.funnelProgress')}</span>
-            <strong className="ca-ins-funnel-val">{funnel.inProgressCount.toLocaleString()}</strong>
+            <span className="ca-ins-funnel-emblem">
+              <JourneyBadgeEmblem size={30} active={funnel.inProgressCount > 0} />
+            </span>
+            <span className="ca-ins-funnel-copy">
+              <span className="ca-ins-funnel-label">{t('insights.funnelProgress')}</span>
+              <strong className="ca-ins-funnel-val">{funnel.inProgressCount.toLocaleString()}</strong>
+              <span className="ca-ins-funnel-sub">
+                {funnel.inProgressCount > 0 ? t('insights.funnelProgressSub') : t('insights.funnelProgressSubEmpty')}
+              </span>
+            </span>
           </button>
         </div>
         {(funnel.newFit7dCount > 0 || funnel.evaluatedCount === 0) && (

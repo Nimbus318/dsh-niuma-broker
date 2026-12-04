@@ -341,3 +341,74 @@ export function BranchResumeEmblem({ size = 28 }) {
     </svg>
   )
 }
+
+/** Sculpted Cobalt-Sapphire Precision Medallion with Brushed-Brass Star Crest (推荐投递) */
+export function FitTargetEmblem({ size = 28 }) {
+  const uid = React.useId().replace(/:/g, '')
+  const bezel = `eb-ft-bezel-${uid}`
+  const gloss = `eb-ft-gloss-${uid}`
+  const star = `eb-ft-star-${uid}`
+  return (
+    <svg className="ca-emblem ca-emblem-fit-target" width={size} height={size} viewBox="0 0 28 28" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id={bezel} x1="4" y1="3" x2="24" y2="25" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#4676d9" />
+          <stop offset="56%" stopColor="#2b54b2" />
+          <stop offset="100%" stopColor="#183376" />
+        </linearGradient>
+        <linearGradient id={gloss} x1="14" y1="3" x2="14" y2="15" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.28" />
+          <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+        </linearGradient>
+        <linearGradient id={star} x1="10" y1="8" x2="19" y2="20" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#f5dfa0" />
+          <stop offset="55%" stopColor="#d6a347" />
+          <stop offset="100%" stopColor="#a06e1e" />
+        </linearGradient>
+      </defs>
+      <circle cx="14" cy="14" r="11.4" fill={`url(#${bezel})`} />
+      <circle cx="14" cy="14" r="10.95" stroke="#ffffff" strokeOpacity="0.22" strokeWidth="0.8" />
+      <ellipse cx="14" cy="8.4" rx="7.2" ry="4.1" fill={`url(#${gloss})`} />
+      <circle cx="14" cy="14" r="7.9" stroke="#ffffff" strokeOpacity="0.2" strokeWidth="0.85" strokeDasharray="2.1 1.6" />
+      <circle cx="14" cy="14" r="5.6" fill="#132961" fillOpacity="0.34" stroke="#ffffff" strokeOpacity="0.18" strokeWidth="0.7" />
+      <path d="M14 8.6 15.5 12.5 19.4 14 15.5 15.5 14 19.4 12.5 15.5 8.6 14 12.5 12.5 14 8.6Z" fill={`url(#${star})`} />
+      <circle cx="14" cy="14" r="1.15" fill="#fffdf6" />
+    </svg>
+  )
+}
+
+/** Sculpted Botanical-Jade & Archival Parchment Progress Folio Badge (已进流程) */
+export function JourneyBadgeEmblem({ size = 28, active = true }) {
+  const uid = React.useId().replace(/:/g, '')
+  const back = `eb-jb-back-${uid}`
+  const front = `eb-jb-front-${uid}`
+  const seal = `eb-jb-seal-${uid}`
+  return (
+    <svg className={`ca-emblem ca-emblem-journey${active ? ' is-on' : ' is-off'}`} width={size} height={size} viewBox="0 0 28 28" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id={back} x1="4" y1="4" x2="19" y2="23" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#efe7d8" />
+          <stop offset="100%" stopColor="#d9ccb4" />
+        </linearGradient>
+        <linearGradient id={front} x1="6" y1="5" x2="22" y2="24" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#2e8b69" />
+          <stop offset="56%" stopColor="#1c654a" />
+          <stop offset="100%" stopColor="#10422f" />
+        </linearGradient>
+        <linearGradient id={seal} x1="16" y1="15" x2="25" y2="25" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#f3d996" />
+          <stop offset="55%" stopColor="#d4a248" />
+          <stop offset="100%" stopColor="#9f6e1f" />
+        </linearGradient>
+      </defs>
+      <rect x="4" y="5.8" width="14.6" height="17.8" rx="3.2" transform="rotate(-6 4 5.8)" fill={`url(#${back})`} stroke="#c9bba2" strokeWidth="0.55" />
+      <rect x="6.2" y="4.8" width="15.8" height="19.2" rx="3.7" fill={`url(#${front})`} />
+      <rect x="6.6" y="5.2" width="15" height="18.4" rx="3.3" stroke="#ffffff" strokeOpacity="0.22" strokeWidth="0.7" />
+      <rect x="9.4" y="9.4" width="7.2" height="1.85" rx="0.92" fill="#f7fbf9" fillOpacity="0.92" />
+      <rect x="9.4" y="13.2" width="9.2" height="1.65" rx="0.82" fill="#f7fbf9" fillOpacity="0.7" />
+      <rect x="9.4" y="16.8" width="5.8" height="1.65" rx="0.82" fill="#f7fbf9" fillOpacity="0.48" />
+      <circle cx="20.4" cy="20.4" r="5.1" fill={`url(#${seal})`} stroke="#ffffff" strokeWidth="1.35" />
+      <path d="M18.3 20.4h4.1m-1.5-1.6 1.7 1.6-1.7 1.6" stroke="#ffffff" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
