@@ -259,7 +259,7 @@ function WatchTransparencyBar({ state, busy, act, compact = false, activeCompany
   const previewBoards = boards.slice(0, 5)
   const extraBoards = Math.max(0, boards.length - previewBoards.length)
   const userScope = resolveDefaultHiringScope(config)
-  const showDetails = !compact || filtersOpen || Boolean(activeCompanyKey || activeKeyword) || errorCount > 0
+  const showDetails = !compact || filtersOpen
 
   return <section className={`ca-watch-card${compact && !showDetails ? ' is-compact' : ''}`} data-surface="watch-status" data-status={scanning ? 'scanning' : autoWatching ? 'active' : 'paused'} aria-label={t('jobs.watchAria')}>
     <div className="ca-watch-head">
@@ -1599,20 +1599,20 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                     />
                   )}
                   {companyFilter && (
-                    <button type="button" className="ca-filter-chip" onClick={() => setCompanyFilter(null)}>
-                      <span>{companyFilter.label}</span>
+                    <button type="button" className="ca-filter-chip" title={companyFilter.label} onClick={() => setCompanyFilter(null)}>
+                      <span className="ca-filter-chip-text">{companyFilter.label}</span>
                       <span className="ca-filter-chip-x" aria-hidden="true">×</span>
                     </button>
                   )}
                   {keywordFilter && (
-                    <button type="button" className="ca-filter-chip" onClick={() => setKeywordFilter('')}>
-                      <span>{t('jobs.keywordFilterChip', { keyword: keywordFilter })}</span>
+                    <button type="button" className="ca-filter-chip" title={t('jobs.keywordFilterChip', { keyword: keywordFilter })} onClick={() => setKeywordFilter('')}>
+                      <span className="ca-filter-chip-text">{t('jobs.keywordFilterChip', { keyword: keywordFilter })}</span>
                       <span className="ca-filter-chip-x" aria-hidden="true">×</span>
                     </button>
                   )}
                   {aiFilter && (
-                    <button type="button" className="ca-filter-chip is-ai" onClick={() => setAiFilter(null)}>
-                      <span className="ca-inline-mark"><DeepSeekMark size={12} /><span>{aiFilter.label}</span></span>
+                    <button type="button" className="ca-filter-chip is-ai" title={aiFilter.label} onClick={() => setAiFilter(null)}>
+                      <span className="ca-inline-mark"><DeepSeekMark size={12} /><span className="ca-filter-chip-text">{aiFilter.label}</span></span>
                       <span className="ca-filter-chip-x" aria-hidden="true">×</span>
                     </button>
                   )}

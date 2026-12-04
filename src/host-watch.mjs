@@ -322,6 +322,7 @@ export function createHostWatch(deps) {
       resumeText: primaryResumeText,
       goal: config.goal,
       searchTerms: config.searchTerms,
+      targetCities: config.targetCities,
       evidence: core?.evidence ?? [],
       feedback: control.jobFeedback ?? {},
     })
@@ -339,7 +340,7 @@ export function createHostWatch(deps) {
       queryKeywords = [...anchors, ...rotated]
     }
     if (config.discoverFromWeb && !sources.length && queryKeywords.length) {
-      const goalAndTerms = `${config.goal || ''} ${queryKeywords.join(' ')}`
+      const goalAndTerms = `${config.goal || ''} ${queryKeywords.join(' ')} ${(config.targetCities || []).join(' ')}`
       const wantsDomestic = /[\u4e00-\u9fff]|china|shanghai|beijing|shenzhen|hangzhou|guangzhou|chengdu/i.test(goalAndTerms)
       const configuredScopes = ['experienced', 'campus'].includes(config.hiringScope) ? [config.hiringScope] : []
       const goalScopes = hiringScopesFromText(config.goal)
@@ -567,6 +568,7 @@ export function createHostWatch(deps) {
                   resumeText: snapshotResumeText,
                   goal: next.config.goal,
                   searchTerms: next.config.searchTerms,
+                  targetCities: next.config.targetCities,
                   evidence: core.evidence,
                   feedback: next.jobFeedback ?? {},
                 })
@@ -592,6 +594,7 @@ export function createHostWatch(deps) {
                   evidence: shareableEvidence,
                   goal: next.config.goal,
                   searchTerms: next.config.searchTerms,
+                  targetCities: next.config.targetCities,
                   history: next.marketHistory ?? [],
                   scope: 'target',
                   locale: loc,
@@ -606,6 +609,7 @@ export function createHostWatch(deps) {
                   evidence: shareableEvidence,
                   goal: next.config.goal,
                   searchTerms: next.config.searchTerms,
+                  targetCities: next.config.targetCities,
                   history: next.marketHistory ?? [],
                   scope: 'all',
                   locale: loc,
@@ -724,6 +728,7 @@ export function createHostWatch(deps) {
                   evidence: shareableEvidence,
                   goal: postCommitControl.config.goal,
                   searchTerms: postCommitControl.config.searchTerms,
+                  targetCities: postCommitControl.config.targetCities,
                   history: postCommitControl.marketHistory ?? [],
                   scope: 'target',
                   locale: loc,

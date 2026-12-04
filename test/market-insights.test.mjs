@@ -1348,8 +1348,10 @@ test('v3 countable charts compute funnel, companyFit, normalized cityFit off-tar
     assert.equal(row.text.includes('## 核心技能'), false, `should strip embedded heading from "${row.text}"`)
   }
 
-  // 6. appendCityToGoal dedupes bilingual aliases safely and resolvePrimaryCity prefers city over hybrid/remote
-  assert.equal(appendCityToGoal('上海 / 北京 AI Infra', '杭州'), '上海 / 北京 AI Infra · 杭州')
+  // 6. appendCityToGoal inserts cleanly into city runs, dedupes bilingual aliases, and resolvePrimaryCity normalizes HK subregions & remote
+  assert.equal(appendCityToGoal('上海 / 北京 AI Infra', '杭州'), '上海 / 北京 / 杭州 AI Infra')
+  assert.equal(appendCityToGoal('上海 / 北京 / 远程的 AI 基础设施与 Agent 平台资深工程师', '杭州'), '上海 / 北京 / 杭州 / 远程的 AI 基础设施与 Agent 平台资深工程师')
+  assert.equal(appendCityToGoal('AI Infra', '杭州'), 'AI Infra · 杭州')
   assert.equal(appendCityToGoal('上海 / 北京 AI Infra · 杭州', '杭州市'), '上海 / 北京 AI Infra · 杭州')
   assert.equal(appendCityToGoal('Shanghai / Beijing AI Infra', '上海'), 'Shanghai / Beijing AI Infra')
   assert.equal(appendCityToGoal('AI Infra · 远程', 'Remote'), 'AI Infra · 远程')
@@ -1357,6 +1359,10 @@ test('v3 countable charts compute funnel, companyFit, normalized cityFit off-tar
   assert.equal(resolvePrimaryCity('Hybrid, Shanghai')?.id, 'shanghai')
   assert.equal(resolvePrimaryCity('远程 北京')?.id, 'beijing')
   assert.equal(resolvePrimaryCity('Remote')?.id, 'remote')
+  assert.equal(resolvePrimaryCity('新界', 'zh')?.id, 'hongkong')
+  assert.equal(resolvePrimaryCity('新界', 'zh')?.label, '香港')
+  assert.equal(resolvePrimaryCity('九龙', 'zh')?.label, '香港')
+  assert.equal(resolvePrimaryCity('New Territories', 'en')?.label, 'Hong Kong')
 })
 
 test('dynamic JD extraction makes skillBars industry-agnostic for Finance, Legal & Supply Chain roles', () => {
@@ -2166,4 +2172,70 @@ test('all-industry guardrails: 风控/合规 outside engineering, 并购尽职�
   const clusterIds = new Set(res.roleClusters.map(c => c.id))
   assert.ok(clusterIds.has('supply_chain'), 'supply_chain role cluster must match S&OP/供应链 roles')
   assert.ok(clusterIds.has('medical_pharma'), 'medical_pharma role cluster must match 临床试验 CPM roles')
+})
+
+test('readyIds >100 stay uncapped (137 === 137) and targetCities updates cities without changing patrol fingerprint', async () => {
+  const { buildPatrolSearchProfile } = await import('../src/job-triage.mjs')
+  const { createHash } = await import('node:crypto')
+  const { segmentTextForRubric } = await import('../src/triage-rubric.mjs')
+
+  const resumeText = '- 主导多集群 Kubernetes GPU 调度器设计与落地，提升 2400+ 张卡利用率至 69%，支撑在线推理服务'
+  const snapshotHash = createHash('sha256')
+    .update(segmentTextForRubric(resumeText, 'R').numberedText)
+    .digest('hex')
+    .slice(0, 12)
+  const jdText = '负责分布式推理与 GPU 集群 Kubernetes 调度系统研发，要求 3 年以上大规模集群稳定性工程经验。'
+  const jobs137 = Array.from({ length: 137 }, (_, idx) => ({
+    id: `ready-${idx + 1}`,
+    company: idx % 2 === 0 ? 'AcornAI' : 'BirchCloud',
+    title: 'AI Infra 资深工程师',
+    location: idx % 3 === 0 ? '上海' : (idx % 3 === 1 ? '北京' : '杭州'),
+    jd: jdText,
+    firstSeenAt: '2026-11-01T00:00:00Z',
+    verifiedAt: '2026-12-03T00:00:00Z',
+    match: {
+      zone: 'rubric_v2',
+      tier: idx < 70 ? 'top' : 'good',
+      evaluatedAt: '2026-12-03T06:00:00Z',
+      rubric: { D: 3, E: 2, L: 2, incomplete: false, snapshotHash, resumeId: 'res-1', jdEvidence: [], resumeEvidence: [] },
+    },
+  }))
+
+  const baseProfile = buildPatrolSearchProfile({
+    resumeText,
+    goal: '上海 / 北京的 AI 基础设施资深工程师',
+    searchTerms: ['AI Infra'],
+    targetCities: [],
+  })
+  const expandedProfile = buildPatrolSearchProfile({
+    resumeText,
+    goal: '上海 / 北京的 AI 基础设施资深工程师',
+    searchTerms: ['AI Infra'],
+    targetCities: ['杭州'],
+  })
+  assert.equal(expandedProfile.fingerprint, baseProfile.fingerprint, 'Adding targetCities must NOT invalidate patrol fingerprint or wipe cached LLM verdicts')
+  assert.ok(expandedProfile.targetCities.includes('hangzhou') || expandedProfile.targetCities.includes('杭州'))
+
+  const res = analyzeMarketCorpus({
+    opportunities: jobs137,
+    resumeText,
+    goal: '上海 / 北京的 AI 基础设施资深工程师',
+    searchTerms: ['AI Infra'],
+    targetCities: ['杭州'],
+    scope: 'target',
+    locale: 'zh',
+    nowMs: Date.parse('2026-12-04T00:00:00Z'),
+    basisResume: { id: 'res-1', title: '基础简历' },
+  })
+  assert.equal(res.v3.pulse.readyCount, 137)
+  assert.equal(res.v3.pulse.readyTopCount, 70)
+  assert.equal(res.v3.pulse.readyGoodCount, 67)
+  assert.equal(res.v3.pulse.readyIds.length, 137, 'readyIds must NOT be truncated at 100')
+  assert.equal(res.v3.nextAction.kind, 'ready_to_apply')
+  assert.equal(res.v3.nextAction.readyCount, 137)
+  assert.equal(res.v3.nextAction.jobIds.length, 137)
+
+  const hzCity = res.v3.cityFit.items.find(c => c.id === 'hangzhou')
+  assert.equal(hzCity?.isTarget, true)
+  assert.equal(hzCity?.addedViaTargetCities, true)
 })

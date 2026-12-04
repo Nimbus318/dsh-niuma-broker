@@ -281,6 +281,7 @@ export function createHostTriageController(deps) {
       resumeText: primaryResumeText,
       goal: preRouteControl.config.goal,
       searchTerms: preRouteControl.config.searchTerms,
+      targetCities: preRouteControl.config.targetCities,
       evidence: core.evidence,
       feedback: preRouteControl.jobFeedback ?? {},
     })
@@ -525,6 +526,7 @@ export function createHostTriageController(deps) {
           resumeText: primaryResumeText,
           goal: preRouteControl.config.goal,
           searchTerms: preRouteControl.config.searchTerms,
+          targetCities: preRouteControl.config.targetCities,
           evidence: core.evidence,
           feedback: preRouteControl.jobFeedback ?? {},
         })

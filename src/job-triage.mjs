@@ -1206,10 +1206,23 @@ function parseAvoidHints(goal = '') {
   return [...new Set(hints)].slice(0, 10)
 }
 
-export function extractTargetCities(goal = '', searchTerms = [], resumeHead = '') {
-  const explicitText = `${goal} ${(searchTerms || []).join(' ')}`.toLowerCase()
+export function extractTargetCities(goal = '', searchTerms = [], resumeHead = '', extraTargetCities = []) {
+  const extraArr = Array.isArray(extraTargetCities)
+    ? extraTargetCities.map(c => String(c || '').trim().replace(/市$/u, '').trim()).filter(Boolean)
+    : []
+  const explicitText = `${goal} ${(searchTerms || []).join(' ')} ${extraArr.join(' ')}`.toLowerCase()
   const explicit = CITY_TOKENS.filter(city => hasTerm(explicitText, city))
-  if (explicit.length) return [...new Set(explicit)]
+  const seen = new Set(explicit)
+  const out = [...explicit]
+  for (const raw of extraArr) {
+    const low = raw.toLowerCase()
+    const aliases = cityVariants(low)
+    if (!aliases.some(a => seen.has(a)) && !out.includes(raw) && !out.includes(low)) {
+      seen.add(low)
+      out.push(low)
+    }
+  }
+  if (out.length) return [...new Set(out)]
   const fromResume = CITY_TOKENS.filter(city => hasTerm(String(resumeHead || '').toLowerCase(), city))
   return [...new Set(fromResume)].slice(0, 3)
 }
@@ -1531,6 +1544,7 @@ export function buildPatrolSearchProfile({
   resumeText = '',
   goal = '',
   searchTerms = [],
+  targetCities: extraTargetCities = [],
   evidence = [],
   feedback = {},
 } = {}) {
@@ -1539,6 +1553,9 @@ export function buildPatrolSearchProfile({
   const termsArr = Array.isArray(searchTerms)
     ? [...new Set(searchTerms.map(t => cleanStr(t, 48)).filter(Boolean))]
     : []
+  const extraCitiesArr = Array.isArray(extraTargetCities)
+    ? [...new Set(extraTargetCities.map(c => cleanStr(c, 48)).filter(Boolean))]
+    : []
   const evText = (Array.isArray(evidence) ? evidence : [])
     .filter(e => e?.status === 'approved' && e?.shareable === true)
     .slice(-12)
@@ -1546,11 +1563,11 @@ export function buildPatrolSearchProfile({
     .join(' ')
 
   // 1. Target cities & domestic/global affinity
-  const geoQuery = [goalStr, ...termsArr].join(' ').replace(/\bU\.?S(?:\.?A)?\b/g, 'United States')
+  const geoQuery = [goalStr, ...termsArr, ...extraCitiesArr].join(' ').replace(/\bU\.?S(?:\.?A)?\b/g, 'United States')
   const targetMarkets = LOCATION_MARKETS.filter(market => market.country.test(geoQuery))
-  const targetCities = extractTargetCities(goalStr, termsArr, targetMarkets.length ? '' : resumeStr.slice(0, 600))
-  const wantsDomestic = /[\u4e00-\u9fff]|china|shanghai|beijing|shenzhen|hangzhou|guangzhou|chengdu/i.test(`${goalStr} ${termsArr.join(' ')} ${resumeStr.slice(0, 600)}`)
-  const wantsGlobal = /海外|国外|北美|美国|硅谷|欧洲|英国|新加坡|global|overseas|remote|usa|europe|singapore/i.test(`${goalStr} ${termsArr.join(' ')}`)
+  const targetCities = extractTargetCities(goalStr, termsArr, targetMarkets.length ? '' : resumeStr.slice(0, 600), extraCitiesArr)
+  const wantsDomestic = /[\u4e00-\u9fff]|china|shanghai|beijing|shenzhen|hangzhou|guangzhou|chengdu/i.test(`${goalStr} ${termsArr.join(' ')} ${extraCitiesArr.join(' ')} ${resumeStr.slice(0, 600)}`)
+  const wantsGlobal = /海外|国外|北美|美国|硅谷|欧洲|英国|新加坡|global|overseas|remote|usa|europe|singapore/i.test(`${goalStr} ${termsArr.join(' ')} ${extraCitiesArr.join(' ')}`)
 
   // 2. Avoid hints + experience years + implicit feedback penalties
   const avoidHints = parseAvoidHints(goalStr)

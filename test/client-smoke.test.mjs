@@ -654,12 +654,57 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     const filteredRolesTree = renderJobs()
     assert.equal(findAll(filteredRolesTree, n => n.props?.className === 'ca-active-filters').length, 0)
     const listBar = findAll(filteredRolesTree, n => n.props?.className === 'ca-jobs-list-bar')[0]
-    assert.equal(findAll(listBar, n => n.type === 'button' && String(n.props?.className || '').includes('ca-filter-chip')).length, 1)
+    const activeChip = findAll(listBar, n => n.type === 'button' && String(n.props?.className || '').includes('ca-filter-chip'))[0]
+    assert.ok(activeChip)
+    assert.ok(activeChip.props?.title, 'Filter chip exposes full label tooltip on hover')
+    assert.equal(findAll(activeChip, n => n.props?.className === 'ca-filter-chip-text').length, 1, 'Filter chip wraps text in single-line ellipsis span')
     modeTab.props.onChange('pinned')
     const pinnedTree = renderJobs()
     const pinnedCards = findAll(pinnedTree, n => n.type === 'article' && String(n.props?.className || '').includes('ca-job-card'))
     assert.equal(pinnedCards.length, 1)
     assert.equal(pinnedCards[0].props?.['data-job-id'], 'j-pinned-1')
+
+    // Regression: in compact sidebar mode, WatchTransparencyBar still collapses/expands when a company filter is active
+    ReactShim.__reset()
+    const renderCompactWatchJobs = () => renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: Jobs,
+          props: {
+            inSidebar: true,
+            externalFilter: { company: { key: 'greenhouse:acme', label: 'Acme' }, nonce: 1 },
+            state: {
+              config: { goal: 'AI Infra', mode: 'search', boards: [{ provider: 'greenhouse', slug: 'acme', company: 'Acme' }], searchTerms: ['GPU'] },
+              opportunities: [{ id: 'o1', company: 'Acme', title: 'GPU Infra', stage: 'discovered', sourceId: 'greenhouse:acme' }],
+              evidence: [],
+              resumes: [],
+              notifications: [],
+              recordings: { interviews: [] },
+              personalSync: { items: {} },
+              intakes: [],
+              activeOperations: [],
+            },
+            act: noopAct,
+            busy: '',
+            onOpenJob: () => {},
+            onResume: () => {},
+            onSources: () => {},
+          },
+        },
+      },
+    })
+    const compactJobsTree = renderCompactWatchJobs()
+    assert.equal(findAll(compactJobsTree, n => n.props?.className === 'ca-watch-strip').length, 0, 'Compact patrol strip starts folded even when a company filter is active')
+    const expandWatchBtn = findAll(compactJobsTree, n => n.type === 'button' && n.props?.className === 'ca-watch-fold-btn')[0]
+    assert.ok(expandWatchBtn)
+    expandWatchBtn.props.onClick()
+    const expandedCompactTree = renderCompactWatchJobs()
+    assert.equal(findAll(expandedCompactTree, n => n.props?.className === 'ca-watch-strip').length, 1, 'Clicking fold chevron expands patrol strip')
+    const collapseWatchBtn = findAll(expandedCompactTree, n => n.type === 'button' && n.props?.className === 'ca-watch-fold-btn')[0]
+    collapseWatchBtn.props.onClick()
+    const recollapsedCompactTree = renderCompactWatchJobs()
+    assert.equal(findAll(recollapsedCompactTree, n => n.props?.className === 'ca-watch-strip').length, 0, 'Clicking fold chevron collapses patrol strip even while company filter is active')
 
     // 6. E1: ResumeLibrary must not hardcode x-resume-explicit-ai (respects user's sendToModel=false boundary)
     const resumeLibSrc = await readFile(join(ROOT, 'client', 'ResumeLibrary.jsx'), 'utf8')
@@ -839,7 +884,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       },
     })
     assert.equal(findAll(day1Tree, n => n.props?.className === 'ca-ins-day1-banner').length, 1, 'Day-1 renders honest 2-part banner')
-    assert.equal(findAll(day1Tree, n => n.props?.className === 'ca-ins-pulse-grid').length, 0, 'Day-1 hides 3-tile 0-trap strip')
+    assert.equal(findAll(day1Tree, n => n.props?.className === 'ca-ins-dock-metrics').length, 0, 'Day-1 hides 3-cell metric strip')
     assert.equal(findAll(day1Tree, n => n.props?.className === 'ca-ins-sparkline').length, 0, 'Day-1 hides sparkline')
     assert.equal(findAll(day1Tree, n => String(n.props?.className || '').includes('ca-ins-resume-card')).length, 0, 'Band 4 hidden on Day 1')
     const day1Json = JSON.stringify(day1Tree)
@@ -966,11 +1011,24 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     const lockedTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: buildMatureProps(false) } } })
     assert.equal(findAll(lockedTree, n => n.props?.className === 'ca-ins-funnel').length, 0, 'Retired funnel removed')
     assert.equal(findAll(lockedTree, n => String(n.props?.className || '').includes('ca-ins-strategy-card')).length, 0, 'Retired 3-tab AI essay card removed')
-    assert.equal(findAll(lockedTree, n => n.props?.className === 'ca-ins-pulse-grid').length, 1, 'Band 1 3-tile pulse strip rendered')
+    assert.equal(findAll(lockedTree, n => n.props?.className === 'ca-ins-dock-metrics').length, 1, 'Band 1 mineral dock metrics rendered')
     assert.equal(findAll(lockedTree, n => n.props?.className === 'ca-ins-sparkline').length, 1, 'Day-30 sparkline rendered')
-    assert.equal(findAll(lockedTree, n => n.type === 'section' && String(n.props?.className || '').split(/\s+/).includes('ca-ins-v3-focus')).length, 1, 'ready_to_apply never returns null')
+    assert.equal(findAll(lockedTree, n => n.type === 'section' && String(n.props?.className || '').includes('ca-ins-dock-footer')).length, 0, 'ready_to_apply omits duplicate bottom card because featured Ready tile is primary CTA')
     assert.equal(findAll(lockedTree, n => n.props?.className === 'ca-ins-charts-grid').length, 1, 'Band 3 grid rendered')
     assert.equal(findAll(lockedTree, n => String(n.props?.className || '').includes('ca-ins-resume-card')).length, 1, 'Band 4 resume hits rendered')
+
+    // Non-ready_to_apply nextAction (e.g. work_gem) renders seamlessly inside .ca-ins-dock-footer
+    ReactShim.__reset()
+    const workGemProps = buildMatureProps(true)
+    workGemProps.state.marketRadar.target.v3.nextAction = {
+      kind: 'work_gem',
+      skillLabel: 'SQL 数据分析',
+      jobCount: 18,
+      evidenceTitle: '留存分析项目',
+      jobIds: ['2'],
+    }
+    const workGemTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: workGemProps } } })
+    assert.equal(findAll(workGemTree, n => n.type === 'section' && String(n.props?.className || '').includes('ca-ins-dock-footer')).length, 1, 'Non-ready nextAction renders integrated dock footer')
 
     // Refresh data with sendToModel=false runs local board patrol (NEVER market-insight LLM synthesis)
     const refreshBtn = findAll(lockedTree, n => n.type === 'Button' && (n.props?.children === '刷新数据' || n.props?.children === 'Refresh'))[0]
@@ -1040,9 +1098,50 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     companyCtas[2].props.onClick()
     assert.doesNotMatch(startedPayload.prompt, /两周未更新|aged\/mismatched/, 'surge_no_fit prompt must not mention aged listings')
 
+    // Band 4 clicking a long resume bullet passes a truncated pill label (<=20 chars) so filter pill never overflows
+    const band4Card = findAll(insTree, n => String(n.props?.className || '').includes('ca-ins-resume-card'))[0]
+    const longBulletBtn = findAll(band4Card, n => n.type === 'button' && n.props?.className === 'ca-ins-resume-line')[0]
+    assert.ok(longBulletBtn)
+    longBulletBtn.props.onClick()
+    assert.ok(exploredFilters.at(-1)?.label && exploredFilters.at(-1).label.length <= 20, 'Resume bullet jump label is truncated cleanly')
+
+    // Adding Hangzhou updates config.targetCities (NOT config.goal)
+    actCalls = []
+    const addCityBtn = findAll(insTree, n => n.type === 'Button' && (n.props?.children === '加入目标' || n.props?.children === 'Add to target'))[0]
+    assert.ok(addCityBtn)
+    await addCityBtn.props.onClick()
+    assert.deepEqual(actCalls[0], { action: 'configure', args: { config: { targetCities: ['杭州'] } } }, 'City add must patch config.targetCities without mutating goal')
+
+    // Company sort toggle is hidden when all companies are initial seed / fresh order matches fit order
+    ReactShim.__reset()
+    const noFreshProps = buildMatureProps(true)
+    noFreshProps.state.marketRadar.target.v3.companyFit.items = noFreshProps.state.marketRadar.target.v3.companyFit.items.map(c => ({
+      ...c, openedPostSeed7d: 0, opened28d: 0,
+    }))
+    const noFreshTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: noFreshProps } } })
+    assert.equal(findAll(noFreshTree, n => n.props?.className === 'ca-ins-sort-pills').length, 0, 'Sort toggle hidden when fresh signal would be a no-op')
+    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-sort-pills').length, 1, 'Sort toggle shown when fresh order differs from fit order')
+
+    // Recalibrate prompt localizes careerLevel ('ic' -> '在职进阶') and avoids '可投 0 岗' when evaluatedCount===0
+    ReactShim.__reset()
+    startedPayload = null
+    const recalZeroProps = buildMatureProps(true)
+    recalZeroProps.state.config.careerLevel = 'ic'
+    recalZeroProps.state.marketRadar.target.v3.meta.evaluatedCount = 0
+    recalZeroProps.state.marketRadar.target.v3.pulse.evaluatedCount = 0
+    recalZeroProps.state.marketRadar.target.v3.pulse.readyCount = 0
+    recalZeroProps.state.marketRadar.target.v3.pulse.fitCount = 0
+    recalZeroProps.state.marketRadar.target.v3.pulse.levelGapCount = 0
+    const recalZeroTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: recalZeroProps } } })
+    const recalBtn = findAll(recalZeroTree, n => String(n.props?.className || '').includes('ca-ins-recalibrate-btn'))[0]
+    assert.ok(recalBtn)
+    recalBtn.props.onClick()
+    assert.equal(startedPayload.prompt.includes('期望职级：在职进阶') || startedPayload.prompt.includes('level: Mid IC'), true, 'careerLevel enum must be localized')
+    assert.equal(startedPayload.prompt.includes('可投 0 岗'), false, 'Unevaluated state must NOT claim 0 ready jobs')
+    assert.equal(startedPayload.prompt.includes('0 个对口岗卡在'), false, 'Zero level-gap must NOT be printed')
+
     // Band 4 tailor button on an independently imported resume must NOT attach unrelated work-evidence sourceIds
     startedPayload = null
-    const band4Card = findAll(insTree, n => String(n.props?.className || '').includes('ca-ins-resume-card'))[0]
     const tailorBtn = findAll(band4Card, n => n.type === 'Button')[0]
     tailorBtn.props.onClick()
     assert.equal(startedPayload.sourceIds, undefined, 'Independent resume tailor prompt must not tag unrelated shareableEvidence sources')

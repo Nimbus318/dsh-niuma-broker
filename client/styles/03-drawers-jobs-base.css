@@ -1408,6 +1408,8 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  max-width: min(260px, 100%);
+  min-width: 0;
   height: 26px;
   padding: 0 8px 0 10px;
   border: 0;
@@ -1419,11 +1421,21 @@
   font-weight: 530;
   transition: background-color 130ms ease, transform 100ms var(--ca-out);
 }
+.ca-filter-chip .ca-inline-mark {
+  min-width: 0;
+  max-width: 100%;
+}
+.ca-filter-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 @media (hover: hover) {
   .ca-filter-chip:hover { background: color-mix(in srgb, var(--ca-blue) 16%, transparent); }
 }
 .ca-filter-chip:active { transform: scale(.96); }
-.ca-filter-chip-x { font-size: 14px; line-height: 1; opacity: 0.72; }
+.ca-filter-chip-x { flex: none; font-size: 14px; line-height: 1; opacity: 0.72; }
 
 /* ==========================================================================
    v0.11.0 — DESIGNED CUSTOM JOB PICKER POPOVER (Replaces raw OS <select>)

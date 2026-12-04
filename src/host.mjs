@@ -1,7 +1,5 @@
 import { repairAtsPostingUrl } from './ats-hiring.mjs'
-import {
-  createStagingSeed, detectCuaCapability, inferSourceSiteFromUrl, registerBrokerDshTools,
-} from './dsh-tools.mjs'
+import { createStagingSeed, detectCuaCapability, inferSourceSiteFromUrl, registerBrokerDshTools } from './dsh-tools.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
@@ -35,27 +33,17 @@ import { localResumeTemplates } from './local-templates.mjs'
 import { findLocalPdfBrowser } from './local-pdf.mjs'
 import { proposeResumeConversation } from './resume-conversation.mjs'
 import { mergeEvidenceIntoResume, rebaseTailoredResume } from './resume-merge.mjs'
-import {
-  buildPatrolSearchProfile,
-  isOpportunityJdIncomplete,
-  resolveCachedJobMatch,
-} from './job-triage.mjs'
+import { buildPatrolSearchProfile, isOpportunityJdIncomplete, resolveCachedJobMatch } from './job-triage.mjs'
 import { createHostTriageController, sortOpportunitiesForView } from './host-triage.mjs'
 import { annotateJd, buildJobIntelSystemPrompt, buildUserJdSignals, normalizeJobIntelOutput } from './jd-highlight.mjs'
-import {
-  analyzeMarketCorpus, buildMarketInsightInput, buildMarketInsightSystem,
-  normalizeMarketInsightReport, recordMarketHistorySnapshot, shouldAutoRefreshMarketInsight,
-} from './market-insights.mjs'
+import { analyzeMarketCorpus, buildMarketInsightInput, buildMarketInsightSystem, normalizeMarketInsightReport, recordMarketHistorySnapshot, shouldAutoRefreshMarketInsight } from './market-insights.mjs'
 import { normalizeDomain } from './company-domains.mjs'
 import { fetchCompanyLogo } from './company-logos.mjs'
 import { interviewTranscript, RECORDING_PREFIX, RECORDING_PROJECT } from './recordings.mjs'
 import { detectRuntimeLocale, normalizeLocale, normalizeLocalePreference } from './i18n/index.mjs'
 import { detectTextLanguage, resumeEditingLanguageDirective, uiLanguageDirective } from './i18n/prompt.mjs'
 import { isExplicitTranslationRequest, validateResumeEditLine } from './resume-fact-guard.mjs'
-import {
-  attributeChatResumeProvenance, inferMarketProfile,
-  isShareableEvidence, isShareableReflection, matchPartialChatProvenance,
-} from './host-provenance.mjs'
+import { attributeChatResumeProvenance, inferMarketProfile, isShareableEvidence, isShareableReflection, matchPartialChatProvenance } from './host-provenance.mjs'
 import { createHostReceipts, personalScheduleItems } from './host-receipts.mjs'
 import { createHostDiscovery } from './host-discovery.mjs'
 import { createHostWatch, indexByOpportunity, mergeBoards, RUN_SCOPES } from './host-watch.mjs'
@@ -63,6 +51,7 @@ import { createHostPostRouteHandler, jsonResponse, readJsonRequestBody, requestH
 import { createHostInspector } from './host-inspector.mjs'
 import { registerWorkbenchDshTools, sanitizeListedSalary, readMarketInsightsFromHost } from './dsh-workbench-tools.mjs'
 import { normalizeJobNotesMap } from './job-notes.mjs'
+import { normalizeTargetCitiesPatch } from './jobs-deck.mjs'
 
 export { attributeChatResumeProvenance, personalScheduleItems }
 
@@ -91,7 +80,7 @@ const SOURCES = new Set([SESSION_SOURCE, 'manual', 'github', 'im', 'transcript',
 const MODES = new Set(['off', 'observe', 'search'])
 const DEFAULT_CONFIG = {
   intervalMinutes: 360, historyDays: 30, sendToModel: false, tabAutocomplete: true, watchSessions: true, autoJobIntel: false, model: '', tabModel: '', reasoningEffort: '', tabReasoningEffort: '',
-  goal: '', hiringScope: '', searchTerms: [], dismissedTerms: [], boards: [], discoverFromWeb: false, locale: 'auto',
+  goal: '', hiringScope: '', searchTerms: [], targetCities: [], dismissedTerms: [], boards: [], discoverFromWeb: false, locale: 'auto',
   careerLevel: 'ic',
 }
 const MINUTE = 60_000
@@ -124,6 +113,7 @@ function normalizeControlState(raw) {
   state.jobNotes = normalizeJobNotesMap(state.jobNotes)
   const hasExplicitTabAuto = Boolean(rawConfig && Object.hasOwn(rawConfig, 'tabAutocomplete'))
   state.config = { ...structuredClone(DEFAULT_CONFIG), ...(rawConfig || {}) }
+  state.config.targetCities = Array.isArray(state.config.targetCities) ? state.config.targetCities : []
   delete state.config.evidenceExclusions
   if (!hasExplicitTabAuto) {
     // Preserve prior consent semantics for existing profiles upgraded from before tabAutocomplete existed.
@@ -306,6 +296,7 @@ function validateConfig(patch, previous) {
     next.tabReasoningEffort = rawEffort
   }
   if ('goal' in patch) next.goal = string(patch.goal, 2000, '目标', true)
+  if ('targetCities' in patch) next.targetCities = normalizeTargetCitiesPatch(patch.targetCities)
   if ('hiringScope' in patch) {
     const raw = typeof patch.hiringScope === 'string' ? patch.hiringScope.trim().toLowerCase() : ''
     if (raw !== 'all' && !HIRING_SCOPES.has(raw)) throw new Error('招聘类型设置无效。')
@@ -770,8 +761,7 @@ export async function apply(ctx) {
       })
       const patrolProfile = buildPatrolSearchProfile({
         resumeText: primaryResumeText,
-        goal: control.config.goal,
-        searchTerms: control.config.searchTerms,
+        goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
         evidence: core.evidence,
         feedback: control.jobFeedback ?? {},
       })
@@ -871,8 +861,7 @@ export async function apply(ctx) {
         watchResults: control.watch?.results ?? [],
         resumeText: primaryResumeText,
         evidence: core.evidence,
-        goal: control.config.goal,
-        searchTerms: control.config.searchTerms,
+        goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
         history: control.marketHistory ?? [],
         scope: 'target',
         locale,
@@ -885,8 +874,7 @@ export async function apply(ctx) {
         watchResults: control.watch?.results ?? [],
         resumeText: primaryResumeText,
         evidence: core.evidence,
-        goal: control.config.goal,
-        searchTerms: control.config.searchTerms,
+        goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
         history: control.marketHistory ?? [],
         scope: 'all',
         locale,
@@ -1036,8 +1024,7 @@ export async function apply(ctx) {
       : ''
     const patrolProfile = buildPatrolSearchProfile({
       resumeText,
-      goal: control.config.goal,
-      searchTerms: control.config.searchTerms,
+      goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
       evidence: core.evidence,
       feedback: control.jobFeedback ?? {},
     })
@@ -1106,7 +1093,7 @@ export async function apply(ctx) {
           resumeText,
           evidence: shareableEvidence,
           goal: control.config.goal,
-          searchTerms: control.config.searchTerms,
+          searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
           history: control.marketHistory ?? [],
           scope: normalizedScope,
           locale: loc,
@@ -1250,7 +1237,7 @@ export async function apply(ctx) {
           resumeText,
           evidence: core.evidence,
           goal: control.config.goal,
-          searchTerms: control.config.searchTerms,
+          searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
           history: control.marketHistory ?? [],
           scope: otherScope,
           locale: loc,
@@ -1305,8 +1292,7 @@ export async function apply(ctx) {
       const primary = resumeFor(core.resumes, undefined, core.defaultMasterTrackId)
       const preProfile = buildPatrolSearchProfile({
         resumeText: primary?.status === 'approved' && typeof primary.text === 'string' ? primary.text.slice(0, 4000) : '',
-        goal: control.config.goal,
-        searchTerms: control.config.searchTerms,
+        goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
         evidence: core.evidence,
         feedback: control.jobFeedback ?? {},
       })
@@ -1456,14 +1442,14 @@ export async function apply(ctx) {
       && !('mode' in patch)
       && Object.keys(preferences).length === 0
       && patchKeys.length > 0
-      && patchKeys.every(key => key === 'locale' || key === 'autoJobIntel' || key === 'tabAutocomplete' || key === 'reasoningEffort' || key === 'tabReasoningEffort' || key === 'dismissedTerms' || key === 'careerLevel' || key === 'evidenceExclusions')
+      && patchKeys.every(key => key === 'locale' || key === 'autoJobIntel' || key === 'tabAutocomplete' || key === 'reasoningEffort' || key === 'tabReasoningEffort' || key === 'dismissedTerms' || key === 'careerLevel' || key === 'evidenceExclusions' || key === 'targetCities')
     const preserveWatchSchedule = !sessionProjects
       && !('sources' in patch)
       && !('mode' in patch)
       && Object.keys(preferences).length === 0
       && patchKeys.length > 0
       && patchKeys.every(key => key === 'locale' || key === 'autoJobIntel' || key === 'tabAutocomplete' || key === 'reasoningEffort' || key === 'tabReasoningEffort' || key === 'boards'
-        || key === 'goal' || key === 'hiringScope' || key === 'searchTerms' || key === 'dismissedTerms' || key === 'discoverFromWeb' || key === 'personalSchedule' || key === 'careerLevel' || key === 'evidenceExclusions' || key === 'intervalMinutes')
+        || key === 'goal' || key === 'hiringScope' || key === 'searchTerms' || key === 'targetCities' || key === 'dismissedTerms' || key === 'discoverFromWeb' || key === 'personalSchedule' || key === 'careerLevel' || key === 'evidenceExclusions' || key === 'intervalMinutes')
     const shouldRefreshWatch = refreshWatch && !preserveWatchSchedule
     const current = await store.summary()
     if (!preserveWatchSchedule) invalidate()
@@ -3251,8 +3237,7 @@ ${uiLanguageDirective(loc)}`, {
             || (await defaultModelRoute().catch(() => ''))
           const purgeProfile = buildPatrolSearchProfile({
             resumeText: primaryResume?.status === 'approved' && typeof primaryResume.text === 'string' ? primaryResume.text.slice(0, 4000) : '',
-            goal: control.config.goal,
-            searchTerms: control.config.searchTerms,
+            goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
             evidence: core.evidence,
             feedback: control.jobFeedback ?? {},
           })

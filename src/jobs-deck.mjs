@@ -19,10 +19,13 @@ export const CITY_ALIAS_GROUPS = [
   ['厦门', 'xiamen'],
   ['重庆', 'chongqing'],
   ['珠海', 'zhuhai'],
-  ['香港', 'hong kong'],
+  ['香港', 'hong kong', '新界', '九龙', '港岛', '香港岛'],
   ['新加坡', 'singapore'],
   ['远程', 'remote', '居家办公'],
 ]
+
+const REMOTE_CITY_ALIASES = new Set(['远程', 'remote', '居家办公'])
+const ALL_CITY_ALIASES = CITY_ALIAS_GROUPS.flat().sort((a, b) => b.length - a.length)
 
 function containsCityToken(textLower, alias) {
   const escaped = alias.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
@@ -30,6 +33,35 @@ function containsCityToken(textLower, alias) {
     return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'iu').test(textLower)
   }
   return textLower.includes(alias)
+}
+
+export function normalizeTargetCitiesPatch(rawList) {
+  if (!Array.isArray(rawList)) throw new Error('目标城市列表格式无效。')
+  if (rawList.length > 24) throw new Error('最多同时保存 24 个目标城市。')
+  const out = []
+  const seenKeys = new Set()
+  for (const item of rawList) {
+    if (typeof item !== 'string') throw new Error('目标城市必须为字符串。')
+    const clean = item.trim().slice(0, 48).replace(/市$/u, '').trim()
+    if (!clean) continue
+    const low = clean.toLowerCase()
+    const group = CITY_ALIAS_GROUPS.find(g => g.includes(low))
+    const key = group ? group[0] : low
+    if (seenKeys.has(key)) continue
+    seenKeys.add(key)
+    out.push(clean)
+  }
+  return out
+}
+
+export function removeCityFromList(cities = [], cityToken = '') {
+  const clean = String(cityToken || '').trim().replace(/市$/u, '').trim().toLowerCase()
+  const targetGroup = CITY_ALIAS_GROUPS.find(g => g.includes(clean))
+  const removeSet = new Set(targetGroup || (clean ? [clean] : []))
+  return (Array.isArray(cities) ? cities : []).filter(item => {
+    const low = String(item || '').trim().replace(/市$/u, '').trim().toLowerCase()
+    return Boolean(low) && !removeSet.has(low)
+  })
 }
 
 export function appendCityToGoal(goal = '', cityToken = '') {
@@ -41,7 +73,46 @@ export function appendCityToGoal(goal = '', cityToken = '') {
   const aliases = CITY_ALIAS_GROUPS.find(g => g.includes(lowCity)) || [lowCity]
   const lowGoal = cleanGoal.toLowerCase()
   if (aliases.some(alias => containsCityToken(lowGoal, alias))) return cleanGoal
-  const sep = /[\u4e00-\u9fff]/u.test(cleanGoal) ? ' · ' : ', '
+
+  const tokenPattern = ALL_CITY_ALIASES
+    .map(a => {
+      const esc = a.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+      return /^[a-z]/iu.test(a) ? `(?<![a-z0-9])${esc}(?![a-z0-9])` : esc
+    })
+    .join('|')
+  const matchAll = [...cleanGoal.matchAll(new RegExp(tokenPattern, 'giu'))]
+  if (matchAll.length > 0) {
+    const runs = []
+    for (const m of matchAll) {
+      const tok = m[0]
+      const start = m.index ?? 0
+      const end = start + tok.length
+      const prev = runs[runs.length - 1]
+      const gap = prev ? cleanGoal.slice(prev.end, start) : ''
+      if (prev && /^\s*[/、,，·|]\s*$/u.test(gap)) {
+        prev.items.push({ tok, start, end, sepFromPrev: gap })
+        prev.end = end
+      } else {
+        runs.push({ start, end, items: [{ tok, start, end, sepFromPrev: '' }] })
+      }
+    }
+    const targetRun = runs.find(r => r.items.length >= 2) || runs[0]
+    if (targetRun && !REMOTE_CITY_ALIASES.has(lowCity)) {
+      const lastItem = targetRun.items[targetRun.items.length - 1]
+      const isLastRemote = REMOTE_CITY_ALIASES.has(lastItem.tok.toLowerCase())
+      const preferredSep = targetRun.items.find(it => it.sepFromPrev)?.sepFromPrev
+        || (/[\u4e00-\u9fff]/u.test(cleanGoal) ? ' / ' : ', ')
+      if (isLastRemote && targetRun.items.length >= 2) {
+        const beforePos = lastItem.start
+        return `${cleanGoal.slice(0, beforePos)}${cleanCity}${lastItem.sepFromPrev}${cleanGoal.slice(beforePos)}`
+      }
+      if (!isLastRemote) {
+        return `${cleanGoal.slice(0, lastItem.end)}${preferredSep}${cleanCity}${cleanGoal.slice(lastItem.end)}`
+      }
+    }
+  }
+
+  const sep = /[\u4e00-\u9fff]/u.test(`${cleanGoal}${cleanCity}`) ? ' · ' : ', '
   return `${cleanGoal}${sep}${cleanCity}`
 }
 

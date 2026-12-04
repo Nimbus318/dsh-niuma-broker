@@ -10,6 +10,7 @@ import { RESUME_SNAPSHOT_MAX_CHARS, segmentTextForRubric } from './triage-rubric
 const DAY_MS = 86_400_000
 const MAX_HISTORY_DAYS = 30
 const FEATURE_CACHE_LIMIT = 4000
+const INSIGHTS_ID_CAP = 2000
 export const MIN_MARKET_INSIGHT_JDS = 8
 export const MIN_MARKET_INSIGHT_COMPANIES = 3
 export const INSIGHTS_METHOD_VERSION = 2
@@ -655,8 +656,9 @@ const LOCATION_RULES = [
   { id: 'xiamen', zh: '厦门', en: 'Xiamen', addToken: '厦门', patterns: compilePatterns(['厦门', 'Xiamen']) },
   { id: 'hefei', zh: '合肥', en: 'Hefei', addToken: '合肥', patterns: compilePatterns(['合肥', 'Hefei']) },
   { id: 'changsha', zh: '长沙', en: 'Changsha', addToken: '长沙', patterns: compilePatterns(['长沙', 'Changsha']) },
+  { id: 'hongkong', zh: '香港', en: 'Hong Kong', addToken: '香港', patterns: compilePatterns(['香港', 'Hong Kong', '新界', '九龙', '港岛', '香港岛', 'New Territories', 'Kowloon', 'Hong Kong Island']) },
   { id: 'remote', zh: '远程 / 混合', en: 'Remote / Hybrid', addToken: '远程', patterns: compilePatterns(['远程', '居家办公', 'Remote', 'Hybrid', '混合办公', 'Distributed']) },
-  { id: 'overseas', zh: '海外 / 港澳台', en: 'Global / APAC / US', addToken: '', patterns: compilePatterns(['新加坡', 'Singapore', '香港', 'Hong Kong', 'San Francisco', 'New York', 'Seattle', 'London', 'Tokyo', '硅谷', '美国', '日本']) },
+  { id: 'overseas', zh: '海外', en: 'Overseas', addToken: '', patterns: compilePatterns(['新加坡', 'Singapore', 'San Francisco', 'New York', 'Seattle', 'London', 'Tokyo', '硅谷', '美国', '日本', '台湾', '台北', '澳门']) },
 ]
 
 const SKIP_RAW_CITY_RE = /^(?:中国|国内|全国|不限|未注明|其他|其它|china|nationwide|anywhere|multiple|unknown|tbd)$/iu
@@ -720,8 +722,7 @@ export function resolvePrimaryCity(rawLocation = '', locale = 'zh') {
   }
 }
 
-function resolveTargetCitySet(goal = '', searchTerms = []) {
-  const tokens = extractTargetCities(goal, searchTerms, '')
+function tokensToCityIdSet(tokens = []) {
   const ids = new Set()
   for (const tok of tokens) {
     const rule = resolveCityRule(tok)
@@ -739,6 +740,13 @@ function resolveTargetCitySet(goal = '', searchTerms = []) {
     }
   }
   return ids
+}
+
+function resolveTargetCitySet(goal = '', searchTerms = [], extraTargetCities = []) {
+  const goalCityIds = tokensToCityIdSet(extractTargetCities(goal, searchTerms, ''))
+  const extraCityIds = tokensToCityIdSet(extractTargetCities('', [], '', extraTargetCities))
+  const targetCityIds = new Set([...goalCityIds, ...extraCityIds])
+  return { goalCityIds, extraCityIds, targetCityIds }
 }
 
 const SENIOR_TITLE_RE = /(?:资深|专家|首席|架构师|负责人|总监|主管|合伙人|VP|Head of|Lead|Tech Lead|Staff|Principal|Senior|Sr\.|Director|Architect|P7|P8|P9|3-1|3-2|T10|T11|T12)/iu
@@ -1309,6 +1317,7 @@ export function computeInsightsV3({
   receipts = [],
   goal = '',
   searchTerms = [],
+  targetCities = [],
   jdCount = 0,
   titleOnlyCount = 0,
   jdCompanyCount = 0,
@@ -1466,6 +1475,8 @@ export function computeInsightsV3({
   let staleResumeEvalCount = 0
   let matchedResumeEvalCount = 0
   let lastEvaluatedMs = NaN
+  let readyTopCount = 0
+  let readyGoodCount = 0
   const readyIds = []
   const missingProofIds = []
   const levelGapIds = []
@@ -1550,6 +1561,8 @@ export function computeInsightsV3({
         && isCurrentResumeMatch
       if (canApplyReady) {
         readyIds.push(job.id)
+        if (tier === 'top') readyTopCount += 1
+        else if (tier === 'good') readyGoodCount += 1
       } else {
         levelGapIds.push(job.id)
       }
@@ -1593,7 +1606,7 @@ export function computeInsightsV3({
       text: g.text,
       jobCount: g.jobIds.length,
       companyCount: g.companies.size,
-      jobIds: g.jobIds.slice(0, 100),
+      jobIds: g.jobIds.slice(0, INSIGHTS_ID_CAP),
     })
     if (recurringMissingProofs.length >= 5) break
   }
@@ -1603,7 +1616,7 @@ export function computeInsightsV3({
     .map(h => {
       const cleanedText = cleanResumeHighlightText(h.text, 120)
       if (!cleanedText || cleanedText.length < 8) return null
-      return { id: h.id, text: cleanedText, jobCount: h.jobIds.length, jobIds: h.jobIds.slice(0, 100) }
+      return { id: h.id, text: cleanedText, jobCount: h.jobIds.length, jobIds: h.jobIds.slice(0, INSIGHTS_ID_CAP) }
     })
     .filter(Boolean)
     .sort((a, b) => (b.jobCount - a.jobCount) || a.id.localeCompare(b.id))
@@ -1626,11 +1639,11 @@ export function computeInsightsV3({
   const engagedReceiptJobIds = new Set(
     (Array.isArray(receipts) ? receipts : []).map(r => r?.opportunityId).filter(Boolean),
   )
-  const targetCityIds = resolveTargetCitySet(goal, searchTerms)
+  const { goalCityIds, extraCityIds, targetCityIds } = resolveTargetCitySet(goal, searchTerms, targetCities)
   const hasCityFilter = targetCityIds.size > 0
   const locById = new Map(LOCATION_RULES.map(l => [l.id, l]))
 
-  const FUNNEL_ID_LIMIT = 300
+  const FUNNEL_ID_LIMIT = INSIGHTS_ID_CAP
   const funnelEvaluatedIds = []
   const unscreenedIds = []
   const funnelTopIds = []
@@ -1669,11 +1682,11 @@ export function computeInsightsV3({
 
     if (isJobStale14d) {
       stale14dCount += 1
-      if (stale14dIds.length < 100) stale14dIds.push(job.id)
+      if (stale14dIds.length < INSIGHTS_ID_CAP) stale14dIds.push(job.id)
     }
     if (isPostSeed7d) {
       openedPostSeed7d += 1
-      if (openedPostSeed7dIds.length < 100) openedPostSeed7dIds.push(job.id)
+      if (openedPostSeed7dIds.length < INSIGHTS_ID_CAP) openedPostSeed7dIds.push(job.id)
       const dk = dayKeyInUtc(openedMs)
       postSeedByDay.set(dk, (postSeedByDay.get(dk) || 0) + 1)
     }
@@ -1687,7 +1700,7 @@ export function computeInsightsV3({
         newFit7dCount += 1
         const compLabel = String(job.company || '').trim() || (isEn ? 'Unknown' : '未知公司')
         newFit7dCompanies.add(compLabel)
-        if (newFit7dIds.length < 100) newFit7dIds.push(job.id)
+        if (newFit7dIds.length < INSIGHTS_ID_CAP) newFit7dIds.push(job.id)
       }
     } else if (unscreenedIds.length < FUNNEL_ID_LIMIT) {
       unscreenedIds.push(job.id)
@@ -1730,15 +1743,15 @@ export function computeInsightsV3({
     if (Number.isFinite(openedMs)) {
       compEntry.openAgesDays.push(Math.max(0, (nowMs - openedMs) / DAY_MS))
     }
-    if (compEntry.allIds.length < 100) compEntry.allIds.push(job.id)
+    if (compEntry.allIds.length < INSIGHTS_ID_CAP) compEntry.allIds.push(job.id)
     if (evaluated) {
       compEntry.evaluatedCount += 1
       if (isTop) {
         compEntry.topCount += 1
-        if (compEntry.topIds.length < 100) compEntry.topIds.push(job.id)
+        if (compEntry.topIds.length < INSIGHTS_ID_CAP) compEntry.topIds.push(job.id)
       } else if (isGood) {
         compEntry.goodCount += 1
-        if (compEntry.goodIds.length < 100) compEntry.goodIds.push(job.id)
+        if (compEntry.goodIds.length < INSIGHTS_ID_CAP) compEntry.goodIds.push(job.id)
       } else if (isStretch) {
         compEntry.stretchCount += 1
       }
@@ -1780,15 +1793,15 @@ export function computeInsightsV3({
         cityFitMap.set(city.id, cityEntry)
       }
       cityEntry.openNow += 1
-      if (cityEntry.allIds.length < 100) cityEntry.allIds.push(job.id)
+      if (cityEntry.allIds.length < INSIGHTS_ID_CAP) cityEntry.allIds.push(job.id)
       if (evaluated) {
         cityEntry.evaluatedCount += 1
         if (isTop) {
           cityEntry.topCount += 1
-          if (cityEntry.topIds.length < 100) cityEntry.topIds.push(job.id)
+          if (cityEntry.topIds.length < INSIGHTS_ID_CAP) cityEntry.topIds.push(job.id)
         } else if (isGood) {
           cityEntry.goodCount += 1
-          if (cityEntry.goodIds.length < 100) cityEntry.goodIds.push(job.id)
+          if (cityEntry.goodIds.length < INSIGHTS_ID_CAP) cityEntry.goodIds.push(job.id)
         }
       }
     }
@@ -1810,7 +1823,7 @@ export function computeInsightsV3({
   const companyFitItems = [...companyFitMap.values()]
     .map(c => {
       const fitCount = c.topCount + c.goodCount
-      const fitJobIds = [...c.topIds, ...c.goodIds].slice(0, 100)
+      const fitJobIds = [...c.topIds, ...c.goodIds].slice(0, INSIGHTS_ID_CAP)
       const pulseInfo = companyPulseByKey.get(c.company.toLowerCase()) || null
       const canReportClosed = pulseInfo
         ? pulseInfo.closed28d !== null
@@ -1879,12 +1892,13 @@ export function computeInsightsV3({
         label: c.label,
         addToken: c.addToken,
         isTarget: c.isTarget,
+        addedViaTargetCities: Boolean(!goalCityIds.has(c.id) && extraCityIds.has(c.id)),
         openNow: c.openNow,
         evaluatedCount: c.evaluatedCount,
         topCount: c.topCount,
         goodCount: c.goodCount,
         fitCount,
-        fitJobIds: [...c.topIds, ...c.goodIds].slice(0, 100),
+        fitJobIds: [...c.topIds, ...c.goodIds].slice(0, INSIGHTS_ID_CAP),
         allJobIds: c.allIds,
       }
     })
@@ -1924,7 +1938,7 @@ export function computeInsightsV3({
       highSeniorPull: Boolean(s.highSeniorPull),
       missingProofJobCount: missingProofSkillJobs.get(s.id)?.size ?? 0,
       evidenceTitle: s.matchedEvidence?.[0]?.title || '',
-      jobIds: Array.isArray(s.jobIds) ? s.jobIds.slice(0, 100) : [],
+      jobIds: Array.isArray(s.jobIds) ? s.jobIds.slice(0, INSIGHTS_ID_CAP) : [],
     }))
   const skillMaxCount = Math.max(1, ...skillBarItems.map(s => s.count))
 
@@ -1952,6 +1966,8 @@ export function computeInsightsV3({
     goodCount: funnelGoodCount,
     fitCount: funnelTopCount + funnelGoodCount,
     readyCount: readyIds.length,
+    readyTopCount,
+    readyGoodCount,
     missingProofCount: missingProofIds.length,
     levelGapCount: levelGapIds.length,
     openedPostSeed7d,
@@ -1964,9 +1980,9 @@ export function computeInsightsV3({
     postSeed7dSeries,
     evaluatedIds: funnelEvaluatedIds,
     fitIds: funnelFitIds,
-    readyIds: readyIds.slice(0, 100),
-    missingProofIds: missingProofIds.slice(0, 100),
-    levelGapIds: levelGapIds.slice(0, 100),
+    readyIds: readyIds.slice(0, INSIGHTS_ID_CAP),
+    missingProofIds: missingProofIds.slice(0, INSIGHTS_ID_CAP),
+    levelGapIds: levelGapIds.slice(0, INSIGHTS_ID_CAP),
     newFit7dIds,
     unscreenedIds,
   }
@@ -1992,7 +2008,7 @@ export function computeInsightsV3({
       skillLabel: workGem.label,
       jobCount: workGem.count,
       evidenceTitle: workGem.matchedEvidence?.[0]?.title || workGem.label,
-      jobIds: (workGem.jobIds ?? []).slice(0, 100),
+      jobIds: (workGem.jobIds ?? []).slice(0, INSIGHTS_ID_CAP),
     }
   } else if ((topMissingQuote && totalD2 >= 6) || missingProofIds.length >= 3) {
     nextAction = {
@@ -2001,7 +2017,7 @@ export function computeInsightsV3({
       quoteText: topMissingQuote?.text || '',
       jobCount: topMissingQuote ? topMissingQuote.jobCount : missingProofIds.length,
       companyCount: topMissingQuote?.companyCount || 0,
-      jobIds: topMissingQuote ? topMissingQuote.jobIds : missingProofIds.slice(0, 100),
+      jobIds: topMissingQuote ? topMissingQuote.jobIds : missingProofIds.slice(0, INSIGHTS_ID_CAP),
     }
   } else if (newFit7dIds.length > 0) {
     nextAction = {
@@ -2009,12 +2025,12 @@ export function computeInsightsV3({
       jobCount: newFit7dIds.length,
       companyCount: newFit7dCompanies.size,
       companies: [...newFit7dCompanies].slice(0, 3),
-      jobIds: newFit7dIds.slice(0, 100),
+      jobIds: newFit7dIds.slice(0, INSIGHTS_ID_CAP),
     }
   } else if (levelGapIds.length >= 5 && levelGapRatio >= 0.15) {
-    nextAction = { kind: 'level_gap_focus', jobCount: levelGapIds.length, jobIds: levelGapIds.slice(0, 100) }
+    nextAction = { kind: 'level_gap_focus', jobCount: levelGapIds.length, jobIds: levelGapIds.slice(0, INSIGHTS_ID_CAP) }
   } else if (readyIds.length > 0) {
-    nextAction = { kind: 'ready_to_apply', readyCount: readyIds.length, jobIds: readyIds.slice(0, 100) }
+    nextAction = { kind: 'ready_to_apply', readyCount: readyIds.length, jobIds: readyIds.slice(0, INSIGHTS_ID_CAP) }
   } else {
     nextAction = { kind: 'need_eval', evaluatedCount, jdCount, staleOnly: totalD2 === 0 && staleResumeEvalCount > 0 }
   }
@@ -2044,9 +2060,9 @@ export function computeInsightsV3({
       readyCount: readyIds.length,
       missingProofCount: missingProofIds.length,
       levelGapCount: levelGapIds.length,
-      readyIds: readyIds.slice(0, 100),
-      missingProofIds: missingProofIds.slice(0, 100),
-      levelGapIds: levelGapIds.slice(0, 100),
+      readyIds: readyIds.slice(0, INSIGHTS_ID_CAP),
+      missingProofIds: missingProofIds.slice(0, INSIGHTS_ID_CAP),
+      levelGapIds: levelGapIds.slice(0, INSIGHTS_ID_CAP),
       staleResumeEvalCount,
       recurringMissingProofs,
     },
@@ -2128,6 +2144,7 @@ export function analyzeMarketCorpus({
   evidence = [],
   goal = '',
   searchTerms = [],
+  targetCities = [],
   history = [],
   scope = 'target',
   locale = 'zh',
@@ -2657,6 +2674,7 @@ export function analyzeMarketCorpus({
       receipts,
       goal,
       searchTerms,
+      targetCities,
       jdCount,
       titleOnlyCount,
       jdCompanyCount,

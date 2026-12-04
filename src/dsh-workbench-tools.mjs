@@ -311,6 +311,7 @@ export async function readMarketInsightsFromHost({
     evidence: shareableEvidence,
     goal: control?.config?.goal ?? '',
     searchTerms: control?.config?.searchTerms ?? [],
+    targetCities: control?.config?.targetCities ?? [],
     history: control?.marketHistory ?? [],
     scope: targetScope,
     locale: loc,
