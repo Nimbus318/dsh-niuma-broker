@@ -1778,7 +1778,7 @@
     "scopeAll": "All Roles",
     "scopeHelpAria": "How matching roles are filtered",
     "scopeHelpTitle": "How Matching Roles works",
-    "scopeHelpBody": "\"Matching Roles\" includes roles where AI confirmed the direction fits your goal, plus unreviewed roles whose title or keywords closely match your goal.",
+    "scopeHelpBody": "\"Matching Roles\" filters open roles by both your target direction and target cities (including unspecified locations): ① AI-reviewed direction matches, plus ② unreviewed roles whose title or keywords closely match your goal.",
     "updatedAt": "Updated {time}",
     "refreshData": "Refresh",
     "refreshingData": "Refreshing…",

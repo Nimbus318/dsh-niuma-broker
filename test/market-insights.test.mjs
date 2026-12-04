@@ -2384,3 +2384,72 @@ test('unusedLines excludes education, GPA, scholarships, and award segments', as
   assert.equal(unusedTexts.some(t => /GPA|奖学金|ACM|清华|本科/.test(t)), false, `Education/GPA/award must NOT appear in unusedLines: ${unusedTexts.join(' | ')}`)
   assert.equal(unusedTexts.some(t => t.includes('日常周报')), true, 'Uncited work bullet still appears in unusedLines')
 })
+
+test('scope target filters Band 1 metrics by targetCities while keeping off-target cities in Band 3 cityFit', async () => {
+  const { createHash } = await import('node:crypto')
+  const { segmentTextForRubric } = await import('../src/triage-rubric.mjs')
+  const resumeText = '- 主导大规模 Kubernetes GPU 调度器研发，提升在线推理与异构算力调度效率。'
+  const snapshotHash = createHash('sha256')
+    .update(segmentTextForRubric(resumeText, 'R').numberedText)
+    .digest('hex')
+    .slice(0, 12)
+  const jdText = '负责分布式推理框架、Kubernetes GPU 集群调度与 Go 服务研发，3 年以上基础设施经验。'
+  const makeEvaluatedJob = (id, location, tier = 'top') => ({
+    id,
+    company: `Co-${id}`,
+    title: 'AI Infra 资深工程师',
+    location,
+    jd: jdText,
+    firstSeenAt: '2026-11-20T00:00:00Z',
+    verifiedAt: '2026-12-03T00:00:00Z',
+    match: {
+      zone: 'rubric_v2',
+      tier,
+      evaluatedAt: '2026-12-03T06:00:00Z',
+      rubric: { D: 3, E: 2, L: 2, incomplete: false, snapshotHash, resumeId: 'r-city', jdEvidence: [], resumeEvidence: [] },
+    },
+  })
+
+  const corpus = [
+    ...Array.from({ length: 4 }, (_, i) => makeEvaluatedJob(`sh-${i}`, '上海', 'top')),
+    makeEvaluatedJob('bj-hz-1', '北京 / 杭州', 'good'),
+    ...Array.from({ length: 3 }, (_, i) => makeEvaluatedJob(`hz-only-${i}`, '杭州', 'top')),
+    makeEvaluatedJob('sz-only-1', '深圳', 'good'),
+  ]
+
+  const before = analyzeMarketCorpus({
+    opportunities: corpus,
+    resumeText,
+    goal: '上海 / 北京 AI 基础设施资深工程师',
+    searchTerms: ['AI Infra'],
+    targetCities: [],
+    scope: 'target',
+    locale: 'zh',
+    nowMs: Date.parse('2026-12-04T00:00:00Z'),
+    basisResume: { id: 'r-city', title: '基础简历' },
+  })
+  assert.equal(before.activeCount, 5, 'Before adding 杭州: only 上海 + 北京/杭州 count inside target scope')
+  assert.equal(before.v3.blockerBreakdown.readyCount, 5)
+  const hzBefore = before.v3.cityFit.items.find(c => c.id === 'hangzhou')
+  assert.equal(hzBefore?.fitCount, 4, 'Band 3 still discovers all 4 杭州 fit jobs (3 hz-only + 1 bj-hz)')
+  assert.equal(hzBefore?.isTarget, false)
+  assert.equal(before.v3.cityFit.offTargetHighlight?.id, 'hangzhou')
+
+  const after = analyzeMarketCorpus({
+    opportunities: corpus,
+    resumeText,
+    goal: '上海 / 北京 AI 基础设施资深工程师',
+    searchTerms: ['AI Infra'],
+    targetCities: ['杭州'],
+    scope: 'target',
+    locale: 'zh',
+    nowMs: Date.parse('2026-12-04T00:00:00Z'),
+    basisResume: { id: 'r-city', title: '基础简历' },
+  })
+  assert.equal(after.activeCount, 8, 'Adding 杭州 unlocks the 3 杭州-only roles into target scope (5 -> 8)')
+  assert.equal(after.v3.blockerBreakdown.readyCount, 8)
+  const hzAfter = after.v3.cityFit.items.find(c => c.id === 'hangzhou')
+  assert.equal(hzAfter?.fitCount, 4)
+  assert.equal(hzAfter?.isTarget, true)
+  assert.equal(hzAfter?.addedViaTargetCities, true)
+})

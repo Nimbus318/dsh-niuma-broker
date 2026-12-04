@@ -749,6 +749,37 @@ function resolveTargetCitySet(goal = '', searchTerms = [], extraTargetCities = [
   return { goalCityIds, extraCityIds, targetCityIds }
 }
 
+const LOC_RULE_BY_ID = new Map(LOCATION_RULES.map(l => [l.id, l]))
+
+function extractJobCityEntries(job, locale = 'zh') {
+  const isEn = locale === 'en'
+  const feats = extractJobMarketFeatures(job)
+  const cities = []
+  if (feats.locations.size > 0) {
+    for (const lid of feats.locations) {
+      const rule = LOC_RULE_BY_ID.get(lid)
+      if (!rule) continue
+      cities.push({
+        id: rule.id,
+        label: isEn ? rule.en : rule.zh,
+        addToken: isEn && rule.id === 'remote' ? 'Remote' : rule.addToken,
+      })
+    }
+    return cities
+  }
+  const primary = resolvePrimaryCity(job?.location || '', locale)
+  if (primary) cities.push(primary)
+  return cities
+}
+
+function jobMatchesTargetCities(job, targetCityIds, locale = 'zh') {
+  if (!targetCityIds || targetCityIds.size === 0) return true
+  const cities = extractJobCityEntries(job, locale)
+  // Unspecified / nationwide listings stay eligible under target-city filtering.
+  if (cities.length === 0) return true
+  return cities.some(c => targetCityIds.has(c.id))
+}
+
 const SENIOR_TITLE_RE = /(?:资深|专家|首席|架构师|负责人|总监|主管|合伙人|VP|Head of|Lead|Tech Lead|Staff|Principal|Senior|Sr\.|Director|Architect|P7|P8|P9|3-1|3-2|T10|T11|T12)/iu
 
 const featureCache = new Map()
@@ -1334,6 +1365,7 @@ function extractQuoteClusterKeys(rawQuote = '', dynamicPatterns = []) {
 
 export function computeInsightsV3({
   cohort = [],
+  cityCohort = null,
   openVisibleJobs = null,
   dismissedIds = null,
   allRawOpportunities = [],
@@ -1671,7 +1703,6 @@ export function computeInsightsV3({
   )
   const { goalCityIds, extraCityIds, targetCityIds } = resolveTargetCitySet(goal, searchTerms, targetCities)
   const hasCityFilter = targetCityIds.size > 0
-  const locById = new Map(LOCATION_RULES.map(l => [l.id, l]))
 
   const FUNNEL_ID_LIMIT = INSIGHTS_ID_CAP
   const funnelEvaluatedIds = []
@@ -1782,28 +1813,23 @@ export function computeInsightsV3({
       } else if (isGood) {
         compEntry.goodCount += 1
         if (compEntry.goodIds.length < INSIGHTS_ID_CAP) compEntry.goodIds.push(job.id)
-      } else if (isStretch) {
+    } else if (isStretch) {
         compEntry.stretchCount += 1
       }
     }
+  }
 
-    const feats = extractJobMarketFeatures(job)
-    const jobCities = []
-    if (feats.locations.size > 0) {
-      for (const lid of feats.locations) {
-        const rule = locById.get(lid)
-        if (!rule) continue
-        jobCities.push({
-          id: rule.id,
-          label: isEn ? rule.en : rule.zh,
-          addToken: isEn && rule.id === 'remote' ? 'Remote' : rule.addToken,
-        })
-      }
-    } else {
-      const primary = resolvePrimaryCity(job.location || '', locale)
-      if (primary) jobCities.push(primary)
-    }
+  const cityCohortList = Array.isArray(cityCohort) ? cityCohort : cohortList
+  let cityCohortHasEvaluated = false
+  for (const job of cityCohortList) {
+    if (!job?.id) continue
+    const evaluated = isEvaluatedJob(job)
+    const tier = evaluated ? job.match?.tier : ''
+    const isTop = tier === 'top'
+    const isGood = tier === 'good'
+    if (evaluated) cityCohortHasEvaluated = true
 
+    const jobCities = extractJobCityEntries(job, locale)
     for (const city of jobCities) {
       let cityEntry = cityFitMap.get(city.id)
       if (!cityEntry) {
@@ -1933,7 +1959,7 @@ export function computeInsightsV3({
       }
     })
     .sort((a, b) => (
-      cohortHasEvaluated
+      cityCohortHasEvaluated
         ? (b.fitCount - a.fitCount) || (b.topCount - a.topCount) || (b.openNow - a.openNow) || a.label.localeCompare(b.label)
         : (b.openNow - a.openNow) || a.label.localeCompare(b.label)
     ))
@@ -1941,7 +1967,7 @@ export function computeInsightsV3({
 
   const cityMaxBar = Math.max(
     1,
-    ...cityFitItems.map(c => (cohortHasEvaluated ? c.fitCount : c.openNow)),
+    ...cityFitItems.map(c => (cityCohortHasEvaluated ? c.fitCount : c.openNow)),
   )
 
   const offTargetHighlight = hasCityFilter
@@ -1949,7 +1975,7 @@ export function computeInsightsV3({
       !c.isTarget
       && Boolean(c.addToken)
       && c.id !== 'overseas'
-      && (cohortHasEvaluated ? c.fitCount >= 3 : c.openNow >= 10)
+      && (cityCohortHasEvaluated ? c.fitCount >= 3 : c.openNow >= 10)
     )) || null)
     : null
 
@@ -2128,7 +2154,7 @@ export function computeInsightsV3({
       items: cityFitItems,
       totalCities: cityFitMap.size,
       hasCityFilter,
-      hasEvaluated: cohortHasEvaluated,
+      hasEvaluated: cityCohortHasEvaluated,
       maxBarValue: cityMaxBar,
       offTargetHighlight,
     },
@@ -2194,15 +2220,25 @@ export function analyzeMarketCorpus({
     .map(t => String(t || '').trim().toLowerCase())
     .filter(Boolean)
 
+  const { targetCityIds } = resolveTargetCitySet(goal, searchTerms, targetCities)
   let cohort = activeJobs
+  let cityDiscoveryCohort = activeJobs
   let fallbackToAll = false
   let qualifyingCount = hasGoal ? activeJobs.length : 0
   if (scope === 'target') {
     if (hasGoal) {
       const relevant = activeJobs.filter(job => isTargetRelevantJob(job, true))
-      qualifyingCount = relevant.length
-      if (relevant.length >= 4) {
+      const cityMatched = targetCityIds.size > 0
+        ? relevant.filter(job => jobMatchesTargetCities(job, targetCityIds, locale))
+        : relevant
+      // Keep city discovery across all direction-relevant roles so off-target cities remain discoverable.
+      cityDiscoveryCohort = relevant.length >= 4 ? relevant : activeJobs
+      qualifyingCount = cityMatched.length
+      if (cityMatched.length >= 4) {
+        cohort = cityMatched
+      } else if (relevant.length >= 4) {
         cohort = relevant
+        fallbackToAll = true
       } else {
         cohort = activeJobs
         fallbackToAll = true
@@ -2352,6 +2388,7 @@ export function analyzeMarketCorpus({
         const hay = `${job.title || ''} ${(job.jd || '').slice(0, 600)}`.toLowerCase()
         if (!lowerTerms.some(term => hay.includes(term))) continue
       }
+      if (!jobMatchesTargetCities(job, targetCityIds, locale)) continue
     }
     const dk = dayKeyInUtc(closedMs)
     dailyClosed.set(dk, (dailyClosed.get(dk) || 0) + 1)
@@ -2691,6 +2728,7 @@ export function analyzeMarketCorpus({
     fingerprint,
     v3: computeInsightsV3({
       cohort,
+      cityCohort: cityDiscoveryCohort,
       openVisibleJobs: activeJobs,
       dismissedIds: dismissedSet,
       allRawOpportunities: rawPool,

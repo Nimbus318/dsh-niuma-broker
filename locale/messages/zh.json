@@ -1778,7 +1778,7 @@
     "scopeAll": "全部岗位",
     "scopeHelpAria": "查看对口岗位筛选说明",
     "scopeHelpTitle": "「对口岗位」怎么筛选",
-    "scopeHelpBody": "「对口岗位」会从全部在招岗位里筛出两类：① AI 已细看且方向对口的；② AI 还没来得及看，但标题或关键词和你的求职目标接近的岗位。",
+    "scopeHelpBody": "「对口岗位」会按你设定的方向与目标城市（含不限地点）筛选两类岗位：① AI 已细看且方向对口的；② AI 还没来得及看，但标题或关键词接近目标的岗位。",
     "updatedAt": "更新于 {time}",
     "refreshData": "刷新数据",
     "refreshingData": "刷新中…",
