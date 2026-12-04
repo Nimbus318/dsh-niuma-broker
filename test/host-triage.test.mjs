@@ -575,7 +575,7 @@ test('mergeBoards drops zero-overlap patrol noise, closes >=14d unseen unprotect
   const after1 = await readProfileDiskState(join(dir, 'career-broker'))
   const byId1 = new Map(after1.opportunities.map(o => [o.id, o]))
 
-  assert.equal(byId1.has('jd:social:NEWZERO'), false, 'Zero-overlap incoming noise must be dropped before insertion')
+  assert.equal(byId1.has('jd:social:NEWZERO'), true, 'Zero-overlap incoming observation is preserved cleanly for future goal edits')
   assert.equal(byId1.has('jd:social:NEWHIT'), true, 'Relevant incoming posting must be admitted')
   assert.ok(byId1.get('jd:social:OLDUNSEEN').closedAt, '>=14d unseen unprotected domestic job must be closed')
   assert.equal(byId1.get('jd:social:RECENT').closedAt, undefined, 'Recently seen domestic job must stay open')

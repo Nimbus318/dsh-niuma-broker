@@ -1,27 +1,33 @@
+import { PLACE_RULES, resolveCityTokenToId } from './location-normalize.mjs'
+
+export const REMOTE_CITY_ALIASES = new Set(['远程', 'remote', '居家办公'])
+
 export const CITY_ALIAS_GROUPS = [
-  ['上海', 'shanghai'],
-  ['北京', 'beijing'],
-  ['深圳', 'shenzhen'],
-  ['杭州', 'hangzhou'],
-  ['广州', 'guangzhou'],
-  ['成都', 'chengdu'],
-  ['南京', 'nanjing'],
-  ['苏州', 'suzhou'],
-  ['武汉', 'wuhan'],
-  ['西安', 'xian', "xi'an"],
-  ['厦门', 'xiamen'],
-  ['重庆', 'chongqing'],
-  ['珠海', 'zhuhai'],
-  ['香港', 'hong kong', '新界', '九龙', '港岛', '香港岛', 'new territories', 'kowloon', 'hong kong island'],
-  ['新加坡', 'singapore'],
+  ...PLACE_RULES.map(rule => {
+    const out = []
+    const seen = new Set()
+    const push = val => {
+      if (typeof val !== 'string') return
+      const low = val.trim().toLowerCase()
+      if (!low || seen.has(low)) return
+      seen.add(low)
+      out.push(low)
+    }
+    push(rule.addToken)
+    push(rule.zh)
+    push(rule.en)
+    for (const a of rule.aliases || []) push(a)
+    if (rule.id === 'hongkong') push('九龙')
+    return out
+  }),
   ['远程', 'remote', '居家办公'],
 ]
 
-export const REMOTE_CITY_ALIASES = new Set(['远程', 'remote', '居家办公'])
-const ALL_CITY_ALIASES = CITY_ALIAS_GROUPS.flat().sort((a, b) => b.length - a.length)
+const ALL_CITY_ALIASES = [...new Set(CITY_ALIAS_GROUPS.flat())].sort((a, b) => b.length - a.length)
 
 const NEGATION_OR_QUALIFIER_RE = /(?:不考虑|不要|不去|不想去|暂不|排除|除了|非|避免|别推|不看|出差|常驻外|外派|not\s+|no\s+|except\s+|exclude\s+|avoid\s+)/iu
-const POSITIVE_STAY_PREFIX_RE = /^(?:想留|想在|只在|只看|意向|目标|期望|base|based\s+in)\s*/iu
+const PAST_HISTORY_CITY_RE = /(?:以前|之前|此前|曾经|曾在|过去|原先|worked|lived|previously|formerly)/iu
+const POSITIVE_STAY_PREFIX_RE = /^(?:想留|想在|只在|只看|意向|目标|期望|寻找|在|去|到|找|看|优先|base|based\s+in|in|at|for|looking\s+for|seeking|prefer|want|target)\s*/iu
 
 export function containsCityToken(textLower, alias) {
   if (alias === '九龙') return /九龙(?!(?:坡|湖|山|镇|村|关))/u.test(textLower)
@@ -131,7 +137,11 @@ function normalizeSearchTerms(raw = []) {
 }
 
 const CLAUSE_SPLIT_RE = /[,，。；;!\n]+/u
-const TOKEN_SPLIT_RE = /[/|、\s和与及]+/u
+const TOKEN_SPLIT_RE = /[/|、\s和与及或]+/u
+
+function isAmbiguousCityContext(clause = '') {
+  return /(?:业务群|事业群|事业部|部门|分公司|子公司|办事处)/u.test(clause)
+}
 
 function analyzeGoalClauses(goalText) {
   const cleanGoal = String(goalText || '').trim()
@@ -154,10 +164,13 @@ function analyzeGoalClauses(goalText) {
     }
     if (matchedInClause.length === 0) continue
 
-    if (NEGATION_OR_QUALIFIER_RE.test(clause)) {
+    if (NEGATION_OR_QUALIFIER_RE.test(clause) || PAST_HISTORY_CITY_RE.test(clause) || isAmbiguousCityContext(clause)) {
       for (const city of matchedInClause) {
+        const kind = /(?:出差|外派|常驻外)/u.test(clause)
+          ? 'travel_or_ambiguous_city'
+          : (NEGATION_OR_QUALIFIER_RE.test(clause) ? 'negated_city' : 'ambiguous_city')
         reviewNotes.push({
-          kind: /(?:出差|外派|常驻外)/u.test(clause) ? 'travel_or_ambiguous_city' : 'negated_city',
+          kind,
           city,
           clause,
         })
@@ -165,26 +178,11 @@ function analyzeGoalClauses(goalText) {
       continue
     }
 
-    // Also inspect structural leading location prefix (e.g. "上海 / 北京 / 远程的 AI Infra...")
-    const stripped = clause.replace(POSITIVE_STAY_PREFIX_RE, '')
-    const headSegment = stripped.includes('的') ? stripped.slice(0, stripped.indexOf('的')).trim() : stripped
-    const segments = headSegment.split(TOKEN_SPLIT_RE).map(s => s.trim()).filter(Boolean)
-    const leadingPositive = segments.length > 0 && segments.every(seg => Boolean(resolveKnownCityOrRemote(seg)))
-
-    if (leadingPositive || clauses.length === 1) {
-      for (const city of matchedInClause) {
-        if (city === '远程') remoteAllowed = true
-        else if (!positiveCities.includes(city)) positiveCities.push(city)
-      }
-    } else {
-      for (const city of matchedInClause) {
-        if (POSITIVE_STAY_PREFIX_RE.test(clause)) {
-          if (city === '远程') remoteAllowed = true
-          else if (!positiveCities.includes(city)) positiveCities.push(city)
-        } else {
-          reviewNotes.push({ kind: 'ambiguous_city', city, clause })
-        }
-      }
+    // Clauses with no negation/past/travel/orgUnit qualifiers express positive city intent
+    // (e.g. "上海 / 北京 / 远程的...", "上海技术美术，方向是...", "找上海或杭州的...").
+    for (const city of matchedInClause) {
+      if (city === '远程') remoteAllowed = true
+      else if (!positiveCities.includes(city)) positiveCities.push(city)
     }
   }
 
@@ -192,8 +190,11 @@ function analyzeGoalClauses(goalText) {
 }
 
 function resolveKnownCityOrRemote(seg) {
-  const low = String(seg || '').trim().replace(/市$/u, '').toLowerCase()
-  if (!low) return ''
+  const clean = String(seg || '').trim().replace(/市$/u, '')
+  if (!clean) return ''
+  const id = resolveCityTokenToId(clean)
+  if (id === 'remote') return '远程'
+  const low = clean.toLowerCase()
   const group = CITY_ALIAS_GROUPS.find(g => g.includes(low))
   return group ? group[0] : ''
 }

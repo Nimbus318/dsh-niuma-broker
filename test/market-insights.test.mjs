@@ -9,7 +9,6 @@ import { createFetchHarness } from './_fetch-harness.mjs'
 import {
   INSIGHTS_METHOD_VERSION,
   analyzeMarketCorpus,
-  appendCityToGoal,
   extractDynamicJdTerms,
   extractJobMarketFeatures,
   normalizeMarketInsightReport,
@@ -109,7 +108,7 @@ test('analyzeMarketCorpus computes 3-way coverage (covered / in_work_only / gap)
         occurredAt: '2026-11-21T06:00:00.000Z',
       },
     ],
-    goal: '上海 AI Infra 与 Agent 平台资深工程师',
+    goal: '上海 / 北京 AI Infra 与 Agent 平台资深工程师',
     searchTerms: ['AI Infra', 'Agent'],
     history: priorHistory,
     scope: 'target',
@@ -323,7 +322,9 @@ test('host exposes live marketRadar, generates market-insight report, and purges
 
   const before = await getState()
   assert.ok(before.marketRadar)
-  assert.equal(before.marketRadar.target.activeCount, 4)
+  assert.equal(before.marketRadar.target.activeCount, 2)
+  assert.equal(before.marketRadar.target.fallbackToAll, false)
+  assert.equal(before.marketRadar.all.activeCount, 4)
   assert.ok(before.marketRadar.target.coverageSummary.hiddenGemSkills.some(s => s.id === 'sandbox_microvm'))
 
   const gen = await act({ action: 'market-insight', scope: 'target', force: true })
@@ -1349,14 +1350,7 @@ test('v3 countable charts compute funnel, companyFit, normalized cityFit off-tar
     assert.equal(row.text.includes('## 核心技能'), false, `should strip embedded heading from "${row.text}"`)
   }
 
-  // 6. appendCityToGoal inserts cleanly into city runs, dedupes bilingual aliases, and resolvePrimaryCity normalizes HK subregions & remote
-  assert.equal(appendCityToGoal('上海 / 北京 AI Infra', '杭州'), '上海 / 北京 / 杭州 AI Infra')
-  assert.equal(appendCityToGoal('上海 / 北京 / 远程的 AI 基础设施与 Agent 平台资深工程师', '杭州'), '上海 / 北京 / 杭州 / 远程的 AI 基础设施与 Agent 平台资深工程师')
-  assert.equal(appendCityToGoal('AI Infra', '杭州'), 'AI Infra · 杭州')
-  assert.equal(appendCityToGoal('上海 / 北京 AI Infra · 杭州', '杭州市'), '上海 / 北京 AI Infra · 杭州')
-  assert.equal(appendCityToGoal('Shanghai / Beijing AI Infra', '上海'), 'Shanghai / Beijing AI Infra')
-  assert.equal(appendCityToGoal('AI Infra · 远程', 'Remote'), 'AI Infra · 远程')
-  assert.equal(appendCityToGoal('', '杭州'), '杭州')
+  // 6. resolvePrimaryCity normalizes HK subregions & remote cleanly
   assert.equal(resolvePrimaryCity('Hybrid, Shanghai')?.id, 'shanghai')
   assert.equal(resolvePrimaryCity('远程 北京')?.id, 'beijing')
   assert.equal(resolvePrimaryCity('Remote')?.id, 'remote')
@@ -1510,7 +1504,7 @@ test('dynamic JD audit fixes: isolates duties/boilerplate, preserves credentials
   assert.equal(enLabels.includes('Excel'), true)
   assert.equal(enLabels.includes('NetSuite'), true)
 
-  // 4. fallbackToAll preserves honest qualifyingCount (e.g. 1/10) & linear-time Chinese suffix trim
+  // 4. Honest small-sample counts (no fallbackToAll swap) & linear-time Chinese suffix trim
   const fallbackPool = Array.from({ length: 10 }, (_, idx) => ({
     id: `fb-${idx}`,
     company: `Co${idx}`,
@@ -1523,9 +1517,9 @@ test('dynamic JD audit fixes: isolates duties/boilerplate, preserves credentials
     },
   }))
   const fbRes = analyzeMarketCorpus({ opportunities: fallbackPool, goal: 'Go Engineer', scope: 'target', locale: 'zh' })
-  assert.equal(fbRes.fallbackToAll, true)
+  assert.equal(fbRes.fallbackToAll, false)
   assert.equal(fbRes.qualifyingCount, 1)
-  assert.equal(fbRes.activeCount, 10)
+  assert.equal(fbRes.activeCount, 1)
 
   const t0 = Date.now()
   extractDynamicJdTerms(`任职要求：\n1、精通${'标准'.repeat(300)}；\n2、熟悉 CPA。`)
@@ -1648,10 +1642,10 @@ test('dynamic JD audit fixes: isolates duties/boilerplate, preserves credentials
   await harness.call('POST', '/api/career-agent/action', { action: 'review', id: eid41, decision: 'approve', shareable: false })
   assert.equal((await harness.call('GET', '/api/career-agent/state')).data.marketRadar?.reports?.all, null)
 
-  // b) Empty goal reports qualifyingCount=0
+  // b) Empty goal reports qualifyingCount=0 without fallbackToAll swap
   const noGoalRes = analyzeMarketCorpus({ opportunities: fallbackPool, goal: '', searchTerms: [], scope: 'target', locale: 'zh' })
   assert.equal(noGoalRes.hasGoal, false)
-  assert.equal(noGoalRes.fallbackToAll, true)
+  assert.equal(noGoalRes.fallbackToAll, false)
   assert.equal(noGoalRes.qualifyingCount, 0)
 
   // c) Bracketed 【公司介绍】 & duty-only sections with 熟悉 GDPR never leak; About Us -> Minimum Qualifications works

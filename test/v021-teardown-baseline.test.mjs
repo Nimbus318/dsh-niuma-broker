@@ -80,11 +80,10 @@ test('Wave 0 baseline: Distributed title leakage, orgUnit location leak, and sma
     },
   }
   const baseFeats = extractJobMarketFeatures(hzDistributedJob)
-  // WAVE 2 CONTRACT: baseFeats.locations.has('remote') must become false and only hangzhou remains.
   assert.equal(baseFeats.locations.has('hangzhou'), true)
-  assert.equal(baseFeats.locations.has('remote'), true, 'Baseline bug reproduces: Distributed in title leaks remote')
+  assert.equal(baseFeats.locations.has('remote'), false, 'Wave 2: Distributed in title must NEVER leak remote')
 
-  // Reproduce 49 -> 51 vs expected 4 -> 51 when 45 Hangzhou-only Distributed jobs exist
+  // Reproduce fixed 4 -> 51 progression when 45 Hangzhou-only Distributed jobs exist
   const mixedWithDistributed = [
     ...Array.from({ length: 4 }, (_, i) => ({
       id: `sh-base-${i}`,
@@ -122,23 +121,24 @@ test('Wave 0 baseline: Distributed title leakage, orgUnit location leak, and sma
     scope: 'target',
     basisResume: { id: 'r-base', title: 'Base' },
   })
-  // WAVE 2 CONTRACT: beforeHz.activeCount === 4 && afterHz.activeCount === 51 (currently reproduces 49 -> 51!)
-  assert.equal(beforeHz.activeCount, 49, 'Baseline bug reproduces: 45 Hangzhou-only jobs leaked via Distributed title')
+  assert.equal(beforeHz.activeCount, 4, 'Wave 2: only 4 Shanghai jobs are in target before adding Hangzhou')
   assert.equal(afterHz.activeCount, 51)
   assert.equal(afterHz.v3.cityFit.items.find(c => c.id === 'hangzhou')?.fitCount, 47)
+  assert.equal(beforeHz.v3.cityFit.items.find(c => c.id === 'hangzhou')?.marginalAddCount, 47)
 
-  // 1b. Concatenated orgUnit location leak ("上海 · 北京业务群" currently hits both shanghai & beijing)
+  // 1b. Separated orgUnit metadata ("北京业务群") never leaks into job locations
   const orgUnitLeak = extractJobMarketFeatures({
     id: 'org-leak-1',
     title: '平台开发工程师',
-    location: '上海 · 北京业务群',
+    location: '上海',
+    rawLocation: '上海',
+    orgUnit: '北京业务群',
     jd: jdText,
   })
-  // WAVE 2 CONTRACT: structured ingestion separates orgUnit from location so only shanghai matches.
   assert.equal(orgUnitLeak.locations.has('shanghai'), true)
-  assert.equal(orgUnitLeak.locations.has('beijing'), true, 'Baseline bug reproduces: orgUnit string pollutes location')
+  assert.equal(orgUnitLeak.locations.has('beijing'), false, 'Wave 2: orgUnit stays separate from location')
 
-  // 2. Small-sample fallbackToAll swaps 1 Shanghai match -> 16 readyIds including 15 Hangzhou jobs!
+  // 2. Small-sample target cohort stays strictly 1 / 1 (never swaps in 15 off-target Hangzhou jobs!)
   const fallbackJobs = [
     {
       id: 'fb-sh-1',
@@ -172,25 +172,25 @@ test('Wave 0 baseline: Distributed title leakage, orgUnit location leak, and sma
     scope: 'target',
     basisResume: { id: 'r-base', title: 'Base' },
   })
-  // WAVE 2 CONTRACT: fallbackToAll removed; activeCount === 1, readyCount === 1, readyIds === ['fb-sh-1']
   assert.equal(fbRes.qualifyingCount, 1)
-  assert.equal(fbRes.fallbackToAll, true, 'Baseline bug reproduces: fallbackToAll swaps target cohort')
-  assert.equal(fbRes.v3.blockerBreakdown.readyCount, 16)
+  assert.equal(fbRes.fallbackToAll, false, 'Wave 2: fallbackToAll removed')
+  assert.equal(fbRes.activeCount, 1)
+  assert.equal(fbRes.v3.blockerBreakdown.readyCount, 1)
+  assert.deepEqual(fbRes.v3.blockerBreakdown.readyIds, ['fb-sh-1'])
 
   // Suppress unused warning on profile import until Wave 2/3 extends triage baseline assertions cleanly
   assert.ok(resolveCachedJobMatch(null, hzDistributedJob, profile, 'zh'))
 })
 
 test('Wave 0 baseline: negated goal extraction, trend cohort collision, and stale city report fingerprint', () => {
-  // 3. Negated free-text goal "不考虑北京" currently extracts beijing as targetCity!
+  // 3. Negated free-text goal "不考虑北京" must NEVER become positive targetCity!
   const negProfile = buildPatrolSearchProfile({
     resumeText: '- 5 年 Kubernetes 调度研发经验',
     goal: '想找 Kubernetes GPU 调度工程师，不考虑北京',
     searchTerms: ['Kubernetes'],
     targetCities: [],
   })
-  // WAVE 1/2 CONTRACT: structured SearchIntent must not treat negated "不考虑北京" as positive includeCity!
-  assert.equal(negProfile.targetCities.includes('北京'), true, 'Baseline bug reproduces: negated prose parsed as positive target city')
+  assert.equal(negProfile.targetCities.includes('北京'), false, 'Wave 2: negated prose must not become positive target city')
 
   // 4. Upgrading/changing city filter collides with legacy methodVersion=2 baseline to fabricate skill surge!
   const jdK8s = '负责 Kubernetes 多集群 GPU 算力调度，要求 3 年以上云原生经验。'

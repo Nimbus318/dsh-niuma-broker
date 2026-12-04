@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto'
 import { uiLanguageDirective } from './i18n/prompt.mjs'
 import { CN_PROVIDERS } from './host-provenance.mjs'
-import { CITY_ALIAS_GROUPS, SAVED_STAGE_SET, appendCityToGoal } from './jobs-deck.mjs'
-import { extractTargetCities } from './job-triage.mjs'
-export { appendCityToGoal }
+import { SAVED_STAGE_SET } from './jobs-deck.mjs'
+import { PLACE_RULE_BY_ID, normalizeJobLocation, resolveCityTokenToId, resolvePrimaryCity } from './location-normalize.mjs'
+import { normalizeSearchIntent } from './search-intent.mjs'
+import { classifyLocationFit, classifyRoleFit, queryJobs } from './job-query.mjs'
+export { resolvePrimaryCity }
 import { isNonExperienceResumeLine } from './resume-apply.mjs'
 import { RESUME_SNAPSHOT_MAX_CHARS, segmentTextForRubric } from './triage-rubric.mjs'
 
@@ -640,146 +642,6 @@ const ROLE_CLUSTERS = [
   compiled: compilePatterns(cluster.titleTerms),
 }))
 
-const LOCATION_RULES = [
-  { id: 'shanghai', zh: '上海', en: 'Shanghai', addToken: '上海', patterns: compilePatterns(['上海', 'Shanghai']) },
-  { id: 'beijing', zh: '北京', en: 'Beijing', addToken: '北京', patterns: compilePatterns(['北京', 'Beijing']) },
-  { id: 'shenzhen', zh: '深圳', en: 'Shenzhen', addToken: '深圳', patterns: compilePatterns(['深圳', 'Shenzhen']) },
-  { id: 'hangzhou', zh: '杭州', en: 'Hangzhou', addToken: '杭州', patterns: compilePatterns(['杭州', 'Hangzhou']) },
-  { id: 'guangzhou', zh: '广州', en: 'Guangzhou', addToken: '广州', patterns: compilePatterns(['广州', 'Guangzhou']) },
-  { id: 'chengdu', zh: '成都', en: 'Chengdu', addToken: '成都', patterns: compilePatterns(['成都', 'Chengdu']) },
-  { id: 'nanjing', zh: '南京', en: 'Nanjing', addToken: '南京', patterns: compilePatterns(['南京', 'Nanjing']) },
-  { id: 'suzhou', zh: '苏州', en: 'Suzhou', addToken: '苏州', patterns: compilePatterns(['苏州', 'Suzhou']) },
-  { id: 'wuhan', zh: '武汉', en: 'Wuhan', addToken: '武汉', patterns: compilePatterns(['武汉', 'Wuhan']) },
-  { id: 'xian', zh: '西安', en: "Xi'an", addToken: '西安', patterns: compilePatterns(['西安', 'Xian', "Xi'an"]) },
-  { id: 'chongqing', zh: '重庆', en: 'Chongqing', addToken: '重庆', patterns: compilePatterns(['重庆', 'Chongqing']) },
-  { id: 'tianjin', zh: '天津', en: 'Tianjin', addToken: '天津', patterns: compilePatterns(['天津', 'Tianjin']) },
-  { id: 'xiamen', zh: '厦门', en: 'Xiamen', addToken: '厦门', patterns: compilePatterns(['厦门', 'Xiamen']) },
-  { id: 'hefei', zh: '合肥', en: 'Hefei', addToken: '合肥', patterns: compilePatterns(['合肥', 'Hefei']) },
-  { id: 'changsha', zh: '长沙', en: 'Changsha', addToken: '长沙', patterns: compilePatterns(['长沙', 'Changsha']) },
-  { id: 'hongkong', zh: '香港', en: 'Hong Kong', addToken: '香港', patterns: compilePatterns(['香港', 'Hong Kong', '新界', /九龙(?!(?:坡|湖|山|镇|村|关))/iu, '港岛', '香港岛', 'New Territories', 'Kowloon', 'Hong Kong Island']) },
-  { id: 'remote', zh: '远程 / 混合', en: 'Remote / Hybrid', addToken: '远程', patterns: compilePatterns(['远程', '居家办公', 'Remote', 'Hybrid', '混合办公', 'Distributed']) },
-  { id: 'overseas', zh: '海外', en: 'Overseas', addToken: '', patterns: compilePatterns(['新加坡', 'Singapore', 'San Francisco', 'New York', 'Seattle', 'London', 'Tokyo', '硅谷', '美国', '日本', '台湾', '台北', '澳门']) },
-]
-
-const SKIP_RAW_CITY_RE = /^(?:中国|国内|全国|不限|未注明|其他|其它|china|nationwide|anywhere|multiple|unknown|tbd)$/iu
-const PROVINCE_PREFIX_RE = /^(?:中国|国内|广东省?|浙江省?|江苏省?|四川省?|湖北省?|陕西省?|福建省?|安徽省?|湖南省?|山东省?|河南省?)[·/\-\s]*/u
-
-function resolveCityRule(text = '') {
-  const clean = String(text || '').trim()
-  if (!clean) return null
-  for (const rule of LOCATION_RULES) {
-    if (matchesAny(clean, rule.patterns)) return rule
-  }
-  return null
-}
-
-/**
- * Normalizes messy location strings ("北京市", "Hybrid, Shanghai", "远程 北京") into one clean city bucket.
- * Specific cities always take priority over generic "Remote / Hybrid" tags.
- */
-export function resolvePrimaryCity(rawLocation = '', locale = 'zh') {
-  const isEn = locale === 'en'
-  const raw = String(rawLocation || '').trim()
-  if (!raw) return null
-  const parts = raw
-    .split(/[\/,，、;；|·\s]+/u)
-    .map(p => p.replace(PROVINCE_PREFIX_RE, '').replace(/市$/u, '').trim())
-    .filter(p => p && !SKIP_RAW_CITY_RE.test(p))
-  let remoteHit = null
-  for (const part of parts) {
-    const rule = resolveCityRule(part)
-    if (!rule) continue
-    if (rule.id !== 'remote') {
-      return {
-        id: rule.id,
-        label: isEn ? rule.en : rule.zh,
-        addToken: rule.addToken,
-      }
-    }
-    if (!remoteHit) {
-      remoteHit = {
-        id: rule.id,
-        label: isEn ? rule.en : rule.zh,
-        addToken: isEn ? 'Remote' : rule.addToken,
-      }
-    }
-  }
-  const specificFallback = LOCATION_RULES.find(r => r.id !== 'remote' && matchesAny(raw, r.patterns))
-  if (specificFallback) {
-    return {
-      id: specificFallback.id,
-      label: isEn ? specificFallback.en : specificFallback.zh,
-      addToken: specificFallback.addToken,
-    }
-  }
-  if (remoteHit) return remoteHit
-  const first = parts[0] || ''
-  if (!first || first.length > 12 || SKIP_RAW_CITY_RE.test(first)) return null
-  return {
-    id: `city:${first.toLowerCase()}`,
-    label: first,
-    addToken: first,
-  }
-}
-
-function tokensToCityIdSet(tokens = []) {
-  const ids = new Set()
-  for (const tok of tokens) {
-    const rule = resolveCityRule(tok)
-    if (rule) {
-      ids.add(rule.id)
-      continue
-    }
-    const low = String(tok || '').trim().toLowerCase().replace(/市$/u, '')
-    const group = CITY_ALIAS_GROUPS.find(g => g.includes(low))
-    if (group?.[0]) {
-      const groupedRule = resolveCityRule(group[0])
-      ids.add(groupedRule ? groupedRule.id : `city:${group[0]}`)
-    } else if (low) {
-      ids.add(`city:${low}`)
-    }
-  }
-  return ids
-}
-
-function resolveTargetCitySet(goal = '', searchTerms = [], extraTargetCities = []) {
-  const goalCityIds = tokensToCityIdSet(extractTargetCities(goal, searchTerms, ''))
-  const extraCityIds = tokensToCityIdSet(extractTargetCities('', [], '', extraTargetCities))
-  const targetCityIds = new Set([...goalCityIds, ...extraCityIds])
-  return { goalCityIds, extraCityIds, targetCityIds }
-}
-
-const LOC_RULE_BY_ID = new Map(LOCATION_RULES.map(l => [l.id, l]))
-
-function extractJobCityEntries(job, locale = 'zh') {
-  const isEn = locale === 'en'
-  const feats = extractJobMarketFeatures(job)
-  const cities = []
-  if (feats.locations.size > 0) {
-    for (const lid of feats.locations) {
-      const rule = LOC_RULE_BY_ID.get(lid)
-      if (!rule) continue
-      cities.push({
-        id: rule.id,
-        label: isEn ? rule.en : rule.zh,
-        addToken: isEn && rule.id === 'remote' ? 'Remote' : rule.addToken,
-      })
-    }
-    return cities
-  }
-  const primary = resolvePrimaryCity(job?.location || '', locale)
-  if (primary) cities.push(primary)
-  return cities
-}
-
-function jobMatchesTargetCities(job, targetCityIds, locale = 'zh') {
-  if (!targetCityIds || targetCityIds.size === 0) return true
-  const cities = extractJobCityEntries(job, locale)
-  // Unspecified / nationwide listings stay eligible under target-city filtering.
-  if (cities.length === 0) return true
-  return cities.some(c => targetCityIds.has(c.id))
-}
-
 const SENIOR_TITLE_RE = /(?:资深|专家|首席|架构师|负责人|总监|主管|合伙人|VP|Head of|Lead|Tech Lead|Staff|Principal|Senior|Sr\.|Director|Architect|P7|P8|P9|3-1|3-2|T10|T11|T12)/iu
 
 const featureCache = new Map()
@@ -795,11 +657,13 @@ export function extractJobMarketFeatures(job) {
   const id = String(job?.id || '')
   const title = String(job?.title || '')
   const jd = String(job?.jd || '')
-  const location = String(job?.location || '')
+  const location = String(job?.rawLocation ?? job?.location ?? '')
+  const workMode = String(job?.workMode || '')
   const contentHash = createHash('sha256')
     .update(title).update('\0')
     .update(jd).update('\0')
-    .update(location)
+    .update(location).update('\0')
+    .update(workMode)
     .digest('hex')
     .slice(0, 24)
   const cacheKey = id ? `${id}|${contentHash}|${job?.jdPreview ? '1' : '0'}|${job?.verifiedAt || ''}` : ''
@@ -825,11 +689,9 @@ export function extractJobMarketFeatures(job) {
     }
   }
 
-  const locations = new Set()
-  const locText = `${location} ${title}`
-  for (const loc of LOCATION_RULES) {
-    if (matchesAny(locText, loc.patterns)) locations.add(loc.id)
-  }
+  const normLoc = normalizeJobLocation(job)
+  const locations = new Set(normLoc.cityIds)
+  if (normLoc.locationKind === 'remote_only' || normLoc.isRemote) locations.add('remote')
 
   const dynamicTerms = isFullJdJob(job) ? extractDynamicJdTerms(jd) : new Map()
 
@@ -1159,20 +1021,6 @@ export function extractDynamicJdTerms(jdText = '') {
   return extractDynamicTermsFromLines(activeLines, { usingExplicitReq })
 }
 
-function isTargetRelevantJob(job, hasGoal) {
-  if (!hasGoal) return true
-  if (job?.match?.zone === 'rubric_v2' && job?.match?.rubric && job.match.rubric.incomplete !== true) {
-    return Number(job.match.rubric.D ?? 0) >= 2
-  }
-  const score = Number(job?.match?.score ?? 0)
-  const tier = job?.match?.tier
-  const keywordHits = Array.isArray(job?.matches) ? job.matches.length : 0
-  if (tier === 'top' || tier === 'good') return true
-  if (score >= 52) return true
-  if (keywordHits > 0 && score >= 42) return true
-  return false
-}
-
 function parseIsoMs(value) {
   if (!value) return NaN
   const ms = Date.parse(value)
@@ -1377,9 +1225,11 @@ export function computeInsightsV3({
   coverageSummary = null,
   topSkills = [],
   receipts = [],
+  intent = null,
   goal = '',
   searchTerms = [],
   targetCities = [],
+  querySummary = null,
   jdCount = 0,
   titleOnlyCount = 0,
   jdCompanyCount = 0,
@@ -1701,8 +1551,15 @@ export function computeInsightsV3({
   const engagedReceiptJobIds = new Set(
     (Array.isArray(receipts) ? receipts : []).map(r => r?.opportunityId).filter(Boolean),
   )
-  const { goalCityIds, extraCityIds, targetCityIds } = resolveTargetCitySet(goal, searchTerms, targetCities)
-  const hasCityFilter = targetCityIds.size > 0
+  const goalOnlyIntent = normalizeSearchIntent(null, { goal, searchTerms, targetCities: [] })
+  const goalParsedCityIds = new Set(
+    goalOnlyIntent.includeCities.map(resolveCityTokenToId).filter(Boolean),
+  )
+  const activeQuery = querySummary || queryJobs(
+    Array.isArray(cityCohort) ? cityCohort : (Array.isArray(cohort) ? cohort : []),
+    { intent, goal, searchTerms, targetCities, resumeText, basisResume, locale },
+  )
+  const hasCityFilter = activeQuery.hasLocationFilter
 
   const FUNNEL_ID_LIMIT = INSIGHTS_ID_CAP
   const funnelEvaluatedIds = []
@@ -1820,48 +1677,11 @@ export function computeInsightsV3({
   }
 
   const cityCohortList = Array.isArray(cityCohort) ? cityCohort : cohortList
-  let cityCohortHasEvaluated = false
+  const cityJobById = new Map()
   for (const job of cityCohortList) {
-    if (!job?.id) continue
-    const evaluated = isEvaluatedJob(job)
-    const tier = evaluated ? job.match?.tier : ''
-    const isTop = tier === 'top'
-    const isGood = tier === 'good'
-    if (evaluated) cityCohortHasEvaluated = true
-
-    const jobCities = extractJobCityEntries(job, locale)
-    for (const city of jobCities) {
-      let cityEntry = cityFitMap.get(city.id)
-      if (!cityEntry) {
-        cityEntry = {
-          id: city.id,
-          label: city.label,
-          addToken: city.addToken,
-          isTarget: !hasCityFilter || targetCityIds.has(city.id),
-          openNow: 0,
-          evaluatedCount: 0,
-          topCount: 0,
-          goodCount: 0,
-          topIds: [],
-          goodIds: [],
-          allIds: [],
-        }
-        cityFitMap.set(city.id, cityEntry)
-      }
-      cityEntry.openNow += 1
-      if (cityEntry.allIds.length < INSIGHTS_ID_CAP) cityEntry.allIds.push(job.id)
-      if (evaluated) {
-        cityEntry.evaluatedCount += 1
-        if (isTop) {
-          cityEntry.topCount += 1
-          if (cityEntry.topIds.length < INSIGHTS_ID_CAP) cityEntry.topIds.push(job.id)
-        } else if (isGood) {
-          cityEntry.goodCount += 1
-          if (cityEntry.goodIds.length < INSIGHTS_ID_CAP) cityEntry.goodIds.push(job.id)
-        }
-      }
-    }
+    if (job?.id) cityJobById.set(job.id, job)
   }
+  const cityCohortHasEvaluated = cityCohortList.some(isEvaluatedJob)
 
   const targetTopQuota = Math.ceil(FUNNEL_ID_LIMIT * 0.65)
   const takeTop = Math.min(funnelTopIds.length, Math.max(targetTopQuota, FUNNEL_ID_LIMIT - funnelGoodIds.length))
@@ -1940,42 +1760,68 @@ export function computeInsightsV3({
     ...companyFitItems.map(c => (cohortHasEvaluated ? c.fitCount : c.openNow)),
   )
 
-  const cityFitItems = [...cityFitMap.values()]
-    .map(c => {
-      const fitCount = c.topCount + c.goodCount
+  const cityFitItems = (activeQuery.cityBreakdown ?? [])
+    .map(bucket => {
+      let evaluatedCount = 0
+      let topCount = 0
+      let goodCount = 0
+      const topIds = []
+      const goodIds = []
+      for (const jid of bucket.totalIds) {
+        const job = cityJobById.get(jid)
+        if (!job || !isEvaluatedJob(job)) continue
+        evaluatedCount += 1
+        if (job.match?.tier === 'top') {
+          topCount += 1
+          if (topIds.length < INSIGHTS_ID_CAP) topIds.push(jid)
+        } else if (job.match?.tier === 'good') {
+          goodCount += 1
+          if (goodIds.length < INSIGHTS_ID_CAP) goodIds.push(jid)
+        }
+      }
+      const fitJobIds = bucket.verifiedIds.length > 0 || bucket.candidateIds.length > 0
+        ? [...bucket.verifiedIds, ...bucket.candidateIds].slice(0, INSIGHTS_ID_CAP)
+        : [...topIds, ...goodIds].slice(0, INSIGHTS_ID_CAP)
       return {
-        id: c.id,
-        label: c.label,
-        addToken: c.addToken,
-        isTarget: c.isTarget,
-        addedViaTargetCities: Boolean(!goalCityIds.has(c.id) && extraCityIds.has(c.id)),
-        openNow: c.openNow,
-        evaluatedCount: c.evaluatedCount,
-        topCount: c.topCount,
-        goodCount: c.goodCount,
-        fitCount,
-        fitJobIds: [...c.topIds, ...c.goodIds].slice(0, INSIGHTS_ID_CAP),
-        allJobIds: c.allIds,
+        id: bucket.id,
+        label: bucket.label,
+        addToken: bucket.addToken,
+        isTarget: bucket.isTarget,
+        addedViaTargetCities: Boolean(bucket.isTarget && !goalParsedCityIds.has(bucket.id)),
+        openNow: bucket.totalIds.length,
+        evaluatedCount,
+        topCount,
+        goodCount,
+        fitCount: bucket.fitCount,
+        verifiedCount: bucket.verifiedCount,
+        candidateCount: bucket.candidateCount,
+        marginalAddCount: bucket.marginalAddCount,
+        marginalAddIds: bucket.marginalAddIds.slice(0, INSIGHTS_ID_CAP),
+        verifiedIds: bucket.verifiedIds.slice(0, INSIGHTS_ID_CAP),
+        candidateIds: bucket.candidateIds.slice(0, INSIGHTS_ID_CAP),
+        fitJobIds,
+        allJobIds: bucket.totalIds.slice(0, INSIGHTS_ID_CAP),
       }
     })
     .sort((a, b) => (
-      cityCohortHasEvaluated
-        ? (b.fitCount - a.fitCount) || (b.topCount - a.topCount) || (b.openNow - a.openNow) || a.label.localeCompare(b.label)
-        : (b.openNow - a.openNow) || a.label.localeCompare(b.label)
+      (b.fitCount - a.fitCount)
+      || (b.marginalAddCount - a.marginalAddCount)
+      || (b.topCount - a.topCount)
+      || (b.openNow - a.openNow)
+      || a.label.localeCompare(b.label)
     ))
-    .slice(0, 10)
+    .slice(0, 12)
 
   const cityMaxBar = Math.max(
     1,
-    ...cityFitItems.map(c => (cityCohortHasEvaluated ? c.fitCount : c.openNow)),
+    ...cityFitItems.map(c => (c.fitCount || c.openNow)),
   )
 
   const offTargetHighlight = hasCityFilter
     ? (cityFitItems.find(c => (
       !c.isTarget
       && Boolean(c.addToken)
-      && c.id !== 'overseas'
-      && (cityCohortHasEvaluated ? c.fitCount >= 3 : c.openNow >= 10)
+      && (cityCohortHasEvaluated ? (c.marginalAddCount >= 3 || c.fitCount >= 3) : (c.marginalAddCount >= 1 || c.openNow >= 10))
     )) || null)
     : null
 
@@ -2152,11 +1998,15 @@ export function computeInsightsV3({
     },
     cityFit: {
       items: cityFitItems,
-      totalCities: cityFitMap.size,
+      totalCities: activeQuery.cityBreakdown?.length ?? cityFitItems.length,
       hasCityFilter,
       hasEvaluated: cityCohortHasEvaluated,
       maxBarValue: cityMaxBar,
       offTargetHighlight,
+      nationwideCount: activeQuery.nationwideIds.length,
+      unspecifiedCount: activeQuery.unspecifiedIds.length,
+      nationwideIds: activeQuery.nationwideIds.slice(0, INSIGHTS_ID_CAP),
+      unspecifiedIds: activeQuery.unspecifiedIds.slice(0, INSIGHTS_ID_CAP),
     },
     skillBars: {
       items: skillBarItems,
@@ -2198,6 +2048,7 @@ export function analyzeMarketCorpus({
   receipts = [],
   resumeText = '',
   evidence = [],
+  intent = null,
   goal = '',
   searchTerms = [],
   targetCities = [],
@@ -2215,38 +2066,20 @@ export function analyzeMarketCorpus({
     job => job && !job.closedAt && job.feedback?.status !== 'dismissed',
   )
   const rawPool = Array.isArray(allRawOpportunities) ? allRawOpportunities : activeJobs
-  const hasGoal = Boolean(String(goal || '').trim() || (Array.isArray(searchTerms) && searchTerms.length > 0))
-  const lowerTerms = (Array.isArray(searchTerms) ? searchTerms : [])
-    .map(t => String(t || '').trim().toLowerCase())
-    .filter(Boolean)
-
-  const { targetCityIds } = resolveTargetCitySet(goal, searchTerms, targetCities)
-  let cohort = activeJobs
-  let cityDiscoveryCohort = activeJobs
-  let fallbackToAll = false
-  let qualifyingCount = hasGoal ? activeJobs.length : 0
-  if (scope === 'target') {
-    if (hasGoal) {
-      const relevant = activeJobs.filter(job => isTargetRelevantJob(job, true))
-      const cityMatched = targetCityIds.size > 0
-        ? relevant.filter(job => jobMatchesTargetCities(job, targetCityIds, locale))
-        : relevant
-      // Keep city discovery across all direction-relevant roles so off-target cities remain discoverable.
-      cityDiscoveryCohort = relevant.length >= 4 ? relevant : activeJobs
-      qualifyingCount = cityMatched.length
-      if (cityMatched.length >= 4) {
-        cohort = cityMatched
-      } else if (relevant.length >= 4) {
-        cohort = relevant
-        fallbackToAll = true
-      } else {
-        cohort = activeJobs
-        fallbackToAll = true
-      }
-    } else {
-      fallbackToAll = true
-    }
-  }
+  const q = queryJobs(activeJobs, {
+    intent,
+    goal,
+    searchTerms,
+    targetCities,
+    resumeText,
+    basisResume,
+    locale,
+  })
+  const hasGoal = q.hasRoleGoal || q.hasLocationFilter
+  const fallbackToAll = false
+  const cohort = scope === 'target' && hasGoal ? q.targetJobs : q.allOpenJobs
+  const cityDiscoveryCohort = q.hasRoleGoal ? q.roleFitJobs : q.allOpenJobs
+  const qualifyingCount = hasGoal ? q.targetJobs.length : 0
 
   const personal = extractPersonalSkillCoverage({ resumeText, evidence })
   const skillCounts = new Map()
@@ -2381,14 +2214,15 @@ export function analyzeMarketCorpus({
     if (activeBoardSet && job.sourceId && job.provider !== 'manual' && job.sourceId !== 'manual' && job.oneOff !== true && !activeBoardSet.has(job.sourceId)) continue
     const closedMs = parseIsoMs(job.closedAt)
     if (!Number.isFinite(closedMs) || closedMs < cutoff14d) continue
-    if (scope === 'target' && !fallbackToAll && hasGoal) {
-      if (job.match) {
-        if (!isTargetRelevantJob(job, true)) continue
-      } else if (lowerTerms.length > 0) {
-        const hay = `${job.title || ''} ${(job.jd || '').slice(0, 600)}`.toLowerCase()
-        if (!lowerTerms.some(term => hay.includes(term))) continue
-      }
-      if (!jobMatchesTargetCities(job, targetCityIds, locale)) continue
+    if (scope === 'target' && hasGoal) {
+      const roleFit = classifyRoleFit(job, {
+        searchTerms: q.intent.searchTerms,
+        roleSummary: q.intent.roleSummary,
+        hasRoleGoal: q.hasRoleGoal,
+      })
+      if (q.hasRoleGoal && roleFit.status !== 'verified' && roleFit.status !== 'candidate') continue
+      const locFit = classifyLocationFit(job, { intent: q.intent, locale })
+      if (q.hasLocationFilter && locFit.status !== 'matched') continue
     }
     const dk = dayKeyInUtc(closedMs)
     dailyClosed.set(dk, (dailyClosed.get(dk) || 0) + 1)
@@ -2650,14 +2484,21 @@ export function analyzeMarketCorpus({
       activeSnapshot: historyByDate.get(dateKey)?.activeCount ?? null,
     }))
 
-  const locById = new Map(LOCATION_RULES.map(l => [l.id, l]))
   const locations = [...locationCounts.entries()]
     .map(([id, count]) => {
-      const spec = locById.get(id)
-      if (!spec) return null
+      let label = ''
+      if (id === 'remote') {
+        label = isEn ? 'Remote' : '远程'
+      } else if (PLACE_RULE_BY_ID.has(id)) {
+        const spec = PLACE_RULE_BY_ID.get(id)
+        label = isEn ? spec.en : spec.zh
+      } else if (id.startsWith('city:')) {
+        label = id.slice(5)
+      }
+      if (!label) return null
       return {
         id,
-        label: isEn ? spec.en : spec.zh,
+        label,
         count,
         pct: Math.round((count / Math.max(1, cohort.length)) * 100),
       }
@@ -2688,8 +2529,17 @@ export function analyzeMarketCorpus({
 
   return {
     scope,
+    intent: q.intent,
     fallbackToAll,
     qualifyingCount,
+    verifiedCount: q.verifiedIds.length,
+    candidateCount: q.candidateIds.length,
+    verifiedIds: q.verifiedIds.slice(0, INSIGHTS_ID_CAP),
+    candidateIds: q.candidateIds.slice(0, INSIGHTS_ID_CAP),
+    nationwideCount: q.nationwideIds.length,
+    unspecifiedCount: q.unspecifiedIds.length,
+    nationwideIds: q.nationwideIds.slice(0, INSIGHTS_ID_CAP),
+    unspecifiedIds: q.unspecifiedIds.slice(0, INSIGHTS_ID_CAP),
     hasGoal,
     activeCount: cohort.length,
     totalActiveCount: activeJobs.length,
@@ -2740,9 +2590,11 @@ export function analyzeMarketCorpus({
       coverageSummary,
       topSkills,
       receipts,
+      intent: q.intent,
       goal,
       searchTerms,
       targetCities,
+      querySummary: q,
       jdCount,
       titleOnlyCount,
       jdCompanyCount,

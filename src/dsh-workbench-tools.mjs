@@ -130,6 +130,9 @@ export function formatInsightsToolPayload(rawData, { scope = 'target', focus = '
     isTarget: Boolean(c.isTarget),
     openNow: Number(c.openNow ?? 0),
     fitCount: Number(c.fitCount ?? 0),
+    verifiedCount: Number(c.verifiedCount ?? 0),
+    candidateCount: Number(c.candidateCount ?? 0),
+    marginalAddCount: Number(c.marginalAddCount ?? 0),
     topCount: Number(c.topCount ?? 0),
     sampleJobIds: (Array.isArray(c.fitJobIds) && c.fitJobIds.length > 0 ? c.fitJobIds : (c.allJobIds || [])).slice(0, 6),
   }))
@@ -156,6 +159,8 @@ export function formatInsightsToolPayload(rawData, { scope = 'target', focus = '
       hiringScope: String(config.hiringScope || 'both'),
       hasGoal: Boolean(primary?.hasGoal),
       fallbackToAll: Boolean(primary?.fallbackToAll),
+      verifiedCount: Number(primary?.verifiedCount ?? 0),
+      candidateCount: Number(primary?.candidateCount ?? 0),
       basisResume: basisResume ? { id: basisResume.id, title: basisResume.title } : null,
     },
     marketPulse: {
@@ -309,6 +314,7 @@ export async function readMarketInsightsFromHost({
     watchResults: control?.watch?.results ?? [],
     resumeText,
     evidence: shareableEvidence,
+    intent: control?.intent ?? control?.config?.intent ?? null,
     goal: control?.config?.goal ?? '',
     searchTerms: control?.config?.searchTerms ?? [],
     targetCities: control?.config?.targetCities ?? [],

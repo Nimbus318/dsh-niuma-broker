@@ -5,7 +5,7 @@ import {
   resolveSessionProjects, SESSION_SOURCE, WORKSPACE_SCOPE_PREFIX,
 } from './watch.mjs'
 import { companyHiringBoards, findNamedCompanyBoards, hiringScopesFromText, parseBoardInput } from './company-boards.mjs'
-import { buildPatrolSearchProfile, rankPendingOpportunitiesBm25f, resolveCachedJobMatch } from './job-triage.mjs'
+import { buildPatrolSearchProfile, resolveCachedJobMatch } from './job-triage.mjs'
 import { analyzeMarketCorpus, recordMarketHistorySnapshot, shouldAutoRefreshMarketInsight } from './market-insights.mjs'
 import {
   normalizeRecordingList, normalizeRecordingNotice, normalizeRecordingSource,
@@ -592,6 +592,7 @@ export function createHostWatch(deps) {
                   receipts: next.receipts ?? [],
                   resumeText: snapshotResumeText,
                   evidence: shareableEvidence,
+                  intent: next.intent ?? next.config.intent ?? null,
                   goal: next.config.goal,
                   searchTerms: next.config.searchTerms,
                   targetCities: next.config.targetCities,
@@ -607,6 +608,7 @@ export function createHostWatch(deps) {
                   receipts: next.receipts ?? [],
                   resumeText: snapshotResumeText,
                   evidence: shareableEvidence,
+                  intent: next.intent ?? next.config.intent ?? null,
                   goal: next.config.goal,
                   searchTerms: next.config.searchTerms,
                   targetCities: next.config.targetCities,
@@ -726,6 +728,7 @@ export function createHostWatch(deps) {
                   activeBoardIds: activeBoards,
                   resumeText,
                   evidence: shareableEvidence,
+                  intent: postCommitControl.intent ?? postCommitControl.config.intent ?? null,
                   goal: postCommitControl.config.goal,
                   searchTerms: postCommitControl.config.searchTerms,
                   targetCities: postCommitControl.config.targetCities,
@@ -843,7 +846,7 @@ export function indexByOpportunity(rows = []) {
 
 const DOMESTIC_STALE_MS = 14 * 24 * 60 * 60 * 1000
 
-/** Merges harvested board snapshots into `next.opportunities` while guarding protected/active items. */
+/** Merges harvested board snapshots into `next.opportunities` while decoupling observation retention from active profile intent. */
 export function mergeBoards(next, board) {
   const linked = new Set((next.receipts ?? []).map(row => row.opportunityId))
   const isProtectedOpportunity = job => Boolean(job) && (
@@ -857,22 +860,8 @@ export function mergeBoards(next, board) {
       && next.jobMatches[job.id]?.rubric?.D !== 0)
   )
   const existingIds = new Set((next.opportunities ?? []).map(job => job?.id).filter(Boolean))
-  const rawIncoming = board.opportunities ?? []
-  let admittedIncoming = rawIncoming
-  if (board.patrolProfile?.effectiveQueries?.length > 0 && rawIncoming.length > 0) {
-    const newCandidates = rawIncoming.filter(job => job?.id && !existingIds.has(job.id) && !isProtectedOpportunity(job))
-    if (newCandidates.length > 0) {
-      const bm25f = rankPendingOpportunitiesBm25f(newCandidates, board.patrolProfile, { feedbackMap: next.jobFeedback ?? {} })
-      const dropIds = new Set()
-      for (const job of newCandidates) {
-        const rawScore = bm25f.byId.get(job.id)?.bm25fRaw ?? 0
-        if (!job.jdPreview && rawScore <= 0) dropIds.add(job.id)
-      }
-      if (dropIds.size > 0) {
-        admittedIncoming = rawIncoming.filter(job => !dropIds.has(job?.id))
-      }
-    }
-  }
+  // Keep all structurally valid scraped observations so later intent/city changes never lose past board jobs.
+  const admittedIncoming = (board.opportunities ?? []).filter(job => Boolean(job?.id))
 
   const existingOpenIds = new Set(
     (next.opportunities ?? []).filter(job => job && !job.closedAt).map(job => job.id),
@@ -939,11 +928,18 @@ export function mergeBoards(next, board) {
   const terms = next.config.searchTerms.map(term => term.toLowerCase())
   const score = job => Number(isProtectedOpportunity(job)) * 1000
     + Number(!job.closedAt) * 100 + terms.filter(term => `${job.title} ${job.location}`.toLowerCase().includes(term)).length
-  next.opportunities = [...seen.values()].sort((a, b) =>
-    score(b) - score(a) || (b.verifiedAt ?? '').localeCompare(a.verifiedAt ?? '')
-  ).slice(0, 2000)
+  const MAX_RETAINED_OPPORTUNITIES = 5000
+  const ranked = [...seen.values()].sort((a, b) =>
+    score(b) - score(a) || (b.verifiedAt ?? '').localeCompare(a.verifiedAt ?? ''),
+  )
+  const retained = []
+  for (const job of ranked) {
+    if (retained.length < MAX_RETAINED_OPPORTUNITIES || isProtectedOpportunity(job)) retained.push(job)
+  }
+  next.opportunities = retained
   if (next.jobNotes) {
-    next.jobNotes = pruneJobNotes(next.jobNotes, new Set(next.opportunities.map(o => o.id)))
+    const protectedNoteIds = new Set(retained.map(o => o.id))
+    next.jobNotes = pruneJobNotes(next.jobNotes, protectedNoteIds)
   }
   return { newCount, jdChanged }
 }

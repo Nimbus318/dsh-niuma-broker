@@ -19,6 +19,7 @@ export function scoreOpportunityHeuristicWithDeps(job, profile, locale = 'zh', d
     isPeripheralRoleMention,
     locationMarkets = [],
     matchesCity,
+    localizeCity,
     cleanStr,
     isStage0HardExcluded,
     extractFactSignals,
@@ -160,8 +161,8 @@ export function scoreOpportunityHeuristicWithDeps(job, profile, locale = 'zh', d
     const matchedCity = profile.targetCities.find(city => matchesCity(locLower, city) || matchesCity(titleLower, city))
     if (matchedCity) {
       cityPts = 12
-      cityHit = matchedCity
-      cityDetail = isEn ? `Matches target city "${matchedCity}"` : `命中目标城市「${matchedCity}」`
+      cityHit = typeof localizeCity === 'function' ? localizeCity(matchedCity, locale) : matchedCity
+      cityDetail = isEn ? `Matches target city "${cityHit}"` : `命中目标城市「${cityHit}」`
     } else if (locLower.includes('remote') || locLower.includes('远程')) {
       cityPts = 8
       cityHit = isEn ? 'Remote' : '远程'

@@ -718,6 +718,7 @@ export async function apply(ctx) {
       })
       const patrolProfile = buildPatrolSearchProfile({
         resumeText: primaryResumeText,
+        intent: control.intent ?? control.config.intent ?? null,
         goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
         evidence: core.evidence,
         feedback: control.jobFeedback ?? {},
@@ -818,6 +819,7 @@ export async function apply(ctx) {
         watchResults: control.watch?.results ?? [],
         resumeText: primaryResumeText,
         evidence: core.evidence,
+        intent: control.intent ?? control.config.intent ?? null,
         goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
         history: control.marketHistory ?? [],
         scope: 'target',
@@ -831,6 +833,7 @@ export async function apply(ctx) {
         watchResults: control.watch?.results ?? [],
         resumeText: primaryResumeText,
         evidence: core.evidence,
+        intent: control.intent ?? control.config.intent ?? null,
         goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
         history: control.marketHistory ?? [],
         scope: 'all',
@@ -984,6 +987,7 @@ export async function apply(ctx) {
       : ''
     const patrolProfile = buildPatrolSearchProfile({
       resumeText,
+      intent: control.intent ?? control.config.intent ?? null,
       goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
       evidence: core.evidence,
       feedback: control.jobFeedback ?? {},
@@ -1052,6 +1056,7 @@ export async function apply(ctx) {
           watchResults: control.watch?.results ?? [],
           resumeText,
           evidence: shareableEvidence,
+          intent: control.intent ?? control.config.intent ?? null,
           goal: control.config.goal,
           searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
           history: control.marketHistory ?? [],
@@ -1196,6 +1201,7 @@ export async function apply(ctx) {
           watchResults: control.watch?.results ?? [],
           resumeText,
           evidence: core.evidence,
+          intent: control.intent ?? control.config.intent ?? null,
           goal: control.config.goal,
           searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
           history: control.marketHistory ?? [],

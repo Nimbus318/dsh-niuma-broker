@@ -6,73 +6,12 @@ export {
   normalizeTargetCitiesPatch,
   removeCityFromList,
 } from './search-intent.mjs'
-import {
-  CITY_ALIAS_GROUPS,
-  REMOTE_CITY_ALIASES,
-  containsCityToken,
-} from './search-intent.mjs'
-
 export const SPOTLIGHT_BATCH_SIZE = 6
 export const SPOTLIGHT_MAX_PER_COMPANY = 2
 export const SPOTLIGHT_DEMOTE_THRESHOLD = 3
 export const SAVED_STAGE_SET = new Set(['discovered', 'opened', 'prepared'])
 const SPOTLIGHT_ELIGIBLE_TIERS = new Set(['top', 'good', 'stretch'])
 const EXPOSURE_RETENTION_DAYS = 60
-
-const ALL_CITY_ALIASES = CITY_ALIAS_GROUPS.flat().sort((a, b) => b.length - a.length)
-
-export function appendCityToGoal(goal = '', cityToken = '') {
-  const cleanCity = String(cityToken || '').trim().replace(/市$/u, '')
-  const cleanGoal = String(goal || '').trim()
-  if (!cleanCity) return cleanGoal
-  if (!cleanGoal) return cleanCity
-  const lowCity = cleanCity.toLowerCase()
-  const aliases = CITY_ALIAS_GROUPS.find(g => g.includes(lowCity)) || [lowCity]
-  const lowGoal = cleanGoal.toLowerCase()
-  if (aliases.some(alias => containsCityToken(lowGoal, alias))) return cleanGoal
-
-  const tokenPattern = ALL_CITY_ALIASES
-    .map(a => {
-      if (a === '九龙') return '九龙(?!(?:坡|湖|山|镇|村|关))'
-      const esc = a.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
-      return /^[a-z]/iu.test(a) ? `(?<![a-z0-9])${esc}(?![a-z0-9])` : esc
-    })
-    .join('|')
-  const matchAll = [...cleanGoal.matchAll(new RegExp(tokenPattern, 'giu'))]
-  if (matchAll.length > 0) {
-    const runs = []
-    for (const m of matchAll) {
-      const tok = m[0]
-      const start = m.index ?? 0
-      const end = start + tok.length
-      const prev = runs[runs.length - 1]
-      const gap = prev ? cleanGoal.slice(prev.end, start) : ''
-      if (prev && /^\s*[/、,，·|]\s*$/u.test(gap)) {
-        prev.items.push({ tok, start, end, sepFromPrev: gap })
-        prev.end = end
-      } else {
-        runs.push({ start, end, items: [{ tok, start, end, sepFromPrev: '' }] })
-      }
-    }
-    const targetRun = runs.find(r => r.items.length >= 2) || runs[0]
-    if (targetRun && !REMOTE_CITY_ALIASES.has(lowCity)) {
-      const lastItem = targetRun.items[targetRun.items.length - 1]
-      const isLastRemote = REMOTE_CITY_ALIASES.has(lastItem.tok.toLowerCase())
-      const preferredSep = targetRun.items.find(it => it.sepFromPrev)?.sepFromPrev
-        || (/[\u4e00-\u9fff]/u.test(cleanGoal) ? ' / ' : ', ')
-      if (isLastRemote && targetRun.items.length >= 2) {
-        const beforePos = lastItem.start
-        return `${cleanGoal.slice(0, beforePos)}${cleanCity}${lastItem.sepFromPrev}${cleanGoal.slice(beforePos)}`
-      }
-      if (!isLastRemote) {
-        return `${cleanGoal.slice(0, lastItem.end)}${preferredSep}${cleanCity}${cleanGoal.slice(lastItem.end)}`
-      }
-    }
-  }
-
-  const sep = /[\u4e00-\u9fff]/u.test(`${cleanGoal}${cleanCity}`) ? ' · ' : ', '
-  return `${cleanGoal}${sep}${cleanCity}`
-}
 
 export function localDayKey(date = new Date(), timeZone = '') {
   const d = date instanceof Date ? date : new Date(date)

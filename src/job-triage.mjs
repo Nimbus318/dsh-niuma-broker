@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { CITY_ALIAS_GROUPS, containsCityToken } from './jobs-deck.mjs'
+import { PLACE_RULES, resolveCityTokenToId, PLACE_RULE_BY_ID } from './location-normalize.mjs'
+import { CITY_ALIAS_GROUPS, containsCityToken, intentTargetCitiesForConfig, normalizeSearchIntent } from './search-intent.mjs'
 export { CITY_ALIAS_GROUPS }
 import { modelJson } from './watch.mjs'
 import { uiLanguageDirective } from './i18n/prompt.mjs'
@@ -69,7 +70,6 @@ function isOutsourceAvoidHint(avoid = '') {
 export function jobContentFingerprint(job = {}) {
   const parts = [
     String(job?.title || ''),
-    String(job?.location || ''),
     String(job?.jd || '').slice(0, 12_000),
   ]
   if (job?.jdPreview === true) parts.push('preview')
@@ -1036,12 +1036,7 @@ export function resolveCachedJobMatch(cached, job, profile, locale = 'zh', { cur
   }
 }
 
-export const CITY_TOKENS = [
-  '上海', '北京', '深圳', '杭州', '广州', '成都', '南京', '苏州', '武汉', '西安', '厦门', '重庆', '珠海', '香港', '新加坡',
-  '新界', '九龙', '港岛', '香港岛',
-  'shanghai', 'beijing', 'shenzhen', 'hangzhou', 'guangzhou', 'chengdu', 'singapore',
-  'hong kong', 'new territories', 'kowloon', 'hong kong island', 'remote', '远程', '居家办公',
-]
+export const CITY_TOKENS = [...new Set(CITY_ALIAS_GROUPS.flat())]
 
 function cityVariants(city) {
   const low = String(city || '').trim().toLowerCase()
@@ -1214,23 +1209,17 @@ function parseAvoidHints(goal = '') {
   return [...new Set(hints)].slice(0, 10)
 }
 
-export function extractTargetCities(goal = '', searchTerms = [], resumeHead = '', extraTargetCities = []) {
-  const extraArr = Array.isArray(extraTargetCities)
-    ? extraTargetCities.map(c => String(c || '').trim().replace(/市$/u, '').trim()).filter(Boolean)
-    : []
-  const explicitText = `${goal} ${(searchTerms || []).join(' ')} ${extraArr.join(' ')}`.toLowerCase()
-  const explicit = CITY_TOKENS.filter(city => containsCityToken(explicitText, city))
-  const seen = new Set(explicit)
-  const out = [...explicit]
-  for (const raw of extraArr) {
-    const low = raw.toLowerCase()
-    const aliases = cityVariants(low)
-    if (!aliases.some(a => seen.has(a)) && !out.includes(raw) && !out.includes(low)) {
-      seen.add(low)
-      out.push(low)
-    }
-  }
-  if (out.length) return [...new Set(out)]
+export function extractTargetCities(goal = '', searchTerms = [], resumeHead = '', extraTargetCities = [], intent = null) {
+  const normIntent = normalizeSearchIntent(intent, {
+    goal,
+    searchTerms,
+    targetCities: Array.isArray(extraTargetCities) ? extraTargetCities : [],
+  })
+  const structured = intentTargetCitiesForConfig(normIntent)
+  if (structured.length) return [...new Set(structured)]
+  const hasExplicitNegation = normIntent.excludeCities.length > 0
+    || (normIntent.migrationNotes || []).some(note => note?.kind === 'negated_city')
+  if (hasExplicitNegation || !resumeHead) return []
   const fromResume = CITY_TOKENS.filter(city => containsCityToken(String(resumeHead || '').toLowerCase(), city))
   return [...new Set(fromResume)].slice(0, 3)
 }
@@ -1553,6 +1542,7 @@ export function buildPatrolSearchProfile({
   goal = '',
   searchTerms = [],
   targetCities: extraTargetCities = [],
+  intent = null,
   evidence = [],
   feedback = {},
 } = {}) {
@@ -1570,10 +1560,14 @@ export function buildPatrolSearchProfile({
     .map(e => `${e.title || ''} ${e.text || ''}`)
     .join(' ')
 
-  // 1. Target cities & domestic/global affinity
-  const geoQuery = [goalStr, ...termsArr, ...extraCitiesArr].join(' ').replace(/\bU\.?S(?:\.?A)?\b/g, 'United States')
+  // 1. Target cities & domestic/global affinity (respecting clause-safe SearchIntent negations)
+  const normIntent = normalizeSearchIntent(intent, { goal: goalStr, searchTerms: termsArr, targetCities: extraCitiesArr })
+  const targetCities = extractTargetCities(goalStr, termsArr, '', extraCitiesArr, normIntent)
+  const geoQuery = [normIntent.roleSummary, ...termsArr, ...targetCities].join(' ').replace(/\bU\.?S(?:\.?A)?\b/g, 'United States')
   const targetMarkets = LOCATION_MARKETS.filter(market => market.country.test(geoQuery))
-  const targetCities = extractTargetCities(goalStr, termsArr, targetMarkets.length ? '' : resumeStr.slice(0, 600), extraCitiesArr)
+  if (targetCities.length === 0 && !targetMarkets.length && resumeStr) {
+    targetCities.push(...extractTargetCities(goalStr, termsArr, resumeStr.slice(0, 600), extraCitiesArr, normIntent))
+  }
   const wantsDomestic = /[\u4e00-\u9fff]|china|shanghai|beijing|shenzhen|hangzhou|guangzhou|chengdu/i.test(`${goalStr} ${termsArr.join(' ')} ${extraCitiesArr.join(' ')} ${resumeStr.slice(0, 600)}`)
   const wantsGlobal = /海外|国外|北美|美国|硅谷|欧洲|英国|新加坡|global|overseas|remote|usa|europe|singapore/i.test(`${goalStr} ${termsArr.join(' ')} ${extraCitiesArr.join(' ')}`)
 
@@ -1762,6 +1756,17 @@ export function rankPendingOpportunitiesBm25f(jobs = [], profile = {}, opts = {}
  * Zero hardcoded industry buckets or asymmetric caps: weights user searchTerms + explicit goal targets
  * + dynamic resume overlap + location/avoid/feedback constraints.
  */
+function localizeCityName(city = '', locale = 'zh') {
+  const isEn = locale === 'en'
+  const clean = String(city || '').trim()
+  if (!clean) return ''
+  const id = resolveCityTokenToId(clean)
+  if (id === 'remote') return isEn ? 'Remote' : '远程'
+  const rule = PLACE_RULE_BY_ID.get(id)
+  if (rule) return isEn ? rule.en : rule.zh
+  return clean
+}
+
 export function scoreOpportunityHeuristic(job, profile, locale = 'zh') {
   return scoreOpportunityHeuristicWithDeps(job, profile, locale, {
     maxJdChars: MAX_TRIAGE_JD_CHARS,
@@ -1769,6 +1774,7 @@ export function scoreOpportunityHeuristic(job, profile, locale = 'zh') {
     isPeripheralRoleMention,
     locationMarkets: LOCATION_MARKETS,
     matchesCity,
+    localizeCity: localizeCityName,
     cleanStr,
     isStage0HardExcluded,
     extractFactSignals,

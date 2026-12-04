@@ -200,6 +200,7 @@ function normalizePosting(source, posting, checkedAt) {
   let externalId;
   let title;
   let location;
+  let orgUnit = '';
   let jd;
   let url;
   let mihoyoSummaryOnly = false;
@@ -219,6 +220,7 @@ function normalizePosting(source, posting, checkedAt) {
     externalId = posting.id;
     title = posting.text;
     location = posting.categories?.location;
+    orgUnit = posting.categories?.team || posting.categories?.department || '';
     const sections = Array.isArray(posting.lists) ? posting.lists.slice(0, 30) : [];
     jd = [
       plainText(posting.descriptionPlain, MAX_DESCRIPTION) || plainText(posting.description, MAX_DESCRIPTION, true),
@@ -235,6 +237,7 @@ function normalizePosting(source, posting, checkedAt) {
     externalId = parts[1];
     title = posting.title;
     location = posting.location;
+    orgUnit = posting.team?.name || posting.department?.name || '';
     jd = plainText(posting.descriptionPlain, MAX_DESCRIPTION) || plainText(posting.descriptionHtml, MAX_DESCRIPTION, true);
     if (postingTenant(provider, slug) === 'cursor') {
       cursorPublicSlug = posting.cursorPublicSlug;
@@ -259,6 +262,7 @@ function normalizePosting(source, posting, checkedAt) {
       ? posting.city_list.map(c => c?.name || c?.i18n_name).filter(Boolean)
       : [posting.city_info?.name || posting.city_info?.i18n_name].filter(Boolean);
     location = [...new Set(cities)].join(' / ');
+    orgUnit = posting.job_category?.name || posting.department?.name || '';
     jd = [
       posting.description ? `岗位职责\n${plainText(posting.description, MAX_DESCRIPTION)}` : '',
       posting.requirement ? `岗位要求\n${plainText(posting.requirement, MAX_DESCRIPTION)}` : '',
@@ -269,7 +273,8 @@ function normalizePosting(source, posting, checkedAt) {
     if (!POSTING_ID.test(rawId)) return null;
     externalId = rawId;
     title = posting.RecruitPostName;
-    location = [posting.LocationName, posting.BGName].filter(Boolean).join(' · ');
+    location = posting.LocationName || '';
+    orgUnit = posting.BGName || '';
     jd = [
       posting.ProductName ? `所属团队：${plainText(posting.ProductName, 200)}` : '',
       posting.RequireWorkYearsName ? `工作经验：${plainText(posting.RequireWorkYearsName, 120)}` : '',
@@ -294,7 +299,8 @@ function normalizePosting(source, posting, checkedAt) {
     externalId = rawId;
     publicId = slug === 'social' && /^\d+$/.test(String(posting.requirementId ?? '')) ? String(posting.requirementId) : undefined;
     title = posting.positionNameOpen || posting.positionName;
-    location = [posting.workCity, posting.positionDeptName].filter(Boolean).join(' · ');
+    location = posting.workCity || '';
+    orgUnit = posting.positionDeptName || '';
     jd = [
       posting.workContent ? `岗位职责\n${plainText(posting.workContent, MAX_DESCRIPTION)}` : '',
       posting.qualification ? `任职资格\n${plainText(posting.qualification, MAX_DESCRIPTION)}` : '',
@@ -306,7 +312,8 @@ function normalizePosting(source, posting, checkedAt) {
     externalId = rawId;
     title = posting.name;
     const cities = Array.isArray(posting.workPlaceNameList) ? posting.workPlaceNameList.filter(Boolean) : [];
-    location = [...new Set([...cities, posting.productName].filter(Boolean))].join(' · ');
+    location = [...new Set(cities)].join(' / ');
+    orgUnit = posting.productName || '';
     jd = [
       posting.description ? `岗位职责\n${plainText(posting.description, MAX_DESCRIPTION)}` : '',
       posting.requirement ? `岗位要求\n${plainText(posting.requirement, MAX_DESCRIPTION)}` : '',
@@ -319,7 +326,8 @@ function normalizePosting(source, posting, checkedAt) {
     deptCodes = posting.publicDeptCodes;
     title = posting.name;
     const cities = Array.isArray(posting.workLocations) ? posting.workLocations.filter(Boolean) : [];
-    location = [...new Set([...cities, posting.departmentName || posting.department].filter(Boolean))].slice(0, 4).join(' · ');
+    location = [...new Set(cities)].slice(0, 4).join(' / ');
+    orgUnit = posting.departmentName || posting.department || '';
     jd = [
       posting.description ? `岗位职责\n${plainText(posting.description, MAX_DESCRIPTION)}` : '',
       posting.requirement ? `岗位要求\n${plainText(posting.requirement, MAX_DESCRIPTION)}` : '',
@@ -331,7 +339,8 @@ function normalizePosting(source, posting, checkedAt) {
     if (!POSTING_ID.test(rawId)) return null;
     externalId = rawId;
     title = posting.name;
-    location = [posting.workPlace, posting.bgShortName || posting.orgName].filter(Boolean).join(' · ');
+    location = posting.workPlace || '';
+    orgUnit = posting.bgShortName || posting.orgName || '';
     jd = [
       posting.workContent ? `岗位职责\n${plainText(posting.workContent, MAX_DESCRIPTION)}` : '',
       posting.serviceCondition ? `岗位要求\n${plainText(posting.serviceCondition, MAX_DESCRIPTION)}` : '',
@@ -342,7 +351,8 @@ function normalizePosting(source, posting, checkedAt) {
     if (!POSTING_ID.test(rawId)) return null;
     externalId = rawId;
     title = posting.positionName;
-    location = [posting.workplace, posting.directionName].filter(Boolean).join(' · ');
+    location = posting.workplace || '';
+    orgUnit = posting.directionName || '';
     jd = [
       posting.duty ? `岗位职责\n${plainText(posting.duty, MAX_DESCRIPTION)}` : '',
       posting.qualification ? `任职资格\n${plainText(posting.qualification, MAX_DESCRIPTION)}` : '',
@@ -353,7 +363,8 @@ function normalizePosting(source, posting, checkedAt) {
     if (!POSTING_ID.test(rawId)) return null;
     externalId = rawId;
     title = posting.positionName;
-    location = [posting.workLocation, posting.postCodeName].filter(Boolean).join(' · ');
+    location = posting.workLocation || '';
+    orgUnit = posting.postCodeName || '';
     jd = plainText(posting.positionDescription, MAX_DESCRIPTION);
     url = canonicalPostingUrl(provider, slug, externalId);
   } else if (provider === 'trip') {
@@ -363,7 +374,8 @@ function normalizePosting(source, posting, checkedAt) {
     publicId = typeof posting.fromId === 'string' && POSTING_ID.test(posting.fromId) ? posting.fromId : undefined;
     if (slug === 'campus' && !publicId) return null;
     title = posting.jobTitle;
-    location = [posting.cityName, posting.buName].filter(Boolean).join(' · ');
+    location = posting.cityName || '';
+    orgUnit = posting.buName || '';
     jd = [
       posting.duty ? plainText(posting.duty, MAX_DESCRIPTION, true) : '',
       posting.requirements ? plainText(posting.requirements, MAX_DESCRIPTION, true) : '',
@@ -377,7 +389,8 @@ function normalizePosting(source, posting, checkedAt) {
     const cities = Array.isArray(posting.addressDetailList)
       ? posting.addressDetailList.map(c => c?.addressDetail).filter(Boolean)
       : [];
-    location = [...new Set([...cities, posting.competencyType].filter(Boolean))].join(' · ');
+    location = [...new Set(cities)].join(' / ');
+    orgUnit = posting.competencyType || '';
     const formatted = buildMihoyoJd(posting);
     jd = formatted.jd;
     mihoyoSummaryOnly = formatted.summaryOnly;
@@ -388,11 +401,14 @@ function normalizePosting(source, posting, checkedAt) {
 
   title = plainText(title, 300, true).replace(/\s+/g, ' ');
   if (!title) return null;
+  const cleanOrgUnit = plainText(orgUnit, 200, true).replace(/\s+/g, ' ');
   const listedSalary = sanitizeListedSalary(posting.listedSalary) || sanitizeListedSalary(posting.salary);
   const sourceId = boardSourceId(source);
   return {
     id: `${sourceId}:${externalId}`, sourceId, provider, externalId, company, title,
-    location: plainText(location, 300, true).replace(/\s+/g, ' '), jd, url,
+    location: plainText(location, 300, true).replace(/\s+/g, ' '),
+    ...(cleanOrgUnit ? { orgUnit: cleanOrgUnit } : {}),
+    jd, url,
     ...(listedSalary ? { listedSalary } : {}),
     ...(publicId ? { publicId } : {}),
     ...(deptCodes ? { deptCodes } : {}),
