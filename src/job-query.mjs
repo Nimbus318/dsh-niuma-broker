@@ -338,9 +338,7 @@ export function queryJobs(opportunities = [], {
     if (hasLocationFilter && !bucket.isTarget && bucket.addToken) {
       expandPatch = targetIncludeIds.size === 0 && targetExcludeIds.has(bucket.id)
         ? { excludeCityRemove: bucket.addToken }
-        : normIntent.remotePolicy === 'only'
-          ? { targetCityAdd: bucket.addToken, intent: { remotePolicy: 'allowed' } }
-          : { targetCityAdd: bucket.addToken }
+        : { targetCityAdd: bucket.addToken }
       const expandedIntent = applyIntentPatch(normIntent, expandPatch)
       let dropsExisting = false
       for (const job of roleFitJobs) {

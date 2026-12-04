@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -617,4 +617,121 @@ test('Round 1 Gate regressions: monotonic city expansion, remotePolicy matrix, t
     assert.equal(rawBk.includes('SECRET_MARKER_RESUME_BODY_DELETE_ME'), false, 'Permanent delete scrubs archived resume from migration backups')
   }
   await hostUp.dispose()
+})
+
+test('Round 2 Gate regressions: concurrent resume delete, read-only backup retry on restart, manifest-less backup TTL, and remotePolicy=only city expansion', async t => {
+  const jdText = '负责分布式 Kubernetes 与 GPU 调度基础设施研发。'
+  const resumeText = '- 主导大规模 Kubernetes GPU 调度器研发。'
+
+  // 1. remotePolicy=only keeps 'only' when adding Hangzhou (never switches to 'allowed' or pulls onsite Shanghai / Beijing remote)
+  const remoteOnlyPool = [
+    { id: 'ro-sh-onsite', company: 'Co', title: 'Kubernetes Infra', location: '上海', jd: jdText },
+    { id: 'ro-sh-rem', company: 'Co', title: 'Kubernetes Infra', location: '上海远程', jd: jdText },
+    { id: 'ro-bj-rem', company: 'Co', title: 'Kubernetes Infra', location: '北京远程', jd: jdText },
+    { id: 'ro-hz-onsite', company: 'Co', title: 'Kubernetes Infra', location: '杭州', jd: jdText },
+    { id: 'ro-hz-rem', company: 'Co', title: 'Kubernetes Infra', location: '杭州远程', jd: jdText },
+  ]
+  const qRemoteOnly = queryJobs(remoteOnlyPool, {
+    intent: { roleSummary: 'Infra', searchTerms: ['Kubernetes'], includeCities: ['上海'], remotePolicy: 'only' },
+    resumeText,
+  })
+  assert.deepEqual(qRemoteOnly.targetIds, ['ro-sh-rem'])
+  const hzRemoteOnly = qRemoteOnly.cityBreakdown.find(c => c.id === 'hangzhou')
+  assert.equal(hzRemoteOnly?.marginalAddCount, 1, 'Only ro-hz-rem enters when remotePolicy=only stays preserved')
+  assert.deepEqual(hzRemoteOnly?.marginalAddIds, ['ro-hz-rem'])
+  assert.equal(hzRemoteOnly?.expandPatch?.intent?.remotePolicy, undefined, 'Must NOT override remotePolicy=only to allowed')
+
+  // 2. Concurrent permanent delete of 2 archived resumes + EACCES durable retry + 14-day backup TTL pruning
+  const dirConc = await mkdtemp(join(tmpdir(), 'niuma-conc-bk-'))
+  t.after(async () => {
+    await chmod(join(dirConc, 'career-broker', 'backups'), 0o700).catch(() => {})
+    await rm(dirConc, { recursive: true, force: true })
+  })
+  const concBroker = join(dirConc, 'career-broker')
+  await mkdir(concBroker, { recursive: true })
+  await writeFile(join(concBroker, 'career.json'), JSON.stringify({
+    schemaVersion: 1,
+    mode: 'search',
+    sources: [{ id: 'github', label: 'GitHub', authorizedAt: '2026-12-01T00:00:00Z' }],
+    preferences: { goal: 'Kubernetes' },
+    events: [],
+    evidence: [{ id: 'ev-src', sourceId: 'github', title: 'K8s work', text: 'Kubernetes cluster work', status: 'approved', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' }],
+    reflections: [],
+    suggestions: [],
+    resumes: [
+      { id: 'rc-1', title: 'Archived 1', status: 'approved', archivedAt: '2026-12-01T00:00:00Z', kind: 'imported', text: 'CONC_SECRET_ONE\n- Kubernetes', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
+      { id: 'rc-2', title: 'Archived 2', status: 'approved', archivedAt: '2026-12-01T00:00:00Z', kind: 'imported', text: 'CONC_SECRET_TWO\n- Kubernetes', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
+      { id: 'rc-3', title: 'Archived 3', status: 'approved', archivedAt: '2026-12-01T00:00:00Z', kind: 'imported', text: 'RETRY_SECRET_THREE\n- Kubernetes', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
+    ],
+  }))
+  await writeFile(join(concBroker, 'watchdog.json'), JSON.stringify({
+    version: 1,
+    config: { goal: 'Kubernetes', searchTerms: ['Kubernetes'], targetCities: ['上海'] },
+    opportunities: [],
+  }))
+
+  const hConc = createFetchHarness()
+  const hostConc = makeTestCtx(dirConc, hConc)
+  await apply(hostConc.ctx)
+
+  const [d1, d2] = await Promise.all([
+    hConc.call('POST', '/api/career-agent/action', { action: 'resume-delete', id: 'rc-1' }),
+    hConc.call('POST', '/api/career-agent/action', { action: 'resume-delete', id: 'rc-2' }),
+  ])
+  assert.equal(d1.status, 200, d1.raw)
+  assert.equal(d2.status, 200, d2.raw)
+
+  const bkSubs = await readdir(join(concBroker, 'backups'))
+  for (const sub of bkSubs) {
+    const raw = await readFile(join(concBroker, 'backups', sub, 'career.json'), 'utf8')
+    assert.equal(raw.includes('CONC_SECRET_ONE'), false, 'Concurrent delete 1 scrubbed cleanly')
+    assert.equal(raw.includes('CONC_SECRET_TWO'), false, 'Concurrent delete 2 scrubbed cleanly')
+    assert.equal(raw.includes('RETRY_SECRET_THREE'), true)
+  }
+
+  // Make backups dir read-only so rc-3 scrub AND forget(erase:true) fail instead of returning false 200
+  if (process.getuid?.() !== 0) {
+    const backupsDir = join(concBroker, 'backups')
+    const subDir = join(backupsDir, bkSubs[0])
+    await chmod(subDir, 0o555)
+    await chmod(backupsDir, 0o555)
+    t.after(async () => {
+      await chmod(backupsDir, 0o700).catch(() => {})
+      await chmod(subDir, 0o700).catch(() => {})
+    })
+    const failDel = await hConc.call('POST', '/api/career-agent/action', { action: 'resume-delete', id: 'rc-3' })
+    assert.notEqual(failDel.status, 200, 'Read-only backup scrub must reject rather than returning false HTTP 200')
+    const failErase = await hConc.call('POST', '/api/career-agent/action', { action: 'forget', source: 'github', erase: true })
+    assert.notEqual(failErase.status, 200, 'Read-only backup erase must reject rather than returning false erased:true')
+    await hostConc.dispose()
+
+    // Restore permissions and restart: durable pending flags finish both rc-3 scrub and full backups erase!
+    await chmod(backupsDir, 0o700)
+    await chmod(subDir, 0o700)
+    const hRetry = createFetchHarness()
+    const hostRetry = makeTestCtx(dirConc, hRetry)
+    await apply(hostRetry.ctx)
+    let remainingBackups = []
+    try { remainingBackups = await readdir(backupsDir) } catch {}
+    assert.equal(remainingBackups.length, 0, 'Restart after restoring permissions completes pending backup erase')
+    await hostRetry.dispose()
+  } else {
+    await hostConc.dispose()
+  }
+
+  // Manifest-less interrupted backup older than 7 days is pruned on init()
+  const dirTtl = await mkdtemp(join(tmpdir(), 'niuma-ttl-nomani-'))
+  t.after(() => rm(dirTtl, { recursive: true, force: true }))
+  const ttlBroker = join(dirTtl, 'career-broker')
+  const ttlStore = new ProfileStore({ dir: ttlBroker, defaultConfig: {} })
+  await ttlStore.init()
+  const interruptedDir = join(ttlBroker, 'backups', 'legacy-interrupted')
+  await mkdir(interruptedDir, { recursive: true })
+  await writeFile(join(interruptedDir, 'career.json'), '{"resumes":[]}')
+  const oldDate = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000)
+  await utimes(interruptedDir, oldDate, oldDate)
+  const ttlStore2 = new ProfileStore({ dir: ttlBroker, defaultConfig: {} })
+  await ttlStore2.init()
+  const afterTtl = await readdir(join(ttlBroker, 'backups'))
+  assert.equal(afterTtl.includes('legacy-interrupted'), false, '14-day-old manifest-less backup must be pruned by TTL')
 })
