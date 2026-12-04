@@ -741,7 +741,7 @@ export async function apply(ctx) {
       core.resumes.map(r => `${r.id}:${r.status}:${r.archivedAt || ''}:${r.trackTitle || ''}:${r.updatedAt || r.reviewedAt || r.createdAt || ''}`).join('|'),
       core.evidence.map(e => `${e.id}:${e.status}:${e.shareable ? 1 : 0}:${e.title || ''}:${e.updatedAt || e.reviewedAt || ''}`).join('|'),
     ].join('::')
-    const marketKey = `${derivedKey}::${Math.floor(Date.now() / 60_000)}`
+    const marketKey = `${derivedKey}::${control.marketInsights?.target?.generatedAt || ''}::${control.marketInsights?.all?.generatedAt || ''}::${Math.floor(Date.now() / 60_000)}`
 
     let view = cachedView?.key === derivedKey ? cachedView : null
     if (!view) {
@@ -862,6 +862,7 @@ export async function apply(ctx) {
         scope: 'target',
         locale,
         basisResume,
+        aiReport: control.marketInsights?.target ?? null,
       })
       const rawAll = analyzeMarketCorpus({
         opportunities: visibleOpportunities,
@@ -876,6 +877,7 @@ export async function apply(ctx) {
         scope: 'all',
         locale,
         basisResume,
+        aiReport: control.marketInsights?.all ?? null,
       })
       cachedMarket = {
         key: marketKey,

@@ -2553,3 +2553,84 @@ test('normalizeSearchIntent and ProfileStore strip redundant leading cities from
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('analyzeMarketCorpus derives companyTrackMatrix from real job titles and AI hotTrends across any industry', () => {
+  const bioJobs = [
+    {
+      id: 'b1', company: 'Novamed', sourceId: 'board:novamed', title: '资深临床监查员 CRA', location: '上海',
+      jd: '负责肿瘤三期临床试验中心监查、熟悉 ICH-GCP 法规与 EDC 系统，协调研究者会议。',
+      firstSeenAt: '2026-11-21T08:00:00.000Z',
+    },
+    {
+      id: 'b2', company: 'MedCore', sourceId: 'board:medcore', title: '高级临床监查员 CRA（上海）', location: '上海',
+      jd: '负责多中心 III 期肿瘤试验监查与受试者入组管理，熟练使用 EDC 与 CTMS，严格执行 GCP。',
+      firstSeenAt: '2026-11-21T09:00:00.000Z',
+    },
+    {
+      id: 'b3', company: 'Novamed', sourceId: 'board:novamed', title: '药物警戒专员', location: '北京',
+      jd: '负责 SAE 不良事件个例报告审核、E2B 递交与定期安全性更新报告撰写，熟悉 Ich-GCP 与 MedDRA 编码。',
+      firstSeenAt: '2026-11-20T08:00:00.000Z',
+    },
+    {
+      id: 'b4', company: 'MedCore', sourceId: 'board:medcore', title: '资深药物警戒经理', location: '北京',
+      jd: '主导上市前临床试验安全信号检测与 MedDRA 医学编码复核，撰写 RMP 风险管理计划。',
+      firstSeenAt: '2026-11-19T08:00:00.000Z',
+    },
+    {
+      id: 'b5', company: 'Novamed', sourceId: 'board:novamed', title: '注册申报高级经理', location: '上海',
+      jd: '负责 IND/NDA 药品注册资料撰写与 CDE 沟通审评，熟悉药政法规与 eCTD 递交。',
+      firstSeenAt: '2026-11-18T08:00:00.000Z',
+    },
+    {
+      id: 'b6', company: 'MedCore', sourceId: 'board:medcore', title: '药品注册申报主管', location: '北京',
+      jd: '负责创新药 IND 注册申报及发补答复，熟练掌握 eCTD 与国际多中心申报标准。',
+      firstSeenAt: '2026-11-17T08:00:00.000Z',
+    },
+  ]
+
+  // 1. Without AI report: derives statistical title tracks directly from Bio/Pharma titles
+  const statRes = analyzeMarketCorpus({
+    opportunities: bioJobs,
+    allRawOpportunities: bioJobs,
+    resumeText: '5年肿瘤 III 期临床监查经验，熟练使用 EDC 系统与 ICH-GCP 标准。',
+    scope: 'all',
+    locale: 'zh',
+    nowMs: Date.parse('2026-11-22T10:00:00.000Z'),
+  })
+  assert.equal(statRes.companyTrackMatrix.source, 'title_cluster')
+  const trackLabels = statRes.companyTrackMatrix.tracks.map(t => t.label)
+  assert.ok(trackLabels.some(l => l.includes('药物警戒') || l.includes('临床监查') || l.includes('注册申报')), `Expected domain-derived tracks, got ${JSON.stringify(trackLabels)}`)
+  assert.equal(trackLabels.some(l => /Agent|K8s|Kubernetes|后端|推理/i.test(l)), false, 'Non-tech tracks must never inherit tech buzzwords')
+
+  // 2. With AI report: Heatmap tracks switch to AI-discovered hotTrends counted against real corpus + aiRole tags quadrant
+  const aiRes = analyzeMarketCorpus({
+    opportunities: bioJobs,
+    allRawOpportunities: bioJobs,
+    resumeText: '5年肿瘤 III 期临床监查经验，熟练使用 EDC 系统与 ICH-GCP 标准。',
+    scope: 'all',
+    locale: 'zh',
+    nowMs: Date.parse('2026-11-22T10:00:00.000Z'),
+    aiReport: {
+      hotTrends: [
+        { title: '肿瘤临床监查', heat: 'surging', signal: '多中心 III 期项目密集推进', skills: ['EDC', 'CTMS', 'GCP'] },
+        { title: '药物安全警戒', heat: 'hot', signal: 'MedDRA 医学编码成关键分工', skills: ['MedDRA', 'E2B', 'SAE'] },
+        { title: 'IND/NDA 药政申报', heat: 'hot', signal: 'eCTD 国际申报提速', skills: ['eCTD', 'IND', 'NDA'] },
+      ],
+      requirementProfile: {
+        baseline: ['ICH-GCP', 'EDC'],
+        differentiators: ['MedDRA'],
+        emerging: ['eCTD'],
+      },
+      personalAlignment: { gaps: [] },
+    },
+  })
+  assert.equal(aiRes.companyTrackMatrix.source, 'ai')
+  assert.deepEqual(
+    aiRes.companyTrackMatrix.tracks.map(t => t.label),
+    ['肿瘤临床监查', '药物安全警戒', 'IND/NDA 药政申报'],
+  )
+  assert.ok(aiRes.companyTrackMatrix.maxCell >= 1)
+  const ectdBubble = aiRes.v3.skillQuadrant.items.find(s => String(s.label).toLowerCase().includes('ectd'))
+  assert.equal(ectdBubble?.aiRole, 'emerging')
+  assert.ok((ectdBubble?.count ?? 0) >= 2, 'AI seed capability counts real matching JDs strictly')
+})
