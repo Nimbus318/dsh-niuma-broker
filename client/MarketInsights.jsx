@@ -463,7 +463,7 @@ export default function MarketInsights({
               className={`ca-lens-pill${scope === 'target' ? ' is-active' : ''}`}
               onClick={() => setScope('target')}
             >
-              {t('insights.scopeTarget')} <b>{targetStats?.activeCount ?? 0}</b>
+              {t('insights.scopeTarget')} <b>{targetStats?.fallbackToAll ? (targetStats?.qualifyingCount ?? 0) : (targetStats?.activeCount ?? 0)}</b>
             </button>
             <button
               type="button"
@@ -557,7 +557,7 @@ export default function MarketInsights({
               <PatrolEmblem size={30} active={funnel.openCount > 0} />
             </span>
             <span className="ca-ins-funnel-copy">
-              <span className="ca-ins-funnel-label">{scope === 'target' ? t('insights.funnelTargetOpen') : t('insights.funnelOpen')}</span>
+              <span className="ca-ins-funnel-label">{(scope === 'target' && !stats?.fallbackToAll) ? t('insights.funnelTargetOpen') : t('insights.funnelOpen')}</span>
               <strong className="ca-ins-funnel-val">{funnel.openCount.toLocaleString()}</strong>
               <span className="ca-ins-funnel-sub">
                 {companyFit.totalCompanies > 0 ? t('insights.funnelOpenSub', { count: companyFit.totalCompanies }) : '\u00A0'}

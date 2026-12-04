@@ -1920,6 +1920,23 @@
 .ca-pending-row-actions {
   flex: none;
 }
+@container ca-page (max-width: 560px) {
+  .ca-pending-row-actions {
+    display: grid;
+    grid-template-columns: repeat(2, auto);
+    gap: 4px 6px;
+    align-items: center;
+    justify-items: stretch;
+  }
+  .ca-pending-row-actions .ca-pending-act-commit { order: 1; }
+  .ca-pending-row-actions .ca-pending-act-remove { order: 2; }
+  .ca-pending-row-actions .ca-pending-act-view { order: 3; }
+  .ca-pending-row-actions .ca-pending-act-edit { order: 4; }
+  .ca-pending-row-actions button {
+    white-space: nowrap;
+    justify-content: center;
+  }
+}
 
 .ca-pending-row-title {
   display: flex;

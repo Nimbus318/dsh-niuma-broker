@@ -328,15 +328,15 @@ export function PendingImportsDrawer({ items, act, busy, onClose }) {
                     </div>
                     <div className="ca-inline ca-pending-row-actions">
                       {canExpand && (
-                        <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => toggleExpand(item.id)}>
+                        <Button className="ca-pending-act-view" variant="ghost" size="sm" disabled={!!busy} onClick={() => toggleExpand(item.id)}>
                           {isExpanded ? t('jobs.pendingCollapseJd') : t('jobs.pendingExpandJd')}
                         </Button>
                       )}
-                      <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => startEdit(item)}>{t('common.edit')}</Button>
-                      <Button variant="outline" size="sm" disabled={!!busy} onClick={() => void commitIds([item.id])}>
+                      <Button className="ca-pending-act-edit" variant="ghost" size="sm" disabled={!!busy} onClick={() => startEdit(item)}>{t('common.edit')}</Button>
+                      <Button className="ca-pending-act-commit" variant="outline" size="sm" disabled={!!busy} onClick={() => void commitIds([item.id])}>
                         {item.duplicateOpportunityId ? t('jobs.pendingUpdateOne') : t('jobs.pendingCommitOne')}
                       </Button>
-                      <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => void act('staged-jobs-dismiss', { ids: [item.id] }, t('jobs.pendingDismissedToast'))}>
+                      <Button className="ca-pending-act-remove" variant="ghost" size="sm" disabled={!!busy} onClick={() => void act('staged-jobs-dismiss', { ids: [item.id] }, t('jobs.pendingDismissedToast'))}>
                         {t('common.remove')}
                       </Button>
                     </div>

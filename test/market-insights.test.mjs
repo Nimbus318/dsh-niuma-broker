@@ -9,6 +9,7 @@ import {
   INSIGHTS_METHOD_VERSION,
   analyzeMarketCorpus,
   appendCityToGoal,
+  extractDynamicJdTerms,
   extractJobMarketFeatures,
   normalizeMarketInsightReport,
   recordMarketHistorySnapshot,
@@ -1421,4 +1422,190 @@ test('dynamic JD extraction makes skillBars industry-agnostic for Finance, Legal
   for (const item of res.v3.skillBars.items) {
     assert.doesNotMatch(item.label, /Kubernetes|Python|Golang|PyTorch|vLLM/i)
   }
+})
+
+test('dynamic JD audit fixes: isolates duties/boilerplate, preserves credentials, guards ReDoS, avoids Quant false-positives, and tracks full evidence provenance', async t => {
+  // 1. Company boilerplate (GDPR/PIPL inside 公司介绍) & duty bullets must NOT pollute requirement skill bars
+  const mixedDomainJobs = [
+    {
+      id: 'adm-1',
+      company: 'MedTech',
+      title: '行政后勤专员',
+      jd: `岗位职责：\n1. 负责门店日常排班与库存盘点；\n2. 负责业务台账整理。\n任职要求：\n大专及以上学历，沟通顺畅，熟练使用日常办公软件。\n公司介绍：\n公司高度重视合规，已建立完善的 PIPL 与 GDPR 法务保障体系。`,
+    },
+    {
+      id: 'adm-2',
+      company: 'LogiCo',
+      title: '会务专员',
+      jd: `岗位职责：\n1. 负责门店日常排班与库存盘点；\n2. 协调会议室预定。\n任职资格：\n熟悉会议安排及供应商对接。\n公司简介：\n公司已全面落实 GDPR 与 PIPL 数据合规标准。`,
+    },
+  ]
+  const adminRes = analyzeMarketCorpus({ opportunities: mixedDomainJobs, scope: 'all', locale: 'zh' })
+  const adminLabels = adminRes.topSkills.map(s => s.label)
+  assert.equal(adminLabels.includes('GDPR'), false, 'footer GDPR boilerplate must not leak')
+  assert.equal(adminLabels.includes('PIPL'), false, 'footer PIPL boilerplate must not leak')
+  assert.equal(adminLabels.includes('门店日常排班'), false, 'duty-only line must not leak')
+  assert.equal(adminLabels.includes('库存盘点'), false, 'duty-only line must not leak')
+
+  // 2. Nurse license preserved, Quant Finance not misclassified as FP8 quantization or "使用"
+  const nurseAndQuant = [
+    { id: 'n1', company: 'HospA', title: '主管护师', jd: '岗位职责：\n负责临床护理工作。\n任职要求：\n1、持有护士执业资格证书；\n2、具备急诊分诊、重症监护与院感防控经验。' },
+    { id: 'n2', company: 'HospB', title: '内科护士', jd: '岗位职责：\n协助科室诊疗服务。\n任职资格：\n1、持有护士执业资格证书；\n2、熟悉院感防控与临床护理常规流程。' },
+  ]
+  const nurseRes = analyzeMarketCorpus({ opportunities: nurseAndQuant, scope: 'all', locale: 'zh' })
+  assert.equal(nurseRes.topSkills.some(s => s.label === '护士执业资格'), true)
+  assert.equal(nurseRes.topSkills.some(s => s.label === '护士'), false, 'must keep full credential rather than bare 护士')
+
+  const quantJobs = [
+    { id: 'q1', company: 'FundA', title: '量化研究员', jd: '岗位职责：\n参与多因子研究。\n任职要求：\n1、擅长因子模型、回测框架与量化研究；\n2、熟练使用 Python 与数据建模。' },
+    { id: 'q2', company: 'FundB', title: '策略研究', jd: '岗位职责：\n搭建交易策略。\n任职要求：\n1、熟悉使用回测框架、因子模型与量化研究；\n2、熟练使用 Python。' },
+  ]
+  const quantRes = analyzeMarketCorpus({ opportunities: quantJobs, scope: 'all', locale: 'zh' })
+  assert.equal(quantRes.topSkills.some(s => s.id === 'quantization'), false, '量化研究 must NOT match 模型量化 (FP8/INT4)')
+  assert.equal(quantRes.topSkills.some(s => s.label === '量化研究'), true)
+  assert.equal(quantRes.topSkills.some(s => s.label === '使用'), false)
+
+  // 3. English JDs avoid sentence-initial verb leaks (Own, Advise, Responsible, Proficient, Familiar) & extract domain phrases
+  const enJobs = [
+    {
+      id: 'en-proc-1',
+      company: 'GlobalCo',
+      title: 'Strategic Sourcing Manager',
+      jd: 'Requirements:\n- Own end-to-end vendor negotiations across regional suppliers.\n- Proficient in strategic sourcing and proficient in Excel forecasting.',
+    },
+    {
+      id: 'en-proc-2',
+      company: 'TechInc',
+      title: 'Privacy Counsel',
+      jd: 'Qualifications:\n- Advise product teams on regulatory risks across markets.\n- Responsible for privacy reviews.\n- Experience with regulatory filings and using NetSuite daily.',
+    },
+  ]
+  const enRes = analyzeMarketCorpus({ opportunities: enJobs, scope: 'all', locale: 'en' })
+  const enLabels = enRes.topSkills.map(s => s.label)
+  for (const noisy of ['Own', 'Advise', 'Responsible', 'Proficient', 'Familiar']) {
+    assert.equal(enLabels.includes(noisy), false, `sentence verb/cue "${noisy}" must not become a skill`)
+  }
+  assert.equal(enLabels.includes('strategic sourcing'), true)
+  assert.equal(enLabels.includes('regulatory filings'), true)
+  assert.equal(enLabels.includes('Excel'), true)
+  assert.equal(enLabels.includes('NetSuite'), true)
+
+  // 4. fallbackToAll preserves honest qualifyingCount (e.g. 1/10) & linear-time Chinese suffix trim
+  const fallbackPool = Array.from({ length: 10 }, (_, idx) => ({
+    id: `fb-${idx}`,
+    company: `Co${idx}`,
+    title: idx === 0 ? 'Matched Role' : 'Unrelated Role',
+    jd: 'Full job description with concrete requirements in Go and distributed workflows.',
+    match: {
+      zone: 'rubric_v2',
+      tier: idx === 0 ? 'good' : 'skip',
+      rubric: { version: 'rubric-v2', D: idx === 0 ? 2 : 0, E: 2, L: 2, incomplete: false },
+    },
+  }))
+  const fbRes = analyzeMarketCorpus({ opportunities: fallbackPool, goal: 'Go Engineer', scope: 'target', locale: 'zh' })
+  assert.equal(fbRes.fallbackToAll, true)
+  assert.equal(fbRes.qualifyingCount, 1)
+  assert.equal(fbRes.activeCount, 10)
+
+  const t0 = Date.now()
+  extractDynamicJdTerms(`任职要求：\n1、精通${'标准'.repeat(300)}；\n2、熟悉 CPA。`)
+  assert.ok(Date.now() - t0 < 80, 'edge trimming must stay bounded/linear')
+
+  // 5. Provenance regression: >40 approved shareable notes matched via dynamic JD term still get invalidated on revocation
+  const dir = await mkdtemp(join(tmpdir(), 'career-prov-60-'))
+  const harness = createFetchHarness()
+  let dispose
+  await apply({
+    profileContext: { dir },
+    connection: harness.connection,
+    sessionQuery: { listSessions: async () => [], readSession: async () => ({ events: [] }) },
+    llm: {
+      listProviders: () => [{ id: 'mock', name: 'Mock' }],
+      listModels: async () => [{ id: 'audit', name: 'Audit' }],
+      resolveModelInfo: async () => ({ provider: 'mock', id: 'audit', name: 'Audit' }),
+      prepareCall: async () => ({
+        stream: async function* () {
+          yield {
+            type: 'text-delta',
+            text: JSON.stringify({
+              headline: 'CPA demand stays high across finance teams.',
+              hotTrends: [{ title: 'CPA compliance', heat: 'hot', signal: '8 roles require CPA.', skills: ['CPA'] }],
+              requirementProfile: { baseline: ['CPA'], differentiators: ['IFRS'], emerging: [] },
+              personalAlignment: {
+                verdict: 'Strong match.',
+                strengths: [],
+                hiddenGems: [{ point: 'CPA audit ownership', detail: 'Matches market asks.', evidenceTitle: '主导集团 CPA 合规内审与年报披露' }],
+                gaps: [],
+              },
+            }),
+          }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }),
+    },
+    get: () => undefined,
+    on() {},
+    emit() {},
+    provide() {},
+    effect(fn) { dispose = fn() },
+  })
+  t.after(async () => {
+    await dispose()
+    await rm(dir, { recursive: true, force: true })
+  })
+  await harness.call('POST', '/api/career-agent/action', {
+    action: 'configure',
+    config: { mode: 'search', model: 'mock:audit', sendToModel: true, goal: 'Senior Finance Manager' },
+  })
+  const ingestedEvIds = []
+  for (let i = 0; i < 60; i += 1) {
+    const ing = await harness.call('POST', '/api/career-agent/action', {
+      action: 'ingest',
+      event: {
+        id: `ev-dyn-${i}`,
+        sourceId: 'manual',
+        projectId: 'personal',
+        kind: 'manual',
+        occurredAt: `2026-11-${String(1 + (i % 20)).padStart(2, '0')}T08:00:00.000Z`,
+        evidence: [
+          {
+            title: i === 41 ? '主导集团 CPA 合规内审与年报披露' : `Routine quarterly update ${i}`,
+            text: i === 41 ? '持有 CPA 证书并完成跨公司财务审计。' : `Completed milestone #${i} safely.`,
+          },
+        ],
+      },
+    })
+    const eid = ing.data.result.evidence[0].id
+    await harness.call('POST', '/api/career-agent/action', {
+      action: 'review',
+      id: eid,
+      decision: 'approve',
+      shareable: true,
+    })
+    ingestedEvIds.push(eid)
+  }
+  for (let idx = 0; idx < 8; idx += 1) {
+    await harness.call('POST', '/api/career-agent/action', {
+      action: 'job-add',
+      job: {
+        company: `Corp${idx % 3}`,
+        title: `Finance Lead ${idx}`,
+        jd: 'Requirements:\n1. CPA certification required along with IFRS statutory reporting.',
+        url: `https://boards.greenhouse.io/corp${idx % 3}/jobs/${9000 + idx}`,
+      },
+    })
+  }
+  const genRes = await harness.call('POST', '/api/career-agent/action', { action: 'market-insight', scope: 'all', force: true })
+  assert.equal(genRes.status, 200)
+  const beforeRevoke = await harness.call('GET', '/api/career-agent/state')
+  assert.ok(beforeRevoke.data.marketRadar?.reports?.all?.report, 'report should save cleanly')
+  const revokeRes = await harness.call('POST', '/api/career-agent/action', {
+    action: 'review',
+    id: ingestedEvIds[41],
+    decision: 'approve',
+    shareable: false,
+  })
+  assert.equal(revokeRes.status, 200)
+  const afterRevoke = await harness.call('GET', '/api/career-agent/state')
+  assert.equal(afterRevoke.data.marketRadar?.reports?.all, null, 'revoking dynamic-skill-matched note #41 must invalidate saved report')
 })

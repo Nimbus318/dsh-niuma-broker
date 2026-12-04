@@ -1205,7 +1205,7 @@ export async function apply(ctx) {
         }
         const nowIso = new Date().toISOString()
         const resumeLinkedEvIds = resumeDoc?.id ? [...resumeEvidenceIds(core.resumes, resumeDoc.id)] : []
-        const allProvenanceEvIds = [...new Set([...shareableEvidence.slice(0, 40).map(e => e.id), ...resumeLinkedEvIds])]
+        const allProvenanceEvIds = [...new Set([...shareableEvidence.slice(0, 40).map(e => e.id), ...(analysis.topSkills ?? []).flatMap(s => (s.matchedEvidence ?? []).map(e => e?.id).filter(Boolean)), ...resumeLinkedEvIds])]
         const evById = new Map((core.evidence ?? []).map(e => [e.id, e]))
         const recentNotes = activeInterviewNotes.slice(-5)
         const noteSourceIds = recentNotes.map(n => n?.sourceId || (n?.recordingSourceId ? `${RECORDING_PREFIX}${n.recordingSourceId}` : 'transcript')).filter(Boolean)
@@ -1215,7 +1215,7 @@ export async function apply(ctx) {
           sourceIds: [...new Set([
             ...shareableEvidence.map(e => e.sourceId).filter(Boolean),
             ...shareableReflections.map(r => r.sourceId).filter(Boolean),
-            ...resumeLinkedEvIds.map(eid => evById.get(eid)?.sourceId).filter(Boolean),
+            ...allProvenanceEvIds.map(eid => evById.get(eid)?.sourceId).filter(Boolean),
             ...noteSourceIds,
           ])],
         }

@@ -116,7 +116,7 @@ export const MARKET_SKILLS = [
     zh: '模型量化 (FP8 / INT4)',
     en: 'Quantization (FP8 / INT4)',
     category: 'ai_model',
-    terms: ['FP8', 'INT8', 'INT4', 'FP4', 'Quantization', '量化', 'AWQ', 'GPTQ', '剪枝', '蒸馏'],
+    terms: ['FP8', 'INT8', 'INT4', 'FP4', 'Quantization', '模型量化', '量化压缩', '量化部署', '低比特量化', 'AWQ', 'GPTQ', '模型剪枝', '模型蒸馏'],
   },
   {
     id: 'post_train',
@@ -801,11 +801,14 @@ export function extractPersonalSkillCoverage({ resumeText = '', evidence = [] } 
   }
 }
 
-const REQ_SECTION_HEAD_RE = /(?:任职要求|岗位要求|职位要求|任职资格|能力要求|加分项|Requirements|Qualifications|What\s+you(?:'ll|\s+will)\s+bring|Must[- ]have|Skills)/iu
-const NON_REQ_SECTION_HEAD_RE = /^(?:#{1,4}\s*)?(?:岗位职责|工作职责|工作内容|职位描述|职责描述|Responsibilities|About\s+(?:the\s+role|us)|Benefits|福利待遇)[:：\s]*$/iu
-const REQ_CAPABILITY_LINE_RE = /(?:熟悉|熟练|掌握|精通|具备|持有|了解|经验|擅长|负责|主导|proficient|familiar|experience\s+with|knowledge\s+of)/iu
+const REQ_SECTION_HEAD_RE = /^(?:[一二三四五六七八九十0-9、.)】\]#*]*\s*)?(?:\*{1,2})?(?:任职要求|岗位要求|职位要求|任职资格|能力要求|加分项|加分条件|优先条件|requirements?|qualifications?|what\s+you(?:'ll|\s+will)\s+bring|what\s+we\s+look\s+for|must[- ]have|skills?|preferred)(?:\*{1,2})?\s*[:：]?(.*)$/iu
+const NON_REQ_SECTION_HEAD_RE = /^(?:[一二三四五六七八九十0-9、.)】\]#*]*\s*)?(?:\*{1,2})?(?:岗位职责|工作职责|核心职责|主要职责|工作内容|职位描述|核心工作|你将负责|岗位描述|职责描述|role\s+overview|responsibilities|duties|key\s+responsibilities|what\s+you(?:'ll|\s+will)\s+do)(?:\*{1,2})?\s*[:：]?(.*)$/iu
+const FOOTER_SECTION_HEAD_RE = /^(?:[一二三四五六七八九十0-9、.)】\]#*]*\s*)?(?:\*{1,2})?(?:公司介绍|公司简介|企业介绍|企业简介|关于我们|团队介绍|福利待遇|薪资福利|员工福利|公司福利|工作地点|投递方式|about\s+us|about\s+the\s+company|who\s+we\s+are|company\s+overview|perks|benefits|compensation|equal\s+opportunity)(?:\*{1,2})?\s*[:：]?(.*)$/iu
+const REQ_CAPABILITY_LINE_RE = /(?:熟悉|熟练|掌握|精通|具备|持有|了解|擅长|proficient|familiar|experience\s+(?:in|with)|knowledge\s+of|expertise\s+in)/iu
 const REQ_BULLET_LINE_RE = /^(?:[-*•▪●]|\d+\s*[.、)）])\s*/u
-const REQ_CUE_EXTRACT_RE = /(?:熟练掌握|熟练使用|熟练运用|深入理解|熟悉|掌握|精通|具备|拥有|具有|持有|通过|了解|擅长|负责|主导)\s*([^。；;！!\n]{2,42})/gu
+const REQ_CUE_EXTRACT_RE = /(?:熟练掌握|熟练使用|熟练运用|深入理解|熟悉|掌握|精通|具备|拥有|具有|持有|通过|了解|擅长)\s*([^。；;！!\n]{2,42})/gu
+const EN_CUE_TITLE_RE = /(?:proficient\s+(?:in|with)|familiar\s+with|experience\s+(?:in|with)|expertise\s+in|knowledge\s+of|using|熟悉|熟练使用|熟练掌握|掌握|精通)\s+(?:the\s+|an?\s+)?([A-Z][A-Za-z0-9+#&._-]{1,17})\b/gu
+const EN_PHRASE_CUE_RE = /\b(?:experience|proficient|proficiency|familiar|expertise|background|knowledge|skills?)\s+(?:in|with|of)\s+([A-Za-z][A-Za-z0-9&-]{2,18}\s+[A-Za-z][A-Za-z0-9&-]{2,18})(?![A-Za-z0-9_])/giu
 
 const DYNAMIC_EN_STOPWORDS = new Set([
   'jd', 'hr', 'ok', 'id', 'no', 'vs', 'am', 'pm', 'pc', 'app', 'url', 'pdf', 'ppt', 'doc', 'etc',
@@ -820,16 +823,30 @@ const DYNAMIC_EN_STOPWORDS = new Set([
   'system', 'platform', 'process', 'data', 'design', 'management', 'development', 'engineering',
   'operations', 'marketing', 'sales', 'finance', 'legal', 'global', 'local', 'china', 'us', 'uk',
   'eu', 'q1', 'q2', 'q3', 'q4', 'ai', 'it', 'cs', 'ee', 'build', 'create', 'develop', 'manage', 'drive', 'collaborate',
-  'ensure', 'identify', 'partner', 'support', 'understanding', 'familiarity', 'demonstrated',
-  'proven', 'excellent', 'relevant', 'minimum', 'prefer', 'preferred', 'knowledge', 'working',
-  'using', 'across', 'including', 'based', 'related', 'required', 'requirements', 'qualifications',
-  'responsibilities', 'you', 'your', 'we', 'our', 'they', 'are', 'will', 'who', 'can', 'has',
-  'such', 'like', 'some', 'many', 'high', 'end', 'large', 'scale', 'multi', 'cross', 'level',
-  'fast', 'paced', 'startup', 'enterprise', 'teamwork', 'communication',
+  'ensure', 'identify', 'partner', 'support', 'understanding', 'familiarity', 'familiar', 'proficient',
+  'responsible', 'demonstrated', 'proven', 'excellent', 'relevant', 'minimum', 'prefer', 'preferred',
+  'knowledge', 'working', 'using', 'across', 'including', 'based', 'related', 'required', 'requirements',
+  'qualifications', 'responsibilities', 'you', 'your', 'we', 'our', 'they', 'are', 'will', 'who', 'can', 'has',
+  'such', 'like', 'some', 'many', 'high', 'end', 'large', 'scale', 'multi', 'cross', 'level', 'similar',
+  'fast', 'paced', 'startup', 'enterprise', 'teamwork', 'communication', 'managing', 'various', 'multiple',
+  'own', 'advise', 'deliver', 'execute', 'oversee', 'coordinate', 'establish', 'maintain', 'monitor',
+  'optimize', 'perform', 'prepare', 'review', 'track', 'analyze', 'conduct', 'implement', 'hands',
+  'assist', 'ensure', 'handle', 'provide', 'resolve', 'translate', 'write', 'draft', 'report', 'a', 'an', 'in', 'on', 'of', 'to',
 ])
 
-const ZH_PREFIX_TRIM_RE = /^(?:熟练掌握|熟练使用|熟练运用|深入理解|深刻理解|独立完成|独立负责|全面负责|熟悉|掌握|精通|具备|拥有|具有|持有|通过|了解|擅长|负责|主导|参与|协助|能够|优先考虑|进行|开展|推进|做好|至少|良好|优秀|较强|丰富|扎实|相关|核心|主要|独立|跨部门|大型|复杂|日常|各项|基础|专业|一定的|强烈的|出色的|优秀的|良好的|较强的|丰富的|扎实的)+/u
-const ZH_SUFFIX_TRIM_RE = /(?:相关工作经验|工作经验|从业经验|项目经验|实战经验|实践经验|实际经验|相关经验|经验者优先|经验优先|能力优先|者优先|优先|执业资格|从业资格|资格证书|证书|资格|资质|准则|流程|编制|规范|认证|能力|经验|经历|背景|知识|意识|素质|精神|技巧|技能|工具|软件|方法|理念|工作|职责|要求|标准|水平|以上|相关|之一|等)+$/u
+const ZH_PREFIXES = [
+  '熟练掌握', '熟练使用', '熟练运用', '深入理解', '深刻理解', '独立完成', '独立负责', '全面负责', '优先考虑',
+  '一定的', '强烈的', '出色的', '优秀的', '良好的', '较强的', '丰富的', '扎实的',
+  '熟悉', '掌握', '精通', '具备', '拥有', '具有', '持有', '通过', '了解', '擅长', '负责', '主导', '参与', '协助', '能够',
+  '使用', '运用', '采用', '进行', '开展', '推进', '做好', '至少', '良好', '优秀', '较强', '丰富', '扎实', '相关', '核心', '主要', '独立',
+  '跨部门', '大型', '复杂', '日常', '各项', '基础', '专业',
+]
+const ZH_SUFFIXES = [
+  '相关工作经验', '工作经验', '从业经验', '项目经验', '实战经验', '实践经验', '实际经验', '相关经验',
+  '经验者优先', '经验优先', '能力优先', '者优先', '优先', '流程', '编制', '规范', '认证', '证书',
+  '能力', '经验', '经历', '背景', '知识', '意识', '素质', '精神', '技巧', '技能', '工具', '软件',
+  '方法', '理念', '工作', '职责', '要求', '标准', '水平', '以上', '相关', '之一', '等',
+]
 
 const DYNAMIC_ZH_STOPWORDS = new Set([
   '沟通', '协作', '团队合作', '团队协作', '抗压', '学习', '责任心', '自驱', '执行', '表达',
@@ -846,23 +863,45 @@ const DYNAMIC_ZH_STOPWORDS = new Set([
   '学习能力', '沟通能力', '抗压能力', '执行力', '自驱力', '团队精神', '表达能力', '书面表达',
   '本科以上', '硕士以上', '大专以上', '不限', '优先', '加分', '经验', '工作', '相关',
   '跨团队', '多线程', '高效率', '主动性', '主观能动性', '职业素养', '商业敏感', '敬业精神',
+  '使用', '采用', '通过', '进行', '具备', '拥有', '具有', '持有', '提供', '确保', '保证',
 ])
 
+function stripEdgeTokens(str, list, atEnd) {
+  let out = str
+  for (let pass = 0; pass < 3; pass += 1) {
+    let matched = false
+    for (const tok of list) {
+      if (atEnd ? out.endsWith(tok) : out.startsWith(tok)) {
+        out = atEnd ? out.slice(0, out.length - tok.length) : out.slice(tok.length)
+        matched = true
+        break
+      }
+    }
+    if (!matched) break
+  }
+  return out
+}
+
 function cleanDynamicZhPhrase(raw = '') {
-  let s = String(raw || '').trim()
+  const trimmed = String(raw || '').trim()
+  if (!trimmed || trimmed.length > 28) return ''
+  let s = trimmed
     .replace(/^[的与和及并或在于将把由从到以对为给向]+/u, '')
     .replace(/[的与和及并或等]+$/u, '')
   if (/(?:学历|学位|年龄|性别|统招|全日制|大专|本科|硕士|博士)/u.test(s)) return ''
-  for (let i = 0; i < 3; i += 1) {
-    const next = s
-      .replace(ZH_PREFIX_TRIM_RE, '')
-      .replace(ZH_SUFFIX_TRIM_RE, '')
-      .replace(/^[的与和及并或]+|[的与和及并或等]+$/gu, '')
-      .trim()
-    if (next === s) break
-    s = next
+  if (/(?:执业资格|从业资格|职业资格|资格证书|上岗证)/u.test(s)) {
+    s = s.replace(/(?:证书|书)$/u, '').trim()
+    s = stripEdgeTokens(s, ZH_PREFIXES, false)
+  } else {
+    for (let i = 0; i < 3; i += 1) {
+      const prev = s
+      s = stripEdgeTokens(s, ZH_PREFIXES, false)
+      s = stripEdgeTokens(s, ZH_SUFFIXES, true)
+      s = s.replace(/^[的与和及并或]+|[的与和及并或等]+$/gu, '').trim()
+      if (s === prev) break
+    }
   }
-  if (!/^[\u4e00-\u9fff]{2,7}$/u.test(s)) return ''
+  if (!/^[\u4e00-\u9fff]{2,8}$/u.test(s)) return ''
   if (DYNAMIC_ZH_STOPWORDS.has(s)) return ''
   return s
 }
@@ -879,27 +918,42 @@ export function extractDynamicJdTerms(jdText = '') {
     .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/giu, ' ')
 
   const lines = sanitized.split(/\r?\n/u)
-  const selected = []
-  let inReqSection = false
+  const reqLines = []
+  const cueFallbackLines = []
+  const bulletFallbackLines = []
+  let sectionKind = 'neutral' // 'neutral' | 'req' | 'resp' | 'footer'
   for (const rawLine of lines) {
     const line = rawLine.trim()
     if (!line) continue
-    if (REQ_SECTION_HEAD_RE.test(line)) {
-      inReqSection = true
-      selected.push(line)
+    let m
+    if ((m = REQ_SECTION_HEAD_RE.exec(line))) {
+      sectionKind = 'req'
+      const tail = (m[1] || '').trim()
+      if (tail) reqLines.push(tail)
       continue
     }
-    if (NON_REQ_SECTION_HEAD_RE.test(line)) {
-      inReqSection = false
+    if ((m = FOOTER_SECTION_HEAD_RE.exec(line))) {
+      sectionKind = 'footer'
       continue
     }
-    if (inReqSection || REQ_CAPABILITY_LINE_RE.test(line)) {
-      selected.push(line)
+    if ((m = NON_REQ_SECTION_HEAD_RE.exec(line))) {
+      sectionKind = 'resp'
+      continue
+    }
+    if (sectionKind === 'footer') continue
+    if (sectionKind === 'req') {
+      reqLines.push(line)
+    } else {
+      if (REQ_CAPABILITY_LINE_RE.test(line)) cueFallbackLines.push(line)
+      if (sectionKind !== 'resp' && (REQ_BULLET_LINE_RE.test(line) || line.length >= 8)) {
+        bulletFallbackLines.push(line)
+      }
     }
   }
-  const activeLines = selected.length > 0
-    ? selected
-    : lines.map(l => l.trim()).filter(l => REQ_BULLET_LINE_RE.test(l) || l.length >= 8).slice(0, 24)
+  const usingExplicitReq = reqLines.length > 0
+  const activeLines = usingExplicitReq
+    ? reqLines
+    : (cueFallbackLines.length > 0 ? cueFallbackLines : bulletFallbackLines.slice(0, 24))
 
   const terms = new Map() // low -> displayLabel
   const addTerm = (label, lowKey) => {
@@ -915,7 +969,7 @@ export function extractDynamicJdTerms(jdText = '') {
   }
 
   for (const line of activeLines) {
-    // 1. Acronyms & proper alphanumeric domain terms (CPA, IFRS, SAP, IATF16949, S&OP, SolidWorks, BIM)
+    // 1. Acronyms, digit/symbol tokens, mixed-case tools, plus cue-anchored TitleCase tools & 2-word EN phrases
     for (const m of line.matchAll(/(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9+#&._-]{1,17})(?![A-Za-z0-9_])/gu)) {
       const tok = m[1].replace(/^[._-]+|[._-]+$/gu, '')
       if (!tok || tok.length < 2 || tok.length > 18) continue
@@ -925,10 +979,25 @@ export function extractDynamicJdTerms(jdText = '') {
       const isAllCaps = /^[A-Z][A-Z0-9+#&.-]{1,16}$/.test(tok)
       const hasDigitOrSym = /[0-9+#&]/.test(tok)
       const isCamelOrMixed = /[a-z][A-Z]|[A-Z][a-z]+[A-Z]/.test(tok)
-      const isTitleTool = /^[A-Z][a-z]{2,15}$/.test(tok)
-      if (!isAllCaps && !hasDigitOrSym && !isCamelOrMixed && !isTitleTool) continue
+      if (!isAllCaps && !hasDigitOrSym && !isCamelOrMixed) continue
       if (tok.length === 2 && !isAllCaps && !hasDigitOrSym) continue
       addTerm(tok, low)
+    }
+    for (const cm of line.matchAll(EN_CUE_TITLE_RE)) {
+      const tok = cm[1].replace(/^[._-]+|[._-]+$/gu, '')
+      if (tok.length >= 3 && !DYNAMIC_EN_STOPWORDS.has(tok.toLowerCase())) {
+        addTerm(tok, tok.toLowerCase())
+      }
+    }
+    for (const pm of line.matchAll(EN_PHRASE_CUE_RE)) {
+      const phrase = pm[1].trim().replace(/\s+/gu, ' ')
+      const [w1, w2] = phrase.split(' ')
+      if (!w1 || !w2) continue
+      const l1 = w1.toLowerCase()
+      const l2 = w2.toLowerCase()
+      if (DYNAMIC_EN_STOPWORDS.has(l1) || DYNAMIC_EN_STOPWORDS.has(l2)) continue
+      if (/[A-Z]/.test(w1[0]) && /^[a-z]+$/u.test(w1.slice(1))) continue
+      addTerm(`${l1} ${l2}`, `${l1} ${l2}`)
     }
 
     // 2. Structured Chinese capability phrases from capability cues and delimiter-separated requirement lists
@@ -936,7 +1005,7 @@ export function extractDynamicJdTerms(jdText = '') {
     for (const cm of line.matchAll(REQ_CUE_EXTRACT_RE)) {
       cueSlices.push(cm[1])
     }
-    if (REQ_BULLET_LINE_RE.test(line) && /[、/]/.test(line)) {
+    if (usingExplicitReq && REQ_BULLET_LINE_RE.test(line) && /[、/]/.test(line)) {
       cueSlices.push(line.replace(REQ_BULLET_LINE_RE, ''))
     }
     for (const slice of cueSlices) {
@@ -1744,9 +1813,11 @@ export function analyzeMarketCorpus({
 
   let cohort = activeJobs
   let fallbackToAll = false
+  let qualifyingCount = activeJobs.length
   if (scope === 'target') {
     if (hasGoal) {
       const relevant = activeJobs.filter(job => isTargetRelevantJob(job, true))
+      qualifyingCount = relevant.length
       if (relevant.length >= 4) {
         cohort = relevant
       } else {
@@ -2164,6 +2235,7 @@ export function analyzeMarketCorpus({
   return {
     scope,
     fallbackToAll,
+    qualifyingCount,
     hasGoal,
     activeCount: cohort.length,
     totalActiveCount: activeJobs.length,

@@ -307,8 +307,10 @@
   }
 }
 @container ca-page (max-width: 660px) {
-  .ca-header-inner { grid-template-columns: 1fr auto; row-gap: 6px; padding: 8px 14px; }
-  .ca-nav { grid-area: 2 / 1 / 3 / 3; justify-self: start; }
+  .ca-header-inner { grid-template-columns: auto 1fr auto; gap: 6px; min-height: 46px; padding: 6px 12px; }
+  .ca-brand h1 { display: none; }
+  .ca-source-trigger-label { display: none; }
+  .ca-nav { justify-self: center; }
   .ca-row { flex-wrap: wrap; }
   .ca-row-body { flex-basis: 100%; }
   .ca-fields, .ca-recording-fields { grid-template-columns: 1fr; }
