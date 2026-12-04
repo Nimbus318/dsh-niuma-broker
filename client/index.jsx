@@ -592,7 +592,7 @@ function PanelBody({
               busy={busy}
               onExploreJobs={exploreJobsFromInsights}
               onOpenJobs={() => navigate('jobs')}
-              onOpenResume={() => setTab('resume')}
+              onOpenResume={openResume}
               onResumeWithPrompt={openResumeWithPrompt}
               onStartSession={onStartSession}
               onSources={openSources}

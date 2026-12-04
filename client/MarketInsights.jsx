@@ -2,7 +2,7 @@ import React from 'react'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AiTraceCard, useTrackedOperation } from './AiActivity.jsx'
 import CompanyAvatar from './CompanyAvatar.jsx'
-import { DeepSeekMark, EmptySearchEmblem, FitTargetEmblem, IntelEmblem, JourneyBadgeEmblem, PatrolEmblem } from './Emblems.jsx'
+import { DeepSeekMark, EmptySearchEmblem, FitTargetEmblem, IntelEmblem, JourneyBadgeEmblem, PatrolEmblem, ResumeChipBadge } from './Emblems.jsx'
 import { readableDate } from './shared.js'
 import { useI18n } from './i18n.jsx'
 import { appendCityToGoal } from '../src/jobs-deck.mjs'
@@ -72,7 +72,6 @@ export default function MarketInsights({
   const [companyExpanded, setCompanyExpanded] = React.useState(false)
   const [cityExpanded, setCityExpanded] = React.useState(false)
   const [addingCityId, setAddingCityId] = React.useState('')
-  const [scopeHelpOpen, setScopeHelpOpen] = React.useState(false)
   const [strategyCollapsed, setStrategyCollapsedState] = React.useState(() => readProfileSession('insightBriefCollapsed') !== '0')
   React.useEffect(() => subscribeProfileChange(() => {
     setStrategyCollapsedState(readProfileSession('insightBriefCollapsed') !== '0')
@@ -475,17 +474,47 @@ export default function MarketInsights({
               {t('insights.scopeAll')} <b>{allStats?.activeCount ?? 0}</b>
             </button>
           </div>
-          <button
-            type="button"
-            className={`ca-ins-help-trigger${scopeHelpOpen ? ' is-open' : ''}`}
-            aria-label={t('insights.scopeHelpAria')}
-            aria-expanded={scopeHelpOpen}
-            onClick={() => setScopeHelpOpen(cur => !cur)}
-          >
-            ?
-          </button>
+          <span className="ca-tip-anchor ca-ins-help-anchor">
+            <button
+              type="button"
+              className="ca-ins-help-trigger"
+              aria-label={t('insights.scopeHelpAria')}
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="8" cy="8" r="6.35" stroke="currentColor" strokeWidth="1.35" />
+                <path d="M6.35 6.1a1.72 1.72 0 0 1 3.3.66c0 1.02-1.15 1.32-1.45 1.88-.12.2-.15.4-.15.62" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+                <circle cx="8" cy="11.45" r="0.8" fill="currentColor" />
+              </svg>
+            </button>
+            <span className="ca-tip-pop is-left ca-ins-help-pop" role="tooltip">
+              <strong>{t('insights.scopeHelpTitle')}</strong>
+              <span>{t('insights.scopeHelpBody')}</span>
+              {meta.lastEvaluatedAt && (
+                <span className="ca-ins-tip-meta">
+                  {t('insights.updatedAt', { time: readableDate(meta.lastEvaluatedAt, config.timezone, locale) })}
+                </span>
+              )}
+            </span>
+          </span>
         </div>
         <div className="ca-inline">
+          <button
+            type="button"
+            className={`ca-sb-inline-chip ca-ins-basis-chip${radar?.basisResume?.title ? '' : ' is-empty'}`}
+            data-kind="niuma-resume"
+            title={radar?.basisResume?.title
+              ? [
+                  t('insights.basisResumeJumpTitle', { title: radar.basisResume.title }),
+                  meta.lastEvaluatedAt ? t('insights.updatedAt', { time: readableDate(meta.lastEvaluatedAt, config.timezone, locale) }) : '',
+                ].filter(Boolean).join(' · ')
+              : t('insights.noBasisResumeShort')}
+            onClick={() => onOpenResume?.(radar?.basisResume?.id || undefined)}
+          >
+            <ResumeChipBadge size={14} />
+            <span className="ca-sb-inline-chip-text">
+              {radar?.basisResume?.title || t('insights.noBasisResumeShort')}
+            </span>
+          </button>
           <Button
             variant={hasReportBody ? 'outline' : 'primary'}
             size="sm"
@@ -500,18 +529,11 @@ export default function MarketInsights({
         </div>
       </div>
 
-      {/* 1-Line Plain Status Strip */}
-      <div className="ca-ins-v3-status-strip" role="status">
-        <span>
-          {[
-            radar?.basisResume?.title ? t('insights.basisResume', { title: radar.basisResume.title }) : t('insights.noBasisResumeShort'),
-            meta.lastEvaluatedAt ? t('insights.updatedAt', { time: readableDate(meta.lastEvaluatedAt, config.timezone, locale) }) : '',
-          ].filter(Boolean).join(' · ')}
-        </span>
-        {(meta.resumeTooShort || meta.pendingEvidenceCount > 0) && (
+      {(meta.resumeTooShort || meta.pendingEvidenceCount > 0) && (
+        <div className="ca-ins-v3-status-strip" role="status">
           <div className="ca-inline">
             {meta.resumeTooShort && (
-              <button type="button" className="ca-text-button" onClick={() => onOpenResume?.()}>
+              <button type="button" className="ca-text-button" onClick={() => onOpenResume?.(radar?.basisResume?.id || undefined)}>
                 {t('insights.resumeTooShortLink')}
               </button>
             )}
@@ -521,28 +543,7 @@ export default function MarketInsights({
               </button>
             )}
           </div>
-        )}
-      </div>
-
-      {scopeHelpOpen && (
-        <div className="ca-ins-scope-help" role="note">
-          <span>{t('insights.scopeHelpBody')}</span>
-          <button
-            type="button"
-            className="ca-text-button ca-nowrap-btn"
-            onClick={() => setScopeHelpOpen(false)}
-          >
-            {t('common.collapse')}
-          </button>
         </div>
-      )}
-
-      {liveActivity && (
-        <AiTraceCard
-          activity={liveActivity}
-          title={liveActivity.phase === 'error' ? t('insights.generateFailed') : t('insights.generatingTraceTitle')}
-          onDismiss={insightOp.dismiss}
-        />
       )}
 
       {/* Top Market Overview Dock with Bespoke Emblems */}
@@ -665,6 +666,225 @@ export default function MarketInsights({
           </div>
         )}
       </section>
+
+      {liveActivity && (
+        <AiTraceCard
+          activity={liveActivity}
+          title={liveActivity.phase === 'error' ? t('insights.generateFailed') : t('insights.generatingTraceTitle')}
+          onDismiss={insightOp.dismiss}
+        />
+      )}
+
+      {/* Collapsible AI Summary (prominent near top below funnel) */}
+      {hasReportBody && (
+        <section className={`ca-ins-card ca-ins-strategy-card${strategyCollapsed ? ' is-collapsed' : ''}`} aria-label={t('insights.aiSectionAria')}>
+          {strategyCollapsed ? (
+            <button
+              type="button"
+              className="ca-ins-strategy-collapsed-bar"
+              aria-expanded="false"
+              onClick={() => setStrategyCollapsed(false)}
+            >
+              <span className="ca-ins-strategy-collapsed-left">
+                <span className="ca-inline-mark">
+                  <DeepSeekMark size={13} />
+                  <strong>{t('insights.reportBadge')}</strong>
+                </span>
+                <span className="ca-meta">
+                  {t('insights.collapsedSummary', {
+                    trends: list(report.hotTrends).length,
+                    gaps: list(report.personalAlignment?.gaps).length,
+                  })}
+                </span>
+              </span>
+              <span className="ca-ins-collapse-trigger">
+                <span>{t('insights.expandBrief')}</span>
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M3 4.5 6 7.5l3-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </span>
+            </button>
+          ) : <>
+            <div className="ca-ins-card-head is-wrap">
+              <nav className="ca-ins-subtabs" role="tablist" aria-label={t('insights.strategyTabsAria')}>
+                {[
+                  ['align', t('insights.tabPersonalStrategy')],
+                  ['trends', t('insights.tabHotTrends')],
+                  ['tiers', t('insights.tabReqTiers')],
+                ].map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={strategyTab === id}
+                    className={`ca-ins-subtab${strategyTab === id ? ' is-active' : ''}`}
+                    onClick={() => setStrategyTab(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </nav>
+              <div className="ca-inline">
+                <span className="ca-meta">
+                  {[
+                    reportEntry?.sample?.jdCount ? t('insights.reportSampleMeta', { count: reportEntry.sample.jdCount }) : '',
+                    reportEntry?.model || '',
+                  ].filter(Boolean).join(' · ')}
+                </span>
+                <button
+                  type="button"
+                  className="ca-ins-collapse-trigger"
+                  aria-expanded="true"
+                  onClick={() => setStrategyCollapsed(true)}
+                >
+                  <span>{t('common.collapse')}</span>
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                    <path d="M3 7.5 6 4.5l3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            {strategyTab === 'align' && (
+              <div className="ca-ins-strategy-body">
+                {report.headline && <p className="ca-ins-ai-headline">{report.headline}</p>}
+                {report.personalAlignment?.verdict && (
+                  <p className="ca-insights-verdict">{report.personalAlignment.verdict}</p>
+                )}
+                <div className="ca-ins-strategy-cols">
+                  <div className="ca-insights-col">
+                    {list(report.personalAlignment?.hiddenGems).length > 0 && (
+                      <div className="ca-insights-subblock is-gem">
+                        <span className="ca-insights-subblock-label">{t('insights.aiHiddenGemsLabel')}</span>
+                        {report.personalAlignment.hiddenGems.map((gem, idx) => (
+                          <div key={`${gem.point}-${idx}`} className="ca-insights-align-item">
+                            <div className="ca-insights-align-head">
+                              <strong>{gem.point}</strong>
+                              <button
+                                type="button"
+                                className="ca-text-button"
+                                onClick={() => {
+                                  const prompt = buildResumeWeavePrompt({
+                                    title: gem.evidenceTitle || gem.point,
+                                    detail: gem.detail,
+                                    locale,
+                                  })
+                                  const reportSources = Array.isArray(reportEntry?.provenance?.sourceIds) ? reportEntry.provenance.sourceIds.filter(Boolean) : []
+                                  onResumeWithPrompt?.(reportSources.length ? { text: prompt, sourceIds: reportSources } : prompt)
+                                }}
+                              >
+                                {t('insights.weaveIntoResume')}
+                              </button>
+                            </div>
+                            <p>{gem.detail}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {list(report.personalAlignment?.strengths).length > 0 && (
+                      <div className="ca-insights-subblock">
+                        <span className="ca-insights-subblock-label">{t('insights.strengthsLabel')}</span>
+                        {report.personalAlignment.strengths.map((item, idx) => (
+                          <div key={`${item.point}-${idx}`} className="ca-insights-align-item">
+                            <strong>{item.point}</strong>
+                            <p>{item.detail}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {list(report.personalAlignment?.gaps).length > 0 && (
+                    <div className="ca-insights-col">
+                      <div className="ca-insights-subblock">
+                        <span className="ca-insights-subblock-label">{t('insights.gapsLabel')}</span>
+                        {report.personalAlignment.gaps.map((gap, idx) => (
+                          <div key={`${gap.skill}-${idx}`} className="ca-insights-align-item">
+                            <div className="ca-insights-align-head">
+                              <div className="ca-inline">
+                                <strong>{gap.skill}</strong>
+                                <Tag tone={gap.priority === 'high' ? 'warning' : 'neutral'}>
+                                  {gap.priority === 'high' ? t('insights.priorityHigh') : t('insights.priorityMed')}
+                                </Tag>
+                              </div>
+                              {typeof onStartSession === 'function' && (
+                                <button
+                                  type="button"
+                                  className="ca-text-button"
+                                  onClick={() => onStartSession(buildStudyPrompt({
+                                    topic: gap.skill,
+                                    why: gap.why,
+                                    howInCurrentJob: gap.howInCurrentJob,
+                                    goal: config.goal,
+                                    locale,
+                                  }))}
+                                >
+                                  {t('insights.studyInDsh')}
+                                </button>
+                              )}
+                            </div>
+                            {gap.why && <p>{gap.why}</p>}
+                            {gap.howInCurrentJob && (
+                              <p className="ca-insights-how-work">
+                                <b>{t('insights.inCurrentJobPrefix')}</b>{gap.howInCurrentJob}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {strategyTab === 'trends' && (
+              <div className="ca-ins-trends-grid">
+                {list(report.hotTrends).map((trend, idx) => (
+                  <article key={`${trend.title}-${idx}`} className="ca-insights-trend-card">
+                    <div className="ca-insights-trend-card-head">
+                      <strong>{trend.title}</strong>
+                      <Tag tone={heatTone(trend.heat)}>{heatLabel(trend.heat, t)}</Tag>
+                    </div>
+                    <p>{trend.signal}</p>
+                    {list(trend.skills).length > 0 && (
+                      <div className="ca-insights-chip-row">
+                        {trend.skills.map(skill => (
+                          <button key={skill} type="button" className="ca-insights-skill-chip" onClick={() => jumpToTermJobs(skill)}>
+                            {skill}<span aria-hidden="true">→</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
+
+            {strategyTab === 'tiers' && (
+              <div className="ca-ins-tiers-grid">
+                {[
+                  ['baseline', t('insights.tierBaseline'), ''],
+                  ['differentiators', t('insights.tierDiff'), 'is-strong'],
+                  ['emerging', t('insights.tierEmerging'), 'is-emerging'],
+                ].map(([key, label, tone]) => (
+                  <div key={key} className="ca-ins-tier-col">
+                    <span className="ca-insights-req-label">{label}</span>
+                    <div className="ca-insights-chip-row">
+                      {list(report.requirementProfile?.[key]).map(item => (
+                        <button key={item} type="button" className={`ca-insights-tier-pill ${tone}`} onClick={() => jumpToTermJobs(item)}>
+                          {item}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>}
+        </section>
+      )}
 
       {/* Top Focused Recommendation */}
       {renderNextActionCard()}
@@ -957,217 +1177,6 @@ export default function MarketInsights({
               )
             })}
           </div>
-        </section>
-      )}
-
-      {/* Collapsible AI Weekly Summary */}
-      {hasReportBody && (
-        <section className={`ca-ins-card ca-ins-strategy-card${strategyCollapsed ? ' is-collapsed' : ''}`} aria-label={t('insights.aiSectionAria')}>
-          {strategyCollapsed ? (
-            <button
-              type="button"
-              className="ca-ins-strategy-collapsed-bar"
-              aria-expanded="false"
-              onClick={() => setStrategyCollapsed(false)}
-            >
-              <span className="ca-ins-strategy-collapsed-left">
-                <span className="ca-inline-mark">
-                  <DeepSeekMark size={13} />
-                  <strong>{t('insights.reportBadge')}</strong>
-                </span>
-                <span className="ca-meta">
-                  {t('insights.collapsedSummary', {
-                    trends: list(report.hotTrends).length,
-                    gaps: list(report.personalAlignment?.gaps).length,
-                  })}
-                </span>
-              </span>
-              <span className="ca-ins-collapse-trigger">
-                <span>{t('insights.expandBrief')}</span>
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                  <path d="M3 4.5 6 7.5l3-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </span>
-            </button>
-          ) : <>
-            <div className="ca-ins-card-head is-wrap">
-              <nav className="ca-ins-subtabs" role="tablist" aria-label={t('insights.strategyTabsAria')}>
-                {[
-                  ['align', t('insights.tabPersonalStrategy')],
-                  ['trends', t('insights.tabHotTrends')],
-                  ['tiers', t('insights.tabReqTiers')],
-                ].map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    aria-selected={strategyTab === id}
-                    className={`ca-ins-subtab${strategyTab === id ? ' is-active' : ''}`}
-                    onClick={() => setStrategyTab(id)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </nav>
-              <div className="ca-inline">
-                <span className="ca-meta">
-                  {[
-                    reportEntry?.sample?.jdCount ? t('insights.reportSampleMeta', { count: reportEntry.sample.jdCount }) : '',
-                    reportEntry?.model || '',
-                  ].filter(Boolean).join(' · ')}
-                </span>
-                <button
-                  type="button"
-                  className="ca-ins-collapse-trigger"
-                  aria-expanded="true"
-                  onClick={() => setStrategyCollapsed(true)}
-                >
-                  <span>{t('common.collapse')}</span>
-                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                    <path d="M3 7.5 6 4.5l3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </button>
-              </div>
-            </div>
-
-            {strategyTab === 'align' && (
-              <div className="ca-ins-strategy-body">
-                {report.headline && <p className="ca-ins-ai-headline">{report.headline}</p>}
-                {report.personalAlignment?.verdict && (
-                  <p className="ca-insights-verdict">{report.personalAlignment.verdict}</p>
-                )}
-                <div className="ca-ins-strategy-cols">
-                  <div className="ca-insights-col">
-                    {list(report.personalAlignment?.hiddenGems).length > 0 && (
-                      <div className="ca-insights-subblock is-gem">
-                        <span className="ca-insights-subblock-label">{t('insights.aiHiddenGemsLabel')}</span>
-                        {report.personalAlignment.hiddenGems.map((gem, idx) => (
-                          <div key={`${gem.point}-${idx}`} className="ca-insights-align-item">
-                            <div className="ca-insights-align-head">
-                              <strong>{gem.point}</strong>
-                              <button
-                                type="button"
-                                className="ca-text-button"
-                                onClick={() => {
-                                  const prompt = buildResumeWeavePrompt({
-                                    title: gem.evidenceTitle || gem.point,
-                                    detail: gem.detail,
-                                    locale,
-                                  })
-                                  const reportSources = Array.isArray(reportEntry?.provenance?.sourceIds) ? reportEntry.provenance.sourceIds.filter(Boolean) : []
-                                  onResumeWithPrompt?.(reportSources.length ? { text: prompt, sourceIds: reportSources } : prompt)
-                                }}
-                              >
-                                {t('insights.weaveIntoResume')}
-                              </button>
-                            </div>
-                            <p>{gem.detail}</p>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {list(report.personalAlignment?.strengths).length > 0 && (
-                      <div className="ca-insights-subblock">
-                        <span className="ca-insights-subblock-label">{t('insights.strengthsLabel')}</span>
-                        {report.personalAlignment.strengths.map((item, idx) => (
-                          <div key={`${item.point}-${idx}`} className="ca-insights-align-item">
-                            <strong>{item.point}</strong>
-                            <p>{item.detail}</p>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {list(report.personalAlignment?.gaps).length > 0 && (
-                    <div className="ca-insights-col">
-                      <div className="ca-insights-subblock">
-                        <span className="ca-insights-subblock-label">{t('insights.gapsLabel')}</span>
-                        {report.personalAlignment.gaps.map((gap, idx) => (
-                          <div key={`${gap.skill}-${idx}`} className="ca-insights-align-item">
-                            <div className="ca-insights-align-head">
-                              <div className="ca-inline">
-                                <strong>{gap.skill}</strong>
-                                <Tag tone={gap.priority === 'high' ? 'warning' : 'neutral'}>
-                                  {gap.priority === 'high' ? t('insights.priorityHigh') : t('insights.priorityMed')}
-                                </Tag>
-                              </div>
-                              {typeof onStartSession === 'function' && (
-                                <button
-                                  type="button"
-                                  className="ca-text-button"
-                                  onClick={() => onStartSession(buildStudyPrompt({
-                                    topic: gap.skill,
-                                    why: gap.why,
-                                    howInCurrentJob: gap.howInCurrentJob,
-                                    goal: config.goal,
-                                    locale,
-                                  }))}
-                                >
-                                  {t('insights.studyInDsh')}
-                                </button>
-                              )}
-                            </div>
-                            {gap.why && <p>{gap.why}</p>}
-                            {gap.howInCurrentJob && (
-                              <p className="ca-insights-how-work">
-                                <b>{t('insights.inCurrentJobPrefix')}</b>{gap.howInCurrentJob}
-                              </p>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {strategyTab === 'trends' && (
-              <div className="ca-ins-trends-grid">
-                {list(report.hotTrends).map((trend, idx) => (
-                  <article key={`${trend.title}-${idx}`} className="ca-insights-trend-card">
-                    <div className="ca-insights-trend-card-head">
-                      <strong>{trend.title}</strong>
-                      <Tag tone={heatTone(trend.heat)}>{heatLabel(trend.heat, t)}</Tag>
-                    </div>
-                    <p>{trend.signal}</p>
-                    {list(trend.skills).length > 0 && (
-                      <div className="ca-insights-chip-row">
-                        {trend.skills.map(skill => (
-                          <button key={skill} type="button" className="ca-insights-skill-chip" onClick={() => jumpToTermJobs(skill)}>
-                            {skill}<span aria-hidden="true">→</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </article>
-                ))}
-              </div>
-            )}
-
-            {strategyTab === 'tiers' && (
-              <div className="ca-ins-tiers-grid">
-                {[
-                  ['baseline', t('insights.tierBaseline'), ''],
-                  ['differentiators', t('insights.tierDiff'), 'is-strong'],
-                  ['emerging', t('insights.tierEmerging'), 'is-emerging'],
-                ].map(([key, label, tone]) => (
-                  <div key={key} className="ca-ins-tier-col">
-                    <span className="ca-insights-req-label">{label}</span>
-                    <div className="ca-insights-chip-row">
-                      {list(report.requirementProfile?.[key]).map(item => (
-                        <button key={item} type="button" className={`ca-insights-tier-pill ${tone}`} onClick={() => jumpToTermJobs(item)}>
-                          {item}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </>}
         </section>
       )}
     </div>

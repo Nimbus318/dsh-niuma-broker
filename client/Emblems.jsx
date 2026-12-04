@@ -412,3 +412,17 @@ export function JourneyBadgeEmblem({ size = 28, active = true }) {
     </svg>
   )
 }
+
+/** Compact jade resume chip logo shared by left-chat inline @chips and header basis badges */
+export function ResumeChipBadge({ size = 14, className = 'ca-sb-inline-chip-icon' } = {}) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true" className={className}>
+      <path d="M3.25 1.5h6.1l3.4 3.4v8.6a1.5 1.5 0 0 1-1.5 1.5h-8a1.5 1.5 0 0 1-1.5-1.5V3a1.5 1.5 0 0 1 1.5-1.5Z" fill="#1b7f5a" />
+      <path d="M9.35 1.5v2.4a1 1 0 0 0 1 1h2.4l-3.4-3.4Z" fill="#8adcb7" />
+      <circle cx="5.2" cy="5.8" r="1.2" fill="#ffffff" />
+      <rect x="7.1" y="5.2" width="3.7" height="1.2" rx="0.6" fill="#ccf4e2" />
+      <rect x="3.8" y="8.6" width="7.4" height="1.3" rx="0.65" fill="#ffffff" />
+      <rect x="3.8" y="11" width="5.4" height="1.3" rx="0.65" fill="#ccf4e2" />
+    </svg>
+  )
+}

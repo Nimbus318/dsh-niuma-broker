@@ -3,7 +3,7 @@ import { getActiveLocale, I18nProvider } from './i18n.jsx'
 import { translate } from '../src/i18n/index.mjs'
 import { request } from './shared.js'
 import { sourceMatchesForgotten } from './draft-store.js'
-import { BrokerBrandEmblem } from './Emblems.jsx'
+import { BrokerBrandEmblem, ResumeChipBadge } from './Emblems.jsx'
 import { SidebarWorkbench } from './SidebarWorkbench.jsx'
 
 const WORKBENCH_TAB_ID = 'dsh-niuma-broker/workbench'
@@ -39,19 +39,6 @@ function JobChipBadge() {
       <rect x="3.6" y="8.4" width="5.2" height="1.5" rx="0.75" fill="#d9e5ff" />
       <rect x="3.6" y="10.9" width="4" height="1.4" rx="0.7" fill="#b7cdfc" />
       <circle cx="11.3" cy="10.2" r="1.7" fill="#f7b944" />
-    </svg>
-  )
-}
-
-function ResumeChipBadge() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="ca-sb-inline-chip-icon">
-      <path d="M3.25 1.5h6.1l3.4 3.4v8.6a1.5 1.5 0 0 1-1.5 1.5h-8a1.5 1.5 0 0 1-1.5-1.5V3a1.5 1.5 0 0 1 1.5-1.5Z" fill="#1b7f5a" />
-      <path d="M9.35 1.5v2.4a1 1 0 0 0 1 1h2.4l-3.4-3.4Z" fill="#8adcb7" />
-      <circle cx="5.2" cy="5.8" r="1.2" fill="#ffffff" />
-      <rect x="7.1" y="5.2" width="3.7" height="1.2" rx="0.6" fill="#ccf4e2" />
-      <rect x="3.8" y="8.6" width="7.4" height="1.3" rx="0.65" fill="#ffffff" />
-      <rect x="3.8" y="11" width="5.4" height="1.3" rx="0.65" fill="#ccf4e2" />
     </svg>
   )
 }

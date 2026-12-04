@@ -780,6 +780,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.equal(evalButtons.length, 1, 'Empty spotlight deck must offer eval CTA when pending manual jobs exist')
 
     // 9. Redesigned MarketInsights mounts cleanly with truthful funnel, companyFit, cityFit, and skillBars
+    let openedResumeId = ''
     ReactShim.__reset()
     const insTree = renderTree({
       type: I18nProvider,
@@ -794,12 +795,26 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
               marketRadar: {
                 loading: false,
                 basisResume: { id: 'r1', title: '产品运营简历' },
-                reports: {},
+                reports: {
+                  target: {
+                    report: {
+                      headline: '增长岗需求稳定，策略复盘加分明显',
+                      hotTrends: [{ title: 'AI 增长运营', heat: 'surging', signal: '近期招聘增多', skills: ['用户增长'] }],
+                      personalAlignment: {
+                        verdict: '整体方向贴合',
+                        strengths: [{ point: '留存体系经验', detail: '与核心指标匹配' }],
+                        gaps: [{ skill: 'A/B 实验归因', priority: 'high', why: '高频被问到' }],
+                      },
+                      requirementProfile: { baseline: ['用户增长'], differentiators: [], emerging: [] },
+                    },
+                    sample: { jdCount: 36 },
+                  },
+                },
                 target: {
                   activeCount: 40,
                   jdCount: 36,
                   v3: {
-                    meta: { evaluatedCount: 28, evaluatedD2: 20, totalOpenCount: 40, jdCount: 36, hasResume: true, resumeTooShort: false, pendingEvidenceCount: 0 },
+                    meta: { evaluatedCount: 28, evaluatedD2: 20, totalOpenCount: 40, jdCount: 36, hasResume: true, resumeTooShort: false, pendingEvidenceCount: 0, lastEvaluatedAt: '2026-12-03T06:29:00Z' },
                     funnel: {
                       openCount: 40,
                       evaluatedCount: 28,
@@ -859,7 +874,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
             busy: '',
             onExploreJobs: () => {},
             onOpenJobs: () => {},
-            onOpenResume: () => {},
+            onOpenResume: id => { openedResumeId = id || '' },
             onResumeWithPrompt: () => {},
             onStartSession: () => {},
             onSources: () => {},
@@ -869,11 +884,25 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     })
     assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-funnel').length, 1)
     assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-charts-grid').length, 1)
+    assert.equal(findAll(insTree, n => typeof n.props?.className === 'string' && n.props.className.includes('ca-ins-help-anchor')).length, 1, 'Scope help tooltip anchor rendered')
     assert.equal(findAll(insTree, n => typeof n.props?.className === 'string' && n.props.className.startsWith('ca-ins-help-trigger')).length, 1, 'Scope help button rendered')
-    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-scope-help').length, 0, 'Scope help collapsed by default')
+    assert.equal(findAll(insTree, n => n.props?.role === 'tooltip' && String(n.props?.className || '').includes('ca-ins-help-pop')).length, 1, 'Hover/focus scope tooltip rendered')
+    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-scope-help').length, 0, 'Click-to-expand scope help card removed')
+    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-v3-status-strip').length, 0, 'Idle plain status strip omitted')
+    const basisChips = findAll(insTree, n => typeof n.props?.className === 'string' && n.props.className.includes('ca-ins-basis-chip'))
+    assert.equal(basisChips.length, 1, 'Header basis resume chip rendered')
+    assert.equal(basisChips[0].props['data-kind'], 'niuma-resume')
+    basisChips[0].props.onClick()
+    assert.equal(openedResumeId, 'r1', 'Clicking basis resume chip jumps directly to basisResume.id')
     assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-chart-sub').length, 0, 'Verbose chart subtitles removed')
     assert.equal(findAll(insTree, n => typeof n.props?.className === 'string' && n.props.className.startsWith('ca-ins-bar-row') && !String(n.props.className).includes('is-off-target') && n.type === 'button').length >= 6, true, 'Company fit defaults to top 6 rows with expand toggle')
     const serializedIns = JSON.stringify(insTree)
+    const funnelIdx = serializedIns.indexOf('ca-ins-funnel')
+    const aiCardIdx = serializedIns.indexOf('ca-ins-strategy-card')
+    const chartsIdx = serializedIns.indexOf('ca-ins-charts-grid')
+    assert.ok(funnelIdx > 0 && aiCardIdx > funnelIdx && aiCardIdx < chartsIdx, 'AI summary section sits near top right below funnel and above charts')
+    assert.equal(serializedIns.includes('本周总结') || serializedIns.includes('Weekly Summary'), false, 'Legacy weekly summary label removed')
+    assert.equal(serializedIns.includes('AI 总结') || serializedIns.includes('AI Summary'), true, 'Neutral AI summary label present')
     assert.equal(serializedIns.includes('api/career-agent/logo?domain=acme.example'), true, 'CompanyAvatar must resolve Acme domain via company prop')
     assert.equal(serializedIns.includes('「杭州」不在你的目标城市里，但有 6 个适合你的岗位') || serializedIns.includes("杭州 isn't in your target cities yet"), true)
     assert.equal(serializedIns.includes('加入目标') || serializedIns.includes('Add city'), true)
