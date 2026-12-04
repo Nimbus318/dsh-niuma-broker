@@ -2667,6 +2667,39 @@ test('Round 1 review fixes: mandatory lang gap, Remote Sensing intact, real-esta
   const rustQ = mandRes.v3.skillQuadrant.items.find(s => s.id === 'rust')
   assert.equal(rustQ?.coverage, 'gap', 'Mandatory Rust requirement must remain gap when no OR clause exists')
   assert.equal(rustQ?.isOrGroup, false)
+  assert.equal(rustQ?.missingProofJobCount, 8, 'Mandatory Rust requirement must preserve all 8 missingProof jobs even with Go+Python resume')
+
+  // 1b. Mixed 4 mandatory Rust + 4 Python/Rust OR with Python-only resume must stay gap with missingProofJobCount=4
+  const mixedRustJobs = [
+    ...Array.from({ length: 4 }, (_, i) => ({
+      id: `mix-mand-${i}`,
+      company: i % 2 === 0 ? 'SysA' : 'SysB',
+      title: 'Systems Engineer',
+      location: 'Shanghai',
+      jd: 'Requirements: 3+ years of production Rust systems engineering.',
+      firstSeenAt: '2026-11-20T08:00:00.000Z',
+      match: { zone: 'rubric_v2', tier: 'stretch', rubric: { D: 3, E: 1, L: 2, jdEvidence: [{ id: 'J1', text: '3+ years of production Rust systems engineering' }] } },
+    })),
+    ...Array.from({ length: 4 }, (_, i) => ({
+      id: `mix-or-${i}`,
+      company: i % 2 === 0 ? 'SysA' : 'SysB',
+      title: 'Platform Engineer',
+      location: 'Shanghai',
+      jd: '要求：精通 Python / Rust 至少一种编程语言。',
+      firstSeenAt: '2026-11-20T08:00:00.000Z',
+      match: { zone: 'rubric_v2', tier: 'stretch', rubric: { D: 3, E: 1, L: 2, jdEvidence: [{ id: 'J1', text: '精通 Python / Rust 至少一种编程语言' }] } },
+    })),
+  ]
+  const mixRes = analyzeMarketCorpus({
+    opportunities: mixedRustJobs,
+    allRawOpportunities: mixedRustJobs,
+    resumeText: '5 years Python backend systems.',
+    scope: 'all',
+    locale: 'en',
+  })
+  const mixRustQ = mixRes.v3.skillQuadrant.items.find(s => s.id === 'rust')
+  assert.equal(mixRustQ?.coverage, 'gap', 'Mixed mandatory+OR Rust cohort must stay gap when mandatory jobs exist')
+  assert.equal(mixRustQ?.missingProofJobCount, 4, 'Only the 4 mandatory Rust jobs count toward missingProofJobCount')
 
   // 2. "精通 Python/Rust 至少一种编程语言" must never leak dyn:一种编程语言 as top missing_proof
   const orPyRustJobs = Array.from({ length: 8 }, (_, i) => ({

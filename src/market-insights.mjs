@@ -1504,7 +1504,7 @@ export function computeInsightsV3({
           if (rawQuote.length < 6) continue
           const { clusters, matchedSkillIds } = extractQuoteClusterKeys(rawQuote, dynamicPatterns, { coveredLangIds })
           for (const skillId of matchedSkillIds) {
-            if (INTERCHANGEABLE_LANG_IDS.has(skillId) && (orSatisfiedLangSet.has(skillId) || coveredLangIds.size >= 2)) continue
+            if (INTERCHANGEABLE_LANG_IDS.has(skillId) && orSatisfiedLangSet.has(skillId)) continue
             let jobSet = missingProofSkillJobs.get(skillId)
             if (!jobSet) {
               jobSet = new Set()
@@ -1513,7 +1513,7 @@ export function computeInsightsV3({
             jobSet.add(job.id)
           }
           for (const cluster of clusters) {
-            if (cluster.skillId && INTERCHANGEABLE_LANG_IDS.has(cluster.skillId) && (orSatisfiedLangSet.has(cluster.skillId) || coveredLangIds.size >= 2)) {
+            if (cluster.skillId && INTERCHANGEABLE_LANG_IDS.has(cluster.skillId) && orSatisfiedLangSet.has(cluster.skillId)) {
               continue
             }
             if (!cluster.key || seenKeys.has(cluster.key)) continue
@@ -3030,7 +3030,7 @@ export function analyzeMarketCorpus({
   const orSatisfiedLangIds = new Set()
   for (const [lid, orCount] of orAltCoveredCounts.entries()) {
     const totalCount = skillCounts.get(lid) || 0
-    if (orCount > 0 && orCount >= Math.max(1, Math.ceil(totalCount * 0.5))) {
+    if (totalCount > 0 && orCount >= totalCount) {
       orSatisfiedLangIds.add(lid)
     }
   }
