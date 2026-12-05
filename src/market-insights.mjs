@@ -1191,7 +1191,7 @@ function classifyCompanyTrend({
 }
 
 const INTERCHANGEABLE_LANG_IDS = new Set(['python', 'golang', 'cpp', 'java', 'rust'])
-const OR_LANGUAGE_CLAUSE_RE = /(?:(?:Python|Go|Golang|C\+\+|CPP|Rust|Java|TypeScript|JS|Scala|Kotlin|C#)\s*[\/／、或|]\s*)+(?:Python|Go|Golang|C\+\+|CPP|Rust|Java|TypeScript|JS|Scala|Kotlin|C#)[^。\n]{0,20}(?:等)?(?:至少|任意?)[一1][门种项个]|(?:at\s+least\s+one|any\s+one)\s+of\s+[^.;\n]{0,50}\b(?:or|\/)\b|(?:精通|熟练掌握|熟悉)[^。\n]{0,40}(?:等)?至少[一1][门种](?:编程|开发)?语言|(?:至少|任意?)[一1][门种项](?:编程|开发)?语言[^。\n]{0,18}(?:包括但不限于|如|例如)[^。\n]{0,45}(?:Python|Go|Golang|C\+\+|CPP|Rust|Java)/iu
+const OR_LANGUAGE_CLAUSE_RE = /(?:(?:Python|Go|Golang|C\+\+|CPP|Rust|Java|TypeScript|JS|Scala|Kotlin|C#)\s*[\/／、或|]\s*)+(?:Python|Go|Golang|C\+\+|CPP|Rust|Java|TypeScript|JS|Scala|Kotlin|C#)[^。\n]{0,20}(?:等)?(?:至少|任意?)[一1][门种项个]|(?:at\s+least\s+one|any\s+one)\s+of\s+[^.;\n]{0,50}\b(?:or|\/)\b|(?:精通|熟练掌握|熟悉)[^。\n]{0,40}(?:等)?至少[一1][门种](?:编程|开发)?语言|(?:至少|任意?)[^。\n]{0,16}(?:(?:Python|Go|Golang|C\+\+|CPP|Rust|Java|TypeScript|JS|Scala|Kotlin|C#)\s*[\/／、或|,，]\s*)+(?:Python|Go|Golang|C\+\+|CPP|Rust|Java|TypeScript|JS|Scala|Kotlin|C#)[^。\n]{0,16}(?:中|之|等)?[一1][门种项]?(?:编程|开发)?语言|(?:至少|任意?)[一1][门种项](?:编程|开发)?语言[^。\n]{0,18}(?:包括但不限于|如|例如)[^。\n]{0,45}(?:Python|Go|Golang|C\+\+|CPP|Rust|Java)/iu
 const DEGREE_LANG_BOILERPLATE_RE = /(?:计算机|软件|人工智能|电子|数学|理工|CS|related)[^。\n]{0,20}(?:专业)?(?:本科|硕士|博士|学历|Degree)[^。\n]{0,45}(?:编程语言|Python|C\+\+|Rust|Go|Java)|^[^。\n]{0,20}(?:至少[一1][门种]编程语言|one\s+of\s+(?:Python|Go|C\+\+|Rust|Java))/iu
 const GENERIC_BOILERPLATE_DYN_RE = /^(?:系统架构设计|架构设计|系统设计|软件开发|程序设计|计算机科学|计算机相关|人工智能|编程能力|编码能力|一种编程语言|编程语言|至少一种编程语言|至少一种|任选一种|任意一种|主流编程语言)$/u
 
@@ -2011,6 +2011,19 @@ export function computeInsightsV3({
         jobIds: Array.isArray(s.jobIds) ? s.jobIds.slice(0, INSIGHTS_ID_CAP) : [],
       }
     })
+  // Disambiguate colliding shortLabels across quadrant bubbles (e.g., 'GPU / 异构算力调度' vs 'GPU')
+  const shortCounts = new Map()
+  for (const item of skillQuadrantItems) {
+    const key = String(item.shortLabel || '').toLowerCase()
+    shortCounts.set(key, (shortCounts.get(key) || 0) + 1)
+  }
+  for (const item of skillQuadrantItems) {
+    const key = String(item.shortLabel || '').toLowerCase()
+    if ((shortCounts.get(key) || 0) > 1 && String(item.label || '').includes('/')) {
+      const alt = String(item.label).split(/\s*[\/／]\s*/u).slice(1).join(' / ').trim()
+      if (alt.length >= 2) item.shortLabel = alt.replace(/\s*[（(][^）)]*[）)]/gu, '').trim()
+    }
+  }
   const skillQuadrant = {
     sufficient: jdCount >= MIN_MARKET_INSIGHT_JDS,
     items: skillQuadrantItems,
@@ -2367,30 +2380,54 @@ function buildAiTrendTracks(aiReport, cohortFeatures) {
     const key = title.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
+    const signal = String(tr?.signal || '').trim()
     const titlePhrases = [...new Set(extractTitleTrackPhrases(title))]
       .filter(s => s.length >= 2 && s.length <= 28)
     const skillTerms = [...new Set((Array.isArray(tr.skills) ? tr.skills : []).map(s => String(s || '').trim()))]
       .filter(s => s.length >= 2 && s.length <= 28)
-    if (titlePhrases.length === 0 && skillTerms.length === 0) continue
+    const semanticContext = `${title} ${signal} ${skillTerms.join(' ')}`
+    const matchedClusterIds = new Set()
+    const enrichedSkillPatterns = compilePatterns(skillTerms)
+    for (const cluster of ROLE_CLUSTERS) {
+      const labelHits = [cluster.zh, cluster.en, cluster.shortZh, cluster.shortEn]
+        .filter(Boolean)
+        .some(lbl => lbl.length >= 3 && semanticContext.toLowerCase().includes(lbl.toLowerCase()))
+      if (labelHits) {
+        matchedClusterIds.add(cluster.id)
+      }
+    }
+    if (matchedClusterIds.size === 0) {
+      for (const spec of MARKET_SKILLS) {
+        if (spec.compiled.some(re => re.test(`${title} ${skillTerms.join(' ')}`))) {
+          enrichedSkillPatterns.push(...spec.compiled)
+        }
+      }
+    }
+    if (titlePhrases.length === 0 && enrichedSkillPatterns.length === 0 && matchedClusterIds.size === 0) continue
     defs.push({
       id: `ai_trend:${i}`,
       label: title,
       shortLabel: compactSkillShortLabel(title),
       titlePatterns: compilePatterns(titlePhrases),
-      skillPatterns: compilePatterns(skillTerms),
+      skillPatterns: enrichedSkillPatterns,
+      clusterIds: matchedClusterIds,
       jobIds: [],
     })
   }
   if (defs.length < 2) return []
 
-  for (const { job } of cohortFeatures) {
+  for (const { job, feats } of cohortFeatures) {
     const titleText = String(job.title || '')
     const fullText = `${titleText}\n${job.jd || ''}`
-    const scores = defs.map(d => ({
-      def: d,
-      titleHit: d.titlePatterns.some(re => re.test(titleText)),
-      skillHits: d.skillPatterns.reduce((n, re) => n + (re.test(fullText) ? 1 : 0), 0),
-    }))
+    const jobClusterSet = new Set(feats?.clusterIds || [])
+    const scores = defs.map(d => {
+      const clusterHit = [...d.clusterIds].some(cid => jobClusterSet.has(cid))
+      return {
+        def: d,
+        titleHit: d.titlePatterns.some(re => re.test(titleText)) || clusterHit,
+        skillHits: d.skillPatterns.reduce((n, re) => n + (re.test(fullText) ? 1 : 0), 0),
+      }
+    })
     const hasTitleMatch = scores.some(s => s.titleHit)
     const maxSkillHits = Math.max(0, ...scores.map(s => s.skillHits))
     for (const s of scores) {
@@ -3060,7 +3097,10 @@ export function analyzeMarketCorpus({
 
   if (aiTrendTracks.length >= 2) {
     const res = populateDynamicMatrix(aiTrendTracks)
-    if (res && res.localMax >= 1 && res.tracks.length >= 2) {
+    const aiUniqueJobs = new Set(aiTrendTracks.flatMap(t => t.jobIds)).size
+    const rcUniqueJobs = new Set(roleClusters.slice(0, 6).flatMap(t => t.jobIds)).size
+    const hasHealthyAiCoverage = cohort.length < 20 || aiUniqueJobs >= Math.ceil(cohort.length * 0.2) || aiUniqueJobs >= Math.ceil(rcUniqueJobs * 0.45)
+    if (res && res.localMax >= 1 && res.tracks.length >= 2 && hasHealthyAiCoverage) {
       matrixCompanies = res.companies
       matrixTracks = res.tracks
       matrixCells = res.cells

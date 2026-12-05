@@ -4,6 +4,14 @@ import CompanyAvatar from './CompanyAvatar.jsx'
 import { EmptySearchEmblem, FitTargetEmblem, IntelEmblem, PatrolEmblem, ResumeChipBadge } from './Emblems.jsx'
 import { readableDate } from './shared.js'
 import { useI18n } from './i18n.jsx'
+import {
+  buildCityExpandPrompt,
+  buildCompanyAnomalyPrompt,
+  buildGapStudyPrompt,
+  buildRecalibratePrompt,
+  buildResumeWeavePrompt,
+  buildTailorResumePrompt,
+} from './insights-prompts.js'
 
 const list = value => (Array.isArray(value) ? value : [])
 
@@ -68,130 +76,6 @@ function loadMarketChartsChunk() {
     return globalThis.__NIUMA_LOAD_MARKET_CHARTS__()
   }
   return Promise.resolve(null)
-}
-
-function buildGapStudyPrompt({ skill, count, goal, locale }) {
-  if (locale === 'en') {
-    return [
-      `${count || 'Several'} target roles highlight "${skill}"${goal ? ` (goal: ${goal})` : ''}, which isn't clearly evidenced on my resume yet.`,
-      'First check my current situation in 1 short line:',
-      '1) If I am currently employed: help design a practical 1–2 week deliverable I can own at work;',
-      '2) If I already did similar work: help verify the facts so we can log it;',
-      '3) If I am between roles: suggest a compact verifiable project or portfolio angle rather than assuming I am employed.',
-    ].join('\n')
-  }
-  return [
-    `目标岗位里有 ${count || '多个'} 个提到「${skill}」${goal ? `（方向：${goal}）` : ''}，目前我的简历里还没有这块证明。`,
-    '请先用 1 句话确认我现在的处境：',
-    '1）如果我正在职：帮我设计一个 1～2 周内就能在日常工作中顺手落地并产出的切入点；',
-    '2）如果我其实做过类似的事：帮我核实并记成工作记录；',
-    '3）如果我目前待业空窗：帮我设计一个轻量可验证的练习或作品思路，不要默认我在职。',
-  ].join('\n')
-}
-
-function buildResumeWeavePrompt({ title, detail, locale }) {
-  if (locale === 'en') {
-    return `Please weave my approved, shareable work experience related to "${title}" into my default master resume concisely without fabricating facts.${detail ? ` Context: ${detail}` : ''}`
-  }
-  return `请结合我已确认且允许使用的工作成果中与「${title}」相关的真实经历，帮我自然补进默认简历里，严格基于已有事实不编造。${detail ? `参考信息：${detail}` : ''}`
-}
-
-function buildCompanyAnomalyPrompt({ company, kind, openNow, openedPostSeed7d, stale14dCount, closed28d, fitCount, goal, locale }) {
-  if (locale === 'en') {
-    if (kind === 'churning') {
-      return `Notice on ${company}: ${openedPostSeed7d || openNow} recent openings and ${closed28d ?? 0} closed in 28d (fit: ${fitCount})${goal ? ` for ${goal}` : ''}. Help check these listings and distinguish real headcount expansion from churn/backfill before I invest time.`
-    }
-    if (kind === 'surge_no_fit') {
-      return `Notice on ${company}: ${openedPostSeed7d} newly added roles in 7d (${openNow} open total), yet 0 currently match my target${goal ? ` (${goal})` : ''}. Help inspect why these new openings don't align—is the company hiring a different track/level, or should I adjust my search scope or resume framing?`
-    }
-    return `Notice on ${company}: ${openNow} open roles (${stale14dCount} unchanged 14d+, ${openedPostSeed7d} new in 7d, fit: ${fitCount})${goal ? ` for ${goal}` : ''}. Help check whether these are fresh openings or aged/mismatched listings.`
-  }
-  if (kind === 'churning') {
-    return `看到「${company}」最近新开与关闭都比较多（当前在招 ${openNow} 岗、近 28 天关闭 ${closed28d ?? 0} 岗、对口适合 ${fitCount} 岗）${goal ? `，我的方向是 ${goal}` : ''}。帮我对照看看这是业务扩招还是频繁换人补缺，值不值得重点跟进。`
-  }
-  if (kind === 'surge_no_fit') {
-    return `看到「${company}」近 7 天新开了 ${openedPostSeed7d} 个岗位（当前共在招 ${openNow} 岗），但目前没有匹配我目标的岗位${goal ? `（我的方向：${goal}）` : ''}。帮我排查一下是新开岗位方向/职级不对口，还是我的搜索词或简历表达可以调整。`
-  }
-  return `看到「${company}」当前在招 ${openNow} 岗（近 7 天新开 ${openedPostSeed7d} 岗，两周未更新 ${stale14dCount} 岗，对口适合 ${fitCount} 岗）${goal ? `，我的方向是 ${goal}` : ''}。帮我排查一下这里面哪些是真正在招的新岗、哪些可能是久未更新的旧岗。`
-}
-
-function buildCityExpandPrompt({ city, count, openTargetCount = 0, goal, locale }) {
-  if (locale === 'en') {
-    return [
-      `"${city}" is outside my target cities (${goal ? `track: ${goal}; ` : ''}${openTargetCount} open roles currently in target).`,
-      `Adding "${city}" unlocks ${count} net new non-overlapping matching roles. Help me weigh whether expanding my target cities to include "${city}" is worth the relocation/commute tradeoff.`,
-    ].join('\n')
-  }
-  return [
-    `「${city}」目前不在我的求职目标城市里（${goal ? `当前方向：${goal}，` : ''}现目标范围内共 ${openTargetCount} 个在招岗）。`,
-    `将「${city}」加入目标后净新增 ${count} 个不重复的对口岗位。帮我结合岗位增量与跨城成本，分析值不值得把「${city}」加入目标范围。`,
-  ].join('\n')
-}
-
-function buildRecalibratePrompt({
-  goal,
-  targetCities,
-  careerLevel,
-  evaluatedCount = 0,
-  targetOpen,
-  allOpen,
-  targetFit,
-  allFit,
-  levelGapCount,
-  offTargetCity,
-  locale,
-}) {
-  const extraCities = list(targetCities).filter(Boolean)
-  const cityNote = extraCities.length > 0
-    ? (locale === 'en' ? `, target cities: ${extraCities.join(', ')}` : `，目标城市：${extraCities.join(' / ')}`)
-    : ''
-  const scopeParts = [
-    goal ? (locale === 'en' ? `current goal: ${goal}${cityNote}` : `当前方向：${goal}${cityNote}`) : (extraCities.length > 0 ? `${locale === 'en' ? 'target cities: ' : '目标城市：'}${extraCities.join(' / ')}` : ''),
-    careerLevel ? (locale === 'en' ? `level: ${careerLevel}` : `期望职级：${careerLevel}`) : '',
-  ].filter(Boolean)
-  const scopeClause = scopeParts.length > 0 ? `（${scopeParts.join(locale === 'en' ? '; ' : '，')}）` : ''
-  if (locale === 'en') {
-    const scopeClauseEn = scopeParts.length > 0 ? ` (${scopeParts.join('; ')})` : ''
-    const signalLine = evaluatedCount > 0
-      ? `Current signals: ${targetFit} ready roles in matching scope (${targetOpen} open) vs ${allFit} across all tracked roles (${allOpen} open)${levelGapCount > 0 ? `; ${levelGapCount} roles flagged for years or level gaps` : ''}${offTargetCity ? `; ${offTargetCity} also has outside-goal roles` : ''}.`
-      : `Current signals: ${targetOpen} open roles in matching scope (${allOpen} open total), not yet re-screened under this goal${offTargetCity ? `; ${offTargetCity} also has outside-goal roles` : ''}.`
-    return [
-      `Help me review my job direction and seniority target${scopeClauseEn}.`,
-      signalLine,
-      'Walk me through whether to adjust target seniority, adjacent tracks, or city scope.',
-    ].join('\n')
-  }
-  const signalLine = evaluatedCount > 0
-    ? `目前信号：对口范围内可投 ${targetFit} 岗（在招 ${targetOpen} 岗），全部岗位里可投 ${allFit} 岗（在招 ${allOpen} 岗）${levelGapCount > 0 ? `；有 ${levelGapCount} 个对口岗卡在年限或条件` : ''}${offTargetCity ? `；另外「${offTargetCity}」也有一批目标外机会` : ''}。`
-    : `目前信号：对口范围内在招 ${targetOpen} 岗（全部在招 ${allOpen} 岗），尚未按当前目标重筛${offTargetCity ? `；另外「${offTargetCity}」也有一批目标外机会` : ''}。`
-  return [
-    `请帮我一起评估一下目前的求职方向与职级定位${scopeClause}。`,
-    signalLine,
-    '帮我判断是该微调职级期望、拓宽相邻岗位方向，还是调整城市范围。',
-  ].join('\n')
-}
-
-function buildTailorResumePrompt({ topLines, goal, locale }) {
-  const cited = list(topLines).map(l => l.text).filter(Boolean).slice(0, 2)
-  const jdCites = list(topLines)
-    .flatMap(l => list(l.sampleJobs))
-    .map(j => `${j.company || ''} ${j.title || ''}`.trim())
-    .filter(Boolean)
-    .slice(0, 3)
-  if (locale === 'en') {
-    return [
-      `Please inspect my main resume against target JDs${goal ? ` (${goal})` : ''} and propose concise edits without fabricating facts.`,
-      cited.length ? `Top resonating resume points: ${cited.join(' | ')}` : '',
-      jdCites.length ? `Matching target roles citing these: ${jdCites.join(' · ')}` : '',
-      'Help sharpen measurable outcomes aligned with the JD requirements above.',
-    ].filter(Boolean).join('\n')
-  }
-  return [
-    `请对照目标岗位 JD${goal ? `（${goal}）` : ''}帮我检查主简历并给出可落地的修改建议，严格基于已有事实不编造。`,
-    cited.length ? `目前最受目标岗位认可的经历：${cited.join(' ｜ ')}` : '',
-    jdCites.length ? `引用到这些经历的代表岗位：${jdCites.join(' · ')}` : '',
-    '请结合这些岗位 JD 的具体要求，帮我进一步突出可量化的业务或技术成果。',
-  ].filter(Boolean).join('\n')
 }
 
 function getCompanySignal(comp, hasEvaluated, day1SeedOnly) {
@@ -555,6 +439,11 @@ export default function MarketInsights({
 
   const totalD2 = rawBlockers.totalD2 ?? (displayReadyCount + pulseNearFitCount)
   const levelGapRatio = totalD2 > 0 ? (pulseLevelCount / totalD2) : 0
+  const openScreenedPct = pulseOpenCount > 0 ? Math.min(100, Math.round((pulseEvaluatedCount / pulseOpenCount) * 100)) : 0
+  const openPendingPct = Math.max(0, 100 - openScreenedPct)
+  const readySplitTotal = Math.max(1, displayReadyTopCount + displayReadyGoodCount)
+  const readyTopPct = displayReadyCount > 0 ? Math.min(100, Math.round((displayReadyTopCount / readySplitTotal) * 100)) : 0
+  const readyGoodPct = displayReadyCount > 0 ? Math.max(0, 100 - readyTopPct) : 0
 
   const companyFit = v3?.companyFit ?? {
     items: [],
@@ -570,31 +459,22 @@ export default function MarketInsights({
     maxBarValue: 1,
     offTargetHighlight: null,
   }
-  const skillBars = v3?.skillBars ?? {
-    items: list(stats?.topSkills).slice(0, 12).map(s => ({
+  const skillQuadrant = v3?.skillQuadrant ?? {
+    sufficient: (meta.jdCount ?? 0) >= 8,
+    items: list(v3?.skillBars?.items ?? stats?.topSkills).slice(0, 12).map(s => ({
       id: s.id,
       label: s.label,
+      shortLabel: String(s.label || '').split('/')[0].trim() || s.label,
       count: s.count,
       pct: s.pct,
       coverage: s.coverage || 'gap',
-      evidenceTitle: s.matchedEvidence?.[0]?.title || '',
-      deltaPct: s.deltaPct ?? null,
-      trend: s.trend || 'steady',
-      highSeniorPull: Boolean(s.highSeniorPull),
-      inMissingProof: Boolean(s.inMissingProof),
-      jobIds: list(s.jobIds),
-    })),
-    maxCount: Math.max(1, ...list(stats?.topSkills).slice(0, 12).map(s => s.count ?? 0)),
-  }
-  const skillQuadrant = v3?.skillQuadrant ?? {
-    sufficient: (meta.jdCount ?? 0) >= 8,
-    items: skillBars.items.map(s => ({
-      ...s,
-      shortLabel: String(s.label || '').split('/')[0].trim() || s.label,
+      evidenceTitle: s.evidenceTitle || s.matchedEvidence?.[0]?.title || '',
       seniorPct: s.seniorPct ?? 0,
       companyCount: s.companyCount ?? 1,
+      highSeniorPull: Boolean(s.highSeniorPull),
       isOrGroup: false,
       sampleQuotes: [],
+      jobIds: list(s.jobIds),
     })),
   }
   const trendSeries = list(v3?.trendSeries)
@@ -1082,12 +962,28 @@ export default function MarketInsights({
             <div className="ca-ins-dock-metrics">
               <div
                 className="ca-ins-dock-cell"
+                role="button"
+                tabIndex={0}
+                onClick={openTargetCohort}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    openTargetCohort()
+                  }
+                }}
                 title={(stats?.verifiedCount !== undefined || stats?.candidateCount !== undefined) && scope === 'target'
                   ? t('insights.pulseRoleFitBreakdown', { verified: stats?.verifiedCount ?? 0, candidate: stats?.candidateCount ?? 0 })
                   : undefined}
               >
                 <div className="ca-ins-dock-cell-head">
-                  <button type="button" className="ca-ins-dock-cell-hit" onClick={openTargetCohort}>
+                  <button
+                    type="button"
+                    className="ca-ins-dock-cell-hit"
+                    onClick={e => {
+                      e?.stopPropagation?.()
+                      openTargetCohort()
+                    }}
+                  >
                     <PatrolEmblem size={16} active />
                     <span className="ca-ins-pulse-label">
                       {scope === 'target' ? t('insights.pulseTileTarget') : t('insights.pulseTileAll')}
@@ -1098,14 +994,13 @@ export default function MarketInsights({
                   )}
                 </div>
                 <div className="ca-ins-pulse-num-row">
-                  <button type="button" className="ca-ins-dock-num-btn" onClick={openTargetCohort}>
-                    <strong className="ca-ins-pulse-num">{pulseOpenCount.toLocaleString()}</strong>
-                  </button>
+                  <strong className="ca-ins-pulse-num">{pulseOpenCount.toLocaleString()}</strong>
                   {openedPostSeed7d > 0 && (
                     <button
                       type="button"
                       className="ca-ins-pulse-pill"
-                      onClick={() => {
+                      onClick={e => {
+                        e?.stopPropagation?.()
                         if (openedPostSeed7dIds.length > 0) jumpToTermJobs(t('insights.pulseNew7dPill', { count: openedPostSeed7d }), openedPostSeed7dIds)
                         else openTargetCohort()
                       }}
@@ -1114,24 +1009,46 @@ export default function MarketInsights({
                     </button>
                   )}
                 </div>
-                <div className="ca-ins-pulse-meta-row">
-                  {pulseUnscreenedCount > 0 && (
-                    <span className="ca-ins-pulse-sub">{t('insights.pulseUnscreenedNote', { count: pulseUnscreenedCount })}</span>
+                <span className="ca-ins-near-bar" aria-hidden="true">
+                  {openScreenedPct > 0 && (
+                    <span className="ca-ins-near-seg is-screened" style={{ width: `${Math.max(8, openScreenedPct)}%` }} />
                   )}
-                  {stale14dCount > 0 && (
+                  {openPendingPct > 0 && (
+                    <span className="ca-ins-near-seg is-level" style={{ width: `${Math.max(8, openPendingPct)}%` }} />
+                  )}
+                </span>
+                <div className="ca-ins-pulse-meta-row">
+                  {pulseUnscreenedCount > 0 ? (
+                    <span className="ca-ins-pulse-sub">
+                      {t('insights.pulseScreenedMeta', { screened: pulseEvaluatedCount, pending: pulseUnscreenedCount })}
+                    </span>
+                  ) : stale14dCount > 0 ? (
                     <button
                       type="button"
                       className="ca-ins-pulse-muted-btn"
-                      onClick={() => {
+                      onClick={e => {
+                        e?.stopPropagation?.()
                         if (stale14dIds.length > 0) jumpToTermJobs(t('insights.pulseStale14d', { count: stale14dCount }), stale14dIds)
                         else openTargetCohort()
                       }}
                     >
                       {t('insights.pulseStale14d', { count: stale14dCount })}
                     </button>
-                  )}
-                  {pulseUnscreenedCount === 0 && stale14dCount === 0 && (
+                  ) : (
                     <span className="ca-ins-pulse-sub">{t('insights.pulseDay1Tag', { companies: totalCompaniesCount })}</span>
+                  )}
+                  {pulseUnscreenedCount > 0 && stale14dCount > 0 && (
+                    <button
+                      type="button"
+                      className="ca-ins-pulse-muted-btn"
+                      onClick={e => {
+                        e?.stopPropagation?.()
+                        if (stale14dIds.length > 0) jumpToTermJobs(t('insights.pulseStale14d', { count: stale14dCount }), stale14dIds)
+                        else openTargetCohort()
+                      }}
+                    >
+                      {t('insights.pulseStale14d', { count: stale14dCount })}
+                    </button>
                   )}
                 </div>
               </div>
@@ -1145,10 +1062,18 @@ export default function MarketInsights({
                 }}
               >
                 <div className="ca-ins-dock-cell-head">
-                  <FitTargetEmblem size={18} />
+                  <FitTargetEmblem size={16} />
                   <span className="ca-ins-pulse-label">{t('insights.pulseReadyTitle')}</span>
                 </div>
                 <strong className="ca-ins-pulse-num is-ready">{displayReadyCount.toLocaleString()}</strong>
+                <span className="ca-ins-near-bar" aria-hidden="true">
+                  {readyTopPct > 0 && (
+                    <span className="ca-ins-near-seg is-ready-top" style={{ width: `${Math.max(8, readyTopPct)}%` }} />
+                  )}
+                  {readyGoodPct > 0 && (
+                    <span className="ca-ins-near-seg is-ready-good" style={{ width: `${Math.max(8, readyGoodPct)}%` }} />
+                  )}
+                </span>
                 <span className="ca-ins-pulse-sub">
                   {t('insights.pulseReadySub', { top: displayReadyTopCount, good: displayReadyGoodCount })}
                 </span>
@@ -1163,7 +1088,7 @@ export default function MarketInsights({
                 }}
               >
                 <div className="ca-ins-dock-cell-head">
-                  <IntelEmblem size={18} active />
+                  <IntelEmblem size={16} active />
                   <span className="ca-ins-pulse-label">{t('insights.pulseNearFitTitle')}</span>
                 </div>
                 <strong className="ca-ins-pulse-num">{pulseNearFitCount.toLocaleString()}</strong>
@@ -1182,67 +1107,133 @@ export default function MarketInsights({
             </div>
           )}
 
-          {/* Genuine AI Synthesis Brief (when generated) or transparent Rule Tag + manual AI trigger */}
-          <div className="ca-ins-ai-brief">
-            <div className="ca-ins-ai-brief-head">
-              <div className="ca-ins-ai-brief-title">
-                <span className={`ca-ins-source-badge ${activeReport ? 'is-ai' : 'is-rule'}`}>
-                  {activeReport ? t('insights.aiBriefBadge') : t('insights.ruleFallbackBadge')}
-                </span>
-                {activeReport?.generatedAt && (
-                  <span className="ca-ins-ai-time">{readableDate(activeReport.generatedAt, config.timezone, locale)}</span>
-                )}
-              </div>
-              <div className="ca-ins-ai-brief-actions">
-                {activeReport && (activeReport.marketSummary || list(activeReport.hotTrends).length > 0 || list(activeReport.personalAlignment?.gaps).length > 0) && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="ca-nowrap-btn ca-ins-ghost-btn"
-                    onClick={() => setAiExpanded(v => !v)}
-                  >
-                    {aiExpanded ? (isEn ? 'Collapse' : '收起要点') : (isEn ? 'Details' : '展开要点')}
-                  </Button>
-                )}
-                {renderChatBtn({
-                  label: aiSynthBusy ? (isEn ? 'Synthesizing…' : '研判中…') : (activeReport ? t('insights.aiRefreshBtn') : t('insights.aiGenerateBtn')),
-                  variant: 'outline',
-                  disabled: Boolean(busy) || aiSynthBusy,
-                  onTrigger: () => void runAiBrief(),
-                })}
-              </div>
-            </div>
-            {activeReport ? (
-              <div className="ca-ins-ai-brief-body">
-                <strong className="ca-ins-ai-headline">{activeReport.headline}</strong>
-                {activeReport.personalAlignment?.verdict && <p className="is-verdict">{activeReport.personalAlignment.verdict}</p>}
-                {aiExpanded && (
-                  <div className="ca-ins-ai-details">
-                    {activeReport.marketSummary && (
-                      <div className="ca-ins-ai-point is-summary">
-                        <strong>{isEn ? 'Market Signal' : '市场观察'}</strong>
-                        <span>{activeReport.marketSummary}</span>
+          {/* Genuine AI Synthesis Brief — Signature Intelligence Surface + Silky Asymmetric Drawer */}
+          {(() => {
+            const reportTrends = list(activeReport?.hotTrends).slice(0, 3)
+            const reportGaps = list(activeReport?.personalAlignment?.gaps).slice(0, 2)
+            const hasAiDetails = Boolean(activeReport && (activeReport.marketSummary || reportTrends.length > 0 || reportGaps.length > 0))
+            const hasBothZones = reportTrends.length > 0 && reportGaps.length > 0
+            return (
+              <div className={`ca-ins-ai-brief${activeReport ? ' is-ready' : ''}${aiExpanded && hasAiDetails ? ' is-expanded' : ''}`}>
+                <div className="ca-ins-ai-brief-head">
+                  <div className="ca-ins-ai-brief-title">
+                    <span className={`ca-ins-source-badge ${activeReport ? 'is-ai' : 'is-rule'}`}>
+                      {activeReport && <span className="ca-ins-ai-dot" aria-hidden="true" />}
+                      {activeReport ? t('insights.aiBriefBadge') : t('insights.ruleFallbackBadge')}
+                    </span>
+                    {activeReport?.generatedAt && (
+                      <span className="ca-ins-ai-time">{readableDate(activeReport.generatedAt, config.timezone, locale)}</span>
+                    )}
+                  </div>
+                  <div className="ca-ins-ai-brief-actions">
+                    {hasAiDetails && (
+                      <button
+                        type="button"
+                        className={`ca-ins-ai-toggle${aiExpanded ? ' is-open' : ''}`}
+                        aria-expanded={aiExpanded}
+                        onClick={() => setAiExpanded(v => !v)}
+                      >
+                        <span>{aiExpanded ? (isEn ? 'Hide brief' : '收起要点') : (isEn ? 'Full brief' : '展开要点')}</span>
+                        <svg className="ca-ins-ai-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                          <path d="M2.5 4.25L6 7.75L9.5 4.25" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      </button>
+                    )}
+                    {renderChatBtn({
+                      label: aiSynthBusy ? (isEn ? 'Synthesizing…' : '研判中…') : (activeReport ? t('insights.aiRefreshBtn') : t('insights.aiGenerateBtn')),
+                      variant: 'outline',
+                      disabled: Boolean(busy) || aiSynthBusy,
+                      onTrigger: () => void runAiBrief(),
+                    })}
+                  </div>
+                </div>
+                {activeReport ? (
+                  <div className="ca-ins-ai-brief-body">
+                    <div
+                      className={`ca-ins-ai-lead${hasAiDetails ? ' is-clickable' : ''}`}
+                      onClick={hasAiDetails ? () => setAiExpanded(v => !v) : undefined}
+                    >
+                      <strong className="ca-ins-ai-headline">{activeReport.headline}</strong>
+                      {activeReport.personalAlignment?.verdict && <p className="is-verdict">{activeReport.personalAlignment.verdict}</p>}
+                    </div>
+                    {hasAiDetails && (
+                      <div className={`ca-ins-ai-drawer${aiExpanded ? ' is-open' : ''}`} aria-hidden={!aiExpanded}>
+                        <div className="ca-ins-ai-drawer-inner">
+                          {activeReport.marketSummary && (
+                            <div className="ca-ins-ai-quote" data-ai-stagger="1">
+                              <span className="ca-ins-ai-kicker">{isEn ? 'Market Pulse' : '市场观察'}</span>
+                              <p>{activeReport.marketSummary}</p>
+                            </div>
+                          )}
+                          {(reportTrends.length > 0 || reportGaps.length > 0) && (
+                            <div className={`ca-ins-ai-columns${hasBothZones ? '' : ' is-single'}`}>
+                              {reportTrends.length > 0 && (
+                                <div className="ca-ins-ai-col" data-ai-stagger="2">
+                                  <span className="ca-ins-ai-kicker">{isEn ? 'Hot Tracks' : '市场风向'}</span>
+                                  <div className="ca-ins-ai-stack">
+                                    {reportTrends.map((tr, i) => (
+                                      <div key={i} className="ca-ins-ai-trend-item">
+                                        <div className="ca-ins-ai-item-head">
+                                          <span className="ca-ins-ai-idx">0{i + 1}</span>
+                                          <strong>{tr.title}</strong>
+                                          <span className={`ca-ins-ai-heat is-${tr.heat === 'surging' ? 'surging' : 'hot'}`}>
+                                            {tr.heat === 'surging' ? (isEn ? 'Surging' : '起量') : (isEn ? 'Active' : '热门')}
+                                          </span>
+                                        </div>
+                                        <p>{tr.signal}</p>
+                                        {list(tr.skills).length > 0 && (
+                                          <div className="ca-ins-ai-chips">
+                                            {list(tr.skills).slice(0, 3).map(sk => (
+                                              <button
+                                                key={sk}
+                                                type="button"
+                                                tabIndex={aiExpanded ? 0 : -1}
+                                                className="ca-ins-ai-skill-chip"
+                                                onClick={() => jumpToTermJobs(sk)}
+                                              >
+                                                {sk}
+                                              </button>
+                                            ))}
+                                          </div>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                              {reportGaps.length > 0 && (
+                                <div className="ca-ins-ai-col" data-ai-stagger="3">
+                                  <span className="ca-ins-ai-kicker is-gap">{isEn ? 'Priority Gaps' : '优先突破'}</span>
+                                  <div className="ca-ins-ai-stack">
+                                    {reportGaps.map((g, i) => (
+                                      <div key={`g-${i}`} className="ca-ins-ai-gap-item">
+                                        <div className="ca-ins-ai-item-head">
+                                          <strong>{g.skill}</strong>
+                                          <span className={`ca-ins-ai-heat ${g.priority === 'high' ? 'is-high' : 'is-med'}`}>
+                                            {g.priority === 'high' ? (isEn ? 'High' : '高优') : (isEn ? 'Focus' : '建议')}
+                                          </span>
+                                        </div>
+                                        <p>{g.why || g.howInCurrentJob}</p>
+                                        {g.why && g.howInCurrentJob && (
+                                          <span className="ca-ins-ai-action-tip">{g.howInCurrentJob}</span>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       </div>
                     )}
-                    {list(activeReport.hotTrends).slice(0, 3).map((tr, i) => (
-                      <div key={i} className="ca-ins-ai-point">
-                        <strong>{tr.title}</strong>
-                        <span>{tr.signal}</span>
-                      </div>
-                    ))}
-                    {list(activeReport.personalAlignment?.gaps).slice(0, 2).map((g, i) => (
-                      <div key={`g-${i}`} className="ca-ins-ai-point is-gap">
-                        <strong>{g.skill}</strong>
-                        <span>{g.why || g.howInCurrentJob}</span>
-                      </div>
-                    ))}
                   </div>
+                ) : (
+                  <p className="ca-ins-ai-empty">{t('insights.aiVerdictEmpty')}</p>
                 )}
               </div>
-            ) : (
-              <p className="ca-ins-ai-empty">{t('insights.aiVerdictEmpty')}</p>
-            )}
-          </div>
+            )
+          })()}
 
           {renderNextActionCard()}
         </div>
@@ -1293,6 +1284,27 @@ export default function MarketInsights({
               {t('insights.trendSeedOnly', { count: pulseOpenCount })}
             </p>
           )}
+          {trendSeries.length >= 2 && (() => {
+            const peakDay = trendSeries.reduce((best, cur) => (
+              (!cur.isSeedDay && (cur.newCount || 0) > (best?.newCount || 0)) ? cur : best
+            ), null)
+            return (
+              <div className="ca-ins-trend-summary">
+                <div className="ca-ins-trend-stat">
+                  <span>{isEn ? '7d New' : '近 7 天新开'}</span>
+                  <strong>+{openedPostSeed7d}</strong>
+                </div>
+                <div className="ca-ins-trend-stat">
+                  <span>{isEn ? 'Peak Day' : '单日峰值'}</span>
+                  <strong>{peakDay ? `${peakDay.label} (+${peakDay.newCount})` : '—'}</strong>
+                </div>
+                <div className="ca-ins-trend-stat">
+                  <span>{isEn ? 'Window' : '观测跨度'}</span>
+                  <strong>{isEn ? `${trendSeries.length}d` : `${trendSeries.length} 天`}</strong>
+                </div>
+              </div>
+            )
+          })()}
         </section>
 
         {skillQuadrant.items.length > 0 && (

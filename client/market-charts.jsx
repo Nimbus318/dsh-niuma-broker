@@ -48,10 +48,11 @@ const BASE_TOOLTIP = tokens => ({
   extraCssText: 'box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14); backdrop-filter: blur(8px);',
 })
 
-function EChartSurface({ option, height = 240, onPointClick = null, className = '', ariaLabel = '' }) {
+function EChartSurface({ option, optionKey = '', smoothUpdate = false, height = 240, onPointClick = null, className = '', ariaLabel = '' }) {
   const boxRef = React.useRef(null)
   const chartRef = React.useRef(null)
   const clickRef = React.useRef(onPointClick)
+  const appliedKeyRef = React.useRef('')
   const [themeTick, setThemeTick] = React.useState(0)
   clickRef.current = onPointClick
 
@@ -60,6 +61,7 @@ function EChartSurface({ option, height = 240, onPointClick = null, className = 
     if (!el || typeof echarts?.init !== 'function') return undefined
     const chart = echarts.init(el, null, { renderer: 'svg' })
     chartRef.current = chart
+    appliedKeyRef.current = ''
     const handleClick = params => {
       if (typeof clickRef.current === 'function') clickRef.current(params)
     }
@@ -90,12 +92,19 @@ function EChartSurface({ option, height = 240, onPointClick = null, className = 
     const chart = chartRef.current
     const el = boxRef.current
     if (!chart || !el || !option) return
+    const nextSig = optionKey ? `${optionKey}::t${themeTick}` : ''
+    if (nextSig && appliedKeyRef.current === nextSig) return
+    const isUpdate = Boolean(appliedKeyRef.current)
+    appliedKeyRef.current = nextSig || `u${Date.now()}`
     const tokens = readTokens(el)
-    const built = typeof option === 'function' ? option(tokens) : option
+    const built = typeof option === 'function' ? option(tokens, isUpdate) : option
     if (built) {
-      chart.setOption(built, { notMerge: true, lazyUpdate: true })
+      chart.setOption(built, {
+        notMerge: !(smoothUpdate && isUpdate),
+        lazyUpdate: true,
+      })
     }
-  }, [option, themeTick])
+  }, [option, optionKey, smoothUpdate, themeTick])
 
   return (
     <div
@@ -119,7 +128,7 @@ export function MarketTrendChart({
   onSelectDay = null,
 }) {
   const rows = Array.isArray(series) ? series : []
-  const buildOption = React.useCallback(tokens => {
+  const buildOption = React.useCallback((tokens, isUpdate = false) => {
     const labels = rows.map(r => r.label || r.dateKey.slice(5))
     const openVals = rows.map(r => (Number.isFinite(r?.openCount) ? r.openCount : null))
     const validOpenCount = Number.isFinite(openSnapshotCount)
@@ -289,10 +298,16 @@ export function MarketTrendChart({
     }
   }, [rows, canShowClosed, hasClosedBars, openSnapshotCount, openNow, compact, isEn])
 
+  const trendKey = JSON.stringify([
+    rows.map(r => [r.dateKey, r.openCount, r.newCount, r.closedCount, r.isSeedDay]),
+    canShowClosed, hasClosedBars, openSnapshotCount, openNow, compact, isEn,
+  ])
+
   return (
     <EChartSurface
       option={buildOption}
-      height={compact ? 190 : 235}
+      optionKey={trendKey}
+      height={compact ? 195 : 268}
       ariaLabel={isEn ? 'Market velocity chart' : '市场招聘走势图'}
       onPointClick={params => {
         const day = params?.data?.item
@@ -342,7 +357,7 @@ export function SkillQuadrantChart({
   onSelectSkill = null,
 }) {
   const rows = Array.isArray(items) ? items : []
-  const buildOption = React.useCallback(tokens => {
+  const buildOption = React.useCallback((tokens, isUpdate = false) => {
     const xKey = sufficient ? 'pct' : 'count'
     const xVals = rows.map(r => Number(r[xKey] || 0))
     const yVals = rows.map(r => Number(r.seniorPct || 0))
@@ -476,13 +491,38 @@ export function SkillQuadrantChart({
       .filter(n => n.raw.coverage === status)
       .map(n => {
         const r = n.raw
+        const isSelected = Boolean(selectedSkillId && selectedSkillId === r.id)
+        const statusStroke = status === 'covered'
+          ? tokens.teal
+          : status === 'in_work_only'
+            ? tokens.amber
+            : (hasResume ? tokens.indigo : tokens.slateStroke)
+        const selectedFill = status === 'covered'
+          ? (tokens.isDark ? 'rgba(52, 211, 153, 0.42)' : 'rgba(13, 148, 136, 0.30)')
+          : status === 'in_work_only'
+            ? (tokens.isDark ? 'rgba(251, 191, 36, 0.46)' : 'rgba(217, 119, 6, 0.34)')
+            : (tokens.isDark ? 'rgba(124, 134, 245, 0.34)' : 'rgba(94, 106, 210, 0.24)')
+        const selectedHalo = status === 'covered'
+          ? 'rgba(13, 148, 136, 0.38)'
+          : status === 'in_work_only'
+            ? 'rgba(217, 119, 6, 0.38)'
+            : 'rgba(94, 106, 210, 0.42)'
         return {
           value: [n.plotX, n.plotY, Number(r.companyCount || 1), r],
           name: n.labelText,
-          symbolSize: Math.round(n.radius * 2),
-          label: { position: n.labelPos },
-          itemStyle: selectedSkillId && selectedSkillId === r.id
-            ? { borderWidth: 2.5, borderColor: tokens.ink, shadowBlur: 8, shadowColor: 'rgba(94, 106, 210, 0.25)' }
+          symbolSize: Math.round(n.radius * 2) + (isSelected ? 3 : 0),
+          label: {
+            position: n.labelPos,
+            ...(isSelected ? { fontWeight: 600, color: tokens.ink } : {}),
+          },
+          itemStyle: isSelected
+            ? {
+                color: selectedFill,
+                borderColor: statusStroke,
+                borderWidth: 2.6,
+                shadowBlur: 14,
+                shadowColor: selectedHalo,
+              }
             : undefined,
         }
       })
@@ -519,7 +559,8 @@ export function SkillQuadrantChart({
     }
 
     return {
-      animationDuration: 360,
+      animationDuration: isUpdate ? 0 : 340,
+      animationDurationUpdate: 140,
       tooltip: {
         ...BASE_TOOLTIP(tokens),
         trigger: 'item',
@@ -653,9 +694,16 @@ export function SkillQuadrantChart({
     }
   }, [rows, sufficient, hasResume, compact, isEn, selectedSkillId])
 
+  const quadKey = JSON.stringify([
+    rows.map(r => [r.id, r.pct, r.count, r.seniorPct, r.companyCount, r.coverage, r.shortLabel]),
+    sufficient, hasResume, compact, isEn, selectedSkillId,
+  ])
+
   return (
     <EChartSurface
       option={buildOption}
+      optionKey={quadKey}
+      smoothUpdate
       height={compact ? 255 : 290}
       ariaLabel={isEn ? 'Skill demand vs readiness quadrant' : '能力需求与就绪象限图'}
       onPointClick={params => {
@@ -679,7 +727,7 @@ export function CompanyTrackHeatmapChart({
   const colList = Array.isArray(tracks) ? tracks : []
   const dataCells = Array.isArray(cells) ? cells : []
 
-  const buildOption = React.useCallback(tokens => {
+  const buildOption = React.useCallback((tokens, isUpdate = false) => {
     const heightMax = Math.max(1, maxCount)
     const rangeColors = tokens.isDark
       ? ['#171b23', '#232842', '#353e7a', '#4f46e5', '#6e7bf2']
@@ -781,9 +829,16 @@ export function CompanyTrackHeatmapChart({
   }, [rowList, colList, dataCells, maxCount, compact, isEn])
 
   const height = Math.max(compact ? 175 : 210, rowList.length * (compact ? 34 : 38) + 54)
+  const matrixKey = JSON.stringify([
+    rowList.map(r => r.company),
+    colList.map(c => c.shortLabel || c.label),
+    dataCells.map(c => [c.rowIdx, c.colIdx, c.count, c.new7d]),
+    maxCount, compact, isEn,
+  ])
   return (
     <EChartSurface
       option={buildOption}
+      optionKey={matrixKey}
       height={height}
       ariaLabel={isEn ? 'Company and role-track distribution heatmap' : '公司与岗位方向分布热力图'}
       onPointClick={params => {
