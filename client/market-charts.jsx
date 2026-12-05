@@ -420,7 +420,7 @@ export function SkillQuadrantChart({
         raw: r,
         labelText,
         labelW: estimateLabelWidthPx(labelText, compact ? 10 : 11),
-        labelH: 15,
+        labelH: 17,
         anchorPx: nx * chartW,
         anchorPy: ny * chartH,
         px: nx * chartW + ((idx % 3) - 1) * 1.5,
@@ -438,8 +438,8 @@ export function SkillQuadrantChart({
           const b = nodes[j]
           const dx = b.px - a.px
           const dy = b.py - a.py
-          const needDx = a.radius + b.radius + Math.min(48, Math.max(26, (a.labelW + b.labelW) * 0.28))
-          const needDy = a.radius + b.radius + 22
+          const needDx = a.radius + b.radius + Math.min(68, Math.max(30, (a.labelW + b.labelW) * 0.34))
+          const needDy = a.radius + b.radius + 26
           const distSq = (dx * dx) / (needDx * needDx) + (dy * dy) / (needDy * needDy)
           if (distSq < 1) {
             const angle = Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01
@@ -463,44 +463,51 @@ export function SkillQuadrantChart({
       }
     }
 
-    // Place labels greedily in non-overlapping slots (top / right / left / bottom) around circle centers
+    // Place labels greedily across 8 slots in non-overlapping cross-series order
     const placedLabelRects = []
     const circleObstacles = nodes.map(n => ({
       idx: n.idx,
-      x0: n.px - n.radius - 2,
-      x1: n.px + n.radius + 2,
-      y0: n.py - n.radius - 2,
-      y1: n.py + n.radius + 2,
+      x0: n.px - n.radius - 3,
+      x1: n.px + n.radius + 3,
+      y0: n.py - n.radius - 3,
+      y1: n.py + n.radius + 3,
     }))
 
     const sortedByImportance = [...nodes].sort((a, b) => (b.raw.count - a.raw.count) || (a.idx - b.idx))
     for (const n of sortedByImportance) {
-      const gap = n.radius + 5
+      const gap = n.radius + 6
+      const diagY = Math.round(n.radius + 7)
       const candidates = [
-        { pos: 'top', x0: n.px - n.labelW / 2, x1: n.px + n.labelW / 2, y0: n.py + gap, y1: n.py + gap + n.labelH },
-        { pos: 'bottom', x0: n.px - n.labelW / 2, x1: n.px + n.labelW / 2, y0: n.py - gap - n.labelH, y1: n.py - gap },
-        { pos: 'right', x0: n.px + gap, x1: n.px + gap + n.labelW, y0: n.py - n.labelH / 2, y1: n.py + n.labelH / 2 },
-        { pos: 'left', x0: n.px - gap - n.labelW, x1: n.px - gap, y0: n.py - n.labelH / 2, y1: n.py + n.labelH / 2 },
+        { pos: 'top', offset: null, x0: n.px - n.labelW / 2, x1: n.px + n.labelW / 2, y0: n.py + gap, y1: n.py + gap + n.labelH },
+        { pos: 'bottom', offset: null, x0: n.px - n.labelW / 2, x1: n.px + n.labelW / 2, y0: n.py - gap - n.labelH, y1: n.py - gap },
+        { pos: 'right', offset: null, x0: n.px + gap, x1: n.px + gap + n.labelW, y0: n.py - n.labelH / 2, y1: n.py + n.labelH / 2 },
+        { pos: 'left', offset: null, x0: n.px - gap - n.labelW, x1: n.px - gap, y0: n.py - n.labelH / 2, y1: n.py + n.labelH / 2 },
+        { pos: 'right', offset: [-2, -diagY], x0: n.px + gap - 2, x1: n.px + gap - 2 + n.labelW, y0: n.py + diagY - n.labelH / 2, y1: n.py + diagY + n.labelH / 2 },
+        { pos: 'left', offset: [2, -diagY], x0: n.px - gap + 2 - n.labelW, x1: n.px - gap + 2, y0: n.py + diagY - n.labelH / 2, y1: n.py + diagY + n.labelH / 2 },
+        { pos: 'right', offset: [-2, diagY], x0: n.px + gap - 2, x1: n.px + gap - 2 + n.labelW, y0: n.py - diagY - n.labelH / 2, y1: n.py - diagY + n.labelH / 2 },
+        { pos: 'left', offset: [2, diagY], x0: n.px - gap + 2 - n.labelW, x1: n.px - gap + 2, y0: n.py - diagY - n.labelH / 2, y1: n.py - diagY + n.labelH / 2 },
       ]
-      let bestSlot = 'top'
+      let bestCandidate = candidates[0]
       let bestPenalty = Infinity
       for (const c of candidates) {
         let penalty = 0
         if (c.x0 < 4 || c.x1 > chartW - 4 || c.y0 < 4 || c.y1 > chartH - 4) penalty += 200
         for (const obs of circleObstacles) {
-          if (obs.idx !== n.idx && boxesOverlap(c, obs, 2)) penalty += 90
+          if (obs.idx !== n.idx && boxesOverlap(c, obs, 4)) penalty += 95
         }
         for (const r of placedLabelRects) {
-          if (boxesOverlap(c, r, 3)) penalty += 120
+          if (boxesOverlap(c, r, 4)) penalty += 120
         }
         if (penalty < bestPenalty) {
           bestPenalty = penalty
-          bestSlot = c.pos
-          n._chosenRect = c
+          bestCandidate = c
         }
       }
-      if (n._chosenRect) placedLabelRects.push(n._chosenRect)
-      n.labelPos = bestSlot
+      const isSelectedNode = Boolean(selectedSkillId && selectedSkillId === n.raw.id)
+      n.showLabel = bestPenalty < 90 || isSelectedNode
+      if (n.showLabel) placedLabelRects.push(bestCandidate)
+      n.labelPos = bestCandidate.pos
+      n.labelOffset = bestCandidate.offset
       n.plotX = Number((xMin + (n.px / chartW) * xSpan).toFixed(2))
       n.plotY = Number((yMin + (n.py / chartH) * ySpan).toFixed(2))
     }
@@ -530,7 +537,9 @@ export function SkillQuadrantChart({
           name: n.labelText,
           symbolSize: Math.round(n.radius * 2) + (isSelected ? 3 : 0),
           label: {
+            show: Boolean(n.showLabel),
             position: n.labelPos,
+            ...(n.labelOffset ? { offset: n.labelOffset } : {}),
             ...(isSelected ? { fontWeight: 600, color: tokens.ink } : {}),
           },
           itemStyle: isSelected
@@ -572,7 +581,6 @@ export function SkillQuadrantChart({
           return text.length > maxLen ? `${text.slice(0, maxLen - 1)}…` : text
         },
       },
-      labelLayout: { hideOverlap: true, moveOverlap: 'shiftY' },
       emphasis: { scale: 1.25 },
     }
 
