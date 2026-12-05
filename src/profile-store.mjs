@@ -186,6 +186,7 @@ function emptyRootState(defaultConfig) {
     jobFeedback: {},
     jobNotes: {},
     matchHashesMigrated: false,
+    freshInstallVersion: null,
     pendingBackupErase: false,
     pendingBackupScrubIds: [],
     watch: {
@@ -220,6 +221,9 @@ function sanitizeOptionalFields(raw) {
   out.jobFeedback = out.jobFeedback && typeof out.jobFeedback === 'object' ? out.jobFeedback : {}
   out.jobNotes = normalizeJobNotesMap(out.jobNotes)
   out.matchHashesMigrated = Boolean(out.matchHashesMigrated)
+  out.freshInstallVersion = typeof out.freshInstallVersion === 'string' && out.freshInstallVersion.trim()
+    ? out.freshInstallVersion.trim()
+    : null
   out.pendingBackupErase = Boolean(out.pendingBackupErase)
   out.pendingBackupScrubIds = Array.isArray(out.pendingBackupScrubIds)
     ? [...new Set(out.pendingBackupScrubIds.map(id => String(id || '').trim()).filter(Boolean))]
@@ -260,10 +264,13 @@ function extractEvalsPayload(view) {
 }
 
 export class ProfileStore {
-  constructor({ dir, defaultConfig, backupTtlMs = BACKUP_TTL_MS } = {}) {
+  constructor({ dir, defaultConfig, backupTtlMs = BACKUP_TTL_MS, freshInstallVersion = null } = {}) {
     this.dir = resolve(String(dir || ''))
     this.defaultConfig = structuredClone(defaultConfig)
     this.backupTtlMs = Number.isFinite(backupTtlMs) && backupTtlMs > 0 ? backupTtlMs : BACKUP_TTL_MS
+    this.freshInstallVersion = typeof freshInstallVersion === 'string' && freshInstallVersion.trim()
+      ? freshInstallVersion.trim()
+      : null
     this.stateFile = join(this.dir, 'state.json')
     this.blobsDir = join(this.dir, 'blobs')
     this.backupsDir = join(this.dir, 'backups')
@@ -427,6 +434,9 @@ export class ProfileStore {
       jobFeedback: structuredClone(root.jobFeedback),
       jobNotes: structuredClone(root.jobNotes),
       matchHashesMigrated: Boolean(root.matchHashesMigrated),
+      freshInstallVersion: typeof root.freshInstallVersion === 'string' && root.freshInstallVersion.trim()
+        ? root.freshInstallVersion.trim()
+        : null,
       pendingBackupErase: Boolean(root.pendingBackupErase),
       pendingBackupScrubIds: Array.isArray(root.pendingBackupScrubIds) ? [...root.pendingBackupScrubIds] : [],
       watch: structuredClone(root.watch),
@@ -667,7 +677,7 @@ export class ProfileStore {
     })
   }
 
-  async init() {
+  async init({ freshInstallVersion = null } = {}) {
     await mkdir(this.dir, { recursive: true, mode: 0o700 })
     return withFileLock(this.lockTarget, () =>
       withFileLock(this.legacyCareerFile, () =>
@@ -729,7 +739,16 @@ export class ProfileStore {
           const hasLegacy = rawCareerText !== null || rawWatchdogText !== null
           if (!hasLegacy) {
             const createdAt = new Date().toISOString()
-            const fresh = { ...emptyRootState(this.defaultConfig), matchHashesMigrated: true }
+            const resolvedFreshVersion = !migrationState
+              ? ((typeof freshInstallVersion === 'string' && freshInstallVersion.trim())
+                || this.freshInstallVersion
+                || '0.2.0')
+              : null
+            const fresh = {
+              ...emptyRootState(this.defaultConfig),
+              freshInstallVersion: resolvedFreshVersion,
+              matchHashesMigrated: true,
+            }
             await writeAtomicText(this.stateFile, `${JSON.stringify(fresh)}\n`)
             await this.sealLegacyFiles({ hadCareer: true, hadWatchdog: true, migratedAt: createdAt })
             return fresh

@@ -2060,3 +2060,379 @@ test('client bridge & index: TurnArtifacts skips insights hijack, structured { p
   globalThis.window.dispatchEvent({ type: 'niuma:source-forgotten', detail: { sourceId: 'src-tailor' } })
   assert.equal(sessionDrafts.get('sess-B'), '目标岗位\n周五约 HR', 'Short handwritten lines must survive when edited seeded prompt is scrubbed')
 })
+
+test('v0.2.0 upgrade eligibility distinguishes fresh installs from pre-v0.2.0 profiles across mutations', async t => {
+  const { readFile } = await import('node:fs/promises')
+  const { ProfileStore } = await import('../src/profile-store.mjs')
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+
+  // 1) Fresh v0.2.0 profile -> freshInstallVersion set -> upgradeEligibleFromPreV020 stays false even after adding resume/job/goal
+  const freshHost = await mountHostFixture(t, { sendToModel: false })
+  const freshState0 = await freshHost.callGet('state')
+  assert.equal(freshState0.status, 200)
+  assert.equal(freshState0.data.upgradeEligibleFromPreV020, false)
+  const freshRoot0 = JSON.parse(await readFile(join(freshHost.dir, 'career-broker', 'state.json'), 'utf8'))
+  assert.equal(freshRoot0.freshInstallVersion, pkg.version)
+
+  await freshHost.callPost('action', {
+    action: 'resume-import',
+    title: '新用户主简历',
+    text: '# 新用户\n\n## 工作经历\n- 负责增长实验与数据分析。\n',
+  })
+  await freshHost.callPost('action', {
+    action: 'job-add',
+    job: { company: 'NewCo', title: 'Growth Lead', url: 'https://newco.example/1', jd: '负责用户增长与转化优化' },
+  })
+  await freshHost.callPost('action', {
+    action: 'configure',
+    config: { goal: '上海资深商业化产品经理' },
+  })
+  const freshStateAfterData = await freshHost.callGet('state')
+  assert.equal(freshStateAfterData.status, 200)
+  assert.equal(freshStateAfterData.data.resumes.length, 1)
+  assert.equal(freshStateAfterData.data.opportunities.length, 1)
+  assert.equal(freshStateAfterData.data.upgradeEligibleFromPreV020, false, 'Fresh v0.2.0 profile must stay ineligible after importing resume or setting goal')
+  const freshRootAfter = JSON.parse(await readFile(join(freshHost.dir, 'career-broker', 'state.json'), 'utf8'))
+  assert.equal(freshRootAfter.freshInstallVersion, pkg.version, 'freshInstallVersion must survive ProfileStore commits')
+
+  // 2) Pre-v0.2.0 state.json lacking freshInstallVersion + prior user data -> upgradeEligibleFromPreV020 === true
+  const preDir = await mkdtemp(join(tmpdir(), 'niuma-prev020-state-'))
+  t.after(() => rm(preDir, { recursive: true, force: true }))
+  const preBrokerDir = join(preDir, 'career-broker')
+  const preStore = new ProfileStore({ dir: preBrokerDir, defaultConfig: { goal: '', searchTerms: [], targetCities: [] } })
+  const seededFresh = await preStore.init()
+  assert.equal(seededFresh.freshInstallVersion, '0.2.0', 'Default ProfileStore.init() sets freshInstallVersion to 0.2.0')
+  // Rewrite state.json to simulate pre-v0.2.0 state.json (no freshInstallVersion) with prior goal/resume
+  const preDisk = JSON.parse(await readFile(join(preBrokerDir, 'state.json'), 'utf8'))
+  delete preDisk.freshInstallVersion
+  preDisk.config.goal = 'AI Infra'
+  await writeFile(join(preBrokerDir, 'state.json'), `${JSON.stringify(preDisk)}\n`)
+
+  const preHarness = createFetchHarness()
+  const preEffects = []
+  await apply({
+    profileContext: { dir: preDir },
+    connection: preHarness.connection,
+    sessionQuery: { listSessions: async () => [], readTitleSnapshots: async () => [], readSession: async () => ({ events: [] }) },
+    llm: { listProviders: () => [], listModels: async () => [] },
+    tools: { register: () => () => {} },
+    emit() {},
+    on: () => () => {},
+    provide() {},
+    get: () => null,
+    effect(fn) {
+      const dispose = fn()
+      if (typeof dispose === 'function') preEffects.push(dispose)
+      return dispose
+    },
+  })
+  t.after(async () => { for (const fn of preEffects.splice(0)) await fn() })
+  const preRes = await preHarness.dispatch('/api/career-agent/state', { method: 'GET' })
+  const preState = await preRes.json()
+  assert.equal(preState.upgradeEligibleFromPreV020, true, 'Pre-v0.2.0 state.json with prior user data must trigger upgrade notice')
+
+  // Empty pre-v0.2.0 state.json with NO migration.json and NO prior user data -> false
+  const emptyPreDir = await mkdtemp(join(tmpdir(), 'niuma-prev020-empty-'))
+  t.after(() => rm(emptyPreDir, { recursive: true, force: true }))
+  const emptyPreBrokerDir = join(emptyPreDir, 'career-broker')
+  await new ProfileStore({ dir: emptyPreBrokerDir, defaultConfig: { goal: '', searchTerms: [], targetCities: [] } }).init()
+  const emptyPreDisk = JSON.parse(await readFile(join(emptyPreBrokerDir, 'state.json'), 'utf8'))
+  delete emptyPreDisk.freshInstallVersion
+  await writeFile(join(emptyPreBrokerDir, 'state.json'), `${JSON.stringify(emptyPreDisk)}\n`)
+  const emptyPreHarness = createFetchHarness()
+  const emptyPreEffects = []
+  await apply({
+    profileContext: { dir: emptyPreDir },
+    connection: emptyPreHarness.connection,
+    sessionQuery: { listSessions: async () => [], readTitleSnapshots: async () => [], readSession: async () => ({ events: [] }) },
+    llm: { listProviders: () => [], listModels: async () => [] },
+    tools: { register: () => () => {} },
+    emit() {},
+    on: () => () => {},
+    provide() {},
+    get: () => null,
+    effect(fn) {
+      const dispose = fn()
+      if (typeof dispose === 'function') emptyPreEffects.push(dispose)
+      return dispose
+    },
+  })
+  t.after(async () => { for (const fn of emptyPreEffects.splice(0)) await fn() })
+  const emptyPreRes = await emptyPreHarness.dispatch('/api/career-agent/state', { method: 'GET' })
+  const emptyPreState = await emptyPreRes.json()
+  assert.equal(emptyPreState.upgradeEligibleFromPreV020, false)
+
+  // 3) Legacy v1 career.json + watchdog.json migration -> freshInstallVersion: null + upgradeEligibleFromPreV020 === true
+  const legacyDir = await mkdtemp(join(tmpdir(), 'niuma-legacy-upgrade-'))
+  t.after(() => rm(legacyDir, { recursive: true, force: true }))
+  const legacyBrokerDir = join(legacyDir, 'career-broker')
+  const { mkdir } = await import('node:fs/promises')
+  await mkdir(legacyBrokerDir, { recursive: true })
+  await writeFile(join(legacyBrokerDir, 'career.json'), JSON.stringify({
+    schemaVersion: 1,
+    mode: 'observe',
+    sources: [],
+    preferences: { timezone: 'Asia/Shanghai', notificationHour: 20, notificationEndHour: 23, notificationsEnabled: false, allowReflections: false },
+    events: [],
+    evidence: [],
+    reflections: [],
+    resumes: [{ id: 'res-legacy-1', kind: 'import', title: 'Legacy Master', text: '# Legacy', status: 'approved', createdAt: '2026-01-01T00:00:00.000Z', evidenceIds: [] }],
+    suggestions: [],
+  }))
+  await writeFile(join(legacyBrokerDir, 'watchdog.json'), JSON.stringify({
+    version: 1,
+    config: { goal: 'Senior Infra', searchTerms: [], targetCities: [] },
+    opportunities: [],
+    receipts: [],
+  }))
+  const legacyHarness = createFetchHarness()
+  const legacyEffects = []
+  await apply({
+    profileContext: { dir: legacyDir },
+    connection: legacyHarness.connection,
+    sessionQuery: { listSessions: async () => [], readTitleSnapshots: async () => [], readSession: async () => ({ events: [] }) },
+    llm: { listProviders: () => [], listModels: async () => [] },
+    tools: { register: () => () => {} },
+    emit() {},
+    on: () => () => {},
+    provide() {},
+    get: () => null,
+    effect(fn) {
+      const dispose = fn()
+      if (typeof dispose === 'function') legacyEffects.push(dispose)
+      return dispose
+    },
+  })
+  t.after(async () => { for (const fn of legacyEffects.splice(0)) await fn() })
+  const legacyRoot = JSON.parse(await readFile(join(legacyBrokerDir, 'state.json'), 'utf8'))
+  assert.equal(legacyRoot.freshInstallVersion, null)
+  const legacyRes = await legacyHarness.dispatch('/api/career-agent/state', { method: 'GET' })
+  const legacyState = await legacyRes.json()
+  assert.equal(legacyState.upgradeEligibleFromPreV020, true)
+})
+
+test('resolveV020UpgradeNotice, per-profile dismissal isolation, and UpgradeNoticeCard zh/en rendering', async t => {
+  const { readFileSync } = await import('node:fs')
+  const { pathToFileURL } = await import('node:url')
+  const { build } = await import('esbuild')
+  const {
+    resolveV020UpgradeNotice,
+    SIDEBAR_ENTRY_GUIDE_KEY,
+    V020_UPGRADE_NOTICE_DISMISSED_KEY,
+  } = await import('../client/shared.js')
+  const storageMod = await import('../client/profile-storage.js')
+
+  assert.deepEqual(resolveV020UpgradeNotice({ state: { upgradeEligibleFromPreV020: true }, dismissedBefore: false }), {
+    show: true,
+    isExistingUser: true,
+  })
+  assert.deepEqual(resolveV020UpgradeNotice({ state: { upgradeEligibleFromPreV020: true }, dismissedBefore: true }), {
+    show: false,
+    isExistingUser: true,
+  })
+  assert.deepEqual(resolveV020UpgradeNotice({ state: { upgradeEligibleFromPreV020: false }, dismissedBefore: false }), {
+    show: false,
+    isExistingUser: false,
+  })
+  assert.deepEqual(resolveV020UpgradeNotice({ state: null, dismissedBefore: false }), {
+    show: false,
+    isExistingUser: false,
+  })
+
+  // Per-profile storage isolation & independence from SIDEBAR_ENTRY_GUIDE_KEY
+  const makeMemStorage = () => {
+    const map = new Map()
+    return {
+      get length() { return map.size },
+      key: idx => [...map.keys()][idx] ?? null,
+      getItem: k => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => { map.set(k, String(v)) },
+      removeItem: k => { map.delete(k) },
+    }
+  }
+  const localMem = makeMemStorage()
+  const sessionMem = makeMemStorage()
+  storageMod.setStorageAdaptersForTests({ local: localMem, session: sessionMem })
+  t.after(() => storageMod.resetProfileStorageForTests())
+
+  storageMod.writeProfileLocal(SIDEBAR_ENTRY_GUIDE_KEY, '1', { profileKey: 'profA' })
+  assert.equal(storageMod.readProfileLocal(V020_UPGRADE_NOTICE_DISMISSED_KEY, { profileKey: 'profA' }), null,
+    'Auto-marking sidebar spotlight seen must NOT dismiss v0.2.0 upgrade notice')
+
+  storageMod.writeProfileLocal(V020_UPGRADE_NOTICE_DISMISSED_KEY, '1', { profileKey: 'profA' })
+  assert.equal(storageMod.readProfileLocal(V020_UPGRADE_NOTICE_DISMISSED_KEY, { profileKey: 'profA' }), '1')
+  assert.equal(storageMod.readProfileLocal(V020_UPGRADE_NOTICE_DISMISSED_KEY, { profileKey: 'profB' }), null,
+    'Dismissing upgrade notice in profile A must NOT affect profile B')
+
+  // Bundle UpgradeNoticeCard + i18n with stateful React hook shim to verify rendering & dismiss in zh & en
+  const buildDir = await mkdtemp(join(tmpdir(), 'niuma-upgrade-card-'))
+  t.after(() => rm(buildDir, { recursive: true, force: true }))
+  const cardOut = join(buildDir, 'card.mjs')
+  await build({
+    stdin: {
+      contents: `
+        export { default as UpgradeNoticeCard } from './client/UpgradeNoticeCard.jsx'
+        export { I18nProvider, setActiveLocalePreference } from './client/i18n.jsx'
+        export { __reset, __rewind } from 'react'
+      `,
+      resolveDir: process.cwd(),
+      loader: 'js',
+    },
+    bundle: true,
+    format: 'esm',
+    platform: 'browser',
+    outfile: cardOut,
+    plugins: [{
+      name: 'mock-upgrade-card-libs',
+      setup(b) {
+        b.onResolve({ filter: /^\.\/profile-storage\.js$/ }, () => ({
+          path: pathToFileURL(join(process.cwd(), 'client/profile-storage.js')).href,
+          external: true,
+        }))
+        b.onResolve({ filter: /^(react|react\/jsx-runtime|@deepseek-ai\/dsh-client-ui-primitives)$/ }, args => ({
+          path: args.path,
+          namespace: 'mock-lib',
+        }))
+        b.onLoad({ filter: /.*/, namespace: 'mock-lib' }, args => {
+          if (args.path === 'react') {
+            return {
+              contents: `
+                let slots = [], idx = 0, ctxVals = new Map()
+                export const __reset = () => { slots = []; idx = 0 }
+                export const __rewind = () => { idx = 0 }
+                export const createElement = (type, props, ...children) => ({ type, props: { ...(props || {}), children: children.length <= 1 ? children[0] : children } })
+                export const Fragment = Symbol('Fragment')
+                export const useState = init => {
+                  const i = idx++
+                  if (!(i in slots)) slots[i] = typeof init === 'function' ? init() : init
+                  return [slots[i], v => { slots[i] = typeof v === 'function' ? v(slots[i]) : v }]
+                }
+                export const useReducer = (reducer, init) => {
+                  const i = idx++
+                  if (!(i in slots)) slots[i] = init
+                  return [slots[i], action => { slots[i] = reducer(slots[i], action) }]
+                }
+                export const useEffect = () => {}
+                export const useMemo = fn => fn()
+                export const useCallback = fn => fn
+                export const useRef = v => ({ current: v })
+                export const createContext = d => {
+                  const ctx = { _default: d, Provider: ({ value, children }) => { ctxVals.set(ctx, value); return children } }
+                  return ctx
+                }
+                export const useContext = ctx => (ctxVals.has(ctx) ? ctxVals.get(ctx) : ctx?._default)
+                export default { createElement, Fragment, useState, useReducer, useEffect, useMemo, useCallback, useRef, createContext, useContext }
+              `,
+              loader: 'js',
+            }
+          }
+          if (args.path === 'react/jsx-runtime') {
+            return {
+              contents: `
+                export const Fragment = Symbol('Fragment')
+                export const jsx = (type, props) => ({ type, props: props || {} })
+                export const jsxs = jsx
+                export const jsxDEV = jsx
+              `,
+              loader: 'js',
+            }
+          }
+          return {
+            contents: `export const Button = ({ children, onClick, ...rest }) => ({ type: 'button', props: { ...rest, onClick, children } }); export default {}`,
+            loader: 'js',
+          }
+        })
+      },
+    }],
+  })
+  const bundleSrc = readFileSync(cardOut, 'utf8')
+  const { UpgradeNoticeCard, I18nProvider, setActiveLocalePreference, __reset, __rewind } = await import(pathToFileURL(cardOut).href)
+  t.after(() => setActiveLocalePreference('auto', { persist: false }))
+  // Reset local storage for clean card interaction check
+  const freshLocal = makeMemStorage()
+  storageMod.setStorageAdaptersForTests({ local: freshLocal, session: makeMemStorage() })
+
+  const renderNode = node => {
+    if (node == null || typeof node === 'boolean' || typeof node === 'string' || typeof node === 'number') return node
+    if (Array.isArray(node)) return node.map(renderNode)
+    if (typeof node.type === 'function') return renderNode(node.type(node.props || {}))
+    const children = node.props?.children !== undefined ? renderNode(node.props.children) : undefined
+    return { ...node, props: { ...(node.props || {}), children } }
+  }
+  const findNodes = (node, pred, acc = []) => {
+    if (!node || typeof node !== 'object') return acc
+    if (Array.isArray(node)) { node.forEach(n => findNodes(n, pred, acc)); return acc }
+    if (pred(node)) acc.push(node)
+    if (node.props?.children !== undefined) findNodes(node.props.children, pred, acc)
+    return acc
+  }
+  const collectText = node => {
+    if (node == null || typeof node === 'boolean') return ''
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map(collectText).join(' ')
+    if (typeof node === 'object') return collectText(node.props?.children)
+    return ''
+  }
+
+  // Fresh profile renders nothing
+  assert.ok(bundleSrc.includes('data-v020-upgrade-notice'))
+  setActiveLocalePreference('zh', { persist: false })
+  const freshTree = renderNode({
+    type: I18nProvider,
+    props: { children: { type: UpgradeNoticeCard, props: { state: { profileKey: 'profFresh', upgradeEligibleFromPreV020: false } } } },
+  })
+  assert.equal(findNodes(freshTree, n => n.props?.['data-v020-upgrade-notice'] === '1').length, 0)
+
+  // Existing profile A in zh renders card with sidebar + radar copy and dismisses cleanly
+  __reset()
+  let dismissedProfile = ''
+  const treeZh = renderNode({
+    type: I18nProvider,
+    props: {
+      children: {
+        type: UpgradeNoticeCard,
+        props: {
+          state: { profileKey: 'profA', upgradeEligibleFromPreV020: true },
+          onDismiss: pk => { dismissedProfile = pk },
+        },
+      },
+    },
+  })
+  const noticeZh = findNodes(treeZh, n => n.props?.['data-v020-upgrade-notice'] === '1')
+  assert.equal(noticeZh.length, 1)
+  const zhText = collectText(noticeZh[0])
+  assert.match(zhText, /右侧工作台/)
+  assert.match(zhText, /五维能力雷达图/)
+  assert.match(zhText, /Bento/)
+  const btnZh = findNodes(noticeZh[0], n => n.type === 'button')[0]
+  assert.equal(collectText(btnZh).trim(), '知道了')
+  btnZh.props.onClick()
+  assert.equal(dismissedProfile, 'profA')
+  assert.equal(storageMod.readProfileLocal(V020_UPGRADE_NOTICE_DISMISSED_KEY, { profileKey: 'profA' }), '1')
+
+  // After dismissal, re-rendering same mounted instance (via __rewind) hides the card immediately;
+  // fresh mount for profB in en still renders it
+  __rewind()
+  const treeZhSameMount = renderNode({
+    type: I18nProvider,
+    props: { children: { type: UpgradeNoticeCard, props: { state: { profileKey: 'profA', upgradeEligibleFromPreV020: true } } } },
+  })
+  assert.equal(findNodes(treeZhSameMount, n => n.props?.['data-v020-upgrade-notice'] === '1').length, 0)
+
+  __reset()
+  setActiveLocalePreference('en', { persist: false })
+  const treeEn = renderNode({
+    type: I18nProvider,
+    props: { children: { type: UpgradeNoticeCard, props: { state: { profileKey: 'profB', upgradeEligibleFromPreV020: true } } } },
+  })
+  const noticeEn = findNodes(treeEn, n => n.props?.['data-v020-upgrade-notice'] === '1')
+  assert.equal(noticeEn.length, 1)
+  const enText = collectText(noticeEn[0])
+  assert.match(enText, /Right Sidebar/)
+  assert.match(enText, /5-axis radar chart/)
+  assert.match(enText, /Bento Market Insights/)
+  assert.equal(collectText(findNodes(noticeEn[0], n => n.type === 'button')[0]).trim(), 'Got it')
+
+  const indexSrc = readFileSync(new URL('../client/index.jsx', import.meta.url), 'utf8')
+  assert.match(indexSrc, /UpgradeNoticeCard/)
+})

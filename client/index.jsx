@@ -21,6 +21,7 @@ import { sourceMatchesForgotten, useHasResumeChatStreaming } from './draft-hooks
 import { LiveBeacon, SidebarSurfaceContext, SlidingTabs } from './Motion.jsx'
 import { connectHostLocale, translate } from '../src/i18n/index.mjs'
 import { CAREER_AGENT_CSS, installDshNativeBridge, openWorkbenchFromBridge, triggerSidebarSpotlight } from './dsh-native-bridge.jsx'
+import UpgradeNoticeCard from './UpgradeNoticeCard.jsx'
 import { version as CLIENT_VERSION } from '../package.json'
 
 const ID = 'niuma'
@@ -558,6 +559,7 @@ function PanelBody({
       </div>}
 
       {inspectorBanner && tab !== 'jobs' && <div className="ca-error-banner-wrap">{inspectorBanner}</div>}
+      <UpgradeNoticeCard state={content} />
 
       {!content && !error && (
         <div className="ca-width ca-content">

@@ -1,6 +1,6 @@
 import { createStagingSeed, detectCuaCapability, inferSourceSiteFromUrl, registerBrokerDshTools } from './dsh-tools.mjs'
 import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const PLUGIN_VERSION = (() => {
@@ -381,7 +381,7 @@ export async function apply(ctx) {
     && !source.projects.includes('*') && source.projects.some(project => project.startsWith(WORKSPACE_SCOPE_PREFIX))
       ? resolveSessionProjects(source.projects, registry()) : undefined
   const profileStore = new ProfileStore({ dir, defaultConfig: DEFAULT_CONFIG })
-  await profileStore.init()
+  await profileStore.init({ freshInstallVersion: PLUGIN_VERSION })
   const store = new CareerStore({ file: join(dir, 'career.json'), engine: profileStore.careerEngine(), resolveProjects })
   let control = await profileStore.snapshot({ withJds: true })
   let controlEpoch = 0
@@ -1028,6 +1028,19 @@ export async function apply(ctx) {
       recentWeekCount: activeBricks.filter(b => Date.parse(b.occurredAt || '') >= nowWeekCutoff).length,
       totalBuffered: activeBricks.length,
     }
+    const hasMigrationFile = existsSync(profileStore.migrationFile)
+    const hasPriorUserData = Boolean(
+      (core.resumes?.length ?? 0) > 0
+      || (control.opportunities?.length ?? 0) > 0
+      || (control.config?.boards?.length ?? 0) > 0
+      || (core.evidence?.length ?? 0) > 0
+      || (core.sources?.length ?? 0) > 0
+      || (control.receipts?.length ?? 0) > 0
+      || (control.marketHistory?.length ?? 0) > 0
+      || Boolean(String(control.config?.goal || '').trim())
+      || Boolean(String(control.intent?.roleSummary || '').trim()),
+    )
+    const upgradeEligibleFromPreV020 = Boolean(!control.freshInstallVersion && (hasMigrationFile || hasPriorUserData))
     return {
       ...corePublic,
       revision: control.revision,
@@ -1035,6 +1048,7 @@ export async function apply(ctx) {
       intent: control.intent,
       profileKey,
       pluginVersion: PLUGIN_VERSION,
+      upgradeEligibleFromPreV020,
       marketProfile,
       marketRadar,
       activeOperations,

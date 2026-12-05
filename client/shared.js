@@ -374,6 +374,7 @@ export function extractCustomReceiptEvidence(evidence, { label = '', company = '
 }
 
 export const SIDEBAR_ENTRY_GUIDE_KEY = 'sidebarEntryGuideSeen'
+export const V020_UPGRADE_NOTICE_DISMISSED_KEY = 'v020UpgradeNoticeDismissed'
 let redirectGuideHoldCount = 0
 
 export function holdSidebarGuideAutoSeen(active) {
@@ -381,6 +382,15 @@ export function holdSidebarGuideAutoSeen(active) {
 }
 
 export function isSidebarGuideAutoSeenHeld() { return redirectGuideHoldCount > 0 }
+
+/** Decide whether to show the one-time v0.2.0 upgrade explanation (existing pre-v0.2.0 users only). */
+export function resolveV020UpgradeNotice({ state = null, dismissedBefore = false } = {}) {
+  const isExistingUser = state?.upgradeEligibleFromPreV020 === true
+  return {
+    show: Boolean(!dismissedBefore && isExistingUser),
+    isExistingUser,
+  }
+}
 
 /** Decide first-click left-entry spotlight variant and default tab from user data state. */
 export function resolveSidebarEntryGuide({ state = null, seenBefore = false } = {}) {

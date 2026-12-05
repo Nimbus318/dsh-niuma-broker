@@ -1365,3 +1365,70 @@
   border-color: rgba(255, 255, 255, 0.12);
   background: linear-gradient(180deg, color-mix(in srgb, var(--sb-layer-2) 55%, var(--sb-layer)), var(--sb-layer));
 }
+.ca-upgrade-notice-wrap {
+  flex: none;
+  padding: 10px 18px 2px;
+}
+.ca-upgrade-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--ca-blue) 26%, var(--ca-line));
+  background: color-mix(in srgb, var(--ca-blue) 5%, var(--ca-layer));
+  box-shadow: var(--ca-shadow-soft);
+}
+.ca-upgrade-notice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ca-upgrade-notice-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.ca-upgrade-notice-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ca-blue) 14%, transparent);
+  color: var(--ca-blue);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.ca-upgrade-notice-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ca-ink);
+}
+.ca-upgrade-notice-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.2px;
+  line-height: 1.48;
+  color: var(--ca-muted);
+}
+.ca-upgrade-notice-list li strong {
+  color: var(--ca-ink);
+  font-weight: 600;
+  margin-right: 6px;
+}
+@container ca-page (max-width: 560px) {
+  .ca-upgrade-notice-wrap {
+    padding: 8px 12px 2px;
+  }
+  .ca-upgrade-notice {
+    padding: 10px 12px;
+  }
+}
