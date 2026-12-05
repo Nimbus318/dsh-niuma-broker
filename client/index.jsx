@@ -562,16 +562,9 @@ function PanelBody({
       {!content && !error && (
         <div className="ca-width ca-content">
           <div className="ca-loading-shell" role="status" aria-label={t('status.connectingBroker')}>
+            <div className="ca-loading-mark"><BrokerBrandEmblem size={30} /></div>
+            <div className="ca-loading-rail" aria-hidden="true" />
             <div className="ca-loading-caption">{t('status.connectingBroker')}</div>
-            <div className="ca-skeleton-card">
-              <div className="ca-skeleton-bar is-title" />
-              <div className="ca-skeleton-bar is-wide" />
-              <div className="ca-skeleton-bar is-mid" />
-            </div>
-            <div className="ca-skeleton-card">
-              <div className="ca-skeleton-bar is-title" />
-              <div className="ca-skeleton-bar is-wide" />
-            </div>
           </div>
         </div>
       )}
@@ -741,6 +734,8 @@ function NiumaEntryRedirect({ ctx, workspaceCacheRef }) {
   return (
     <div className="ca-page ca-entry-redirect">
       <div className="ca-loading-shell" role="status" aria-label={t('status.connectingBroker')}>
+        <div className="ca-loading-mark"><BrokerBrandEmblem size={30} /></div>
+        <div className="ca-loading-rail" aria-hidden="true" />
         <div className="ca-loading-caption">{t('workbench.openingRightSidebar')}</div>
       </div>
     </div>

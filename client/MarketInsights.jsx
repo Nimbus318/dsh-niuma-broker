@@ -343,18 +343,48 @@ export default function MarketInsights({
 
   if (radar?.loading && !stats) {
     return (
-      <div ref={rootRef} className="ca-insights-screen" data-surface="insights">
+      <div ref={rootRef} className="ca-insights-screen" data-surface="insights" role="status" aria-label={t('insights.loadingRadar')}>
         <div className="ca-dsh-page-head">
           <div className="ca-insights-head-left">
             <h2>{t('insights.title')}</h2>
           </div>
+          <span className="ca-ins-sk-status">
+            <span className="ca-ins-sk-pulse" aria-hidden="true" />
+            {t('insights.loadingRadar')}
+          </span>
         </div>
-        <div className="ca-loading-shell" role="status" aria-label={t('insights.loadingRadar')}>
-          <div className="ca-loading-caption">{t('insights.loadingRadar')}</div>
-          <div className="ca-skeleton-card is-tall">
-            <div className="ca-skeleton-bar is-title" />
-            <div className="ca-skeleton-bar is-wide" />
-            <div className="ca-skeleton-bar is-mid" />
+        <div className="ca-ins-dock ca-ins-sk-dock" aria-hidden="true">
+          <div className="ca-ins-dock-metrics">
+            {[0, 1, 2].map(i => (
+              <div key={i} className="ca-ins-dock-cell ca-ins-sk-cell">
+                <span className="ca-ins-sk-bar is-lbl" />
+                <span className="ca-ins-sk-bar is-num" />
+                <span className="ca-ins-sk-bar is-rail" />
+              </div>
+            ))}
+          </div>
+          <div className="ca-ins-sk-brief">
+            <span className="ca-ins-sk-bar is-lbl" />
+            <span className="ca-ins-sk-bar is-head" />
+            <span className="ca-ins-sk-bar is-copy" />
+          </div>
+        </div>
+        <div className="ca-ins-bento-primary" aria-hidden="true">
+          <div className="ca-ins-card ca-ins-sk-card">
+            <span className="ca-ins-sk-bar is-lbl" />
+            <div className="ca-ins-sk-bars">
+              {[24, 72, 34, 48, 38, 28, 44].map((h, i) => (
+                <span key={i} className="ca-ins-sk-col" style={{ height: `${h}%`, animationDelay: `${i * 75}ms` }} />
+              ))}
+            </div>
+          </div>
+          <div className="ca-ins-card ca-ins-sk-card">
+            <span className="ca-ins-sk-bar is-lbl" />
+            <div className="ca-ins-sk-plot">
+              {[[24, 34, 22], [44, 58, 28], [62, 30, 24], [74, 62, 20], [36, 70, 18]].map(([x, y, s], i) => (
+                <span key={i} className="ca-ins-sk-dot" style={{ left: `${x}%`, top: `${y}%`, width: `${s}px`, height: `${s}px`, animationDelay: `${i * 110}ms` }} />
+              ))}
+            </div>
           </div>
         </div>
       </div>

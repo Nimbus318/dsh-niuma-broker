@@ -1251,6 +1251,25 @@
   padding: 2px 0;
 }
 
+/* Insights Bento Structural Wireframe Loader */
+.ca-ins-sk-status { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--ins-muted); }
+.ca-ins-sk-pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--ins-teal); animation: ca-mark-breathe 1.6s ease-in-out infinite; }
+.ca-ins-sk-dock { pointer-events: none; }
+.ca-ins-sk-cell { cursor: default; gap: 9px; }
+.ca-ins-sk-brief { display: flex; flex-direction: column; gap: 9px; padding: 15px 18px; border-top: 1px dashed var(--ins-border-strong); background: color-mix(in srgb, var(--ins-well) 40%, var(--ins-surface)); }
+.ca-ins-sk-bar { display: block; border-radius: 999px; background: linear-gradient(90deg, var(--ins-well) 25%, var(--ins-well-hover) 50%, var(--ins-well) 75%); background-size: 200% 100%; animation: ca-shimmer 1.5s ease-in-out infinite; }
+.ca-ins-sk-bar.is-lbl { width: 64px; height: 10px; }
+.ca-ins-sk-bar.is-num { width: 52px; height: 24px; border-radius: 6px; }
+.ca-ins-sk-bar.is-rail { width: 100%; height: 4px; }
+.ca-ins-sk-bar.is-head { width: 54%; height: 14px; }
+.ca-ins-sk-bar.is-copy { width: 78%; height: 10px; }
+.ca-ins-sk-card { min-height: 224px; }
+.ca-ins-sk-bars { flex: 1; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); align-items: end; gap: 10px; padding: 18px 8px 4px; border-bottom: 0.5px solid var(--ins-border); }
+.ca-ins-sk-col { border-radius: 5px 5px 1px 1px; background: linear-gradient(180deg, var(--ins-well-hover), var(--ins-well)); animation: ca-sk-breathe 1.7s ease-in-out infinite; }
+.ca-ins-sk-plot { position: relative; flex: 1; min-height: 156px; margin-top: 4px; border-radius: 8px; background: linear-gradient(90deg, transparent 49.5%, var(--ins-border) 50%, transparent 50.5%), linear-gradient(0deg, transparent 49.5%, var(--ins-border) 50%, transparent 50.5%); }
+.ca-ins-sk-dot { position: absolute; border-radius: 50%; background: var(--ins-well-hover); border: 1px solid var(--ins-border-strong); transform: translate(-50%, -50%); animation: ca-sk-breathe 1.9s ease-in-out infinite; }
+@keyframes ca-sk-breathe { 0%, 100% { opacity: 0.42; } 50% { opacity: 0.9; } }
+
 @container ca-page (max-width: 820px) {
   .ca-ins-bento-primary,
   .ca-ins-charts-grid,
