@@ -327,4 +327,12 @@ test('dist/client.js respects dual raw/gzip ceilings and matches fresh build byt
     0,
     'dist/client.template-previews.js is out of sync with client/template-gallery-previews.json; run `npm run build`',
   )
+
+  // Verify the compiled lazy chunk actually exports the 18 template preview data URLs via ModuleLoader.
+  let loadedPreviews = null
+  const mockWin = { __ModuleLoader__: { load(opts) { loadedPreviews = opts.factory(() => ({})) } } }
+  new Function('window', previewsBytes.toString('utf8'))(mockWin)
+  const previewEntries = Object.entries(loadedPreviews || {})
+  assert.ok(previewEntries.length >= 18, `expected >= 18 template previews, got ${previewEntries.length}`)
+  assert.ok(previewEntries.every(([, v]) => typeof v === 'string' && v.startsWith('data:image/')), 'each template preview must be an image data URL')
 })

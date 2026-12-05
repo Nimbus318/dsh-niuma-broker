@@ -108,7 +108,11 @@ export async function buildTemplatePreviewsBundle({
 } = {}) {
   const { name } = JSON.parse(await readFile(new URL('package.json', here), 'utf8'))
   return build({
-    entryPoints: [fileURLToPath(new URL('client/template-gallery-previews.json', here))],
+    stdin: {
+      contents: "module.exports = require('./client/template-gallery-previews.json')",
+      resolveDir: fileURLToPath(here),
+      loader: 'js',
+    },
     outfile,
     bundle: true, format: 'cjs', platform: 'browser', target: 'chrome120',
     minify: true,
