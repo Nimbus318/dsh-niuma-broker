@@ -141,7 +141,8 @@ test('analyzeMarketCorpus computes 3-way coverage (covered / in_work_only / gap)
   assert.equal(byId.get('vllm_sglang')?.deltaPct, null, 'missing baseline skill must stay null instead of 0% hallucination')
   assert.equal(byId.get('vllm_sglang')?.trend, 'steady')
   assert.ok(result.coverageSummary.hiddenGemSkills.some(s => s.id === 'sandbox_microvm'))
-  assert.equal(result.radarAxes.length, 5)
+  assert.equal(result.radarAxes, undefined)
+  assert.ok(result.v3.skillBars.items.length >= 3)
   assert.ok(byId.get('kubernetes')?.companyCount >= 3)
   assert.ok(byId.get('kubernetes')?.companyPct >= 75)
   assert.ok(result.companyTrackMatrix.companies.length >= 2)
@@ -359,7 +360,7 @@ test('host exposes live marketRadar, generates market-insight report, and purges
   assert.equal(afterForget.marketRadar.reports.target, null)
 })
 
-test('radarAxes dynamically adapts to non-engineering professions (Product, Design, Growth, Data)', () => {
+test('v3 skill taxonomy and roleClusters dynamically adapt to non-engineering professions (Product, Design, Growth, Data)', () => {
   const pmJobs = [
     {
       id: 'pm-1', company: '小红书', sourceId: 'xiaohongshu:social', title: '资深商业化产品经理', location: '上海',
@@ -391,11 +392,13 @@ test('radarAxes dynamically adapts to non-engineering professions (Product, Desi
     locale: 'zh',
   })
 
-  const axisIds = new Set(result.radarAxes.map(a => a.id))
-  assert.ok(axisIds.has('product_strategy'), 'PM cohort should include product_strategy domain')
-  assert.ok(axisIds.has('data_bi') || axisIds.has('growth_ops') || axisIds.has('design_ux'), 'PM cohort should include non-engineering domains')
-  assert.equal(axisIds.has('infra_sys'), false, 'PM cohort must NOT hardcode infra_sys')
-  assert.equal(axisIds.has('ai_model'), false, 'PM cohort must NOT hardcode ai_model')
+  assert.equal(result.radarAxes, undefined)
+  const skillCategories = new Set(result.topSkills.map(s => s.category).filter(Boolean))
+  assert.ok(skillCategories.has('product_strategy'), 'PM cohort should include product_strategy domain')
+  assert.ok(skillCategories.has('data_bi') || skillCategories.has('growth_ops') || skillCategories.has('design_ux'), 'PM cohort should include non-engineering domains')
+  assert.equal(skillCategories.has('infra_sys'), false, 'PM cohort must NOT hardcode infra_sys')
+  assert.equal(skillCategories.has('ai_model'), false, 'PM cohort must NOT hardcode ai_model')
+  assert.ok(result.v3.skillBars.items.length >= 3, 'v3.skillBars should populate non-engineering skills')
   assert.ok(result.roleClusters.some(c => c.id === 'product_solutions'))
   assert.ok(result.roleClusters.some(c => c.id === 'design_creative'))
   assert.ok(result.roleClusters.some(c => c.id === 'growth_marketing'))
@@ -2165,10 +2168,10 @@ test('all-industry guardrails: 风控/合规 outside engineering, 并购尽职�
 
   const res = analyzeMarketCorpus({ opportunities: nonTechCorpus, scope: 'all', locale: 'zh' })
   const labels = res.topSkills.map(s => s.label)
-  const axisIds = new Set(res.radarAxes.map(a => a.id))
+  const skillCategories = new Set(res.topSkills.map(s => s.category).filter(Boolean))
 
-  assert.equal(axisIds.has('engineering'), false, '风控/合规 must NOT classify non-tech jobs into engineering radar axis')
-  assert.ok(axisIds.has('finance_legal'), '风控/合规/法务 must map to finance_legal axis')
+  assert.equal(skillCategories.has('engineering'), false, '风控/合规 must NOT classify non-tech jobs into engineering domain')
+  assert.ok(skillCategories.has('finance_legal'), '风控/合规/法务 must map to finance_legal domain')
   assert.ok(labels.includes('并购尽职调查'), '并购尽职调查 must NOT lose leading 并')
   assert.equal(labels.includes('购尽职调查'), false)
   assert.equal(labels.includes('沟通协调'), false)

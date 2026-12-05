@@ -55,7 +55,7 @@ function compilePatterns(terms) {
 }
 
 export const MARKET_SKILL_CATEGORIES = Object.freeze([
-  // Broad cross-profession capability domains; the radar dynamically picks the top 5 active in the user's patrolled roles.
+  // Broad cross-profession capability domains across all supported roles.
   { id: 'product_strategy', zh: '产品与商业化', en: 'Product & Strategy' },
   { id: 'design_ux', zh: '设计与体验', en: 'Design & UX' },
   { id: 'growth_ops', zh: '运营与增长', en: 'Growth & Marketing' },
@@ -2576,7 +2576,6 @@ export function analyzeMarketCorpus({
     ...personal.evidenceSkillMap.keys(),
   ].filter(id => INTERCHANGEABLE_LANG_IDS.has(id)))
   const dynTermsAgg = new Map()
-  const categoryJobHits = new Map(MARKET_SKILL_CATEGORIES.map(c => [c.id, 0]))
   const clusterCounts = new Map()
   const clusterJobIds = new Map()
   const locationCounts = new Map()
@@ -2625,7 +2624,6 @@ export function analyzeMarketCorpus({
 
     if (feats.hasJd) {
       jdCompanies.add(compKey)
-      const jobCategories = new Set()
       if (coveredLangIds.size >= 1 && job.jd) {
         const jdLines = String(job.jd).split(/[\n。；;]+/u)
         const orHitLangs = new Set()
@@ -2659,7 +2657,6 @@ export function analyzeMarketCorpus({
         cset.add(compKey)
         const spec = SKILL_BY_ID.get(sid)
         if (spec) {
-          jobCategories.add(spec.category)
           const qBucket = skillQuotes.get(sid) ?? []
           if (qBucket.length < 8) {
             const sample = pickSkillSampleQuote(job.jd, spec.compiled, job.title)
@@ -2673,9 +2670,6 @@ export function analyzeMarketCorpus({
             }
           }
         }
-      }
-      for (const catId of jobCategories) {
-        categoryJobHits.set(catId, (categoryJobHits.get(catId) || 0) + 1)
       }
       if (feats.dynamicTerms instanceof Map) {
         for (const [lowKey, label] of feats.dynamicTerms.entries()) {
@@ -2972,42 +2966,6 @@ export function analyzeMarketCorpus({
   const INTERCHANGEABLE_LANGS = new Set(['python', 'golang', 'cpp', 'java', 'rust', 'typescript_react'])
   const coveredLangCount = [...INTERCHANGEABLE_LANGS].filter(id => personal.resumeSkills.has(id)).length
   const isSiblingLangGap = skill => coveredLangCount >= 2 && INTERCHANGEABLE_LANGS.has(skill.id) && skill.coverage === 'gap'
-
-  // Dynamic Capability Radar: automatically select the top 5 capability domains actually demanded in this job cohort
-  // (works seamlessly for Product Managers, Designers, Growth/Ops, Analysts, Sales/BD, and Engineers alike!).
-  const allDomainAxes = MARKET_SKILL_CATEGORIES.map(cat => {
-    const catSkills = allScoredSkills.filter(s => s.category === cat.id)
-    const marketJobs = categoryJobHits.get(cat.id) || 0
-    const marketPct = Math.min(100, Math.round((marketJobs / denominator) * 100))
-    const totalWeight = catSkills.reduce((sum, s) => sum + s.count, 0)
-    const resumeWeight = catSkills.filter(s => s.inResume).reduce((sum, s) => sum + s.count, 0)
-    const withWorkWeight = catSkills.filter(s => s.coverage !== 'gap').reduce((sum, s) => sum + s.count, 0)
-    const rawResumeRatio = totalWeight > 0 ? Math.round((resumeWeight / totalWeight) * 100) : 0
-    const rawWithWorkRatio = totalWeight > 0 ? Math.round((withWorkWeight / totalWeight) * 100) : 0
-    const resumeAxisVal = Math.round((marketPct * rawResumeRatio) / 100)
-    const withWorkAxisVal = Math.round((marketPct * rawWithWorkRatio) / 100)
-    const primaryGap = catSkills.find(s => s.coverage === 'gap' && !isSiblingLangGap(s))
-      ?? catSkills.find(s => s.coverage === 'gap')
-    return {
-      id: cat.id,
-      label: isEn ? cat.en : cat.zh,
-      marketPct,
-      marketCount: marketJobs,
-      resumeCoveragePct: rawResumeRatio,
-      withWorkCoveragePct: rawWithWorkRatio,
-      resumeAxisVal,
-      withWorkAxisVal,
-      topSkill: catSkills[0]?.label || '',
-      gapSkill: primaryGap?.label || '',
-      workOnlySkill: catSkills.find(s => s.coverage === 'in_work_only')?.label || '',
-    }
-  })
-  const activeDomainAxes = allDomainAxes
-    .filter(a => a.marketCount > 0)
-    .sort((a, b) => (b.marketCount - a.marketCount) || (b.marketPct - a.marketPct))
-  const radarAxes = activeDomainAxes.length >= 3
-    ? activeDomainAxes.slice(0, 5)
-    : allDomainAxes.sort((a, b) => b.marketCount - a.marketCount).slice(0, 5)
 
   const top10 = topSkills.slice(0, 10)
   const coveredCount = top10.filter(s => s.coverage === 'covered').length
@@ -3322,7 +3280,6 @@ export function analyzeMarketCorpus({
       closed7d,
       totalTrackedEver: rawPool.length,
     },
-    radarAxes,
     companyTrackMatrix,
     activitySeries,
     topSkills,
