@@ -1,7 +1,8 @@
 const SKIP_RAW_CITY_RE = /^(?:中国|国内|全国|全国各地|不限|地区不限|工作地不限|城市不限|多地|未注明|其他|其它|待定|详见正文|china|mainland\s+china|nationwide|anywhere|multiple(?:\s+locations)?|unknown|tbd|n\/a)$/iu
 const NATIONWIDE_RE = /^(?:中国|国内|全国|全国各地|不限|地区不限|工作地不限|城市不限|多地|nationwide|anywhere\s+in\s+china|multiple(?:\s+locations)?)$/iu
 const UNSPECIFIED_RE = /^(?:未注明|其他|其它|待定|详见正文|unknown|tbd|n\/a|-+|—+)$/iu
-const PROVINCE_PREFIX_RE = /^(?:中国|国内|中华人民共和国|广东省?|浙江省?|江苏省?|四川省?|湖北省?|陕西省?|福建省?|安徽省?|湖南省?|山东省?|河南省?|河北省?|辽宁省?|黑龙江省?|吉林省?|云南省?|贵州省?|广西(?:壮族自治区)?|海南省?)[·/\-\s,]*/iu
+const PROVINCE_PREFIX_RE = /^(?:中国|国内|中华人民共和国|广东省?|浙江省?|江苏省?|四川省?|湖北省?|陕西省?|福建省?|安徽省?|湖南省?|山东省?|河南省?|河北省?|辽宁省?|黑龙江省?|吉林省?|云南省?|贵州省?|山西省?|江西省?|青海省?|甘肃省?|海南省?|内蒙古(?:自治区)?|广西(?:壮族自治区)?|新疆(?:维吾尔自治区)?|宁夏(?:回族自治区)?|西藏(?:自治区)?)[·/\-\s,]*/iu
+const NON_CITY_ORG_RE = /(?:&|类$|部门?$|事业部$|体系$|集团$|团队$|中心$|研究院$|工作室$|职能$|智企$|零售$|互娱$|^(?:研发|技术|算法|产品|运营|设计|市场|销售|法务|财务|工程|安全|运维|测试|行政|人力)$)/u
 const TRAILING_COUNTRY_RE = /\s*(?:,\s*)?(?:china|中国|usa|united\s+states|uk|united\s+kingdom|singapore|japan|germany|france|canada|australia)$/iu
 
 export const REMOTE_RE = /(?<![a-z0-9])(?:remote|wfh|work[\s-]+from[\s-]+home|telecommute|fully[\s-]+remote)(?![a-z0-9])|远程(?:办公)?|居家办公/iu
@@ -125,8 +126,9 @@ function cleanCustomCityToken(segment = '') {
     .replace(/市$/u, '')
     .trim()
   if (!clean || clean.length > 16 || SKIP_RAW_CITY_RE.test(clean)) return ''
-  // Ignore obvious non-city qualifiers/region modifiers
+  // Ignore obvious non-city qualifiers, business-group acronyms (CSIG/ACG/TEG), and department/category labels
   if (/^(?:境内|全球|海外|境外|europe|us|usa|apac|emea|amer)$/iu.test(clean)) return ''
+  if (/^[A-Z]{2,6}$/.test(clean) || NON_CITY_ORG_RE.test(clean)) return ''
   return clean
 }
 
@@ -168,8 +170,23 @@ export function normalizeJobLocation(jobOrString, locale = 'zh') {
     }
   }
 
+  // Strip legacy "<location> · <orgUnit/category>" suffixes (e.g. "深圳 · CSIG", "杭州市 · 网易智企", "上海 · 程序&技术类")
+  // while keeping spaced middle-dot city pairs such as "北京 · 上海".
+  const cleanedLocation = (() => {
+    const parts = rawLocation.split(/\s+·\s+/u).map(s => s.trim()).filter(Boolean)
+    if (parts.length <= 1) return rawLocation
+    const kept = [parts[0]]
+    for (let i = 1; i < parts.length; i += 1) {
+      const seg = parts[i]
+      if (resolvePlaceFromSegment(seg) || REMOTE_RE.test(seg) || NATIONWIDE_RE.test(seg) || /[\u4e00-\u9fff]{2,5}(?:市|州|县|区)$/u.test(seg)) {
+        kept.push(seg)
+      }
+    }
+    return kept.join(' / ')
+  })()
+
   // Split disjunctive location options first ("上海现场或美国境内远程", "Shanghai / Beijing", "Hybrid, Shanghai")
-  const optionClauses = rawLocation
+  const optionClauses = cleanedLocation
     .split(/\s*(?:或者?|\/|\||;|；)\s*/u)
     .map(c => c.trim())
     .filter(Boolean)
@@ -217,10 +234,10 @@ export function normalizeJobLocation(jobOrString, locale = 'zh') {
       continue
     }
 
-    const subTokens = clause.split(/\s*[,，、·]+\s*/u).map(s => s.trim()).filter(Boolean)
+    const subTokens = clause.split(/\s*[,，、]+\s*/u).map(s => s.trim()).filter(Boolean)
     let matchedAnyPlaceInClause = false
     for (const rawTok of subTokens) {
-      // Split whitespace-separated CJK cities ("远程 北京" -> ["远程", "北京"]) without breaking multi-word English cities ("San Francisco", "New Territories").
+      // Split whitespace-separated CJK cities ("远程 北京" -> ["远程", "北京"], "浙江·杭州市 内蒙古·乌兰察布市") without breaking multi-word English cities.
       const innerTokens = rawTok.split(/\s+(?=[\u4e00-\u9fff])|(?<=[\u4e00-\u9fff])\s+/u).map(s => s.trim()).filter(Boolean)
       for (const tok of innerTokens) {
         if (NATIONWIDE_RE.test(tok)) {

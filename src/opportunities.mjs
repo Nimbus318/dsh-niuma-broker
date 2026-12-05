@@ -704,6 +704,335 @@ export function canFetchOpportunityDetail(opportunity) {
   return resolveOpportunityDetailTarget(opportunity) !== null;
 }
 
+const DOMESTIC_CLOSURE_PROVIDERS = new Set(['feishu', 'alibaba', 'baidu', 'xiaohongshu', 'meituan', 'mihoyo', 'netease', 'tencent']);
+const DOMESTIC_PROBE_MIN_AGE_MS = 3 * 24 * 60 * 60 * 1000;
+const MAX_CLOSURE_PROBES_PER_TICK = 24;
+const MAX_CLOSURE_PROBES_PER_SOURCE = 6;
+const CLOSED_MSG_RE = /失效|不存在|下线|关闭/u;
+
+export function canProbeDomesticClosure(opportunity) {
+  const provider = String(opportunity?.provider || '').trim().toLowerCase();
+  const externalId = String(opportunity?.externalId || '').trim();
+  const sourceId = String(opportunity?.sourceId || '');
+  const slug = sourceId.includes(':') ? sourceId.slice(sourceId.indexOf(':') + 1) : '';
+  if (!DOMESTIC_CLOSURE_PROVIDERS.has(provider) || !POSTING_ID.test(externalId) || !slug) return false;
+  if (provider === 'alibaba' && ['group-campus', 'aliyun-campus'].includes(slug)) return false;
+  if ((provider === 'netease' || provider === 'tencent') && slug === 'campus') return false;
+  return true;
+}
+
+async function fetchJsonAllowStatuses(endpoint, fetchImpl, options = {}, allowedStatuses = [200], outerSignal = null) {
+  const timeoutSignal = AbortSignal.timeout(TIMEOUT_MS);
+  const signal = outerSignal ? AbortSignal.any([outerSignal, timeoutSignal]) : timeoutSignal;
+  const response = await fetchImpl(endpoint, {
+    signal,
+    method: options.method ?? 'GET',
+    redirect: 'error',
+    headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0', ...options.headers },
+    ...(options.body !== undefined ? { body: options.body } : {}),
+  });
+  if (!allowedStatuses.includes(response.status)) {
+    void response.body?.cancel().catch(() => {});
+    return null;
+  }
+  const ct = response.headers.get('content-type')?.toLowerCase() || '';
+  if ((!ct.includes('json') && !ct.includes('text/plain')) || !response.body) {
+    void response.body?.cancel().catch(() => {});
+    return null;
+  }
+  if (Number(response.headers.get('content-length')) > MAX_BYTES) {
+    void response.body.cancel().catch(() => {});
+    return null;
+  }
+  const reader = response.body.getReader();
+  let bytes = 0;
+  let text = '';
+  const decoder = new TextDecoder();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_BYTES) {
+        void reader.cancel().catch(() => {});
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  try {
+    return { status: response.status, body: JSON.parse(text + decoder.decode()) };
+  } catch {
+    return null;
+  }
+}
+
+async function openFeishuProbeSession(slug, fetchImpl, signal) {
+  const target = resolveFeishuTarget(slug);
+  const paths = target.websitePath ? [target.websitePath] : ['', 'index'];
+  for (const websitePath of paths) {
+    const timeoutSignal = AbortSignal.timeout(TIMEOUT_MS);
+    const res = await fetchImpl(`${target.origin}/api/v1/csrf/token`, {
+      signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
+      method: 'POST',
+      redirect: 'error',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'website-path': websitePath, 'User-Agent': 'Mozilla/5.0' },
+    }).catch(() => null);
+    if (!res?.ok) {
+      void res?.body?.cancel().catch(() => {});
+      continue;
+    }
+    const cookies = (res.headers.getSetCookie?.() ?? []).map(c => c.split(';')[0]).join('; ');
+    const body = await res.json().catch(() => null);
+    const token = body?.data?.token;
+    if (token) return { target, websitePath, token, cookies };
+  }
+  return null;
+}
+
+async function openAlibabaProbeSession(slug, fetchImpl, signal) {
+  const circleCode = resolveAlibabaCircleCode(slug);
+  const pageUrl = `${ALIBABA_SOCIAL_ORIGIN}/off-campus/position-list?circleCodes=${circleCode}`;
+  const timeoutSignal = AbortSignal.timeout(TIMEOUT_MS);
+  const res = await fetchImpl(pageUrl, {
+    signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
+    method: 'GET',
+    redirect: 'error',
+    headers: { 'User-Agent': 'Mozilla/5.0' },
+  }).catch(() => null);
+  if (!res?.ok) {
+    void res?.body?.cancel().catch(() => {});
+    return null;
+  }
+  const cookies = (res.headers.getSetCookie?.() ?? []).map(c => c.split(';')[0]);
+  const xsrf = cookies.find(c => c.startsWith('XSRF-TOKEN='))?.slice('XSRF-TOKEN='.length) || '';
+  void res.body?.cancel().catch(() => {});
+  return { pageUrl, cookies: cookies.join('; '), xsrf };
+}
+
+async function probeSingleDomesticJob(job, ctx) {
+  const provider = String(job.provider || '').toLowerCase();
+  const externalId = String(job.externalId || '').trim();
+  const slug = job.sourceId.slice(job.sourceId.indexOf(':') + 1);
+  const { fetchImpl, signal, session, canaryHealthy } = ctx;
+
+  if (provider === 'feishu') {
+    if (!session) return 'unknown';
+    const res = await fetchJsonAllowStatuses(
+      `${session.target.origin}/api/v1/job/posts/${encodeURIComponent(externalId)}?portal_type=${session.target.portalType ?? 2}`,
+      fetchImpl,
+      { headers: { 'x-csrf-token': session.token, ...(session.cookies ? { Cookie: session.cookies } : {}), 'website-path': session.websitePath } },
+      [200],
+      signal,
+    ).catch(() => null);
+    if (!res || res.body?.code !== 0 || !res.body?.data || typeof res.body.data !== 'object') return 'unknown';
+    return res.body.data.job_post_detail?.id ? 'open' : (res.body.data.job_post_detail == null ? 'closed' : 'unknown');
+  }
+
+  if (provider === 'alibaba') {
+    if (!session) return 'unknown';
+    const res = await fetchJsonAllowStatuses(
+      `${ALIBABA_SOCIAL_ORIGIN}/position/detail?_csrf=${encodeURIComponent(session.xsrf)}`,
+      fetchImpl,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Referer: session.pageUrl,
+          ...(session.cookies ? { Cookie: session.cookies } : {}),
+          ...(session.xsrf ? { 'X-XSRF-TOKEN': session.xsrf } : {}),
+        },
+        body: JSON.stringify({ id: externalId, channel: 'group_official_site', language: 'zh' }),
+      },
+      [200],
+      signal,
+    ).catch(() => null);
+    if (!res || res.body?.success !== true) return 'unknown';
+    if (res.body.content?.id || res.body.content?.name) return 'open';
+    return res.body.content === null && canaryHealthy ? 'closed' : 'unknown';
+  }
+
+  if (provider === 'baidu') {
+    const recruitType = slug === 'campus' ? 'GRADUATE' : 'SOCIAL';
+    const res = await fetchJsonAllowStatuses(
+      `https://talent.baidu.com/httservice/getPostDetail?postId=${encodeURIComponent(externalId)}&recruitType=${recruitType}`,
+      fetchImpl,
+      { headers: { Referer: 'https://talent.baidu.com/jobs/social-list' } },
+      [200],
+      signal,
+    ).catch(() => null);
+    if (!res?.body) return 'unknown';
+    if (res.body.status === 'ok' && (res.body.data?.postId || res.body.data?.name)) return 'open';
+    if (res.body.status === 'fail' && CLOSED_MSG_RE.test(String(res.body.message || ''))) return 'closed';
+    return 'unknown';
+  }
+
+  if (provider === 'xiaohongshu') {
+    const res = await fetchJsonAllowStatuses(
+      `https://job.xiaohongshu.com/websiterecruit/position/queryPositionDetail?positionId=${encodeURIComponent(externalId)}`,
+      fetchImpl,
+      { headers: { Referer: `https://job.xiaohongshu.com/social/position/${externalId}` } },
+      [200],
+      signal,
+    ).catch(() => null);
+    if (!res?.body) return 'unknown';
+    if (res.body.success === true && (res.body.data?.positionId || res.body.data?.positionName)) {
+      const st = String(res.body.data.recruitStatus || '').trim().toLowerCase();
+      if (st && !/(?:in_recruit|open|active|online)/i.test(st)) return 'closed';
+      return 'open';
+    }
+    if (res.body.success === false && res.body.data === null && Number(res.body.statusCode) === 999
+      && /有效性|不存在|失效|下线/u.test(String(res.body.alertMsg || res.body.errorMsg || ''))) {
+      return 'closed';
+    }
+    return 'unknown';
+  }
+
+  if (provider === 'meituan') {
+    const res = await fetchJsonAllowStatuses(
+      'https://zhaopin.meituan.com/api/official/job/getJobDetail',
+      fetchImpl,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jobUnionId: externalId }) },
+      [200],
+      signal,
+    ).catch(() => null);
+    if (!res?.body) return 'unknown';
+    if (res.body.data && (res.body.data.jobUnionId || res.body.data.name)) return 'open';
+    if (!res.body.data && CLOSED_MSG_RE.test(String(res.body.message || res.body.msg || ''))) return 'closed';
+    return 'unknown';
+  }
+
+  if (provider === 'mihoyo') {
+    const res = await fetchJsonAllowStatuses(
+      'https://ats.openout.mihoyo.com/ats-portal/v1/job/info',
+      fetchImpl,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: externalId, channelDetailIds: [1], hireType: slug === 'campus' ? 1 : 0 }) },
+      [200],
+      signal,
+    ).catch(() => null);
+    if (!res?.body) return 'unknown';
+    if (res.body.code === 0 && res.body.data?.id) return 'open';
+    if (res.body.code === 1080001052 || (!res.body.data && CLOSED_MSG_RE.test(String(res.body.message || res.body.msg || '')))) return 'closed';
+    return 'unknown';
+  }
+
+  if (provider === 'netease') {
+    const res = await fetchJsonAllowStatuses(
+      `https://hr.163.com/api/hr163/position/query?id=${encodeURIComponent(externalId)}`,
+      fetchImpl,
+      {},
+      [200],
+      signal,
+    ).catch(() => null);
+    if (!res?.body) return 'unknown';
+    if (res.body.code === 200 && res.body.data?.id) return 'open';
+    if (res.body.code === 402 || (!res.body.data && CLOSED_MSG_RE.test(String(res.body.msg || res.body.message || '')))) return 'closed';
+    return 'unknown';
+  }
+
+  if (provider === 'tencent') {
+    const res = await fetchJsonAllowStatuses(
+      `https://careers.tencent.com/tencentcareer/api/post/ByPostId?postId=${encodeURIComponent(externalId)}&language=zh-cn`,
+      fetchImpl,
+      {},
+      [200, 500],
+      signal,
+    ).catch(() => null);
+    if (!res?.body) return 'unknown';
+    if (res.status === 200 && Number(res.body.Code) === 200 && res.body.Data?.PostId) return 'open';
+    if (canaryHealthy && Number(res.body.Code) === 500 && (res.body.Data === 'E1005' || res.body.Data === null)) return 'closed';
+    return 'unknown';
+  }
+
+  return 'unknown';
+}
+
+export async function probeDomesticOpportunityStatuses(opportunities = [], {
+  incoming = [],
+  results = [],
+  priorityIds = null,
+  fetchImpl = fetch,
+  nowMs = Date.now(),
+  minAgeMs = DOMESTIC_PROBE_MIN_AGE_MS,
+  maxProbes = MAX_CLOSURE_PROBES_PER_TICK,
+  maxPerSource = MAX_CLOSURE_PROBES_PER_SOURCE,
+  signal = null,
+} = {}) {
+  const outcomes = Object.create(null);
+  const incomingList = Array.isArray(incoming) ? incoming : [];
+  const incomingIds = new Set(incomingList.map(j => j?.id).filter(Boolean));
+  const incomingSampleBySource = new Map();
+  for (const job of incomingList) {
+    if (job?.sourceId && !incomingSampleBySource.has(job.sourceId)) incomingSampleBySource.set(job.sourceId, job);
+  }
+  const okSourceHasRows = new Set();
+  for (const row of Array.isArray(results) ? results : []) {
+    if (row?.sourceId && row.status === 'ok' && !row.rejected && ((row.count ?? 0) > 0 || incomingSampleBySource.has(row.sourceId))) {
+      okSourceHasRows.add(row.sourceId);
+    }
+  }
+  if (okSourceHasRows.size === 0) return outcomes;
+
+  const prio = priorityIds instanceof Set ? priorityIds : null;
+  const candidates = (Array.isArray(opportunities) ? opportunities : [])
+    .filter(job => {
+      if (!job?.id || job.closedAt || incomingIds.has(job.id)) return false;
+      if (!okSourceHasRows.has(job.sourceId) || !canProbeDomesticClosure(job)) return false;
+      const lastVerified = Date.parse(job.verifiedAt || job.firstSeenAt || '');
+      return Number.isFinite(lastVerified) && (nowMs - lastVerified) >= minAgeMs;
+    })
+    .sort((a, b) => (
+      ((prio?.has(b.id) ? 1 : 0) - (prio?.has(a.id) ? 1 : 0))
+      || (Date.parse(a.verifiedAt || a.firstSeenAt || 0) - Date.parse(b.verifiedAt || b.firstSeenAt || 0))
+    ));
+
+  const perSourceCount = new Map();
+  const selected = [];
+  for (const job of candidates) {
+    if (selected.length >= maxProbes) break;
+    const n = perSourceCount.get(job.sourceId) || 0;
+    if (n >= maxPerSource) continue;
+    perSourceCount.set(job.sourceId, n + 1);
+    selected.push(job);
+  }
+  if (selected.length === 0) return outcomes;
+
+  const bySource = new Map();
+  for (const job of selected) {
+    const arr = bySource.get(job.sourceId) ?? [];
+    arr.push(job);
+    bySource.set(job.sourceId, arr);
+  }
+
+  await mapWithConcurrency([...bySource.entries()], 3, async ([sourceId, jobs]) => {
+    if (signal?.aborted) return;
+    const provider = String(jobs[0].provider || '').toLowerCase();
+    const slug = sourceId.slice(sourceId.indexOf(':') + 1);
+    let session = null;
+    if (provider === 'feishu') session = await openFeishuProbeSession(slug, fetchImpl, signal);
+    else if (provider === 'alibaba') session = await openAlibabaProbeSession(slug, fetchImpl, signal);
+
+    let canaryHealthy = false;
+    if (provider === 'tencent' || provider === 'alibaba') {
+      const freshCanary = incomingSampleBySource.get(sourceId);
+      if (freshCanary) {
+        const canaryStatus = await probeSingleDomesticJob(freshCanary, { fetchImpl, signal, session, canaryHealthy: false });
+        canaryHealthy = canaryStatus === 'open';
+      }
+    }
+
+    await mapWithConcurrency(jobs, 3, async job => {
+      if (signal?.aborted) return;
+      const status = await probeSingleDomesticJob(job, { fetchImpl, signal, session, canaryHealthy });
+      if (status === 'open' || status === 'closed') outcomes[job.id] = status;
+    });
+  });
+
+  return outcomes;
+}
+
 export async function fetchOpportunityDetail(opportunity, { fetchImpl = fetch, mokaRenderer, signal } = {}) {
   const target = resolveOpportunityDetailTarget(opportunity);
   if (!target) return { jd: '' };

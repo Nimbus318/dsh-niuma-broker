@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { boardSourceId, collectOpportunities, MAX_SOURCES, mergeListedSalary, validateBoardSource } from './opportunities.mjs'
+import { boardSourceId, canProbeDomesticClosure, collectOpportunities, MAX_SOURCES, mergeListedSalary, probeDomesticOpportunityStatuses, validateBoardSource } from './opportunities.mjs'
 import {
   extractEvidence, isLowSignalEpisode, modelRoute, observedInputs,
   resolveSessionProjects, SESSION_SOURCE, WORKSPACE_SCOPE_PREFIX,
@@ -378,7 +378,22 @@ export function createHostWatch(deps) {
         .map(job => job.id),
     )
     const result = await collectOpportunities([...sources, ...discovered], { keywords: queryKeywords, existingJdIds, signal })
-    return { ...result, discovered, patrolProfile, patrolConfigKey, results: [...notices, ...result.results] }
+    const priorityIds = new Set(
+      (latestControl.opportunities ?? [])
+        .filter(job => {
+          if (!job?.id || job.closedAt) return false
+          const m = latestControl.jobMatches?.[job.id]
+          return Boolean(m && m.tier !== 'skip' && m.rubric?.D !== 0)
+        })
+        .map(job => job.id),
+    )
+    const closureProbes = await probeDomesticOpportunityStatuses(latestControl.opportunities ?? [], {
+      incoming: result.opportunities,
+      results: result.results,
+      priorityIds,
+      signal,
+    }).catch(() => Object.create(null))
+    return { ...result, closureProbes, discovered, patrolProfile, patrolConfigKey, results: [...notices, ...result.results] }
   }
 
   async function recordingCall(signal, operation) {
@@ -879,6 +894,16 @@ export function mergeBoards(next, board) {
   }
   const existingSourceIds = new Set((next.opportunities ?? []).map(job => job?.sourceId).filter(Boolean))
   const okSources = new Set((board.results ?? []).filter(row => row.status === 'ok').map(row => row.sourceId))
+  const incomingCountBySource = new Map()
+  for (const job of admittedIncoming) {
+    if (job?.sourceId) incomingCountBySource.set(job.sourceId, (incomingCountBySource.get(job.sourceId) || 0) + 1)
+  }
+  const okSourceHasRows = new Set(
+    (board.results ?? [])
+      .filter(row => row?.sourceId && row.status === 'ok' && ((row.count ?? 0) > 0 || (incomingCountBySource.get(row.sourceId) || 0) > 0))
+      .map(row => row.sourceId),
+  )
+  const closureProbes = board.closureProbes && typeof board.closureProbes === 'object' ? board.closureProbes : null
   const initialSeedSources = new Set([...okSources].filter(sid => !existingSourceIds.has(sid)))
   const seen = new Map(admittedIncoming.map(job => {
     const isInitial = Boolean(job?.id && !existingIds.has(job.id) && job.sourceId && initialSeedSources.has(job.sourceId))
@@ -919,9 +944,16 @@ export function mergeBoards(next, board) {
         if (next.jobMatches?.[job.id]) delete next.jobMatches[job.id]
       }
       seen.set(job.id, merged)
+    } else if (closureProbes?.[job.id] === 'open') {
+      const refreshed = { ...job, verifiedAt: now }
+      delete refreshed.closedAt
+      delete refreshed.closureVerified
+      seen.set(job.id, refreshed)
+    } else if (closureProbes?.[job.id] === 'closed' && job.provider !== 'manual' && job.oneOff !== true) {
+      seen.set(job.id, { ...job, closedAt: job.closedAt ?? now, closureVerified: true })
     } else if (complete.has(job.sourceId)) {
       seen.set(job.id, { ...job, closedAt: job.closedAt ?? now })
-    } else if (!job.closedAt && CN_PROVIDERS.has(String(job.sourceId || '').split(':')[0]) && okSources.has(job.sourceId) && !isProtectedOpportunity(job)) {
+    } else if (!job.closedAt && CN_PROVIDERS.has(String(job.sourceId || '').split(':')[0]) && okSourceHasRows.has(job.sourceId) && !isProtectedOpportunity(job) && !(closureProbes && canProbeDomesticClosure(job))) {
       const lastSeenMs = Date.parse(job.verifiedAt || job.firstSeenAt || '')
       const expired = Number.isFinite(lastSeenMs) && (nowMs - lastSeenMs) >= DOMESTIC_STALE_MS
       seen.set(job.id, expired ? { ...job, closedAt: now } : job)

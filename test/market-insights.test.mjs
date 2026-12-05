@@ -21,6 +21,8 @@ import {
   shouldAutoRefreshMarketInsight,
 } from '../src/market-insights.mjs'
 import { enrichMarketOpportunities, mergeBoards } from '../src/host-watch.mjs'
+import { probeDomesticOpportunityStatuses } from '../src/opportunities.mjs'
+import { normalizeJobLocation } from '../src/location-normalize.mjs'
 
 test('extractJobMarketFeatures merges canonical aliases and avoids short-token false positives', () => {
   const infraJob = {
@@ -2985,4 +2987,115 @@ test('AI trend matching normalizes CJK/ASCII spaces, matches Agent/Sandbox title
     ],
   })
   assert.equal(withHistory.v3.trendMeta.openSnapshotCount >= 3, true, `Expected openSnapshotCount>=3 via intentKey parity, got ${withHistory.v3.trendMeta.openSnapshotCount}`)
+})
+
+test('domestic detail closure prober refreshes live jobs, verifies closures with canary guards, prevents keyword-miss false positives, and strips org suffixes from locations', async () => {
+  // 1. Location normalization drops legacy "<city> · <BG/dept>" and province prefixes while keeping real cities
+  assert.deepEqual([...normalizeJobLocation('济南市 · ACG').cityIds], ['city:济南'])
+  assert.deepEqual([...normalizeJobLocation('深圳 · CSIG').cityIds], ['shenzhen'])
+  assert.deepEqual([...normalizeJobLocation('杭州市 · 网易智企').cityIds], ['hangzhou'])
+  assert.deepEqual([...normalizeJobLocation('上海 · 程序&技术类').cityIds], ['shanghai'])
+  assert.deepEqual([...normalizeJobLocation('北京市，上海市 · 研发').cityIds], ['beijing', 'shanghai'])
+  assert.deepEqual([...normalizeJobLocation('浙江·杭州市 内蒙古·乌兰察布市').cityIds], ['hangzhou', 'city:乌兰察布'])
+  assert.deepEqual([...normalizeJobLocation('北京 · 上海').cityIds], ['beijing', 'shanghai'])
+
+  // 2. Detail closure prober across Feishu, Tencent (canary-guarded E1005), Baidu, miHoYo, and failing Moka
+  const jsonRes = (body, status = 200, extraHeaders = {}) => new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json', ...extraHeaders },
+  })
+  const mockFetch = async url => {
+    const u = String(url)
+    if (u.includes('jobs.bytedance.com/api/v1/csrf/token')) return jsonRes({ code: 0, data: { token: 'tok-1' } })
+    if (u.includes('/api/v1/job/posts/1001')) return jsonRes({ code: 0, data: { job_post_detail: { id: '1001' } } })
+    if (u.includes('/api/v1/job/posts/1002')) return jsonRes({ code: 0, data: { job_post_detail: null } })
+    if (u.includes('ByPostId?postId=2000')) return jsonRes({ Code: 200, Data: { PostId: '2000' } })
+    if (u.includes('ByPostId?postId=2001')) return jsonRes({ Code: 500, Data: 'E1005' }, 500)
+    if (u.includes('getPostDetail?postId=3001')) return jsonRes({ status: 'fail', message: '该职位已失效，请到职位列表页重新选择。' })
+    if (u.includes('ats-portal/v1/job/info')) return jsonRes({ code: 1080001052, data: null, message: '当前职位不存在' })
+    return new Response('err', { status: 503 })
+  }
+  const staleIso = '2026-11-10T00:00:00.000Z'
+  const freshIso = '2026-12-05T08:00:00.000Z'
+  const existing = [
+    { id: 'feishu:bytedance:1001', sourceId: 'feishu:bytedance', provider: 'feishu', externalId: '1001', company: '字节跳动', title: 'AI Infra', verifiedAt: staleIso, firstSeenAt: staleIso },
+    { id: 'feishu:bytedance:1002', sourceId: 'feishu:bytedance', provider: 'feishu', externalId: '1002', company: '字节跳动', title: 'Closed Role', verifiedAt: staleIso, firstSeenAt: staleIso },
+    { id: 'feishu:bytedance:1003', sourceId: 'feishu:bytedance', provider: 'feishu', externalId: '1003', company: '字节跳动', title: 'Transient Error Role', verifiedAt: staleIso, firstSeenAt: staleIso },
+    { id: 'tencent:social:2001', sourceId: 'tencent:social', provider: 'tencent', externalId: '2001', company: '腾讯', title: 'Hunyuan Sandbox', verifiedAt: staleIso, firstSeenAt: staleIso },
+    { id: 'baidu:social:3001', sourceId: 'baidu:social', provider: 'baidu', externalId: '3001', company: '百度', title: 'AI Infra Baidu', verifiedAt: staleIso, firstSeenAt: staleIso },
+    { id: 'mihoyo:social:4001', sourceId: 'mihoyo:social', provider: 'mihoyo', externalId: '4001', company: '米哈游', title: 'GPU SRE', verifiedAt: staleIso, firstSeenAt: staleIso },
+    { id: 'moka:deepseek-experienced:5001', sourceId: 'moka:deepseek-experienced', provider: 'moka', externalId: '5001', company: 'DeepSeek', title: 'Agent Runtime', verifiedAt: staleIso, firstSeenAt: staleIso },
+  ]
+  const incoming = [
+    { id: 'feishu:bytedance:9999', sourceId: 'feishu:bytedance', provider: 'feishu', externalId: '9999', company: '字节跳动', title: 'Fresh', verifiedAt: freshIso, firstSeenAt: freshIso },
+    { id: 'tencent:social:2000', sourceId: 'tencent:social', provider: 'tencent', externalId: '2000', company: '腾讯', title: 'Fresh Tencent', verifiedAt: freshIso, firstSeenAt: freshIso },
+    { id: 'baidu:social:3000', sourceId: 'baidu:social', provider: 'baidu', externalId: '3000', company: '百度', title: 'Fresh Baidu', verifiedAt: freshIso, firstSeenAt: freshIso },
+    { id: 'mihoyo:social:4000', sourceId: 'mihoyo:social', provider: 'mihoyo', externalId: '4000', company: '米哈游', title: 'Fresh miHoYo', verifiedAt: freshIso, firstSeenAt: freshIso },
+  ]
+  const results = [
+    { sourceId: 'feishu:bytedance', status: 'ok', count: 10 },
+    { sourceId: 'tencent:social', status: 'ok', count: 10 },
+    { sourceId: 'baidu:social', status: 'ok', count: 10 },
+    { sourceId: 'mihoyo:social', status: 'ok', count: 10 },
+    { sourceId: 'moka:deepseek-experienced', status: 'ok', complete: false, count: 0 },
+  ]
+  const outcomes = await probeDomesticOpportunityStatuses(existing, {
+    incoming,
+    results,
+    fetchImpl: mockFetch,
+    nowMs: Date.parse('2026-12-05T10:00:00.000Z'),
+  })
+  assert.equal(outcomes['feishu:bytedance:1001'], 'open')
+  assert.equal(outcomes['feishu:bytedance:1002'], 'closed')
+  assert.equal(outcomes['feishu:bytedance:1003'], undefined, 'HTTP 503 must stay unknown, never false-closed')
+  assert.equal(outcomes['tencent:social:2001'], 'closed', 'Tencent E1005 with healthy open canary verifies closure')
+  assert.equal(outcomes['baidu:social:3001'], 'closed')
+  assert.equal(outcomes['mihoyo:social:4001'], 'closed')
+  assert.equal(outcomes['moka:deepseek-experienced:5001'], undefined, 'Empty/unsupported Moka board must never be probed or closed')
+
+  // Tencent outage canary guard: if fresh Tencent canary ALSO fails 500, NEVER mark 2001 closed
+  const outageOutcomes = await probeDomesticOpportunityStatuses([existing[3]], {
+    incoming: [incoming[1]],
+    results: [results[1]],
+    fetchImpl: async () => jsonRes({ Code: 500, Data: 'E1005' }, 500),
+    nowMs: Date.parse('2026-12-05T10:00:00.000Z'),
+  })
+  assert.equal(outageOutcomes['tencent:social:2001'], undefined, 'Failed canary must block Tencent closure claims')
+
+  // 3. mergeBoards applies verified open/closed cleanly and never blindly expires probeable or count=0 boards
+  const control = {
+    config: { boards: [], searchTerms: [] },
+    opportunities: structuredClone(existing),
+    receipts: [],
+    jobFeedback: {},
+    jobMatches: {},
+  }
+  mergeBoards(control, { opportunities: incoming, results, closureProbes: outcomes })
+  const byId = new Map(control.opportunities.map(o => [o.id, o]))
+  assert.equal(byId.get('feishu:bytedance:1001').closedAt, undefined, 'Probed open job stays open')
+  assert.notEqual(byId.get('feishu:bytedance:1001').verifiedAt, staleIso, 'Probed open job refreshes verifiedAt')
+  assert.equal(byId.get('feishu:bytedance:1002').closureVerified, true, 'Probed closed job marks closureVerified')
+  assert.ok(byId.get('feishu:bytedance:1002').closedAt)
+  assert.equal(byId.get('feishu:bytedance:1003').closedAt, undefined, 'Probeable job with transient error must NOT blindly expire on 14d TTL')
+  assert.equal(byId.get('moka:deepseek-experienced:5001').closedAt, undefined, 'Moka board returning count=0 must NOT expire existing jobs')
+
+  // 4. Market insights surfaces ONLY closureVerified closures for domestic boards (ignoring old unverified closedAt)
+  const rawPool = [
+    ...incoming.map(j => ({ ...j, jd: '负责大模型推理与GPU算力调度系统研发，熟悉Kubernetes和Go。' })),
+    { ...byId.get('feishu:bytedance:1002'), jd: '负责GPU算力调度系统研发。', closedAt: '2026-12-05T08:00:00.000Z', closureVerified: true },
+    { id: 'feishu:bytedance:old-unverified', sourceId: 'feishu:bytedance', provider: 'feishu', company: '字节跳动', title: 'Old Unverified', jd: '旧岗位', firstSeenAt: '2026-11-21T08:00:00.000Z', closedAt: '2026-12-01T08:00:00.000Z' },
+  ]
+  const insights = analyzeMarketCorpus({
+    opportunities: rawPool.filter(j => !j.closedAt),
+    allRawOpportunities: rawPool,
+    watchResults: results,
+    scope: 'all',
+    locale: 'zh',
+    nowMs: Date.parse('2026-12-05T10:00:00.000Z'),
+  })
+  assert.equal(insights.v3.trendMeta.canShowClosed, true)
+  const todayPt = insights.v3.trendSeries.find(p => p.dateKey === '2026-12-05')
+  const unverifiedPt = insights.v3.trendSeries.find(p => p.dateKey === '2026-12-01')
+  assert.equal(todayPt?.closedCount, 1, 'Verified domestic closure shows up in trendSeries')
+  assert.equal(unverifiedPt, undefined, 'Old unverified domestic closedAt must not pollute trendSeries')
 })

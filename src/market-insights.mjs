@@ -2583,6 +2583,8 @@ export function analyzeMarketCorpus({
   const companyStats = new Map()
   const dailyAdded = new Map()
   const dailyClosed = new Map()
+  const verifiedDailyClosed = new Map()
+  let verifiedClosedTotal = 0
 
   const cutoff7d = nowMs - 7 * DAY_MS
   const cutoff14d = nowMs - 14 * DAY_MS
@@ -2751,6 +2753,10 @@ export function analyzeMarketCorpus({
     }
     const dk = dayKeyInUtc(closedMs)
     dailyClosed.set(dk, (dailyClosed.get(dk) || 0) + 1)
+    if (job.closureVerified === true) {
+      verifiedDailyClosed.set(dk, (verifiedDailyClosed.get(dk) || 0) + 1)
+      verifiedClosedTotal += 1
+    }
     if (closedMs >= cutoff7d) closed7d += 1
   }
 
@@ -3170,8 +3176,6 @@ export function analyzeMarketCorpus({
   // Daily Activity Series (last 7-14 days combining discovered/closed dates + saved history)
   const historyByDate = new Map(historyPoints.map(h => [h.dateKey, h]))
   const todayKey = dayKeyInUtc(nowMs)
-  const allDates = new Set([...dailyAdded.keys(), ...dailyClosed.keys(), ...historyByDate.keys()])
-  if (cohort.length > 0) allDates.add(todayKey)
   const seedDateKeys = new Set(
     [...sourceBaselineMs.values()]
       .filter(Number.isFinite)
@@ -3179,14 +3183,18 @@ export function analyzeMarketCorpus({
   )
   const completeSources = resolveCompleteSourceIds(watchResults)
   const cohortBoardIds = new Set(cohort.filter(isBoardJob).map(j => j.sourceId))
-  const canShowClosed = cohortBoardIds.size > 0 && [...cohortBoardIds].every(sid => completeSources.has(sid))
+  const allCompleteClosed = cohortBoardIds.size > 0 && [...cohortBoardIds].every(sid => completeSources.has(sid))
+  const canShowClosed = allCompleteClosed || verifiedClosedTotal > 0
+  const closedSeriesMap = allCompleteClosed ? dailyClosed : verifiedDailyClosed
+  const allDates = new Set([...dailyAdded.keys(), ...closedSeriesMap.keys(), ...historyByDate.keys()])
+  if (cohort.length > 0) allDates.add(todayKey)
   const activitySeries = [...allDates]
     .sort()
     .slice(-14)
     .map(dateKey => ({
       dateKey,
       added: dailyAdded.get(dateKey) || 0,
-      closed: dailyClosed.get(dateKey) || 0,
+      closed: closedSeriesMap.get(dateKey) || 0,
       activeSnapshot: historyByDate.get(dateKey)?.activeCount ?? null,
     }))
   const trendSeries = activitySeries.map(pt => ({
@@ -3195,7 +3203,7 @@ export function analyzeMarketCorpus({
     openCount: pt.activeSnapshot ?? (pt.dateKey === todayKey ? cohort.length : null),
     newCount: pt.added,
     closedCount: canShowClosed ? pt.closed : null,
-    isSeedDay: seedDateKeys.has(pt.dateKey) && pt.added === 0,
+    isSeedDay: seedDateKeys.has(pt.dateKey) && pt.added === 0 && pt.closed === 0,
   }))
   const openSnapshotCount = trendSeries.reduce((n, pt) => n + (Number.isFinite(pt.openCount) ? 1 : 0), 0)
   const hasClosedBars = canShowClosed && trendSeries.some(pt => (pt.closedCount || 0) > 0)
