@@ -10,7 +10,7 @@ import { AUTO_INTEL_ATTEMPTED } from './JobJdWorkbench.jsx'
 import { JD_HYDRATE_ATTEMPTED } from './JobDetailSheet.jsx'
 import Resume from './ResumeWorkbench.jsx'
 import Jobs from './JobsView.jsx'
-import { displayResume, holdSidebarGuideAutoSeen, list, request, resolveSidebarEntryGuide, SIDEBAR_ENTRY_GUIDE_KEY } from './shared.js'
+import { displayResume, holdSidebarGuideAutoSeen, list, request, resolveSidebarEntryGuide, resolveV020UpgradeNotice, SIDEBAR_ENTRY_GUIDE_KEY, V020_UPGRADE_NOTICE_DISMISSED_KEY } from './shared.js'
 import { getActiveLocale, getBrandTitle, I18nProvider, setActiveHostLocale, setActiveLocalePreference, setHostLocaleBound, subscribeLocale, useI18n } from './i18n.jsx'
 import {
   activateProfileScope, captureProfileContext, getActiveProfileKey, isProfileContextCurrent,
@@ -709,7 +709,8 @@ async function launchNiumaSidebarRedirect(ctx, workspaceCacheRef = null) {
     while (!isStale()) {
       if (tryOpenRightTab()) {
         if (guide.variant !== 'none') {
-          triggerSidebarSpotlight(guide.variant)
+          const inlineUpgradeActive = resolveV020UpgradeNotice({ state: snap, dismissedBefore: Boolean(pk && readProfileLocal(V020_UPGRADE_NOTICE_DISMISSED_KEY, { profileKey: pk }) === '1') }).show
+          if (!inlineUpgradeActive) triggerSidebarSpotlight(guide.variant)
           if (pk) writeProfileLocal(SIDEBAR_ENTRY_GUIDE_KEY, '1', { profileKey: pk })
         }
         return

@@ -35,10 +35,11 @@ export default function UpgradeNoticeCard({ state = null, profileKey: explicitPr
       >
         <div className="ca-upgrade-notice-head">
           <div className="ca-upgrade-notice-title-row">
+            <span className="ca-upgrade-notice-tick" aria-hidden="true" />
             <span className="ca-upgrade-notice-badge">{t('upgradeNotice.badge')}</span>
             <strong className="ca-upgrade-notice-title">{t('upgradeNotice.title')}</strong>
           </div>
-          <Button variant="primary" size="sm" onClick={handleDismiss}>
+          <Button variant="outline" size="sm" onClick={handleDismiss}>
             {t('upgradeNotice.dismiss')}
           </Button>
         </div>
@@ -50,6 +51,10 @@ export default function UpgradeNoticeCard({ state = null, profileKey: explicitPr
           <li>
             <strong>{t('upgradeNotice.radarTitle')}</strong>
             <span>{t('upgradeNotice.radarBody')}</span>
+          </li>
+          <li>
+            <strong>{t('upgradeNotice.companionTitle')}</strong>
+            <span>{t('upgradeNotice.companionBody')}</span>
           </li>
         </ul>
       </section>

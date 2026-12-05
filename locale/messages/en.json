@@ -1854,12 +1854,14 @@
     "quoteSelectionBtn": "Quote to chat"
   },
   "upgradeNotice": {
-    "badge": "What's New in v0.2.0",
-    "title": "Welcome back to Niuma Broker v0.2.0",
+    "badge": "v0.2.0",
+    "title": "What changed",
     "sidebarTitle": "Moved to the Right Sidebar",
-    "sidebarBody": "Compare jobs, preview or diff resumes, and reference @/+ items right beside DSH chat without switching views.",
-    "radarTitle": "New Market Insights replaces the radar chart",
-    "radarBody": "Removed the 5-axis radar chart to avoid compressed averages; use Velocity Trend, Skill Demand × Senior Pull Quadrant, and Company Track Matrix for actionable JD gaps.",
+    "sidebarBody": "No more jumping out of chat — compare roles, preview resumes, and insert @/+ references side-by-side, or expand fullscreen anytime.",
+    "radarTitle": "Market Insights replaces the 5-axis radar chart",
+    "radarBody": "Radar charts flatten domain differences; the new view turns real open JDs into hiring trends, skill positioning, company heatmaps, and city expansion.",
+    "companionTitle": "Floating chat companion in fullscreen",
+    "companionBody": "Install dsh-duangduang-chat independently to summon a floating AI chat window without leaving fullscreen.",
     "dismiss": "Got it"
   },
   "jobNotes": {

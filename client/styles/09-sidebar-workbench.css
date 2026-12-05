@@ -1372,12 +1372,12 @@
 .ca-upgrade-notice {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 11px 14px;
+  gap: 9px;
+  padding: 12px 15px;
   border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--ca-blue) 26%, var(--ca-line));
-  background: color-mix(in srgb, var(--ca-blue) 5%, var(--ca-layer));
-  box-shadow: var(--ca-shadow-soft);
+  border: 1px solid var(--ca-line);
+  background: var(--ca-layer-3);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 .ca-upgrade-notice-head {
   display: flex;
@@ -1393,35 +1393,61 @@
   flex-wrap: wrap;
   min-width: 0;
 }
+.ca-upgrade-notice-tick {
+  width: 2.5px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--ca-ink);
+  flex: none;
+}
 .ca-upgrade-notice-badge {
   display: inline-flex;
   align-items: center;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ca-blue) 14%, transparent);
-  color: var(--ca-blue);
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--ca-line);
+  background: var(--ca-layer-2);
+  color: var(--ca-ink-2);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
 }
 .ca-upgrade-notice-title {
   font-size: 13px;
   font-weight: 600;
   color: var(--ca-ink);
+  letter-spacing: -0.01em;
 }
 .ca-upgrade-notice-list {
   margin: 0;
-  padding-left: 16px;
+  padding: 8px 0 0;
+  border-top: 1px dashed var(--ca-line-subtle);
+  list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   font-size: 12.2px;
-  line-height: 1.48;
+  line-height: 1.52;
   color: var(--ca-muted);
+}
+.ca-upgrade-notice-list li {
+  position: relative;
+  padding-left: 11px;
+}
+.ca-upgrade-notice-list li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 7px;
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background: var(--ca-subtle);
 }
 .ca-upgrade-notice-list li strong {
   color: var(--ca-ink);
-  font-weight: 600;
+  font-weight: 580;
   margin-right: 6px;
 }
 @container ca-page (max-width: 560px) {

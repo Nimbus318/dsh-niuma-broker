@@ -1854,12 +1854,14 @@
     "quoteSelectionBtn": "引用到对话"
   },
   "upgradeNotice": {
-    "badge": "v0.2.0 升级说明",
-    "title": "欢迎回到牛马经纪人 v0.2.0",
-    "sidebarTitle": "已迁移至右侧工作台",
-    "sidebarBody": "岗位对照、简历预览/改稿与 @/+ 引用直接与左侧 DSH 对话同屏联动，无需来回切换页面。",
-    "radarTitle": "市场洞察全面升级",
-    "radarBody": "已移除容易失真的五维能力雷达图，改用趋势折线、技能需求 × 高阶拉力四象限与公司赛道矩阵，直接定位 JD 真实缺口。",
+    "badge": "v0.2.0",
+    "title": "新版变化一览",
+    "sidebarTitle": "迁入右侧工作台",
+    "sidebarBody": "不再单独占满整页——左边和 AI 聊，右边同步看岗位对照与简历，支持 @/+ 直接引用，也可随时一键全屏。",
+    "radarTitle": "砍掉五维雷达图，升级市场洞察",
+    "radarBody": "雷达图容易抹平细分领域差异；新版直接基于真实在招 JD 呈现市场走势、能力定位、公司格局与城市机会。",
+    "companionTitle": "全屏推荐搭配悬浮对话",
+    "companionBody": "全屏看洞察或改简历时，可独立安装 dsh-duangduang-chat，不退全屏也能随时呼出追问 AI。",
     "dismiss": "知道了"
   },
   "jobNotes": {
