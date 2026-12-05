@@ -1056,7 +1056,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.equal(findAll(lockedTree, n => n.props?.className === 'ca-ins-sparkline').length, 1, 'Day-30 sparkline rendered')
     assert.equal(findAll(lockedTree, n => n.type === 'section' && String(n.props?.className || '').includes('ca-ins-dock-footer')).length, 0, 'ready_to_apply omits duplicate bottom card because featured Ready tile is primary CTA')
     assert.equal(findAll(lockedTree, n => n.props?.className === 'ca-ins-charts-grid').length, 1, 'Band 3 grid rendered')
-    assert.equal(findAll(lockedTree, n => String(n.props?.className || '').includes('ca-ins-resume-card')).length, 1, 'Band 4 resume hits rendered')
+    assert.equal(findAll(lockedTree, n => String(n.props?.className || '').includes('ca-ins-resume-card')).length, 0, 'Retired Band 4 resume highlights card removed')
 
     // Non-ready_to_apply nextAction (e.g. work_gem) renders seamlessly inside .ca-ins-dock-footer
     ReactShim.__reset()
@@ -1121,11 +1121,8 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.equal(serializedIns.includes('加入目标') || serializedIns.includes('Add to target'), true)
     assert.equal(serializedIns.includes('聊聊值不值得扩目标') || serializedIns.includes('Worth expanding goal?'), true)
     assert.equal(serializedIns.includes('评估职级与方向') || serializedIns.includes('Review level & track'), true)
-    assert.equal(serializedIns.includes('14 岗命中') || serializedIns.includes('14 matched roles'), true)
     assert.equal(serializedIns.includes('+2 净新增') || serializedIns.includes('+2 net new'), true)
     assert.equal(serializedIns.includes('已确认 28 · 本地候选 12') || serializedIns.includes('28 verified · 12 candidates'), true)
-    assert.equal(serializedIns.includes('具备大型商业化产品核心指标留存优化经验'), true)
-    assert.equal(serializedIns.includes('暂未在目标岗位里被引用') || serializedIns.includes('Not cited by target roles yet'), true)
     assert.equal(serializedIns.includes('{quote}') || serializedIns.includes('{city}') || serializedIns.includes('{count}'), false)
 
     // Clicking '聊聊值不值得扩目标' passes clean marginal text with NO file-looking JD attachments
@@ -1148,13 +1145,6 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.equal(serializedIns.includes('排查为什么不匹配') || serializedIns.includes('Check why 0 fit'), true)
     companyCtas[2].props.onClick()
     assert.doesNotMatch(startedPayload.prompt, /两周未更新|aged\/mismatched/, 'surge_no_fit prompt must not mention aged listings')
-
-    // Band 4 clicking a long resume bullet passes a truncated pill label (<=20 chars) so filter pill never overflows
-    const band4Card = findAll(insTree, n => String(n.props?.className || '').includes('ca-ins-resume-card'))[0]
-    const longBulletBtn = findAll(band4Card, n => n.type === 'button' && n.props?.className === 'ca-ins-resume-line')[0]
-    assert.ok(longBulletBtn)
-    longBulletBtn.props.onClick()
-    assert.ok(exploredFilters.at(-1)?.label && exploredFilters.at(-1).label.length <= 20, 'Resume bullet jump label is truncated cleanly')
 
     // Adding Hangzhou uses atomic targetCityAdd (NOT overwriting goal or full array)
     actCalls = []
@@ -1218,12 +1208,6 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.equal(startedPayload.prompt.includes('期望职级：在职进阶') || startedPayload.prompt.includes('level: Mid IC'), true, 'careerLevel enum must be localized')
     assert.equal(startedPayload.prompt.includes('可投 0 岗'), false, 'Unevaluated state must NOT claim 0 ready jobs')
     assert.equal(startedPayload.prompt.includes('0 个对口岗卡在'), false, 'Zero level-gap must NOT be printed')
-
-    // Band 4 tailor button on an independently imported resume must NOT attach unrelated work-evidence sourceIds
-    startedPayload = null
-    const tailorBtn = findAll(band4Card, n => n.type === 'Button')[0]
-    tailorBtn.props.onClick()
-    assert.equal(startedPayload.sourceIds, undefined, 'Independent resume tailor prompt must not tag unrelated shareableEvidence sources')
 
     // Skill Quadrant detail strip selects actionable in_work_only skill and enforces shareable sourceIds
     const skillDetail = findAll(insTree, n => n.props?.className === 'ca-ins-skill-detail')[0]

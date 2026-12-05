@@ -100,26 +100,3 @@ export function buildRecalibratePrompt({
     '帮我判断是该微调职级期望、拓宽相邻岗位方向，还是调整城市范围。',
   ].join('\n')
 }
-
-export function buildTailorResumePrompt({ topLines, goal, locale }) {
-  const cited = list(topLines).map(l => l.text).filter(Boolean).slice(0, 2)
-  const jdCites = list(topLines)
-    .flatMap(l => list(l.sampleJobs))
-    .map(j => `${j.company || ''} ${j.title || ''}`.trim())
-    .filter(Boolean)
-    .slice(0, 3)
-  if (locale === 'en') {
-    return [
-      `Please inspect my main resume against target JDs${goal ? ` (${goal})` : ''} and propose concise edits without fabricating facts.`,
-      cited.length ? `Top resonating resume points: ${cited.join(' | ')}` : '',
-      jdCites.length ? `Matching target roles citing these: ${jdCites.join(' · ')}` : '',
-      'Help sharpen measurable outcomes aligned with the JD requirements above.',
-    ].filter(Boolean).join('\n')
-  }
-  return [
-    `请对照目标岗位 JD${goal ? `（${goal}）` : ''}帮我检查主简历并给出可落地的修改建议，严格基于已有事实不编造。`,
-    cited.length ? `目前最受目标岗位认可的经历：${cited.join(' ｜ ')}` : '',
-    jdCites.length ? `引用到这些经历的代表岗位：${jdCites.join(' · ')}` : '',
-    '请结合这些岗位 JD 的具体要求，帮我进一步突出可量化的业务或技术成果。',
-  ].filter(Boolean).join('\n')
-}

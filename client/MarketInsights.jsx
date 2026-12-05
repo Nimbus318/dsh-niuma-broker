@@ -10,7 +10,6 @@ import {
   buildGapStudyPrompt,
   buildRecalibratePrompt,
   buildResumeWeavePrompt,
-  buildTailorResumePrompt,
 } from './insights-prompts.js'
 
 const list = value => (Array.isArray(value) ? value : [])
@@ -575,15 +574,6 @@ export default function MarketInsights({
 
   const nextAction = v3?.nextAction ?? { kind: 'need_eval' }
   const canRefresh = list(config.boards).length > 0 || (stats?.jdCount ?? 0) > 0 || totalActiveCount > 0
-
-  const rh = v3?.resumeHighlights
-  const showResumeHighlights = Boolean(
-    rh
-    && rh.hasResume
-    && !rh.resumeTooShort
-    && (list(rh.topLines).length > 0 || list(rh.unusedLines).length > 0)
-    && ((pulseEvaluatedCount >= 5 && (rh.staleEvalCount ?? 0) === 0) || (rh.matchedEvalCount ?? 0) >= 5),
-  )
 
   const careerLevelLabel = formatCareerLevelLabel(config.careerLevel, t)
   const targetOpenCount = targetStats?.activeCount ?? 0
@@ -1814,78 +1804,6 @@ export default function MarketInsights({
           )}
         </section>
       </section>
-
-      {/* Band 4: Resume Highlights */}
-      {showResumeHighlights && (
-        <section className="ca-ins-card ca-ins-resume-card" aria-label={t('insights.resumeHighlightsAria')}>
-          <div className="ca-ins-chart-head">
-            <h4>{t('insights.resumeHighlightsTitle')}</h4>
-            {renderChatBtn({
-              label: t('insights.tailorResumeToJdBtn'),
-              variant: 'outline',
-              onTrigger: () => dispatchInsightsChat({
-                prompt: buildTailorResumePrompt({
-                  topLines: rh.topLines,
-                  unusedLines: rh.unusedLines,
-                  goal: displayGoal,
-                  locale,
-                }),
-                jobIds: (pulseMissingIds.length > 0 ? pulseMissingIds : pulseFitIds).slice(0, 2),
-                includeResume: true,
-                sourceIds: basisResumeSourceIds,
-              }),
-            })}
-          </div>
-
-          {list(rh.topLines).length > 0 && (
-            <div className="ca-ins-resume-lines">
-              {list(rh.topLines).map(line => {
-                const sampleJobs = list(line.sampleJobs)
-                return (
-                  <button
-                    key={line.id}
-                    type="button"
-                    className="ca-ins-resume-line"
-                    onClick={() => jumpToTermJobs(truncateChipLabel(line.text), line.jobIds)}
-                  >
-                    <div className="ca-ins-resume-line-head">
-                      <span className="ca-ins-resume-line-text">{line.text}</span>
-                      <strong className="ca-ins-resume-line-hits">
-                        {t('insights.resumeLineHits', { count: line.jobCount })}
-                      </strong>
-                    </div>
-                    {sampleJobs.length > 0 && (
-                      <div className="ca-ins-resume-evidence">
-                        {sampleJobs.slice(0, 2).map(sj => (
-                          <span key={sj.id} className="ca-ins-resume-ev-chip">
-                            {sj.company ? `${sj.company} · ` : ''}{sj.jdQuote || sj.title}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-          )}
-
-          {list(rh.unusedLines).length > 0 && (
-            <div className="ca-ins-unused-lines">
-              <span className="ca-ins-unused-head">{t('insights.unusedResumeHead')}</span>
-              <div className="ca-ins-unused-list">
-                {list(rh.unusedLines).map(line => (
-                  <span key={line.id} className="ca-ins-unused-item">{line.text}</span>
-                ))}
-                {(rh.unusedCount ?? 0) > list(rh.unusedLines).length && (
-                  <span className="ca-ins-unused-extra">
-                    {t('insights.unusedResumeExtra', { count: rh.unusedCount - list(rh.unusedLines).length })}
-                  </span>
-                )}
-              </div>
-            </div>
-          )}
-        </section>
-      )}
     </div>
   )
 }

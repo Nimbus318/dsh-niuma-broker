@@ -1892,12 +1892,6 @@
     "skillCountMeta": "{pct}% · {count} roles",
     "skillWeaveBtn": "Add to resume",
     "skillBuildBtn": "Work on this",
-    "resumeHighlightsAria": "Resume Highlights & Role Resonance",
-    "resumeHighlightsTitle": "Resume Resonance",
-    "resumeLineHits": "{count} matched roles",
-    "unusedResumeHead": "Not cited by target roles yet:",
-    "unusedResumeExtra": "+{count} more uncited",
-    "tailorResumeToJdBtn": "Tailor resume",
     "modelSendLocked": "Enable model sharing first",
     "toastUpdated": "Insights refreshed"
   },

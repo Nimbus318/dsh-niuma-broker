@@ -1892,12 +1892,6 @@
     "skillCountMeta": "{pct}% · {count} 岗",
     "skillWeaveBtn": "写进简历",
     "skillBuildBtn": "去补这块",
-    "resumeHighlightsAria": "简历亮点与岗位反馈",
-    "resumeHighlightsTitle": "简历亮点命中",
-    "resumeLineHits": "{count} 岗命中",
-    "unusedResumeHead": "暂未在目标岗位里被引用：",
-    "unusedResumeExtra": "另有 {count} 段暂未被引用",
-    "tailorResumeToJdBtn": "对照 JD 改简历",
     "modelSendLocked": "需先开启模型发送",
     "toastUpdated": "洞察数据已刷新"
   },
