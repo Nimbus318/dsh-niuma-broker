@@ -118,6 +118,15 @@ function EChartSurface({ option, optionKey = '', smoothUpdate = false, height = 
   )
 }
 
+function niceCeiling(raw) {
+  const n = Math.max(2, Number(raw || 0))
+  if (n <= 10) return Math.ceil(n / 2) * 2
+  const mag = 10 ** Math.floor(Math.log10(n))
+  const norm = n / mag
+  const step = norm <= 1.5 ? 0.25 : norm <= 3 ? 0.5 : 1
+  return Math.ceil(norm / step) * step * mag
+}
+
 export function MarketTrendChart({
   series = [],
   canShowClosed = false,
@@ -135,7 +144,7 @@ export function MarketTrendChart({
     const validOpenCount = Number.isFinite(openSnapshotCount)
       ? openSnapshotCount
       : openVals.filter(v => v !== null).length
-    const showOpenLine = validOpenCount >= 2
+    const showOpenLine = validOpenCount >= 3
     const showClosedSeries = Boolean(canShowClosed && (hasClosedBars || rows.some(r => (r?.closedCount || 0) > 0)))
 
     const openSeries = rows.map(r => ({ value: Number.isFinite(r?.openCount) ? r.openCount : null, item: r }))
@@ -143,7 +152,9 @@ export function MarketTrendChart({
     const closedSeries = rows.map(r => ({ value: r.isSeedDay ? 0 : (r.closedCount ?? 0), item: r }))
     const maxNew = Math.max(2, ...rows.map(r => (r.isSeedDay ? 0 : Math.max(r.newCount || 0, showClosedSeries ? (r.closedCount || 0) : 0))))
     const maxOpen = Math.max(4, ...openVals.filter(v => v !== null))
-    const axisNewMax = Math.max(2, Math.ceil(maxNew * 1.25))
+    const axisNewMax = niceCeiling(maxNew * 1.2)
+    const axisOpenMax = niceCeiling(maxOpen * 1.12)
+    const dualBarMax = niceCeiling(maxNew * 1.8)
 
     const legendData = [
       ...(showOpenLine ? [isEn ? 'Open roles' : '在招存量'] : []),
@@ -252,7 +263,7 @@ export function MarketTrendChart({
       grid: {
         top: 30,
         left: compact ? 30 : 36,
-        right: compact ? 10 : 18,
+        right: showOpenLine ? (compact ? 32 : 38) : (compact ? 10 : 18),
         bottom: 22,
       },
       xAxis: {
@@ -268,8 +279,8 @@ export function MarketTrendChart({
             {
               type: 'value',
               min: 0,
-              max: Math.ceil(maxOpen * 1.15),
-              splitNumber: 3,
+              max: axisOpenMax,
+              splitNumber: 4,
               axisLine: { show: false },
               axisTick: { show: false },
               axisLabel: { color: tokens.subtle, fontSize: 10 },
@@ -277,9 +288,15 @@ export function MarketTrendChart({
             },
             {
               type: 'value',
-              show: false,
+              position: 'right',
               min: 0,
-              max: Math.ceil(maxNew * 2.2),
+              max: dualBarMax,
+              minInterval: 1,
+              splitNumber: 4,
+              axisLine: { show: false },
+              axisTick: { show: false },
+              axisLabel: { color: tokens.teal, fontSize: 10, formatter: v => (v > 0 ? `+${v}` : '0') },
+              splitLine: { show: false },
             },
           ]
         : [
@@ -288,7 +305,7 @@ export function MarketTrendChart({
               min: 0,
               max: axisNewMax,
               minInterval: 1,
-              splitNumber: 3,
+              splitNumber: 4,
               axisLine: { show: false },
               axisTick: { show: false },
               axisLabel: { color: tokens.subtle, fontSize: 10 },

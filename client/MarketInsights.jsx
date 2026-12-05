@@ -1247,7 +1247,7 @@ export default function MarketInsights({
           <div className="ca-ins-chart-head">
             <div className="ca-inline">
               <h4>{t('insights.trendChartTitle')}</h4>
-              {(trendMeta?.openSnapshotCount ?? 0) < 2 && pulseOpenCount > 0 && (
+              {(trendMeta?.openSnapshotCount ?? 0) < 3 && pulseOpenCount > 0 && (
                 <span className="ca-ins-subtle-badge" title={t('insights.trendOpenCurrentTip')}>
                   {t('insights.trendOpenCurrentBadge', { count: pulseOpenCount.toLocaleString() })}
                 </span>
@@ -1290,6 +1290,11 @@ export default function MarketInsights({
             const peakDay = trendSeries.reduce((best, cur) => (
               (!cur.isSeedDay && (cur.newCount || 0) > (best?.newCount || 0)) ? cur : best
             ), null)
+            const firstMs = Date.parse(trendSeries[0]?.dateKey || '')
+            const lastMs = Date.parse(trendSeries[trendSeries.length - 1]?.dateKey || '')
+            const spanDays = Number.isFinite(firstMs) && Number.isFinite(lastMs) && lastMs >= firstMs
+              ? Math.round((lastMs - firstMs) / 86_400_000) + 1
+              : trendSeries.length
             return (
               <div className="ca-ins-trend-summary">
                 <div className="ca-ins-trend-stat">
@@ -1302,7 +1307,7 @@ export default function MarketInsights({
                 </div>
                 <div className="ca-ins-trend-stat">
                   <span>{isEn ? 'Window' : '观测跨度'}</span>
-                  <strong>{isEn ? `${trendSeries.length}d` : `${trendSeries.length} 天`}</strong>
+                  <strong>{isEn ? `${spanDays}d` : `${spanDays} 天`}</strong>
                 </div>
               </div>
             )
