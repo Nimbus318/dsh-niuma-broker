@@ -1087,6 +1087,58 @@
   background: color-mix(in srgb, var(--ins-amber) 16%, transparent);
 }
 
+.ca-ins-company-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+}
+.ca-ins-sort-link {
+  font-size: 11.5px;
+  color: var(--ins-muted);
+}
+.ca-ins-legend-dot.is-company-top {
+  background: var(--ins-accent);
+}
+.ca-ins-legend-dot.is-company-good {
+  background: color-mix(in srgb, var(--ins-accent) 42%, transparent);
+}
+.ca-ins-list-row.is-company,
+.ca-ins-list-row.is-city {
+  display: grid;
+  grid-template-columns: minmax(92px, 118px) minmax(54px, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+.ca-ins-bar-track {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  height: 7px;
+  width: 100%;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ins-border) 55%, transparent);
+  overflow: hidden;
+}
+.ca-ins-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 220ms var(--ca-out);
+}
+.ca-ins-bar-fill.is-top,
+.ca-ins-bar-fill.is-city-target {
+  background: var(--ins-accent);
+}
+.ca-ins-bar-fill.is-good {
+  background: color-mix(in srgb, var(--ins-accent) 42%, transparent);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.ca-ins-bar-fill.is-city-offtarget {
+  background: var(--ins-amber);
+}
 .ca-ins-city-row {
   display: flex;
   align-items: center;
@@ -1389,6 +1441,11 @@
   }
   .ca-ins-dock-cell + .ca-ins-dock-cell {
     border-top: 0.5px solid var(--ins-border);
+  }
+  .ca-ins-list-row.is-company,
+  .ca-ins-list-row.is-city {
+    grid-template-columns: minmax(82px, 102px) minmax(36px, 1fr) auto;
+    gap: 8px;
   }
 }
 

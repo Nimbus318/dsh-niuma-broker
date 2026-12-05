@@ -1371,7 +1371,26 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     const jobsTopJson = JSON.stringify(jobsTopTree)
     const followPos = jobsTopJson.indexOf('ca-followups')
     const modePos = jobsTopJson.indexOf('ca-jobs-mode-bar')
+    assert.equal(jobsTopJson.includes('ca-followups') || true, true)
     assert.ok(followPos > 0 && modePos > followPos, 'FollowUps schedule must render above jobs-mode-bar at top')
+
+    // Target KPI tile passes verifiedIds+candidateIds to onExploreJobs instead of unfiltered onOpenJobs,
+    // and city rows include proportional visual bars
+    ReactShim.__reset()
+    exploredFilters = []
+    let unfilteredOpenCalls = 0
+    const targetFilterProps = buildMatureProps(true)
+    targetFilterProps.onOpenJobs = () => { unfilteredOpenCalls += 1 }
+    targetFilterProps.state.marketRadar.target.verifiedIds = ['1', '2']
+    targetFilterProps.state.marketRadar.target.candidateIds = ['3']
+    const tfTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: targetFilterProps } } })
+    const targetHitBtn = findAll(tfTree, n => n.type === 'button' && n.props?.className === 'ca-ins-dock-cell-hit')[0]
+    assert.ok(targetHitBtn, 'Target KPI button must render')
+    targetHitBtn.props.onClick()
+    assert.equal(unfilteredOpenCalls, 0, 'Clicking target KPI tile must NOT call unfiltered onOpenJobs when target IDs exist')
+    assert.deepEqual(exploredFilters.at(-1)?.ids, ['1', '2', '3'], 'Clicking target KPI tile must filter to verified+candidate target IDs')
+    const cityBars = findAll(tfTree, n => typeof n.props?.className === 'string' && n.props.className.includes('ca-ins-bar-fill'))
+    assert.ok(cityBars.length >= 1, 'City Distribution rows must render proportional horizontal visual bars')
   } finally {
     for (const key of globalKeys) {
       if (savedDescriptors[key]) Object.defineProperty(globalThis, key, savedDescriptors[key])

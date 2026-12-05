@@ -2826,3 +2826,112 @@ test('Round 1 review fixes: mandatory lang gap, Remote Sensing intact, real-esta
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('real-world regressions: strip city/dept noise from matrix, skip metadata in resumeHighlights, prioritize mandatory C++ quotes, and support single-skill AI hits', () => {
+  const resumeText = [
+    '- 主导千卡级 GPU 算力调度治理与多租户隔离研发，保障在线推理集群稳定。',
+    '- 使用 Go 与 Python 构建分布式推理网关与自动化评测平台。',
+  ].join('\n')
+  const segs = segmentTextForRubric(resumeText, 'R')
+  const snapshotHash = createHash('sha256').update(segs.numberedText).digest('hex').slice(0, 12)
+  const r1Id = segs.segments[0]?.id || 'R1'
+
+  const noisyCohort = [
+    ...Array.from({ length: 4 }, (_, i) => ({
+      id: `bd-${i}`,
+      company: '字节跳动',
+      title: i < 2 ? '基础技术-Seed Model-Infra' : 'AI 推理平台资深工程师',
+      location: '北京',
+      jd: '1. 熟悉至少一门编程语言，包括但不限于 Go/Rust/C/C++/Python 等。\n2. 负责大规模 GPU 集群调度与多租户隔离系统研发。',
+      firstSeenAt: '2026-11-24T08:00:00.000Z',
+      match: {
+        zone: 'rubric_v2', tier: 'top',
+        rubric: {
+          D: 3, E: 2, L: 3, snapshotHash, resumeId: 'r-real',
+          jdEvidence: [
+            { id: 'J1', text: '- 毕业要求：2027 届。' },
+            { id: 'J2', text: '- 负责大规模 GPU 集群调度与多租户隔离系统研发。' },
+          ],
+          resumeEvidence: [{ id: r1Id, text: segs.segments[0]?.text || '' }],
+        },
+      },
+    })),
+    ...Array.from({ length: 4 }, (_, i) => ({
+      id: `tx-${i}`,
+      company: '腾讯',
+      title: i < 2 ? 'TEG-云原生研发工程师-杭州' : 'TEG-后台研发工程师-北京',
+      location: i < 2 ? '杭州' : '北京',
+      jd: '要求：必须精通 C++ 高性能网络编程，负责分布式微服务容器调度核心模块架构设计与线上高可用建设。',
+      firstSeenAt: '2026-11-26T08:00:00.000Z',
+      match: { zone: 'rubric_v2', tier: 'good', rubric: { D: 3, E: 1, L: 2, snapshotHash, resumeId: 'r-real', jdEvidence: [{ id: 'J1', text: '必须精通 C++ 高性能网络编程' }], resumeEvidence: [] } },
+    })),
+    ...Array.from({ length: 3 }, (_, i) => ({
+      id: `mx-${i}`,
+      company: 'MiniMax',
+      title: '大模型推理引擎研发工程师',
+      location: '上海',
+      jd: '负责 vLLM / SGLang 推理引擎与 KV-Cache 调度优化。',
+      firstSeenAt: '2026-11-28T08:00:00.000Z',
+    })),
+    ...Array.from({ length: 3 }, (_, i) => ({
+      id: `mihoyo-${i}`,
+      company: '米哈游',
+      title: '游戏基础设施平台研发工程师',
+      location: '上海',
+      jd: '负责大规模容器集群与微服务治理平台建设，要求 Go 或 Rust。',
+      firstSeenAt: '2026-11-29T08:00:00.000Z',
+    })),
+  ]
+
+  // 1. Without AI report: must never emit 杭州/北京 city tracks or all-zero company rows
+  const plainRes = analyzeMarketCorpus({
+    opportunities: noisyCohort,
+    allRawOpportunities: noisyCohort,
+    resumeText,
+    scope: 'all',
+    locale: 'zh',
+    nowMs: Date.parse('2026-12-05T10:00:00.000Z'),
+    basisResume: { id: 'r-real', title: '基础简历' },
+  })
+  const plainTracks = plainRes.companyTrackMatrix.tracks.map(t => t.label)
+  assert.equal(plainTracks.some(l => l.includes('杭州') || l.includes('北京') || l.includes('Seed Model')), false, `City/single-company dept must never pollute matrix: ${JSON.stringify(plainTracks)}`)
+  for (let r = 0; r < plainRes.companyTrackMatrix.companies.length; r += 1) {
+    const rowSum = plainRes.companyTrackMatrix.cells[r].reduce((s, c) => s + c.count, 0)
+    assert.ok(rowSum > 0, `Matrix row ${plainRes.companyTrackMatrix.companies[r].company} must not be all zeros`)
+  }
+  assert.ok(plainRes.v3.trendSeries.some(pt => pt.dateKey === '2026-12-05' && pt.openCount === noisyCohort.length))
+
+  // 2. Resume highlights skip '毕业要求：2027 届', strip leading '- ', and match GPU/调度 quote
+  const topHighlight = plainRes.v3.resumeHighlights.topLines[0]
+  assert.ok(topHighlight?.sampleJobs?.[0]?.jdQuote, 'Resume highlight should include matched JD quote')
+  assert.equal(topHighlight.sampleJobs[0].jdQuote.includes('2027'), false, 'Must skip graduation-year metadata')
+  assert.equal(topHighlight.sampleJobs[0].jdQuote.startsWith('- '), false, 'Must strip leading markdown hyphen')
+  assert.equal(topHighlight.sampleJobs[0].jdQuote.includes('GPU'), true, 'Should select semantically overlapping GPU quote')
+
+  // 3. C++ mixed OR+mandatory quotes: non-OR mandatory quote comes before Go/Rust/C/C++/Python OR quote
+  const cppQ = plainRes.v3.skillQuadrant.items.find(s => s.id === 'cpp')
+  assert.ok(cppQ)
+  assert.equal(cppQ.orSatisfiedCount, 4)
+  assert.equal(cppQ.sampleQuotes[0]?.quote.includes('必须精通 C++'), true, `Mandatory C++ quote should precede OR quote, got ${JSON.stringify(cppQ.sampleQuotes)}`)
+
+  // 4. Single-skill-hit AI hotTrends should populate companyTrackMatrix cleanly when each JD matches 1 listed skill
+  const aiRes = analyzeMarketCorpus({
+    opportunities: noisyCohort,
+    allRawOpportunities: noisyCohort,
+    resumeText,
+    scope: 'all',
+    locale: 'zh',
+    nowMs: Date.parse('2026-12-05T10:00:00.000Z'),
+    basisResume: { id: 'r-real', title: '基础简历' },
+    aiReport: {
+      hotTrends: [
+        { title: '算力调度与容器集群', heat: 'surging', signal: '调度与多租户隔离需求稳定', skills: ['GPU 集群调度', '容器调度', '微服务治理'] },
+        { title: 'LLM 推理引擎加速', heat: 'hot', signal: 'vLLM/SGLang 与 KV-Cache 突出', skills: ['vLLM', 'SGLang', 'KV-Cache'] },
+      ],
+      requirementProfile: { baseline: ['Go'], differentiators: ['KV-Cache'], emerging: [] },
+      personalAlignment: { gaps: [] },
+    },
+  })
+  assert.equal(aiRes.companyTrackMatrix.source, 'ai', 'Single-skill-hit AI trends should cleanly drive heatmap')
+  assert.equal(aiRes.companyTrackMatrix.companies.length >= 3, true)
+})

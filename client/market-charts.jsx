@@ -111,6 +111,9 @@ function EChartSurface({ option, height = 240, onPointClick = null, className = 
 export function MarketTrendChart({
   series = [],
   canShowClosed = false,
+  hasClosedBars = false,
+  openSnapshotCount = null,
+  openNow = null,
   compact = false,
   isEn = false,
   onSelectDay = null,
@@ -118,15 +121,87 @@ export function MarketTrendChart({
   const rows = Array.isArray(series) ? series : []
   const buildOption = React.useCallback(tokens => {
     const labels = rows.map(r => r.label || r.dateKey.slice(5))
-    const openSeries = rows.map(r => ({ value: r.openCount, item: r }))
-    const newSeries = rows.map(r => ({ value: r.isSeedDay ? 0 : r.newCount, item: r }))
+    const openVals = rows.map(r => (Number.isFinite(r?.openCount) ? r.openCount : null))
+    const validOpenCount = Number.isFinite(openSnapshotCount)
+      ? openSnapshotCount
+      : openVals.filter(v => v !== null).length
+    const showOpenLine = validOpenCount >= 2
+    const showClosedSeries = Boolean(canShowClosed && (hasClosedBars || rows.some(r => (r?.closedCount || 0) > 0)))
+
+    const openSeries = rows.map(r => ({ value: Number.isFinite(r?.openCount) ? r.openCount : null, item: r }))
+    const newSeries = rows.map(r => ({ value: r.isSeedDay ? 0 : (r.newCount || 0), item: r }))
     const closedSeries = rows.map(r => ({ value: r.isSeedDay ? 0 : (r.closedCount ?? 0), item: r }))
-    const maxNew = Math.max(3, ...rows.map(r => (r.isSeedDay ? 0 : Math.max(r.newCount || 0, r.closedCount || 0))))
-    const maxOpen = Math.max(4, ...rows.map(r => r.openCount || 0))
+    const maxNew = Math.max(2, ...rows.map(r => (r.isSeedDay ? 0 : Math.max(r.newCount || 0, showClosedSeries ? (r.closedCount || 0) : 0))))
+    const maxOpen = Math.max(4, ...openVals.filter(v => v !== null))
+    const axisNewMax = Math.max(2, Math.ceil(maxNew * 1.25))
+
+    const legendData = [
+      ...(showOpenLine ? [isEn ? 'Open roles' : '在招存量'] : []),
+      isEn ? 'New additions' : '每日新增',
+      ...(showClosedSeries ? [isEn ? 'Closed' : '已关闭'] : []),
+    ]
+
+    const seriesList = []
+    if (showOpenLine) {
+      seriesList.push({
+        name: isEn ? 'Open roles' : '在招存量',
+        type: 'line',
+        yAxisIndex: 0,
+        connectNulls: true,
+        smooth: 0.3,
+        showSymbol: validOpenCount <= 8,
+        symbol: 'circle',
+        symbolSize: 5,
+        lineStyle: { width: 2, color: tokens.indigo },
+        itemStyle: { color: tokens.indigo, borderColor: tokens.cardBg, borderWidth: 1.5 },
+        areaStyle: {
+          color: {
+            type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+            colorStops: [
+              { offset: 0, color: tokens.isDark ? 'rgba(124, 134, 245, 0.24)' : 'rgba(94, 106, 210, 0.16)' },
+              { offset: 1, color: tokens.isDark ? 'rgba(124, 134, 245, 0.00)' : 'rgba(94, 106, 210, 0.00)' },
+            ],
+          },
+        },
+        data: openSeries,
+      })
+    }
+    seriesList.push({
+      name: isEn ? 'New additions' : '每日新增',
+      type: 'bar',
+      yAxisIndex: showOpenLine ? 1 : 0,
+      barMaxWidth: showOpenLine ? 8 : (compact ? 12 : 16),
+      barMinHeight: 1,
+      itemStyle: { color: tokens.teal, borderRadius: [4, 4, 0, 0], opacity: showOpenLine ? 0.72 : 0.84 },
+      label: !showOpenLine
+        ? {
+            show: true,
+            position: 'top',
+            distance: 4,
+            fontSize: 10,
+            color: tokens.muted,
+            formatter: p => {
+              const v = Number(p?.value ?? 0)
+              return v > 0 ? `+${v}` : ''
+            },
+          }
+        : undefined,
+      data: newSeries,
+    })
+    if (showClosedSeries) {
+      seriesList.push({
+        name: isEn ? 'Closed' : '已关闭',
+        type: 'bar',
+        yAxisIndex: showOpenLine ? 1 : 0,
+        barMaxWidth: showOpenLine ? 6 : 12,
+        itemStyle: { color: tokens.rose, borderRadius: [4, 4, 0, 0], opacity: 0.48 },
+        data: closedSeries,
+      })
+    }
 
     return {
       animationDuration: 360,
-      color: [tokens.indigo, tokens.teal, tokens.rose],
+      color: showOpenLine ? [tokens.indigo, tokens.teal, tokens.rose] : [tokens.teal, tokens.rose],
       tooltip: {
         ...BASE_TOOLTIP(tokens),
         trigger: 'axis',
@@ -137,15 +212,19 @@ export function MarketTrendChart({
           if (!item) return ''
           const rowsHtml = [
             `<div style="font-weight:600;margin-bottom:5px;color:${tokens.ink}">${escapeHtml(item.dateKey)}</div>`,
-            `<div style="display:flex;justify-content:space-between;gap:16px"><span>${escapeHtml(isEn ? 'Open roles' : '在招存量')}</span><b>${Number(item.openCount || 0)}</b></div>`,
           ]
+          if (Number.isFinite(item.openCount)) {
+            rowsHtml.push(`<div style="display:flex;justify-content:space-between;gap:16px"><span>${escapeHtml(isEn ? 'Open roles' : '在招存量')}</span><b>${Number(item.openCount)}</b></div>`)
+          } else if (Number.isFinite(openNow)) {
+            rowsHtml.push(`<div style="display:flex;justify-content:space-between;gap:16px;color:${tokens.muted}"><span>${escapeHtml(isEn ? 'Current open' : '当前在招')}</span><b>${Number(openNow)}</b></div>`)
+          }
           if (!item.isSeedDay) {
             rowsHtml.push(`<div style="display:flex;justify-content:space-between;gap:16px;color:${tokens.teal}"><span>${escapeHtml(isEn ? 'New additions' : '新收录')}</span><b>+${Number(item.newCount || 0)}</b></div>`)
-            if (canShowClosed) {
-              rowsHtml.push(`<div style="display:flex;justify-content:space-between;gap:16px;color:${tokens.muted}"><span>${escapeHtml(isEn ? 'Closed' : '已关闭')}</span><b>-${Number(item.closedCount || 0)}</b></div>`)
+            if (showClosedSeries) {
+              rowsHtml.push(`<div style="display:flex;justify-content:space-between;gap:16px;color:${tokens.rose}"><span>${escapeHtml(isEn ? 'Closed' : '已关闭')}</span><b>-${Number(item.closedCount || 0)}</b></div>`)
             }
           } else {
-            rowsHtml.push(`<div style="color:${tokens.subtle};margin-top:3px;font-size:11px">${escapeHtml(isEn ? 'Baseline snapshot' : '首批收录基线日')}</div>`)
+            rowsHtml.push(`<div style="color:${tokens.subtle};margin-top:3px;font-size:11px">${escapeHtml(isEn ? 'Initial board baseline day' : '首批收录基线日')}</div>`)
           }
           return rowsHtml.join('')
         },
@@ -158,16 +237,12 @@ export function MarketTrendChart({
         icon: 'circle',
         itemGap: 12,
         textStyle: { color: tokens.muted, fontSize: 11 },
-        data: [
-          isEn ? 'Open' : '在招存量',
-          isEn ? 'New' : '新增',
-          ...(canShowClosed ? [isEn ? 'Closed' : '关闭'] : []),
-        ],
+        data: legendData,
       },
       grid: {
         top: 30,
-        left: compact ? 28 : 34,
-        right: compact ? 8 : 26,
+        left: compact ? 30 : 36,
+        right: compact ? 10 : 18,
         bottom: 22,
       },
       xAxis: {
@@ -178,67 +253,41 @@ export function MarketTrendChart({
         axisTick: { show: false },
         axisLabel: { color: tokens.subtle, fontSize: 10, margin: 8 },
       },
-      yAxis: [
-        {
-          type: 'value',
-          min: 0,
-          max: Math.ceil(maxOpen * 1.15),
-          splitNumber: 3,
-          axisLine: { show: false },
-          axisTick: { show: false },
-          axisLabel: { color: tokens.subtle, fontSize: 10 },
-          splitLine: { lineStyle: { color: tokens.lineSubtle, type: 'dashed' } },
-        },
-        {
-          type: 'value',
-          show: false,
-          min: 0,
-          max: Math.ceil(maxNew * 2.2),
-        },
-      ],
-      series: [
-        {
-          name: isEn ? 'Open' : '在招存量',
-          type: 'line',
-          yAxisIndex: 0,
-          smooth: 0.35,
-          showSymbol: rows.length <= 6,
-          symbol: 'circle',
-          symbolSize: 5,
-          lineStyle: { width: 2, color: tokens.indigo },
-          itemStyle: { color: tokens.indigo, borderColor: tokens.cardBg, borderWidth: 1.5 },
-          areaStyle: {
-            color: {
-              type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
-              colorStops: [
-                { offset: 0, color: tokens.isDark ? 'rgba(124, 134, 245, 0.24)' : 'rgba(94, 106, 210, 0.16)' },
-                { offset: 1, color: tokens.isDark ? 'rgba(124, 134, 245, 0.00)' : 'rgba(94, 106, 210, 0.00)' },
-              ],
+      yAxis: showOpenLine
+        ? [
+            {
+              type: 'value',
+              min: 0,
+              max: Math.ceil(maxOpen * 1.15),
+              splitNumber: 3,
+              axisLine: { show: false },
+              axisTick: { show: false },
+              axisLabel: { color: tokens.subtle, fontSize: 10 },
+              splitLine: { lineStyle: { color: tokens.lineSubtle, type: 'dashed' } },
             },
-          },
-          data: openSeries,
-        },
-        {
-          name: isEn ? 'New' : '新增',
-          type: 'bar',
-          yAxisIndex: 1,
-          barWidth: 5,
-          itemStyle: { color: tokens.teal, borderRadius: [3, 3, 0, 0], opacity: 0.68 },
-          data: newSeries,
-        },
-        ...(canShowClosed
-          ? [{
-              name: isEn ? 'Closed' : '关闭',
-              type: 'bar',
-              yAxisIndex: 1,
-              barWidth: 4,
-              itemStyle: { color: tokens.rose, borderRadius: [3, 3, 0, 0], opacity: 0.42 },
-              data: closedSeries,
-            }]
-          : []),
-      ],
+            {
+              type: 'value',
+              show: false,
+              min: 0,
+              max: Math.ceil(maxNew * 2.2),
+            },
+          ]
+        : [
+            {
+              type: 'value',
+              min: 0,
+              max: axisNewMax,
+              minInterval: 1,
+              splitNumber: 3,
+              axisLine: { show: false },
+              axisTick: { show: false },
+              axisLabel: { color: tokens.subtle, fontSize: 10 },
+              splitLine: { lineStyle: { color: tokens.lineSubtle, type: 'dashed' } },
+            },
+          ],
+      series: seriesList,
     }
-  }, [rows, canShowClosed, compact, isEn])
+  }, [rows, canShowClosed, hasClosedBars, openSnapshotCount, openNow, compact, isEn])
 
   return (
     <EChartSurface
@@ -250,6 +299,36 @@ export function MarketTrendChart({
         if (day && typeof onSelectDay === 'function') onSelectDay(day)
       }}
     />
+  )
+}
+
+function medianNumber(values = []) {
+  if (!values.length) return 0
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+function formatQuadrantLabel(item, maxLen) {
+  const raw = String(item?.shortLabel || item?.label || '').trim()
+  const text = raw.replace(/\s*[（(][^）)]*$/u, '').trim()
+  return text.length > maxLen ? `${text.slice(0, maxLen - 1)}…` : text
+}
+
+function estimateLabelWidthPx(text = '', fontSize = 11) {
+  let width = 0
+  for (const ch of String(text || '')) {
+    width += ch.charCodeAt(0) > 127 ? fontSize : fontSize * 0.62
+  }
+  return Math.max(24, Math.ceil(width) + 8)
+}
+
+function boxesOverlap(a, b, pad = 2) {
+  return !(
+    a.x1 + pad <= b.x0
+    || b.x1 + pad <= a.x0
+    || a.y1 + pad <= b.y0
+    || b.y1 + pad <= a.y0
   )
 }
 
@@ -265,39 +344,143 @@ export function SkillQuadrantChart({
   const rows = Array.isArray(items) ? items : []
   const buildOption = React.useCallback(tokens => {
     const xKey = sufficient ? 'pct' : 'count'
-    const rawMaxX = sufficient
-      ? Math.min(100, Math.max(50, Math.ceil((Math.max(10, ...rows.map(r => r.pct || 0)) + 10) / 10) * 10))
-      : Math.max(4, ...rows.map(r => (r.count || 0) + 1))
-    const axisMaxX = sufficient ? Math.max(rawMaxX, 108) : Math.ceil(rawMaxX * 1.15)
-    const midX = sufficient ? Math.round(rawMaxX * 0.5) : Math.max(2, Math.round(rawMaxX * 0.5))
+    const xVals = rows.map(r => Number(r[xKey] || 0))
+    const yVals = rows.map(r => Number(r.seniorPct || 0))
 
-    const seenBucket = new Map()
-    const placedRows = rows.map(r => {
-      const baseX = Number(r[xKey] || 0)
-      const baseY = Number(r.seniorPct || 0)
-      const key = `${Math.round(baseX / 5)}:${Math.round(baseY / 8)}`
-      const idx = seenBucket.get(key) || 0
-      seenBucket.set(key, idx + 1)
-      const offsetX = idx === 0 ? 0 : (idx % 2 === 1 ? 3.2 : -3.2) * Math.ceil(idx / 2)
-      const offsetY = idx === 0 ? 0 : (idx % 2 === 1 ? -5.0 : 5.0) * Math.ceil(idx / 2)
+    const rawMinX = xVals.length ? Math.min(...xVals) : 0
+    const rawMaxX = xVals.length ? Math.max(...xVals) : 50
+    const xMin = sufficient
+      ? (rawMinX >= 18 ? Math.max(0, Math.floor((rawMinX - 8) / 5) * 5) : 0)
+      : 0
+    const xMax = sufficient
+      ? Math.min(100, Math.max(xMin + 35, Math.ceil((rawMaxX + 10) / 5) * 5))
+      : Math.max(4, Math.ceil((rawMaxX + 1) * 1.15))
+
+    const rawMinY = yVals.length ? Math.min(...yVals) : 0
+    const rawMaxY = yVals.length ? Math.max(...yVals) : 60
+    const ySpanRaw = rawMaxY - rawMinY
+    const yMin = ySpanRaw < 55
+      ? Math.max(0, Math.floor((rawMinY - 7) / 5) * 5)
+      : 0
+    const yMax = ySpanRaw < 55
+      ? Math.min(100, Math.max(yMin + 25, Math.ceil((rawMaxY + 9) / 5) * 5))
+      : 100
+
+    const xSpan = Math.max(10, xMax - xMin)
+    const ySpan = Math.max(10, yMax - yMin)
+    const midX = Math.round(Math.max(xMin + xSpan * 0.22, Math.min(xMax - xSpan * 0.22, medianNumber(xVals))))
+    const midY = Math.round(Math.max(yMin + ySpan * 0.22, Math.min(yMax - ySpan * 0.22, medianNumber(yVals))))
+
+    // Visual bounding box estimate for iterative 2D non-overlapping placement in chart pixel space
+    const chartW = compact ? 340 : 520
+    const chartH = compact ? 225 : 240
+    const maxLblLen = compact ? 9 : 12
+    const nodes = rows.map((r, idx) => {
+      const anchorX = Number(r[xKey] || 0)
+      const anchorY = Number(r.seniorPct || 0)
+      const nx = Math.max(0.06, Math.min(0.94, (anchorX - xMin) / xSpan))
+      const ny = Math.max(0.08, Math.min(0.92, (anchorY - yMin) / ySpan))
+      const radius = Math.max(compact ? 5 : 5.5, Math.min(compact ? 8.5 : 10, 4.5 + Number(r.companyCount || 1) * 0.55))
+      const labelText = formatQuadrantLabel(r, maxLblLen)
       return {
+        idx,
         raw: r,
-        plotX: Math.max(4, Math.min(axisMaxX - 4, baseX + offsetX)),
-        plotY: Math.max(4, Math.min(99, baseY + offsetY)),
+        labelText,
+        labelW: estimateLabelWidthPx(labelText, compact ? 10 : 11),
+        labelH: 15,
+        anchorPx: nx * chartW,
+        anchorPy: ny * chartH,
+        px: nx * chartW + ((idx % 3) - 1) * 1.5,
+        py: ny * chartH + (((idx + 1) % 3) - 1) * 1.5,
+        radius,
       }
     })
 
-    const bucketPoints = status => placedRows
-      .filter(p => p.raw.coverage === status)
-      .map(p => {
-        const r = p.raw
-        const nearRight = sufficient ? p.plotX >= 70 : p.plotX >= rawMaxX * 0.70
-        const nearTop = p.plotY >= 82
+    const padPxX = 24
+    const padPxY = 18
+    for (let iter = 0; iter < 54; iter += 1) {
+      for (let i = 0; i < nodes.length; i += 1) {
+        for (let j = i + 1; j < nodes.length; j += 1) {
+          const a = nodes[i]
+          const b = nodes[j]
+          const dx = b.px - a.px
+          const dy = b.py - a.py
+          const needDx = a.radius + b.radius + Math.min(48, Math.max(26, (a.labelW + b.labelW) * 0.28))
+          const needDy = a.radius + b.radius + 22
+          const distSq = (dx * dx) / (needDx * needDx) + (dy * dy) / (needDy * needDy)
+          if (distSq < 1) {
+            const angle = Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01
+              ? ((i * 1.7 + j * 2.3) % (Math.PI * 2))
+              : Math.atan2(dy, dx)
+            const push = (1 - Math.sqrt(distSq)) * 0.48
+            const shiftX = Math.cos(angle) * needDx * push
+            const shiftY = Math.sin(angle) * needDy * push
+            a.px -= shiftX
+            a.py -= shiftY
+            b.px += shiftX
+            b.py += shiftY
+          }
+        }
+      }
+      for (const n of nodes) {
+        n.px += (n.anchorPx - n.px) * 0.045
+        n.py += (n.anchorPy - n.py) * 0.045
+        n.px = Math.max(padPxX, Math.min(chartW - padPxX, n.px))
+        n.py = Math.max(padPxY, Math.min(chartH - padPxY, n.py))
+      }
+    }
+
+    // Place labels greedily in non-overlapping slots (top / right / left / bottom) around circle centers
+    const placedLabelRects = []
+    const circleObstacles = nodes.map(n => ({
+      idx: n.idx,
+      x0: n.px - n.radius - 2,
+      x1: n.px + n.radius + 2,
+      y0: n.py - n.radius - 2,
+      y1: n.py + n.radius + 2,
+    }))
+
+    const sortedByImportance = [...nodes].sort((a, b) => (b.raw.count - a.raw.count) || (a.idx - b.idx))
+    for (const n of sortedByImportance) {
+      const gap = n.radius + 5
+      const candidates = [
+        { pos: 'top', x0: n.px - n.labelW / 2, x1: n.px + n.labelW / 2, y0: n.py + gap, y1: n.py + gap + n.labelH },
+        { pos: 'bottom', x0: n.px - n.labelW / 2, x1: n.px + n.labelW / 2, y0: n.py - gap - n.labelH, y1: n.py - gap },
+        { pos: 'right', x0: n.px + gap, x1: n.px + gap + n.labelW, y0: n.py - n.labelH / 2, y1: n.py + n.labelH / 2 },
+        { pos: 'left', x0: n.px - gap - n.labelW, x1: n.px - gap, y0: n.py - n.labelH / 2, y1: n.py + n.labelH / 2 },
+      ]
+      let bestSlot = 'top'
+      let bestPenalty = Infinity
+      for (const c of candidates) {
+        let penalty = 0
+        if (c.x0 < 4 || c.x1 > chartW - 4 || c.y0 < 4 || c.y1 > chartH - 4) penalty += 200
+        for (const obs of circleObstacles) {
+          if (obs.idx !== n.idx && boxesOverlap(c, obs, 2)) penalty += 90
+        }
+        for (const r of placedLabelRects) {
+          if (boxesOverlap(c, r, 3)) penalty += 120
+        }
+        if (penalty < bestPenalty) {
+          bestPenalty = penalty
+          bestSlot = c.pos
+          n._chosenRect = c
+        }
+      }
+      if (n._chosenRect) placedLabelRects.push(n._chosenRect)
+      n.labelPos = bestSlot
+      n.plotX = Number((xMin + (n.px / chartW) * xSpan).toFixed(2))
+      n.plotY = Number((yMin + (n.py / chartH) * ySpan).toFixed(2))
+    }
+
+    const bucketPoints = status => nodes
+      .filter(n => n.raw.coverage === status)
+      .map(n => {
+        const r = n.raw
         return {
-          value: [p.plotX, p.plotY, Number(r.companyCount || 1), r],
-          name: r.shortLabel || r.label,
-          symbolSize: Math.max(compact ? 9 : 11, Math.min(compact ? 18 : 24, 7 + Number(r.companyCount || 1) * 2)),
-          label: { position: nearRight ? 'left' : (nearTop ? 'bottom' : 'top') },
+          value: [n.plotX, n.plotY, Number(r.companyCount || 1), r],
+          name: n.labelText,
+          symbolSize: Math.round(n.radius * 2),
+          label: { position: n.labelPos },
           itemStyle: selectedSkillId && selectedSkillId === r.id
             ? { borderWidth: 2.5, borderColor: tokens.ink, shadowBlur: 8, shadowColor: 'rgba(94, 106, 210, 0.25)' }
             : undefined,
@@ -388,29 +571,29 @@ export function SkillQuadrantChart({
         nameLocation: 'middle',
         nameGap: 18,
         nameTextStyle: { color: tokens.subtle, fontSize: 10 },
-        min: 0,
-        max: axisMaxX,
+        min: xMin,
+        max: xMax,
         splitNumber: 4,
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: {
           color: tokens.subtle,
           fontSize: 10,
-          formatter: v => (sufficient ? (v > 100 ? '' : `${v}%`) : (v > rawMaxX ? '' : String(v))),
+          formatter: v => (sufficient ? `${v}%` : String(v)),
         },
         splitLine: { lineStyle: { color: tokens.lineSubtle, type: 'dashed' } },
       },
       yAxis: {
         type: 'value',
-        min: 0,
-        max: 110,
-        interval: 25,
+        min: yMin,
+        max: yMax,
+        splitNumber: 4,
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: {
           color: tokens.subtle,
           fontSize: 10,
-          formatter: v => (v <= 100 ? `${v}%` : ''),
+          formatter: v => `${v}%`,
         },
         splitLine: { lineStyle: { color: tokens.lineSubtle, type: 'dashed' } },
       },
@@ -429,7 +612,7 @@ export function SkillQuadrantChart({
             symbol: ['none', 'none'],
             lineStyle: { color: tokens.line, type: 'dashed', width: 1 },
             label: { show: false },
-            data: [{ xAxis: midX }, { yAxis: 50 }],
+            data: [{ xAxis: midX }, { yAxis: midY }],
           },
           markArea: {
             silent: true,
@@ -440,9 +623,9 @@ export function SkillQuadrantChart({
               distance: 6,
               fontSize: 10,
               color: tokens.subtle,
-              formatter: isEn ? 'High Priority' : '多数要 · 资深更重',
+              formatter: isEn ? 'High Demand · More Senior' : '高频 · 更偏资深',
             },
-            data: [[{ xAxis: midX, yAxis: 50 }, { xAxis: sufficient ? 100 : rawMaxX, yAxis: 100 }]],
+            data: [[{ xAxis: midX, yAxis: midY }, { xAxis: xMax, yAxis: yMax }]],
           },
         },
         {
@@ -473,7 +656,7 @@ export function SkillQuadrantChart({
   return (
     <EChartSurface
       option={buildOption}
-      height={compact ? 255 : 275}
+      height={compact ? 255 : 290}
       ariaLabel={isEn ? 'Skill demand vs readiness quadrant' : '能力需求与就绪象限图'}
       onPointClick={params => {
         const item = params?.data?.value?.[3]

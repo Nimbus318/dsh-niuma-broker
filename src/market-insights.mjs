@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { uiLanguageDirective } from './i18n/prompt.mjs'
 import { CN_PROVIDERS } from './host-provenance.mjs'
 import { SAVED_STAGE_SET } from './jobs-deck.mjs'
-import { PLACE_RULE_BY_ID, normalizeJobLocation, resolveCityTokenToId, resolvePrimaryCity } from './location-normalize.mjs'
+import { PLACE_RULES, PLACE_RULE_BY_ID, REMOTE_RE, normalizeJobLocation, resolveCityTokenToId, resolvePrimaryCity } from './location-normalize.mjs'
 import { normalizeSearchIntent } from './search-intent.mjs'
 import { classifyLocationFit, classifyRoleFit, queryJobs } from './job-query.mjs'
 export { resolvePrimaryCity }
@@ -1191,9 +1191,53 @@ function classifyCompanyTrend({
 }
 
 const INTERCHANGEABLE_LANG_IDS = new Set(['python', 'golang', 'cpp', 'java', 'rust'])
-const OR_LANGUAGE_CLAUSE_RE = /(?:(?:Python|Go|Golang|C\+\+|CPP|Rust|Java|TypeScript|JS|Scala|Kotlin|C#)\s*[\/／、或|]\s*)+(?:Python|Go|Golang|C\+\+|CPP|Rust|Java|TypeScript|JS|Scala|Kotlin|C#)[^。\n]{0,20}(?:等)?(?:至少|任意?)[一1][门种项个]|(?:at\s+least\s+one|any\s+one)\s+of\s+[^.;\n]{0,50}\b(?:or|\/)\b|(?:精通|熟练掌握|熟悉)[^。\n]{0,40}(?:等)?至少[一1][门种]编程语言/iu
+const OR_LANGUAGE_CLAUSE_RE = /(?:(?:Python|Go|Golang|C\+\+|CPP|Rust|Java|TypeScript|JS|Scala|Kotlin|C#)\s*[\/／、或|]\s*)+(?:Python|Go|Golang|C\+\+|CPP|Rust|Java|TypeScript|JS|Scala|Kotlin|C#)[^。\n]{0,20}(?:等)?(?:至少|任意?)[一1][门种项个]|(?:at\s+least\s+one|any\s+one)\s+of\s+[^.;\n]{0,50}\b(?:or|\/)\b|(?:精通|熟练掌握|熟悉)[^。\n]{0,40}(?:等)?至少[一1][门种](?:编程|开发)?语言|(?:至少|任意?)[一1][门种项](?:编程|开发)?语言[^。\n]{0,18}(?:包括但不限于|如|例如)[^。\n]{0,45}(?:Python|Go|Golang|C\+\+|CPP|Rust|Java)/iu
 const DEGREE_LANG_BOILERPLATE_RE = /(?:计算机|软件|人工智能|电子|数学|理工|CS|related)[^。\n]{0,20}(?:专业)?(?:本科|硕士|博士|学历|Degree)[^。\n]{0,45}(?:编程语言|Python|C\+\+|Rust|Go|Java)|^[^。\n]{0,20}(?:至少[一1][门种]编程语言|one\s+of\s+(?:Python|Go|C\+\+|Rust|Java))/iu
 const GENERIC_BOILERPLATE_DYN_RE = /^(?:系统架构设计|架构设计|系统设计|软件开发|程序设计|计算机科学|计算机相关|人工智能|编程能力|编码能力|一种编程语言|编程语言|至少一种编程语言|至少一种|任选一种|任意一种|主流编程语言)$/u
+
+const JD_METADATA_STUB_RE = /^(?:毕业要求|学历要求|工作经验|工作年限|工作地点|所属部门|所属团队|汇报对象|岗位职责|任职要求|任职资格|职位描述|薪资范围)\s*[:：]?/iu
+const JD_GRAD_YEAR_ONLY_RE = /(?:^|[：:\s])\s*20\d{2}\s*届[。.\s]*$/u
+
+function cleanJdEvidenceQuote(raw = '') {
+  return String(raw || '')
+    .replace(/^(?:[-•*·—–]|\d+[.、)])+\s*/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+}
+
+function extractOverlapTokens(text = '') {
+  const clean = String(text || '').toLowerCase()
+  const out = new Set()
+  for (const m of clean.matchAll(/[a-z][a-z0-9+#._-]{1,24}/gu)) {
+    if (!DYNAMIC_EN_STOPWORDS.has(m[0])) out.add(m[0])
+  }
+  const cjkRuns = clean.match(/[\u4e00-\u9fff]{2,}/gu) || []
+  for (const run of cjkRuns) {
+    for (let i = 0; i < run.length - 1; i += 1) {
+      out.add(run.slice(i, i + 2))
+    }
+  }
+  return out
+}
+
+function pickRelevantJdEvidenceQuote(jdEvidence = [], resumeSegText = '', fallbackTitle = '') {
+  const candidates = []
+  const segTokens = extractOverlapTokens(resumeSegText)
+  for (let idx = 0; idx < (Array.isArray(jdEvidence) ? jdEvidence.length : 0); idx += 1) {
+    const cleaned = cleanJdEvidenceQuote(jdEvidence[idx]?.text || '')
+    if (!cleaned || cleaned.length < 6) continue
+    if (JD_METADATA_STUB_RE.test(cleaned) || JD_GRAD_YEAR_ONLY_RE.test(cleaned)) continue
+    const qTokens = extractOverlapTokens(cleaned)
+    let score = 0
+    for (const tok of qTokens) {
+      if (segTokens.has(tok)) score += /^[a-z]/.test(tok) ? 3 : 1
+    }
+    candidates.push({ text: cleaned.slice(0, 110), score, idx })
+  }
+  if (candidates.length === 0) return String(fallbackTitle || '').trim().slice(0, 100)
+  candidates.sort((a, b) => (b.score - a.score) || (a.idx - b.idx))
+  return candidates[0].text
+}
 
 function extractLangIdsFromText(text = '') {
   const out = []
@@ -1300,6 +1344,7 @@ export function computeInsightsV3({
   nowMs = Date.now(),
   sourceBaselineMs: externalBaselineMs = null,
   orSatisfiedLangIds = null,
+  orAltCoveredCounts: orAltCoveredMap = null,
   skillQuotes = null,
   trendSeries = [],
   trendMeta = null,
@@ -1577,14 +1622,12 @@ export function computeInsightsV3({
         }
         hit.jobIds.push(job.id)
         if (hit.sampleJobs.length < 4) {
-          const firstJdQuote = Array.isArray(rubric.jdEvidence) && rubric.jdEvidence[0]?.text
-            ? String(rubric.jdEvidence[0].text).trim().slice(0, 110)
-            : ''
+          const bestJdQuote = pickRelevantJdEvidenceQuote(rubric.jdEvidence, segText, job.title)
           hit.sampleJobs.push({
             id: job.id,
             company: String(job.company || ''),
             title: String(job.title || ''),
-            ...(firstJdQuote ? { jdQuote: firstJdQuote } : {}),
+            ...(bestJdQuote ? { jdQuote: bestJdQuote } : {}),
           })
         }
       }
@@ -1948,6 +1991,7 @@ export function computeInsightsV3({
     .map(s => {
       const isOrSatisfied = s.coverage === 'gap' && orSatisfiedLangSet.has(s.id)
       const effectiveCoverage = isOrSatisfied ? 'covered' : (s.coverage || 'gap')
+      const orSatisfiedCount = orAltCoveredMap instanceof Map ? (orAltCoveredMap.get(s.id) || 0) : 0
       return {
         id: s.id,
         label: s.label,
@@ -1959,6 +2003,7 @@ export function computeInsightsV3({
         companyCount: s.companyCount ?? 1,
         coverage: effectiveCoverage,
         isOrGroup: isOrSatisfied,
+        ...(orSatisfiedCount > 0 ? { orSatisfiedCount } : {}),
         ...(s.aiRole ? { aiRole: s.aiRole } : {}),
         missingProofJobCount: isOrSatisfied ? 0 : (missingProofSkillJobs.get(s.id)?.size ?? 0),
         evidenceTitle: s.matchedEvidence?.[0]?.title || '',
@@ -2209,7 +2254,26 @@ const TITLE_STOPWORDS = new Set([
   '工程师', '开发', '研发', '专家', '架构师', '经理', '专员', '顾问', '分析师', '研究员', '设计师', '岗位', '方向', '招聘',
 ])
 
-function extractTitleTrackPhrases(title = '') {
+const TITLE_TRACK_NOISE_RE = /^(?:全国|海外|多地|异地|国内|境内|境外|全球|线上|线下|现场|居家|驻场|调剂|社招|校招|实习生?|应届生?|急招|紧缺|全职|兼职|正式|外包|内推|提前批|补录)$/iu
+
+function isKnownPlaceOrRemotePhrase(phrase = '') {
+  const clean = String(phrase || '').replace(/市$/u, '').trim()
+  if (!clean) return false
+  if (REMOTE_RE.test(clean)) return true
+  return PLACE_RULES.some(rule => rule.patterns.some(re => re.test(clean)))
+}
+
+function isNonTrackPhrase(phrase = '', companyNamesSet = null) {
+  const norm = String(phrase || '').replace(/\s+/g, ' ').trim()
+  const low = norm.toLowerCase()
+  if (norm.length < 2 || norm.length > 36) return true
+  if (TITLE_STOPWORDS.has(low) || TITLE_TRACK_NOISE_RE.test(norm)) return true
+  if (isKnownPlaceOrRemotePhrase(norm)) return true
+  if (companyNamesSet instanceof Set && companyNamesSet.has(low)) return true
+  return false
+}
+
+function extractTitleTrackPhrases(title = '', companyNamesSet = null) {
   const clean = String(title || '')
     .replace(TITLE_WRAPPER_RE, ' ')
     .replace(TITLE_LEVEL_RE, ' ')
@@ -2222,14 +2286,13 @@ function extractTitleTrackPhrases(title = '') {
   const out = new Set()
   for (const part of chunks) {
     const norm = part.replace(/\s+/g, ' ').trim()
-    const low = norm.toLowerCase()
-    if (norm.length < 2 || norm.length > 36 || TITLE_STOPWORDS.has(low)) continue
+    if (isNonTrackPhrase(norm, companyNamesSet)) continue
     out.add(norm)
     // Split hybrid prefix + domain noun (e.g., "AI 推理平台" -> also consider compact 2+ char sub-tokens when spaced)
-    const spaceParts = norm.split(/\s+/).filter(w => w.length >= 2 && !TITLE_STOPWORDS.has(w.toLowerCase()))
+    const spaceParts = norm.split(/\s+/).filter(w => !isNonTrackPhrase(w, companyNamesSet))
     if (spaceParts.length >= 2) {
       const tail = spaceParts.slice(1).join(' ')
-      if (tail.length >= 2 && !TITLE_STOPWORDS.has(tail.toLowerCase())) out.add(tail)
+      if (!isNonTrackPhrase(tail, companyNamesSet)) out.add(tail)
     }
   }
   return [...out]
@@ -2239,9 +2302,14 @@ function buildDynamicTitleTracks(cohort) {
   const total = Math.max(1, cohort.length)
   const minCount = cohort.length >= 2 ? 2 : 99
   if (minCount > cohort.length) return []
+  const companyNamesSet = new Set(
+    cohort.map(j => String(j?.company || '').trim().toLowerCase()).filter(Boolean),
+  )
+  const cohortCompanies = companyNamesSet.size
   const byLow = new Map()
   for (const job of cohort) {
-    const phrases = extractTitleTrackPhrases(job.title)
+    const compKey = String(job?.company || '').trim().toLowerCase() || 'unknown'
+    const phrases = extractTitleTrackPhrases(job.title, companyNamesSet)
     const seenJob = new Set()
     for (const label of phrases) {
       const low = label.toLowerCase()
@@ -2249,12 +2317,13 @@ function buildDynamicTitleTracks(cohort) {
       seenJob.add(low)
       let agg = byLow.get(low)
       if (!agg) {
-        agg = { low, label, count: 0, jobIds: [] }
+        agg = { low, label, count: 0, jobIds: [], companies: new Set() }
         byLow.set(low, agg)
       } else if (/[A-Z]/.test(label) && !/[A-Z]/.test(agg.label)) {
         agg.label = label
       }
       agg.count += 1
+      agg.companies.add(compKey)
       if (agg.jobIds.length < INSIGHTS_ID_CAP) agg.jobIds.push(job.id)
     }
   }
@@ -2262,14 +2331,26 @@ function buildDynamicTitleTracks(cohort) {
   const surviving = candidates.filter(c => !candidates.some(
     o => o.low !== c.low && o.low.length > c.low.length && o.low.includes(c.low) && o.count >= c.count * 0.7,
   ))
-  return surviving
-    .sort((a, b) => (b.count - a.count) || (b.label.length - a.label.length))
+  const sorted = surviving.sort((a, b) => (
+    ((b.companies.size >= 2 ? 1 : 0) - (a.companies.size >= 2 ? 1 : 0))
+    || (b.companies.size - a.companies.size)
+    || (b.count - a.count)
+    || (b.label.length - a.label.length)
+  ))
+  const multiCompany = sorted.filter(c => c.companies.size >= 2)
+  // On large multi-company cohorts (>=12 jobs, >=3 employers), reject sparse single-company dept tags if <2 tracks span multiple companies
+  if (cohort.length >= 12 && cohortCompanies >= 3 && multiCompany.length < 2) {
+    return []
+  }
+  const chosenPool = multiCompany.length >= 2 && cohortCompanies >= 3 ? multiCompany : sorted
+  return chosenPool
     .slice(0, 6)
     .map(c => ({
       id: `dyn_track:${c.low}`,
       label: c.label,
       shortLabel: compactSkillShortLabel(c.label),
       count: c.count,
+      companyCount: c.companies.size,
       jobIds: c.jobIds,
     }))
 }
@@ -2315,7 +2396,7 @@ function buildAiTrendTracks(aiReport, cohortFeatures) {
     for (const s of scores) {
       if (s.titleHit) {
         if (s.def.jobIds.length < INSIGHTS_ID_CAP) s.def.jobIds.push(job.id)
-      } else if (!hasTitleMatch && maxSkillHits > 0 && s.skillHits === maxSkillHits && (s.skillHits >= 2 || s.def.skillPatterns.length === 1)) {
+      } else if (!hasTitleMatch && maxSkillHits > 0 && s.skillHits === maxSkillHits) {
         if (s.def.jobIds.length < INSIGHTS_ID_CAP) s.def.jobIds.push(job.id)
       }
     }
@@ -2519,10 +2600,14 @@ export function analyzeMarketCorpus({
         if (spec) {
           jobCategories.add(spec.category)
           const qBucket = skillQuotes.get(sid) ?? []
-          if (qBucket.length < 3) {
+          if (qBucket.length < 8) {
             const sample = pickSkillSampleQuote(job.jd, spec.compiled, job.title)
             if (sample && !qBucket.some(x => x.quote === sample)) {
-              qBucket.push({ company: compName, title: String(job.title || ''), quote: sample, jobId: job.id })
+              const isOrSample = INTERCHANGEABLE_LANG_IDS.has(sid)
+                && coveredLangIds.size >= 1
+                && OR_LANGUAGE_CLAUSE_RE.test(sample)
+                && extractLangIdsFromText(sample).some(lid => lid !== sid && coveredLangIds.has(lid))
+              qBucket.push({ company: compName, title: String(job.title || ''), quote: sample, jobId: job.id, isOr: isOrSample })
               skillQuotes.set(sid, qBucket)
             }
           }
@@ -2916,17 +3001,45 @@ export function analyzeMarketCorpus({
     }))
 
   // Company × Track Heatmap Matrix (Priority: AI hotTrends -> Statistical title tracks -> ROLE_CLUSTERS fallback)
-  const matrixCompanies = sortedCompanyObjs.slice(0, 7)
+  const candidatePoolCompanies = sortedCompanyObjs.slice(0, 12)
   const aiTrendTracks = buildAiTrendTracks(activeAiReport, cohortFeatures)
   const dynamicTitleTracks = buildDynamicTitleTracks(cohort)
   let matrixSourceKind = 'role_cluster'
+  let matrixCompanies = candidatePoolCompanies.slice(0, 7)
   let matrixTracks = []
   let matrixCells = []
   let maxMatrixCell = 0
 
-  const populateDynamicMatrix = tracks => {
+  const pruneEmptyMatrixAxes = (compRows, tracks, cells) => {
+    const activeColIndices = tracks
+      .map((_, colIdx) => (cells.some(row => (row[colIdx]?.count ?? 0) > 0) ? colIdx : -1))
+      .filter(i => i >= 0)
+    const keptColIndices = activeColIndices.length >= 2 ? activeColIndices : tracks.map((_, i) => i)
+    const prunedTracks = keptColIndices.map(ci => tracks[ci])
+    const prunedPairs = compRows
+      .map((comp, rowIdx) => {
+        const rowCells = keptColIndices.map(ci => cells[rowIdx][ci])
+        const rowSum = rowCells.reduce((acc, c) => acc + (c?.count || 0), 0)
+        return { comp, rowCells, rowSum }
+      })
+      .filter(p => p.rowSum > 0)
+      .slice(0, 7)
+    if (prunedPairs.length === 0) return null
     let localMax = 0
-    const cells = matrixCompanies.map(comp => {
+    const finalCells = prunedPairs.map(p => p.rowCells.map(c => {
+      if ((c?.count || 0) > localMax) localMax = c.count
+      return c
+    }))
+    return {
+      companies: prunedPairs.map(p => p.comp),
+      tracks: prunedTracks,
+      cells: finalCells,
+      localMax,
+    }
+  }
+
+  const populateDynamicMatrix = tracks => {
+    const rawCells = candidatePoolCompanies.map(comp => {
       const compJobs = cohortFeatures.filter(({ job }) => (
         (String(job.company || '').trim().toLowerCase() || (isEn ? 'unknown' : '未知公司')) === comp.company.toLowerCase()
       ))
@@ -2935,7 +3048,6 @@ export function analyzeMarketCorpus({
         const matched = compJobs.filter(({ job }) => trackIdSet.has(job.id))
         const count = matched.length
         const n7 = matched.reduce((acc, { job }) => acc + (new7dJobIds.has(job.id) ? 1 : 0), 0)
-        if (count > localMax) localMax = count
         return {
           count,
           new7d: n7,
@@ -2943,13 +3055,14 @@ export function analyzeMarketCorpus({
         }
       })
     })
-    return { localMax, cells }
+    return pruneEmptyMatrixAxes(candidatePoolCompanies, tracks, rawCells)
   }
 
   if (aiTrendTracks.length >= 2) {
     const res = populateDynamicMatrix(aiTrendTracks)
-    if (res.localMax >= 1) {
-      matrixTracks = aiTrendTracks
+    if (res && res.localMax >= 1 && res.tracks.length >= 2) {
+      matrixCompanies = res.companies
+      matrixTracks = res.tracks
       matrixCells = res.cells
       maxMatrixCell = res.localMax
       matrixSourceKind = 'ai'
@@ -2957,24 +3070,31 @@ export function analyzeMarketCorpus({
   }
   if (matrixTracks.length === 0 && dynamicTitleTracks.length >= 2) {
     const res = populateDynamicMatrix(dynamicTitleTracks)
-    if (res.localMax >= 1) {
-      matrixTracks = dynamicTitleTracks
+    if (res && res.localMax >= 1 && res.tracks.length >= 2) {
+      matrixCompanies = res.companies
+      matrixTracks = res.tracks
       matrixCells = res.cells
       maxMatrixCell = res.localMax
       matrixSourceKind = 'title_cluster'
     }
   }
   if (matrixTracks.length === 0) {
-    matrixTracks = roleClusters.slice(0, 6)
-    matrixCells = matrixCompanies.map(comp => matrixTracks.map(track => {
-      const count = comp.clusterHits.get(track.id) || 0
-      if (count > maxMatrixCell) maxMatrixCell = count
-      return {
-        count,
-        new7d: comp.clusterNew7d.get(track.id) || 0,
-        jobIds: comp.clusterJobIds.get(track.id) ?? [],
-      }
-    }))
+    const baseTracks = roleClusters.slice(0, 6)
+    const rawCells = candidatePoolCompanies.map(comp => baseTracks.map(track => ({
+      count: comp.clusterHits.get(track.id) || 0,
+      new7d: comp.clusterNew7d.get(track.id) || 0,
+      jobIds: comp.clusterJobIds.get(track.id) ?? [],
+    })))
+    const pruned = pruneEmptyMatrixAxes(candidatePoolCompanies, baseTracks, rawCells)
+    if (pruned) {
+      matrixCompanies = pruned.companies
+      matrixTracks = pruned.tracks
+      matrixCells = pruned.cells
+      maxMatrixCell = pruned.localMax
+    } else {
+      matrixTracks = baseTracks
+      matrixCells = rawCells.slice(0, 7)
+    }
   }
 
   const companyTrackMatrix = {
@@ -2987,7 +3107,9 @@ export function analyzeMarketCorpus({
 
   // Daily Activity Series (last 7-14 days combining discovered/closed dates + saved history)
   const historyByDate = new Map(historyPoints.map(h => [h.dateKey, h]))
+  const todayKey = dayKeyInUtc(nowMs)
   const allDates = new Set([...dailyAdded.keys(), ...dailyClosed.keys(), ...historyByDate.keys()])
+  if (cohort.length > 0) allDates.add(todayKey)
   const seedDateKeys = new Set(
     [...sourceBaselineMs.values()]
       .filter(Number.isFinite)
@@ -2996,7 +3118,6 @@ export function analyzeMarketCorpus({
   const completeSources = resolveCompleteSourceIds(watchResults)
   const cohortBoardIds = new Set(cohort.filter(isBoardJob).map(j => j.sourceId))
   const canShowClosed = cohortBoardIds.size > 0 && [...cohortBoardIds].every(sid => completeSources.has(sid))
-  const todayKey = dayKeyInUtc(nowMs)
   const activitySeries = [...allDates]
     .sort()
     .slice(-14)
@@ -3014,19 +3135,14 @@ export function analyzeMarketCorpus({
     closedCount: canShowClosed ? pt.closed : null,
     isSeedDay: seedDateKeys.has(pt.dateKey) && pt.added === 0,
   }))
-  if (trendSeries.length === 0 && cohort.length > 0) {
-    trendSeries.push({
-      dateKey: todayKey,
-      label: todayKey.slice(5),
-      openCount: cohort.length,
-      newCount: 0,
-      closedCount: canShowClosed ? 0 : null,
-      isSeedDay: true,
-    })
-  }
+  const openSnapshotCount = trendSeries.reduce((n, pt) => n + (Number.isFinite(pt.openCount) ? 1 : 0), 0)
+  const hasClosedBars = canShowClosed && trendSeries.some(pt => (pt.closedCount || 0) > 0)
   const topFocusTrack = matrixTracks[0] || roleClusters[0] || null
   const trendMeta = {
     observedDays: trendSeries.length,
+    openSnapshotCount,
+    hasClosedBars,
+    openNow: cohort.length,
     hasTrend: trendSeries.length >= 3,
     canShowClosed,
     postSeedNew7d: new7d,
@@ -3038,6 +3154,16 @@ export function analyzeMarketCorpus({
     if (totalCount > 0 && orCount >= totalCount) {
       orSatisfiedLangIds.add(lid)
     }
+  }
+  // Sort non-OR mandatory sample quotes ahead of OR-clause quotes so language gaps cite true mandatory asks first
+  for (const [sid, bucket] of skillQuotes.entries()) {
+    const sortedQuotes = !orSatisfiedLangIds.has(sid)
+      ? [...bucket].sort((a, b) => Number(Boolean(a.isOr)) - Number(Boolean(b.isOr)))
+      : bucket
+    skillQuotes.set(
+      sid,
+      sortedQuotes.slice(0, 3).map(({ isOr: _drop, ...rest }) => rest),
+    )
   }
 
   const locations = [...locationCounts.entries()]
@@ -3172,6 +3298,7 @@ export function analyzeMarketCorpus({
       nowMs,
       sourceBaselineMs,
       orSatisfiedLangIds,
+      orAltCoveredCounts,
       skillQuotes,
       trendSeries,
       trendMeta,

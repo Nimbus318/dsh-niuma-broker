@@ -672,6 +672,23 @@ export default function MarketInsights({
   const hiddenCompanyCount = Math.max(0, sortedCompanies.length - 6)
   const visibleCities = cityExpanded ? cityFit.items : cityFit.items.slice(0, 6)
   const hiddenCityCount = Math.max(0, cityFit.items.length - 6)
+  const maxCompanyScale = Math.max(1, ...sortedCompanies.map(c => (companyFit.hasEvaluated ? (c.fitCount ?? 0) : (c.openNow ?? 0))))
+  const maxCityScale = Math.max(1, ...cityFit.items.map(c => (
+    c.isTarget
+      ? (cityFit.hasEvaluated ? (c.fitCount ?? 0) : (c.openNow ?? 0))
+      : (c.marginalAddCount ?? 0)
+  )))
+
+  const targetCohortIds = scope === 'target'
+    ? [...new Set([...list(stats?.verifiedIds), ...list(stats?.candidateIds)])]
+    : []
+  const openTargetCohort = () => {
+    if (scope === 'target' && targetCohortIds.length > 0) {
+      jumpToTermJobs(t('insights.pulseTileTarget'), targetCohortIds)
+    } else {
+      onOpenJobs?.()
+    }
+  }
 
   const baseSkillLimit = isNarrowContainer ? 6 : 8
   const visibleSkillRows = showSkillTable ? skillQuadrant.items : skillQuadrant.items.slice(0, baseSkillLimit)
@@ -1032,7 +1049,7 @@ export default function MarketInsights({
         <div className="ca-ins-dock">
           {pulseEvaluatedCount === 0 ? (
             <div className="ca-ins-day1-banner">
-              <button type="button" className="ca-ins-day1-left" onClick={() => onOpenJobs?.()}>
+              <button type="button" className="ca-ins-day1-left" onClick={openTargetCohort}>
                 <div className="ca-ins-dock-cell-head">
                   <PatrolEmblem size={18} active />
                   <span className="ca-ins-pulse-label">
@@ -1064,7 +1081,7 @@ export default function MarketInsights({
           ) : (
             <div className="ca-ins-dock-metrics">
               <div className="ca-ins-dock-cell">
-                <button type="button" className="ca-ins-dock-cell-hit" onClick={() => onOpenJobs?.()}>
+                <button type="button" className="ca-ins-dock-cell-hit" onClick={openTargetCohort}>
                   <div className="ca-ins-dock-cell-head">
                     <PatrolEmblem size={18} active />
                     <span className="ca-ins-pulse-label">
@@ -1233,7 +1250,14 @@ export default function MarketInsights({
       <section className={`ca-ins-bento-primary${skillQuadrant.items.length === 0 ? ' is-single' : ''}`} aria-label={t('insights.trendChartTitle')}>
         <section className="ca-ins-card ca-ins-trend-card" aria-label={t('insights.trendChartTitle')}>
           <div className="ca-ins-chart-head">
-            <h4>{t('insights.trendChartTitle')}</h4>
+            <div className="ca-inline">
+              <h4>{t('insights.trendChartTitle')}</h4>
+              {(trendMeta?.openSnapshotCount ?? 0) < 2 && pulseOpenCount > 0 && (
+                <span className="ca-ins-subtle-badge">
+                  {t('insights.trendOpenCurrentBadge', { count: pulseOpenCount.toLocaleString() })}
+                </span>
+              )}
+            </div>
             {trendMeta?.topCluster && (
               <button
                 type="button"
@@ -1249,11 +1273,14 @@ export default function MarketInsights({
               <chartMod.MarketTrendChart
                 series={trendSeries}
                 canShowClosed={Boolean(trendMeta?.canShowClosed)}
+                hasClosedBars={Boolean(trendMeta?.hasClosedBars)}
+                openSnapshotCount={trendMeta?.openSnapshotCount}
+                openNow={pulseOpenCount}
                 compact={isCompactViewport}
                 isEn={isEn}
                 onSelectDay={() => {
                   if (openedPostSeed7dIds.length > 0) jumpToTermJobs(t('insights.pulseNew7dPill', { count: openedPostSeed7d }), openedPostSeed7dIds)
-                  else onOpenJobs?.()
+                  else openTargetCohort()
                 }}
               />
             ) : (
@@ -1393,8 +1420,12 @@ export default function MarketInsights({
                     </Button>
                   </div>
                 </div>
-                {selectedSkill.isOrGroup && (
+                {selectedSkill.isOrGroup ? (
                   <p className="ca-ins-skill-or-note">{t('insights.quadrantOrNote')}</p>
+                ) : (selectedSkill.orSatisfiedCount ?? 0) > 0 && (
+                  <p className="ca-ins-skill-or-note">
+                    {t('insights.quadrantOrPartialNote', { orCount: selectedSkill.orSatisfiedCount })}
+                  </p>
                 )}
                 {list(selectedSkill.sampleQuotes).length > 0 && (
                   <div className="ca-ins-skill-quotes">
@@ -1449,28 +1480,6 @@ export default function MarketInsights({
                   </button>
                 </div>
               )}
-              {showCompanySort && companyView === 'list' && (
-                <div className="ca-ins-sort-pills" role="tablist" aria-label={t('insights.companySortAria')}>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={companySort === 'fresh'}
-                    className={`ca-ins-sort-pill${companySort === 'fresh' ? ' is-active' : ''}`}
-                    onClick={() => setCompanySort('fresh')}
-                  >
-                    {t('insights.companySortFresh')}
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={companySort === 'fit'}
-                    className={`ca-ins-sort-pill${companySort === 'fit' ? ' is-active' : ''}`}
-                    onClick={() => setCompanySort('fit')}
-                  >
-                    {t('insights.companySortFit')}
-                  </button>
-                </div>
-              )}
             </div>
           </div>
 
@@ -1488,9 +1497,43 @@ export default function MarketInsights({
             />
           ) : (
             <>
+              {(companyFit.hasEvaluated || showCompanySort) && (
+                <div className="ca-ins-company-subbar">
+                  {companyFit.hasEvaluated ? (
+                    <div className="ca-ins-chart-legend" aria-hidden="true">
+                      <span className="ca-ins-legend-item">
+                        <i className="ca-ins-legend-dot is-company-top" />
+                        {t('insights.companyLegendTop')}
+                      </span>
+                      <span className="ca-ins-legend-item">
+                        <i className="ca-ins-legend-dot is-company-good" />
+                        {t('insights.companyLegendGood')}
+                      </span>
+                    </div>
+                  ) : <span />}
+                  {showCompanySort && (
+                    <button
+                      type="button"
+                      className="ca-text-button ca-ins-sort-link"
+                      onClick={() => setCompanySort(cur => (cur === 'fresh' ? 'fit' : 'fresh'))}
+                    >
+                      {t('insights.companySortToggle', {
+                        mode: companySort === 'fresh' ? t('insights.companySortFit') : t('insights.companySortFresh'),
+                      })}
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="ca-ins-compact-list">
                 {visibleCompanies.map(comp => {
                   const sig = getCompanySignal(comp, companyFit.hasEvaluated, isDay1SeedOnly)
+                  const compVal = companyFit.hasEvaluated ? (comp.fitCount ?? 0) : (comp.openNow ?? 0)
+                  const topPct = companyFit.hasEvaluated
+                    ? Math.round(((comp.topCount ?? 0) / maxCompanyScale) * 100)
+                    : Math.round((compVal / maxCompanyScale) * 100)
+                  const goodPct = companyFit.hasEvaluated
+                    ? Math.max(0, Math.round((((comp.topCount ?? 0) + (comp.goodCount ?? 0)) / maxCompanyScale) * 100) - topPct)
+                    : 0
                   const openCompanyJobs = () => (
                     comp.fitJobIds?.length > 0
                       ? onExploreJobs?.({ label: `${comp.company} · ${t('insights.pulseReadyTitle')}`, ids: comp.fitJobIds })
@@ -1498,10 +1541,18 @@ export default function MarketInsights({
                   )
                   return (
                     <div key={comp.company} className="ca-ins-company-row">
-                      <button type="button" className="ca-ins-list-row" onClick={openCompanyJobs}>
+                      <button type="button" className="ca-ins-list-row is-company" onClick={openCompanyJobs}>
                         <span className="ca-ins-bar-label">
                           <CompanyAvatar company={comp.company} url={comp.sampleUrl} size={18} />
                           <span className="ca-ins-bar-name">{comp.company}</span>
+                        </span>
+                        <span className="ca-ins-bar-track" aria-hidden="true">
+                          {topPct > 0 && (
+                            <span className="ca-ins-bar-fill is-top" style={{ width: `${Math.max(4, topPct)}%` }} />
+                          )}
+                          {goodPct > 0 && (
+                            <span className="ca-ins-bar-fill is-good" style={{ width: `${Math.max(3, goodPct)}%` }} />
+                          )}
                         </span>
                         <span className="ca-ins-bar-meta">
                           <span className={`ca-ins-trend-tag ${sig.tagTone}`}>
@@ -1619,11 +1670,15 @@ export default function MarketInsights({
                   const jumpIds = city.isTarget
                     ? (city.fitJobIds?.length > 0 ? city.fitJobIds : city.allJobIds)
                     : (city.marginalAddIds?.length > 0 ? city.marginalAddIds : city.fitJobIds)
+                  const cityVal = city.isTarget
+                    ? (cityFit.hasEvaluated ? (city.fitCount ?? 0) : (city.openNow ?? 0))
+                    : (city.marginalAddCount ?? 0)
+                  const barPct = cityVal > 0 ? Math.max(4, Math.round((cityVal / maxCityScale) * 100)) : 0
                   return (
                     <div key={city.id} className="ca-ins-city-row">
                       <button
                         type="button"
-                        className={`ca-ins-list-row${city.isTarget ? '' : ' is-off-target'}`}
+                        className={`ca-ins-list-row is-city${city.isTarget ? '' : ' is-off-target'}`}
                         onClick={() => jumpToTermJobs(city.label, jumpIds)}
                       >
                         <span className="ca-ins-bar-label">
@@ -1633,6 +1688,14 @@ export default function MarketInsights({
                           )}
                           {city.addedViaTargetCities && (
                             <span className="ca-ins-added-city-tag">{t('insights.cityAddedTag')}</span>
+                          )}
+                        </span>
+                        <span className="ca-ins-bar-track" aria-hidden="true">
+                          {barPct > 0 && (
+                            <span
+                              className={`ca-ins-bar-fill ${city.isTarget ? 'is-city-target' : 'is-city-offtarget'}`}
+                              style={{ width: `${barPct}%` }}
+                            />
                           )}
                         </span>
                         <span className="ca-ins-bar-meta">
