@@ -2403,7 +2403,7 @@ test('resolveV020UpgradeNotice, per-profile dismissal isolation, and UpgradeNoti
   const zhText = collectText(noticeZh[0])
   assert.match(zhText, /右侧工作台/)
   assert.match(zhText, /五维能力雷达图/)
-  assert.match(zhText, /Bento/)
+  assert.match(zhText, /市场洞察全面升级/)
   const btnZh = findNodes(noticeZh[0], n => n.type === 'button')[0]
   assert.equal(collectText(btnZh).trim(), '知道了')
   btnZh.props.onClick()
@@ -2430,7 +2430,7 @@ test('resolveV020UpgradeNotice, per-profile dismissal isolation, and UpgradeNoti
   const enText = collectText(noticeEn[0])
   assert.match(enText, /Right Sidebar/)
   assert.match(enText, /5-axis radar chart/)
-  assert.match(enText, /Bento Market Insights/)
+  assert.match(enText, /New Market Insights replaces the radar chart/)
   assert.equal(collectText(findNodes(noticeEn[0], n => n.type === 'button')[0]).trim(), 'Got it')
 
   const indexSrc = readFileSync(new URL('../client/index.jsx', import.meta.url), 'utf8')

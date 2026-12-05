@@ -1828,7 +1828,7 @@
     "reviewResumeDraftCta": "查看并确认",
     "turnCardJobsSync": "已关联岗位工作台",
     "turnCardResumeSync": "已关联简历工作台",
-    "spotlightHint": "牛马经纪人 v0.2.0 已移至右侧工作台，可与左侧对话联动并查看 Bento 市场洞察",
+    "spotlightHint": "牛马经纪人 v0.2.0 已移至右侧工作台，可与左侧对话联动并查看市场洞察",
     "spotlightWelcome": "牛马经纪人已在右侧打开，可与左侧对话实时联动",
     "openingRightSidebar": "正在右侧工作台打开牛马经纪人…",
     "saveDraftFirst": "编辑器有未保存修改，请等待自动保存或点击还原后再应用 AI 提案。",
@@ -1858,7 +1858,7 @@
     "title": "欢迎回到牛马经纪人 v0.2.0",
     "sidebarTitle": "已迁移至右侧工作台",
     "sidebarBody": "岗位对照、简历预览/改稿与 @/+ 引用直接与左侧 DSH 对话同屏联动，无需来回切换页面。",
-    "radarTitle": "市场洞察升级为 Bento 看板",
+    "radarTitle": "市场洞察全面升级",
     "radarBody": "已移除容易失真的五维能力雷达图，改用趋势折线、技能需求 × 高阶拉力四象限与公司赛道矩阵，直接定位 JD 真实缺口。",
     "dismiss": "知道了"
   },

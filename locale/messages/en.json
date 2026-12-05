@@ -1828,7 +1828,7 @@
     "reviewResumeDraftCta": "Preview & approve",
     "turnCardJobsSync": "Linked to Jobs workbench",
     "turnCardResumeSync": "Linked to Resume workbench",
-    "spotlightHint": "Niuma Broker v0.2.0 moved to the Right Sidebar — live-linked with chat & Bento Insights",
+    "spotlightHint": "Niuma Broker v0.2.0 moved to the Right Sidebar — live-linked with chat & Market Insights",
     "spotlightWelcome": "Niuma Broker opened on the right — linked live with your chat",
     "openingRightSidebar": "Opening Niuma Broker in the Right Sidebar…",
     "saveDraftFirst": "Unsaved editor changes active; wait for autosave or revert before applying AI edits.",
@@ -1858,7 +1858,7 @@
     "title": "Welcome back to Niuma Broker v0.2.0",
     "sidebarTitle": "Moved to the Right Sidebar",
     "sidebarBody": "Compare jobs, preview or diff resumes, and reference @/+ items right beside DSH chat without switching views.",
-    "radarTitle": "Bento Market Insights replaces the radar chart",
+    "radarTitle": "New Market Insights replaces the radar chart",
     "radarBody": "Removed the 5-axis radar chart to avoid compressed averages; use Velocity Trend, Skill Demand × Senior Pull Quadrant, and Company Track Matrix for actionable JD gaps.",
     "dismiss": "Got it"
   },
