@@ -37,6 +37,9 @@
   --ins-amber: #fbbf24;
   --ins-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), inset 0 0 0 0.5px var(--ins-border);
 }
+.ca-insights-screen .ca-dsh-page-head { align-items: center; gap: 10px 16px; }
+.ca-insights-screen .ca-dsh-page-head h2 { font-size: 19px; line-height: 28px; font-weight: 620; letter-spacing: -0.02em; margin-right: 4px; }
+.ca-insights-screen .ca-dsh-page-head > .ca-inline { gap: 8px; align-items: center; }
 .ca-insights-head-left {
   display: flex;
   align-items: center;
@@ -45,26 +48,29 @@
 }
 .ca-page .ca-insights-head-left .ca-tip-anchor.ca-ins-help-anchor {
   position: relative;
+  margin-left: -4px;
 }
 .ca-ins-help-trigger {
   appearance: none;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border-radius: 7px;
   border: 0;
   background: transparent;
   color: var(--ins-muted);
+  opacity: 0.72;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: help;
   flex: none;
-  transition: background-color 140ms var(--ca-out), color 140ms var(--ca-out), box-shadow 140ms var(--ca-out);
+  transition: background-color 140ms var(--ca-out), color 140ms var(--ca-out), opacity 140ms var(--ca-out), box-shadow 140ms var(--ca-out);
 }
 .ca-ins-help-trigger:hover {
   background: var(--ins-well);
   color: var(--ins-ink);
+  opacity: 1;
 }
 .ca-ins-help-trigger:focus-visible {
   background: var(--ins-well);
@@ -88,17 +94,29 @@
   min-width: 168px;
   max-width: min(282px, calc(100cqi - 32px));
 }
-.ca-dsh-page-head .ca-sb-inline-chip.ca-ins-basis-chip {
-  height: 28px;
+.ca-insights-screen .ca-dsh-page-head .ca-sb-inline-chip.ca-ins-basis-chip[data-kind="niuma-resume"] {
+  height: 30px;
   margin: 0;
   top: 0;
   max-width: min(210px, 46vw);
-  padding: 0 10px 0 7px;
-  border-radius: 7px;
+  padding: 0 11px 0 8px;
+  gap: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--ins-surface);
+  color: var(--ins-ink-2);
+  box-shadow: inset 0 0 0 0.5px var(--ins-border);
   font-size: 12px;
+  font-weight: 520;
 }
-.ca-dsh-page-head .ca-sb-inline-chip.ca-ins-basis-chip.is-empty {
-  border-style: dashed;
+.ca-insights-screen .ca-dsh-page-head .ca-sb-inline-chip.ca-ins-basis-chip[data-kind="niuma-resume"]:hover {
+  background: var(--ins-well);
+  color: var(--ins-ink);
+  box-shadow: inset 0 0 0 0.5px var(--ins-border-strong);
+}
+.ca-insights-screen .ca-dsh-page-head .ca-sb-inline-chip.ca-ins-basis-chip.is-empty {
+  border: 1px dashed var(--ins-border-strong);
+  box-shadow: none;
   opacity: 0.86;
 }
 @container ca-page (max-width: 560px) {
@@ -356,21 +374,34 @@
   opacity: 0.88;
   color: var(--ins-surface);
 }
+.ca-insights-screen .ca-dsh-page-head .ca-btn-sm {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+}
 .ca-insights-screen .ca-lens-pills {
-  height: 28px;
-  border-radius: 7px;
-  background: var(--ins-well);
-  box-shadow: inset 0 0 0 0.5px var(--ins-border);
+  height: 30px;
+  padding: 3px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ins-ink) 4.5%, transparent);
+  box-shadow: none;
 }
 .ca-insights-screen .ca-lens-pill {
   height: 24px;
-  border-radius: 5px;
+  padding: 0 10px;
+  border-radius: 6px;
   font-size: 12px;
+  color: var(--ins-muted);
+}
+.ca-insights-screen .ca-lens-pill b {
+  font-weight: 540;
+  opacity: 0.62;
 }
 .ca-insights-screen .ca-lens-pill.is-active {
   background: var(--ins-surface);
   color: var(--ins-ink);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), inset 0 0 0 0.5px var(--ins-border);
+  font-weight: 590;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 0 0 0.5px var(--ins-border);
 }
 
 .ca-ins-v3-status-strip {
