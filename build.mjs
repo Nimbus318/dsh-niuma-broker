@@ -99,7 +99,30 @@ export async function buildMarketChartsBundle({
   })
 }
 
+/**
+ * Bundles the on-demand template gallery preview thumbnails (`client/template-gallery-previews.json` -> `dist/client.template-previews.js`).
+ */
+export async function buildTemplatePreviewsBundle({
+  outfile = fileURLToPath(new URL('dist/client.template-previews.js', here)),
+  write = true,
+} = {}) {
+  const { name } = JSON.parse(await readFile(new URL('package.json', here), 'utf8'))
+  return build({
+    entryPoints: [fileURLToPath(new URL('client/template-gallery-previews.json', here))],
+    outfile,
+    bundle: true, format: 'cjs', platform: 'browser', target: 'chrome120',
+    minify: true,
+    write,
+    legalComments: 'linked',
+    banner: {
+      js: `/* ${name} (template-previews) — License: MIT. Third-party notices: THIRD_PARTY_NOTICES.md */\nwindow.__ModuleLoader__.load({id:${JSON.stringify(name)},chunk:"client.template-previews.js",factory(require){const module={exports:{}};const exports=module.exports;`,
+    },
+    footer: { js: 'return module.exports}})' },
+  })
+}
+
 if (isCliEntry(import.meta.url)) {
   await buildMarketChartsBundle()
+  await buildTemplatePreviewsBundle()
   await buildClientBundle()
 }

@@ -271,11 +271,13 @@ async function bundleIifeForIdentifierScan(entryOptions) {
   return res.outputFiles[0].text
 }
 
-test('client production bundle and lazy charts chunk have zero unbound global identifiers and catch split ReferenceError regressions', async () => {
+test('client production bundle and lazy chunks have zero unbound global identifiers and catch split ReferenceError regressions', async () => {
   const prodBundle = await bundleIifeForIdentifierScan({ entryPoints: [join(ROOT, 'client', 'index.jsx')] })
   assert.deepEqual(extractFreeIdentifiers(prodBundle), [])
   const chartsBundle = await bundleIifeForIdentifierScan({ entryPoints: [join(ROOT, 'client', 'market-charts.jsx')] })
   assert.deepEqual(extractFreeIdentifiers(chartsBundle), [])
+  const previewsBundle = await bundleIifeForIdentifierScan({ entryPoints: [join(ROOT, 'client', 'template-gallery-previews.json')] })
+  assert.deepEqual(extractFreeIdentifiers(previewsBundle), [])
 
   const brokenBundle = await bundleIifeForIdentifierScan({
     stdin: {
@@ -354,6 +356,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     export function useCallback(fn, deps) { return useMemo(() => fn, deps); }
     export function useEffect() { cursor++; }
     export function useLayoutEffect() { cursor++; }
+    export function useImperativeHandle() { cursor++; }
     export function useId() { const slots = getSlots(); const i = cursor++; slots[i] = slots[i] || ('id-' + i); return slots[i]; }
     export function useContext(ctx) { return ctx?._currentValue ?? ctx?.defaultValue ?? undefined; }
     export function useSyncExternalStore(_sub, getSnap) { return getSnap(); }
@@ -370,7 +373,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       return { type, props: { ...(props || {}), ...(flat !== undefined ? { children: flat } : {}) } };
     }
     export default {
-      useState, useReducer, useRef, useMemo, useCallback, useEffect, useLayoutEffect,
+      useState, useReducer, useRef, useMemo, useCallback, useEffect, useLayoutEffect, useImperativeHandle,
       useId, useContext, useSyncExternalStore, createContext, memo, forwardRef,
       Fragment, isValidElement, createElement,
     };
@@ -409,9 +412,10 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       import JobsSpotlightDeck from ${JSON.stringify(join(ROOT, 'client', 'JobsSpotlightDeck.jsx'))};
       import { AnnotatedJd } from ${JSON.stringify(join(ROOT, 'client', 'JobJdWorkbench.jsx'))};
       import MarketInsights from ${JSON.stringify(join(ROOT, 'client', 'MarketInsights.jsx'))};
+      import LocalTemplatePaper from ${JSON.stringify(join(ROOT, 'client', 'LocalTemplatePaper.jsx'))};
       import { I18nProvider } from ${JSON.stringify(join(ROOT, 'client', 'i18n.jsx'))};
       import * as ReactShim from 'react';
-      export { apply, Evidence, LibrarySheet, Jobs, JobCard, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, I18nProvider, ReactShim };
+      export { apply, Evidence, LibrarySheet, Jobs, JobCard, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, LocalTemplatePaper, I18nProvider, ReactShim };
     `
 
     await esbuild({
@@ -456,7 +460,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     setGlobal('sessionStorage', { getItem: () => null, setItem() {}, removeItem() {} })
     setGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} })
 
-    const { apply, Evidence, LibrarySheet, Jobs, JobCard, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, I18nProvider, ReactShim } = await import(tempOut)
+    const { apply, Evidence, LibrarySheet, Jobs, JobCard, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, LocalTemplatePaper, I18nProvider, ReactShim } = await import(tempOut)
 
     const renderTree = (el, keyPath = '0') => {
       if (!el || typeof el !== 'object') return el
@@ -1448,6 +1452,26 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     cautionBtn.props.onClick({ stopPropagation() {} })
     const skipTreeAfter = renderSkipCard()
     assert.equal(findAll(skipTreeAfter, n => n.type === 'article' && String(n.props?.className || '').includes('is-score-open')).length, 1, 'Clicking caution chip opens MatchScoreBadge popover')
+
+    // LocalTemplatePaper keeps gallery preview thumbnails lazy (skeletons until stripOpen resolves previews)
+    ReactShim.__reset()
+    const paperTree = renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: LocalTemplatePaper,
+          props: {
+            title: 'Test Resume',
+            text: '# Test\n- Bullet',
+            templates: [{ id: 'onyx', columns: 1, defaultAccent: '#18181b' }],
+            template: 'onyx',
+            onSelectTemplate: () => {},
+          },
+        },
+      },
+    })
+    assert.equal(findAll(paperTree, n => n.type === 'img').length, 0, 'LocalTemplatePaper must not render broken <img> before template previews chunk resolves')
+    assert.ok(findAll(paperTree, n => n.props?.className === 'ca-mini-paper-skeleton').length >= 1, 'LocalTemplatePaper renders skeleton placeholder inside .ca-strip-thumb before chunk resolves')
   } finally {
     for (const key of globalKeys) {
       if (savedDescriptors[key]) Object.defineProperty(globalThis, key, savedDescriptors[key])

@@ -1,6 +1,5 @@
 import React from 'react'
 import { Button, SegmentedControl, useDismissOnOutsidePointer, useModalLayer } from '@deepseek-ai/dsh-client-ui-primitives'
-import templatePreviews from './template-gallery-previews.json'
 import {
   accentToThumbFilter, normalizeResumeStyle, RESUME_ACCENT_SWATCHES, templateDisplayName,
 } from '../src/resume-style.mjs'
@@ -183,6 +182,23 @@ function AppearancePopover({ anchorRef, effectiveStyle, hasCustomStyle, onStyleC
   </div>
 }
 
+let cachedTemplatePreviewsPromise = null
+function loadTemplatePreviewsChunk() {
+  if (typeof __dshAsyncRequire === 'function') {
+    if (!cachedTemplatePreviewsPromise) {
+      cachedTemplatePreviewsPromise = __dshAsyncRequire('./client.template-previews.js').catch(err => {
+        cachedTemplatePreviewsPromise = null
+        throw err
+      })
+    }
+    return cachedTemplatePreviewsPromise
+  }
+  if (typeof globalThis !== 'undefined' && typeof globalThis.__NIUMA_LOAD_TEMPLATE_PREVIEWS__ === 'function') {
+    return globalThis.__NIUMA_LOAD_TEMPLATE_PREVIEWS__()
+  }
+  return Promise.resolve(null)
+}
+
 export default function LocalTemplatePaper({
   title, text, templates, beforeExport, playing, previewingUnapplied = false,
   resumeId, pdfSupported = false, retainedHtml, onRenderHtml,
@@ -203,6 +219,17 @@ export default function LocalTemplatePaper({
   React.useEffect(() => subscribeProfileChange(() => {
     setStripOpen(readProfileLocal('templateStripOpen') === '1')
   }), [])
+  const [templatePreviews, setTemplatePreviews] = React.useState(null)
+  React.useEffect(() => {
+    if (!stripOpen || templatePreviews) return undefined
+    let cancelled = false
+    void loadTemplatePreviewsChunk().then(mod => {
+      if (cancelled) return
+      const map = mod?.default && typeof mod.default === 'object' ? mod.default : mod
+      if (map && typeof map === 'object') setTemplatePreviews(map)
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [stripOpen, templatePreviews])
   const [fitPage, setFitPage] = React.useState(true)
   const [zoomed, setZoomed] = React.useState(false)
   const [styleOpen, setStyleOpen] = React.useState(false)
@@ -596,8 +623,18 @@ export default function LocalTemplatePaper({
                   }
                 }}>
                 <span className="ca-strip-thumb">
-                  <img src={templatePreviews[item.id]} alt="" width="240" height="339" loading="lazy" draggable="false"
-                    style={{ filter: accentToThumbFilter(thumbHex) }} />
+                  {templatePreviews?.[item.id]
+                    ? <img src={templatePreviews[item.id]} alt="" width="240" height="339" loading="lazy" draggable="false"
+                        style={{ filter: accentToThumbFilter(thumbHex) }} />
+                    : <span className="ca-mini-paper-placeholder" aria-hidden="true">
+                        <span className="ca-mini-paper-skeleton">
+                          <span className="is-head" />
+                          <span className="is-sub" />
+                          <span />
+                          <span className="is-med" />
+                          <span className="is-short" />
+                        </span>
+                      </span>}
                   {active && <span className="ca-strip-check" aria-hidden="true">✓</span>}
                 </span>
                 <span className="ca-strip-label">

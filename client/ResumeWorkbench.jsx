@@ -24,7 +24,7 @@ import ResumeGraphModal from './ResumeGraphModal.jsx'
 import VersionMenu from './ResumeVersionMenu.jsx'
 import { Evidence, Icon, LibrarySheet, ResumeForm } from './ResumeLibrary.jsx'
 import { EditorialDiff, EditorialReviewCard, EditorialReviewRow, GapsPanel, NativeProposalReview } from './EditorialReview.jsx'
-import { API_BASE as BASE, displayResume, list, readableDate, request, sourceLabel, stripBulletPrefix, stripMarkdownInline } from './shared.js'
+import { API_BASE as BASE, displayResume, list, readableDate, request, sourceLabel, stripBulletPrefix } from './shared.js'
 import { applyResumeConversation, applyTailoredSelection } from '../src/resume-apply.mjs'
 import {
   applyReviewDecisions, attachStagedReviewProvenance, buildUnifiedPlaybackSteps, computeNativeProposalPreviewText,
@@ -85,46 +85,11 @@ function writeVersionAppearance(id, template, style, opts) {
   } catch {}
 }
 
-function buildStarterMarkdown({ name, role, highlights, skills, locale }) {
-  const isEn = locale === 'en'
-  const cleanName = String(name || '').trim() || (isEn ? 'My Resume' : '个人简历')
-  const cleanRole = String(role || '').trim()
-  const rawLines = String(highlights || '').replace(/\r\n?/gu, '\n').split('\n').map(l => l.trim()).filter(Boolean)
-  const bullets = rawLines.length
-    ? rawLines.map(l => /^[-*+•]\s+/u.test(l) ? `- ${l.replace(/^[-*+•]\s+/u, '')}` : `- ${l}`)
-    : [isEn ? '- Key project and delivery highlight (click to edit or ask AI to refine).' : '- 在此补充一段核心项目与量化成果（可直接编辑，或在下方与 AI 对话润色）。']
-  const cleanSkills = String(skills || '').trim()
-  const parts = [`# ${cleanName}`]
-  if (cleanRole) parts.push(`_${cleanRole}_`)
-  parts.push('')
-  parts.push(isEn ? '## Experience & Projects' : '## 核心工作与项目经历')
-  if (cleanRole) parts.push(`### ${cleanRole}`)
-  parts.push(...bullets)
-  if (cleanSkills) {
-    parts.push('')
-    parts.push(isEn ? '## Core Skills' : '## 核心技能')
-    parts.push(`- ${cleanSkills}`)
-  }
-  return `${parts.join('\n')}\n`
-}
-
 function buildBlankResumeMarkdown(locale) {
   if (locale === 'en') {
     return '# Your Name\n_Target Role · City · Email_\n\n## Summary\n\n## Experience\n\n## Projects\n\n## Education\n\n## Skills\n'
   }
   return '# 你的姓名\n_求职方向 · 城市 · 联系方式_\n\n## 个人简介\n\n## 工作经历\n\n## 项目经历\n\n## 教育背景\n\n## 核心技能\n'
-}
-
-const ROLE_WORD_RE = /(?:engineer|infra|ai|ml|product|manager|design|stack|backend|frontend|data|ops|后端|前端|全栈|算法|产品|架构|开发|经理|运营|设计|工程|平台)/iu
-
-function parseIdentityInput(raw) {
-  const clean = String(raw || '').trim()
-  if (!clean) return { name: '', role: '' }
-  const parts = clean.split(/[，,\n]+/u).map(s => s.trim()).filter(Boolean)
-  if (parts.length >= 2 && parts[0].length <= 16 && !ROLE_WORD_RE.test(parts[0])) {
-    return { name: parts[0].slice(0, 60), role: parts.slice(1).join(' · ').slice(0, 120) }
-  }
-  return { name: '', role: clean.slice(0, 120) }
 }
 
 function readLocalDraft(id, expectedBase, opts) {

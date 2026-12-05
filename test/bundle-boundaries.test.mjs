@@ -19,7 +19,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { build as esbuild } from 'esbuild'
-import { buildClientBundle, buildMarketChartsBundle } from '../build.mjs'
+import { buildClientBundle, buildMarketChartsBundle, buildTemplatePreviewsBundle } from '../build.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const APPROVED_EXTERNALS = new Set([
@@ -46,10 +46,12 @@ const FORBIDDEN_SERVER_MODULES = new Set([
 const FORBIDDEN_HOST_GLOB = /^src\/host(?:-[^/]+)?\.mjs$/
 const RESOLVE_EXTENSIONS = ['', '.js', '.jsx', '.mjs', '.json', '.svg']
 
-const MAX_CLIENT_RAW_BYTES = 2_100_000
-const MAX_CLIENT_GZIP_BYTES = 660_000
+const MAX_CLIENT_RAW_BYTES = 1_980_000
+const MAX_CLIENT_GZIP_BYTES = 600_000
 const MAX_CHARTS_RAW_BYTES = 700_000
 const MAX_CHARTS_GZIP_BYTES = 240_000
+const MAX_PREVIEWS_RAW_BYTES = 200_000
+const MAX_PREVIEWS_GZIP_BYTES = 160_000
 
 function resolveLocalModule(specifier, resolveDir) {
   const base = isAbsolute(specifier) ? specifier : resolve(resolveDir, specifier)
@@ -172,10 +174,15 @@ test('client/index.jsx pre-tree-shake static import cone isolates browser module
   assert.equal(cone.reachableFiles.includes('src/resume-conversation.mjs'), false)
   assert.equal(cone.reachableFiles.includes('src/watch.mjs'), false)
   assert.equal(cone.reachableFiles.includes('src/resume-fact-guard.mjs'), false)
+  assert.equal(cone.reachableFiles.includes('client/template-gallery-previews.json'), false, 'template-gallery-previews.json must be lazy-loaded, not eagerly bundled in client/index.jsx')
 
   const chartsCone = await scanImportCone({ entryPoints: [join(ROOT, 'client', 'market-charts.jsx')] })
   assertCleanClientCone(chartsCone, 'client/market-charts.jsx')
   assert.ok(chartsCone.reachableFiles.includes('vendor/echarts/echarts.bundle.mjs'))
+
+  const previewsCone = await scanImportCone({ entryPoints: [join(ROOT, 'client', 'template-gallery-previews.json')] })
+  assertCleanClientCone(previewsCone, 'client/template-gallery-previews.json')
+  assert.deepEqual(previewsCone.reachableFiles, ['client/template-gallery-previews.json'])
 })
 
 test('negative regressions: pre-tree-shake import cone catches Node built-ins, server modules, and unapproved packages', async () => {
@@ -297,5 +304,27 @@ test('dist/client.js respects dual raw/gzip ceilings and matches fresh build byt
     Buffer.compare(chartsBytes, rebuiltChartsBytes),
     0,
     'dist/client.market-charts.js is out of sync with client/market-charts.jsx; run `npm run build`',
+  )
+
+  const previewsDistFile = join(ROOT, 'dist', 'client.template-previews.js')
+  assert.ok(existsSync(previewsDistFile), 'Missing dist/client.template-previews.js; run `npm run build` before running tests.')
+  const previewsBytes = await readFile(previewsDistFile)
+  assert.ok(previewsBytes.length > 0, 'dist/client.template-previews.js must not be empty')
+  assert.ok(
+    previewsBytes.length <= MAX_PREVIEWS_RAW_BYTES,
+    `dist/client.template-previews.js raw size ${previewsBytes.length} exceeds ${MAX_PREVIEWS_RAW_BYTES} bytes`,
+  )
+  const previewsGzipBytes = gzipSync(previewsBytes, { level: 9 })
+  assert.ok(
+    previewsGzipBytes.length <= MAX_PREVIEWS_GZIP_BYTES,
+    `dist/client.template-previews.js gzip-9 size ${previewsGzipBytes.length} exceeds ${MAX_PREVIEWS_GZIP_BYTES} bytes`,
+  )
+  const rebuiltPreviewsPath = join(scratchDir, 'client.template-previews.js')
+  await buildTemplatePreviewsBundle({ outfile: rebuiltPreviewsPath })
+  const rebuiltPreviewsBytes = await readFile(rebuiltPreviewsPath)
+  assert.equal(
+    Buffer.compare(previewsBytes, rebuiltPreviewsBytes),
+    0,
+    'dist/client.template-previews.js is out of sync with client/template-gallery-previews.json; run `npm run build`',
   )
 })

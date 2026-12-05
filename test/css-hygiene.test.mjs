@@ -296,9 +296,13 @@ export function findOrphanCaClasses(css, prodCode, dynamicPrefixes = DYNAMIC_CLA
 }
 
 async function readProdCode() {
-  // Scan both the main client bundle and the lazy ECharts chunk (CSS stubbed out) plus server modules
+  // Scan the main client bundle and lazy chunks (CSS stubbed out) plus server modules
   // so unreferenced dead components in client/*.jsx cannot hide orphaned CSS rules.
-  const bundleSpecs = [join(ROOT, 'client', 'index.jsx'), join(ROOT, 'client', 'market-charts.jsx')]
+  const bundleSpecs = [
+    join(ROOT, 'client', 'index.jsx'),
+    join(ROOT, 'client', 'market-charts.jsx'),
+    join(ROOT, 'client', 'template-gallery-previews.json'),
+  ]
   const parts = []
   for (const entry of bundleSpecs) {
     const bundleResult = await esbuild({
