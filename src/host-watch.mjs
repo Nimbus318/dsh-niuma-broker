@@ -540,9 +540,11 @@ export function createHostWatch(deps) {
         let boardConfigFresh = true
         const loc = activeLocale()
         let snapshotResumeText = ''
+        let snapshotBasisResume = null
         let snapshotCurrentModel = ''
         if (runBoardScan && board.status === 'fulfilled' && (board.value.opportunities?.length ?? 0) > 0) {
           const primaryResume = core ? resumeFor(core.resumes, undefined, core.defaultMasterTrackId) : null
+          snapshotBasisResume = primaryResume
           snapshotResumeText = primaryResume
             ? (await store.exportResume(primaryResume.id).catch(() => '')).slice(0, 4500)
             : ''
@@ -599,6 +601,7 @@ export function createHostWatch(deps) {
                   history: next.marketHistory ?? [],
                   scope: 'target',
                   locale: loc,
+                  basisResume: snapshotBasisResume,
                 })
                 const allSnap = analyzeMarketCorpus({
                   opportunities: enriched,
@@ -615,6 +618,7 @@ export function createHostWatch(deps) {
                   history: next.marketHistory ?? [],
                   scope: 'all',
                   locale: loc,
+                  basisResume: snapshotBasisResume,
                 })
                 let hist = recordMarketHistorySnapshot(next.marketHistory ?? [], targetSnap, nowIso)
                 hist = recordMarketHistorySnapshot(hist, allSnap, nowIso)

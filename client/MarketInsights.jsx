@@ -1107,23 +1107,24 @@ export default function MarketInsights({
             </div>
           )}
 
-          {/* Genuine AI Synthesis Brief — Signature Intelligence Surface + Silky Asymmetric Drawer */}
+          {/* Editorial Receipt Brief — Printed Dossier Ledger + Silky Unroll Drawer */}
           {(() => {
             const reportTrends = list(activeReport?.hotTrends).slice(0, 3)
             const reportGaps = list(activeReport?.personalAlignment?.gaps).slice(0, 2)
             const hasAiDetails = Boolean(activeReport && (activeReport.marketSummary || reportTrends.length > 0 || reportGaps.length > 0))
             const hasBothZones = reportTrends.length > 0 && reportGaps.length > 0
+            const stampText = activeReport?.generatedAt ? readableDate(activeReport.generatedAt, config.timezone, locale) : ''
             return (
               <div className={`ca-ins-ai-brief${activeReport ? ' is-ready' : ''}${aiExpanded && hasAiDetails ? ' is-expanded' : ''}`}>
                 <div className="ca-ins-ai-brief-head">
                   <div className="ca-ins-ai-brief-title">
                     <span className={`ca-ins-source-badge ${activeReport ? 'is-ai' : 'is-rule'}`}>
-                      {activeReport && <span className="ca-ins-ai-dot" aria-hidden="true" />}
                       {activeReport ? t('insights.aiBriefBadge') : t('insights.ruleFallbackBadge')}
                     </span>
-                    {activeReport?.generatedAt && (
-                      <span className="ca-ins-ai-time">{readableDate(activeReport.generatedAt, config.timezone, locale)}</span>
+                    {pulseOpenCount > 0 && (
+                      <span className="ca-ins-ai-time">· {isEn ? `${pulseOpenCount} roles / ${totalCompaniesCount} cos` : `${pulseOpenCount} 岗 / ${totalCompaniesCount} 家`}</span>
                     )}
+                    {stampText && <span className="ca-ins-ai-time">· {stampText}</span>}
                   </div>
                   <div className="ca-ins-ai-brief-actions">
                     {hasAiDetails && (
@@ -1133,7 +1134,7 @@ export default function MarketInsights({
                         aria-expanded={aiExpanded}
                         onClick={() => setAiExpanded(v => !v)}
                       >
-                        <span>{aiExpanded ? (isEn ? 'Hide brief' : '收起要点') : (isEn ? 'Full brief' : '展开要点')}</span>
+                        <span>{aiExpanded ? (isEn ? 'Fold slip' : '收起要点') : (isEn ? 'Unfold slip' : '展开要点')}</span>
                         <svg className="ca-ins-ai-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
                           <path d="M2.5 4.25L6 7.75L9.5 4.25" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                         </svg>
@@ -1161,7 +1162,7 @@ export default function MarketInsights({
                         <div className="ca-ins-ai-drawer-inner">
                           {activeReport.marketSummary && (
                             <div className="ca-ins-ai-quote" data-ai-stagger="1">
-                              <span className="ca-ins-ai-kicker">{isEn ? 'Market Pulse' : '市场观察'}</span>
+                              <span className="ca-ins-ai-kicker">{isEn ? 'PULSE' : '市场观察'}</span>
                               <p>{activeReport.marketSummary}</p>
                             </div>
                           )}
@@ -1169,33 +1170,38 @@ export default function MarketInsights({
                             <div className={`ca-ins-ai-columns${hasBothZones ? '' : ' is-single'}`}>
                               {reportTrends.length > 0 && (
                                 <div className="ca-ins-ai-col" data-ai-stagger="2">
-                                  <span className="ca-ins-ai-kicker">{isEn ? 'Hot Tracks' : '市场风向'}</span>
+                                  <div className="ca-ins-rcpt-sec">
+                                    <span className="ca-ins-ai-kicker">{isEn ? 'TRACKS' : '市场风向'}</span>
+                                    <span className="ca-ins-ai-idx">0{reportTrends.length}</span>
+                                  </div>
                                   <div className="ca-ins-ai-stack">
                                     {reportTrends.map((tr, i) => (
                                       <div key={i} className="ca-ins-ai-trend-item">
-                                        <div className="ca-ins-ai-item-head">
-                                          <span className="ca-ins-ai-idx">0{i + 1}</span>
-                                          <strong>{tr.title}</strong>
-                                          <span className={`ca-ins-ai-heat is-${tr.heat === 'surging' ? 'surging' : 'hot'}`}>
-                                            {tr.heat === 'surging' ? (isEn ? 'Surging' : '起量') : (isEn ? 'Active' : '热门')}
-                                          </span>
-                                        </div>
-                                        <p>{tr.signal}</p>
-                                        {list(tr.skills).length > 0 && (
-                                          <div className="ca-ins-ai-chips">
-                                            {list(tr.skills).slice(0, 3).map(sk => (
-                                              <button
-                                                key={sk}
-                                                type="button"
-                                                tabIndex={aiExpanded ? 0 : -1}
-                                                className="ca-ins-ai-skill-chip"
-                                                onClick={() => jumpToTermJobs(sk)}
-                                              >
-                                                {sk}
-                                              </button>
-                                            ))}
+                                        <span className="ca-ins-ai-idx">0{i + 1}</span>
+                                        <div className="ca-ins-rcpt-main">
+                                          <div className="ca-ins-ai-item-head">
+                                            <strong>{tr.title}</strong>
                                           </div>
-                                        )}
+                                          <p>{tr.signal}</p>
+                                          {list(tr.skills).length > 0 && (
+                                            <div className="ca-ins-ai-chips">
+                                              {list(tr.skills).slice(0, 3).map(sk => (
+                                                <button
+                                                  key={sk}
+                                                  type="button"
+                                                  tabIndex={aiExpanded ? 0 : -1}
+                                                  className="ca-ins-ai-skill-chip"
+                                                  onClick={() => jumpToTermJobs(sk)}
+                                                >
+                                                  {sk}
+                                                </button>
+                                              ))}
+                                            </div>
+                                          )}
+                                        </div>
+                                        <span className={`ca-ins-ai-heat is-${tr.heat === 'surging' ? 'surging' : 'hot'}`}>
+                                          {tr.heat === 'surging' ? (isEn ? 'SURGE' : '起量') : (isEn ? 'ACTIVE' : '热门')}
+                                        </span>
                                       </div>
                                     ))}
                                   </div>
@@ -1203,20 +1209,26 @@ export default function MarketInsights({
                               )}
                               {reportGaps.length > 0 && (
                                 <div className="ca-ins-ai-col" data-ai-stagger="3">
-                                  <span className="ca-ins-ai-kicker is-gap">{isEn ? 'Priority Gaps' : '优先突破'}</span>
+                                  <div className="ca-ins-rcpt-sec">
+                                    <span className="ca-ins-ai-kicker is-gap">{isEn ? 'GAPS' : '优先突破'}</span>
+                                    <span className="ca-ins-ai-idx">0{reportGaps.length}</span>
+                                  </div>
                                   <div className="ca-ins-ai-stack">
                                     {reportGaps.map((g, i) => (
                                       <div key={`g-${i}`} className="ca-ins-ai-gap-item">
-                                        <div className="ca-ins-ai-item-head">
-                                          <strong>{g.skill}</strong>
-                                          <span className={`ca-ins-ai-heat ${g.priority === 'high' ? 'is-high' : 'is-med'}`}>
-                                            {g.priority === 'high' ? (isEn ? 'High' : '高优') : (isEn ? 'Focus' : '建议')}
-                                          </span>
+                                        <span className="ca-ins-ai-idx">A{i + 1}</span>
+                                        <div className="ca-ins-rcpt-main">
+                                          <div className="ca-ins-ai-item-head">
+                                            <strong>{g.skill}</strong>
+                                          </div>
+                                          <p>{g.why || g.howInCurrentJob}</p>
+                                          {g.why && g.howInCurrentJob && (
+                                            <span className="ca-ins-ai-action-tip">↳ {g.howInCurrentJob}</span>
+                                          )}
                                         </div>
-                                        <p>{g.why || g.howInCurrentJob}</p>
-                                        {g.why && g.howInCurrentJob && (
-                                          <span className="ca-ins-ai-action-tip">{g.howInCurrentJob}</span>
-                                        )}
+                                        <span className={`ca-ins-ai-heat ${g.priority === 'high' ? 'is-high' : 'is-med'}`}>
+                                          {g.priority === 'high' ? (isEn ? 'HIGH' : '高优') : (isEn ? 'NEXT' : '建议')}
+                                        </span>
                                       </div>
                                     ))}
                                   </div>
@@ -1224,6 +1236,10 @@ export default function MarketInsights({
                               )}
                             </div>
                           )}
+                          <div className="ca-ins-rcpt-foot" data-ai-stagger="3">
+                            <span>{scope === 'target' ? (isEn ? 'SCOPE · TARGET' : '口径 · 对口岗位') : (isEn ? 'SCOPE · ALL' : '口径 · 全部在招')}</span>
+                            <span>{pulseOpenCount > 0 ? `${pulseOpenCount} / ${totalCompaniesCount}` : ''}{stampText ? ` · ${stampText}` : ''}</span>
+                          </div>
                         </div>
                       </div>
                     )}

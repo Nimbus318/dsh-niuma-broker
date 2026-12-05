@@ -45,7 +45,10 @@ function compilePatterns(terms) {
     if (term instanceof RegExp) return term
     const clean = String(term || '').trim()
     if (/[\u4e00-\u9fff]/u.test(clean)) {
-      return new RegExp(clean.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'iu')
+      const escaped = clean
+        .replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+        .replace(/\s+/gu, '\\s*')
+      return new RegExp(escaped, 'iu')
     }
     return boundaryAscii(clean)
   })
@@ -503,7 +506,7 @@ const ROLE_CLUSTERS = [
     shortZh: 'Agent 平台',
     en: 'Agent & AI Platform',
     shortEn: 'Agent',
-    titleTerms: ['AI Agent', 'AI 智能体', '智能体', 'Multi-Agent', '多智能体', 'Agent 平台', 'Agentic', 'MCP', 'Copilot', 'AI 平台', 'AI平台', 'AI Platform', 'AI 应用平台'],
+    titleTerms: ['AI Agent', 'AI 智能体', '智能体', 'Multi-Agent', '多智能体', 'Agent 平台', 'Agent 运行环境', 'Agent 沙箱', 'Agent 安全', 'Agent 开发', 'Agent 工程', 'Agent 架构', 'Agent 框架', 'Agentic', 'MCP', 'Copilot', 'AI 平台', 'AI Platform', 'AI 应用平台'],
   },
   {
     id: 'inference_serving',
@@ -519,7 +522,7 @@ const ROLE_CLUSTERS = [
     shortZh: 'AI 算力',
     en: 'AI Infra & Compute Scheduling',
     shortEn: 'AI Infra',
-    titleTerms: ['AI Infra', 'AI基础设施', 'AI 基础设施', '算力', '集群调度', '调度系统', '训练框架', '训练平台', '分布式训练', '异构', 'GPU', 'HPC', 'Infra'],
+    titleTerms: ['AI Infra', 'ML Infra', 'AI 基础设施', '大模型基础设施', 'AI 算力', '算力', '集群调度', '调度系统', '编排调度', '资源调度', '智能调度', 'GPU 调度', 'K8s 调度', 'Kubernetes 调度', '训练框架', '训练平台', '分布式训练', '异构', 'GPU', 'HPC', 'Infra'],
   },
   {
     id: 'cloud_sandbox',
@@ -615,7 +618,7 @@ const ROLE_CLUSTERS = [
     shortZh: '游戏/策划',
     en: 'Game Dev & Design',
     shortEn: 'Games',
-    titleTerms: ['游戏', '策划', '引擎', 'Unity', 'Unreal', '图形', '战斗策划', '系统策划', '文案策划', 'Game'],
+    titleTerms: ['游戏', '策划', '游戏引擎', '图形引擎', '渲染引擎', '物理引擎', 'Unity', 'Unreal', '图形', '战斗策划', '系统策划', '文案策划', 'Game'],
   },
   {
     id: 'corporate_functions',
@@ -2233,13 +2236,16 @@ export function computeInsightsDefinitionKey({ scope = 'target', intent = null, 
     .slice(0, 16)
 }
 
-function findBaselineSnapshot(history, scope, nowMs, definitionKey = '') {
+function findBaselineSnapshot(history, scope, nowMs, definitionKey = '', intentKey = '') {
   const scoped = (Array.isArray(history) ? history : [])
     .filter(item => (
       item
       && item.methodVersion === INSIGHTS_METHOD_VERSION
       && (item.scope || 'target') === scope
-      && Boolean(definitionKey && item.definitionKey === definitionKey)
+      && Boolean(
+        (definitionKey && item.definitionKey === definitionKey)
+        || (intentKey && item.intentKey === intentKey),
+      )
       && Array.isArray(item.topSkills)
       && item.topSkills.length > 0
     ))
@@ -2386,29 +2392,45 @@ function buildAiTrendTracks(aiReport, cohortFeatures) {
     const skillTerms = [...new Set((Array.isArray(tr.skills) ? tr.skills : []).map(s => String(s || '').trim()))]
       .filter(s => s.length >= 2 && s.length <= 28)
     const semanticContext = `${title} ${signal} ${skillTerms.join(' ')}`
+    const compactNorm = s => String(s || '').toLowerCase().replace(/[\s/·・\-_]+/gu, '')
+    const compactSemantic = compactNorm(semanticContext)
     const matchedClusterIds = new Set()
-    const enrichedSkillPatterns = compilePatterns(skillTerms)
+    const explicitSkillPatterns = compilePatterns(skillTerms)
+    const enrichedSkillPatterns = [...explicitSkillPatterns]
+    const synonymTitlePatterns = []
     for (const cluster of ROLE_CLUSTERS) {
       const labelHits = [cluster.zh, cluster.en, cluster.shortZh, cluster.shortEn]
         .filter(Boolean)
-        .some(lbl => lbl.length >= 3 && semanticContext.toLowerCase().includes(lbl.toLowerCase()))
+        .some(lbl => {
+          const normLbl = compactNorm(lbl)
+          return normLbl.length >= 3 && compactSemantic.includes(normLbl)
+        })
       if (labelHits) {
         matchedClusterIds.add(cluster.id)
       }
     }
     if (matchedClusterIds.size === 0) {
+      const titleSkillQuery = `${title} ${skillTerms.join(' ')}`
+      const SYNONYM_SKILL_CATEGORIES = new Set(['ai_model', 'agent_app', 'infra_sys'])
       for (const spec of MARKET_SKILLS) {
-        if (spec.compiled.some(re => re.test(`${title} ${skillTerms.join(' ')}`))) {
+        if (!SYNONYM_SKILL_CATEGORIES.has(spec.category)) continue
+        if (spec.compiled.some(re => re.test(titleSkillQuery))) {
           enrichedSkillPatterns.push(...spec.compiled)
+          synonymTitlePatterns.push(...spec.compiled)
         }
       }
     }
-    if (titlePhrases.length === 0 && enrichedSkillPatterns.length === 0 && matchedClusterIds.size === 0) continue
+    const titleDirectPatterns = [
+      ...compilePatterns(titlePhrases),
+      ...explicitSkillPatterns,
+      ...synonymTitlePatterns,
+    ]
+    if (titleDirectPatterns.length === 0 && enrichedSkillPatterns.length === 0 && matchedClusterIds.size === 0) continue
     defs.push({
       id: `ai_trend:${i}`,
       label: title,
       shortLabel: compactSkillShortLabel(title),
-      titlePatterns: compilePatterns(titlePhrases),
+      titlePatterns: titleDirectPatterns,
       skillPatterns: enrichedSkillPatterns,
       clusterIds: matchedClusterIds,
       jobIds: [],
@@ -2747,7 +2769,7 @@ export function analyzeMarketCorpus({
   })
   const activeAiReport = aiReport && (!aiReport._intentKey || aiReport._intentKey === intentKey) ? aiReport : null
   const seniorSharePct = cohort.length > 0 ? Math.round((seniorCount / cohort.length) * 100) : 0
-  const { baseline, historyPoints } = findBaselineSnapshot(history, scope, nowMs, definitionKey)
+  const { baseline, historyPoints } = findBaselineSnapshot(history, scope, nowMs, definitionKey, intentKey)
   const canComputeDelta = Boolean(baseline && Number(baseline.jdCount ?? 0) >= MIN_MARKET_INSIGHT_JDS)
   const baselineSkillPct = new Map(
     (baseline?.topSkills ?? []).map(item => [item.id, Number(item.pct ?? 0)]),

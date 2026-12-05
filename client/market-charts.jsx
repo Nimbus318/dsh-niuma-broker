@@ -20,8 +20,9 @@ function readTokens(el) {
     subtle: val('--ca-subtle', isDark ? '#64748b' : '#9ca3af'),
     line: val('--ca-line', isDark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(15, 23, 42, 0.08)'),
     lineSubtle: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(15, 23, 42, 0.05)',
-    indigo: isDark ? '#7c86f5' : '#5e6ad2',
-    teal: isDark ? '#34d399' : '#0d9488',
+    indigo: isDark ? '#94a3b8' : '#475569',
+    accent: isDark ? '#38b2a6' : '#184e4a',
+    teal: isDark ? '#2dd4bf' : '#0d9488',
     amber: isDark ? '#fbbf24' : '#d97706',
     slateStroke: isDark ? '#94a3b8' : '#64748b',
     rose: isDark ? '#fb7185' : '#e11d48',
@@ -161,14 +162,14 @@ export function MarketTrendChart({
         showSymbol: validOpenCount <= 8,
         symbol: 'circle',
         symbolSize: 5,
-        lineStyle: { width: 2, color: tokens.indigo },
-        itemStyle: { color: tokens.indigo, borderColor: tokens.cardBg, borderWidth: 1.5 },
+        lineStyle: { width: 2, color: tokens.ink2 },
+        itemStyle: { color: tokens.ink2, borderColor: tokens.cardBg, borderWidth: 1.5 },
         areaStyle: {
           color: {
             type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
             colorStops: [
-              { offset: 0, color: tokens.isDark ? 'rgba(124, 134, 245, 0.24)' : 'rgba(94, 106, 210, 0.16)' },
-              { offset: 1, color: tokens.isDark ? 'rgba(124, 134, 245, 0.00)' : 'rgba(94, 106, 210, 0.00)' },
+              { offset: 0, color: tokens.isDark ? 'rgba(203, 213, 225, 0.14)' : 'rgba(15, 23, 42, 0.08)' },
+              { offset: 1, color: tokens.isDark ? 'rgba(203, 213, 225, 0.00)' : 'rgba(15, 23, 42, 0.00)' },
             ],
           },
         },
@@ -210,7 +211,7 @@ export function MarketTrendChart({
 
     return {
       animationDuration: 360,
-      color: showOpenLine ? [tokens.indigo, tokens.teal, tokens.rose] : [tokens.teal, tokens.rose],
+      color: showOpenLine ? [tokens.ink2, tokens.teal, tokens.rose] : [tokens.teal, tokens.rose],
       tooltip: {
         ...BASE_TOOLTIP(tokens),
         trigger: 'axis',
@@ -498,15 +499,15 @@ export function SkillQuadrantChart({
             ? tokens.amber
             : (hasResume ? tokens.indigo : tokens.slateStroke)
         const selectedFill = status === 'covered'
-          ? (tokens.isDark ? 'rgba(52, 211, 153, 0.42)' : 'rgba(13, 148, 136, 0.30)')
+          ? (tokens.isDark ? 'rgba(45, 212, 191, 0.42)' : 'rgba(13, 148, 136, 0.30)')
           : status === 'in_work_only'
             ? (tokens.isDark ? 'rgba(251, 191, 36, 0.46)' : 'rgba(217, 119, 6, 0.34)')
-            : (tokens.isDark ? 'rgba(124, 134, 245, 0.34)' : 'rgba(94, 106, 210, 0.24)')
+            : (tokens.isDark ? 'rgba(148, 163, 184, 0.34)' : 'rgba(71, 85, 105, 0.22)')
         const selectedHalo = status === 'covered'
           ? 'rgba(13, 148, 136, 0.38)'
           : status === 'in_work_only'
             ? 'rgba(217, 119, 6, 0.38)'
-            : 'rgba(94, 106, 210, 0.42)'
+            : 'rgba(71, 85, 105, 0.36)'
         return {
           value: [n.plotX, n.plotY, Number(r.companyCount || 1), r],
           name: n.labelText,
@@ -657,7 +658,7 @@ export function SkillQuadrantChart({
           },
           markArea: {
             silent: true,
-            itemStyle: { color: tokens.isDark ? 'rgba(124, 134, 245, 0.05)' : 'rgba(94, 106, 210, 0.035)' },
+            itemStyle: { color: tokens.isDark ? 'rgba(148, 163, 184, 0.05)' : 'rgba(15, 23, 42, 0.025)' },
             label: {
               show: true,
               position: 'insideTopRight',
@@ -730,8 +731,8 @@ export function CompanyTrackHeatmapChart({
   const buildOption = React.useCallback((tokens, isUpdate = false) => {
     const heightMax = Math.max(1, maxCount)
     const rangeColors = tokens.isDark
-      ? ['#171b23', '#232842', '#353e7a', '#4f46e5', '#6e7bf2']
-      : ['#f3f5f8', '#e6e9fc', '#c7cdf7', '#8994ea', '#5e6ad2']
+      ? ['#161a21', '#1a2a2a', '#214543', '#2c716c', '#43a39b']
+      : ['#f4f5f7', '#e6efed', '#c0dbd6', '#56978f', '#174d48']
 
     return {
       animationDuration: 300,
@@ -743,17 +744,21 @@ export function CompanyTrackHeatmapChart({
           const colIdx = Number(Array.isArray(val) ? val[0] : -1)
           const rowIdx = Number(Array.isArray(val) ? val[1] : -1)
           const cellObj = params?.data?.cell
-          const company = rowList[rowIdx]?.company || ''
+          const compObj = rowList[rowIdx]
+          const company = compObj?.company || ''
+          const compTotal = Number(compObj?.count || 0)
           const track = colList[colIdx]?.label || ''
           const count = cellObj?.count ?? (Array.isArray(val) ? val[2] : 0)
           const new7d = cellObj?.new7d ?? 0
           if (!company || !track) return ''
+          const sharePct = compTotal > 0 ? Math.round((Number(count || 0) / compTotal) * 100) : 0
           return [
             `<div style="font-weight:600;margin-bottom:4px;color:${tokens.ink}">${escapeHtml(company)} · ${escapeHtml(track)}</div>`,
-            `<div style="display:flex;justify-content:space-between;gap:14px"><span style="color:${tokens.muted}">${escapeHtml(isEn ? 'Open roles' : '在招')}</span><b>${Number(count || 0)}</b></div>`,
+            `<div style="display:flex;justify-content:space-between;gap:14px"><span style="color:${tokens.muted}">${escapeHtml(isEn ? 'Matching roles' : '该方向在招')}</span><b>${Number(count || 0)}</b></div>`,
+            compTotal > 0 ? `<div style="display:flex;justify-content:space-between;gap:14px"><span style="color:${tokens.muted}">${escapeHtml(isEn ? 'Company total' : '该公司总在招')}</span><span>${compTotal}${Number(count || 0) > 0 ? ` (${sharePct}%)` : ''}</span></div>` : '',
             new7d > 0 ? `<div style="display:flex;justify-content:space-between;gap:14px;color:${tokens.teal}"><span>${escapeHtml(isEn ? 'New 7d' : '近7天新开')}</span><b>+${Number(new7d)}</b></div>` : '',
             Number(count || 0) > 0
-              ? `<div style="color:${tokens.indigo};font-size:11px;margin-top:4px">${escapeHtml(isEn ? 'Click cell to open jobs' : '点击格子查看这批岗位')}</div>`
+              ? `<div style="color:${tokens.accent};font-size:11px;margin-top:4px">${escapeHtml(isEn ? 'Click cell to open jobs' : '点击格子查看这批岗位')}</div>`
               : '',
           ].filter(Boolean).join('')
         },
@@ -820,8 +825,8 @@ export function CompanyTrackHeatmapChart({
         },
         emphasis: {
           itemStyle: {
-            borderColor: tokens.indigo,
-            borderWidth: 2,
+            borderColor: tokens.ink,
+            borderWidth: 1.5,
           },
         },
       }],

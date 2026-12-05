@@ -2935,3 +2935,54 @@ test('real-world regressions: strip city/dept noise from matrix, skip metadata i
   assert.equal(aiRes.companyTrackMatrix.source, 'ai', 'Single-skill-hit AI trends should cleanly drive heatmap')
   assert.equal(aiRes.companyTrackMatrix.companies.length >= 3, true)
 })
+
+test('AI trend matching normalizes CJK/ASCII spaces, matches Agent/Sandbox titles, and avoids Volcano Engine game_dev false positives', () => {
+  const jobs = [
+    { id: 'bd-1', company: '字节跳动', title: '编排调度高级研发工程师（ML Infra方向）-基础技术', location: '北京', jd: '负责千卡集群资源编排调度与异构算力利用率优化。', firstSeenAt: '2026-12-01T08:00:00.000Z' },
+    { id: 'bd-2', company: '字节跳动', title: '大模型训练平台工程师-火山方舟', location: '北京', jd: '负责大模型训练平台架构与GPU集群调度稳定性建设。', firstSeenAt: '2026-12-01T08:00:00.000Z' },
+    { id: 'bd-3', company: '字节跳动', title: '产品技术架构师-火山引擎', location: '北京', jd: '负责火山引擎公有云平台架构规划与企业客户落地。', firstSeenAt: '2026-12-01T08:00:00.000Z' },
+    { id: 'bd-4', company: '字节跳动', title: 'Agent平台工程师-安全与风控', location: '北京', jd: '负责企业级Agent运行平台权限管控、容器隔离与稳定性建设。', firstSeenAt: '2026-12-01T08:00:00.000Z' },
+    { id: 'bd-5', company: '字节跳动', title: 'AI系统架构师（Env Sandbox方向）', location: '北京', jd: '负责云端沙箱环境架构、MicroVM隔离与安全逃逸防护。', firstSeenAt: '2026-12-01T08:00:00.000Z' },
+    { id: 'mx-1', company: 'MiniMax', title: '大模型推理引擎研发专家', location: '上海', jd: '负责vLLM推理框架、KV-Cache调度与Prefill/Decode分离性能优化。', firstSeenAt: '2026-12-01T08:00:00.000Z' },
+    { id: 'mx-2', company: 'MiniMax', title: 'Agent沙箱内核安全工程师', location: '上海', jd: '负责Agent运行环境安全隔离、seccomp过滤与逃逸防护。', firstSeenAt: '2026-12-01T08:00:00.000Z' },
+    { id: 'mt-1', company: '美团', title: 'Agent沙箱专家', location: '北京', jd: '负责Agent Sandbox生命周期管理、网络隔离与稳定性建设。', firstSeenAt: '2026-12-01T08:00:00.000Z' },
+  ]
+  const res = analyzeMarketCorpus({
+    opportunities: jobs,
+    allRawOpportunities: jobs,
+    scope: 'all',
+    locale: 'zh',
+    nowMs: Date.parse('2026-12-05T10:00:00.000Z'),
+    aiReport: {
+      hotTrends: [
+        { title: '异构算力与精细化调度', heat: 'hot', signal: '算力调度与AI基础设施78岗；强调硬件拓扑与资源效率。', skills: ['拓扑感知调度', '训推混部', '运筹优化'] },
+        { title: '推理服务性能与成本协同', heat: 'hot', signal: '推理引擎与模型服务72岗；关注批处理与资源效率。', skills: ['推理调度', 'KV-Cache', 'Prefill/Decode分离'] },
+        { title: 'Agent运行环境与安全隔离', heat: 'hot', signal: '美团招聘Agent沙箱专家；MiniMax强调内核隔离及逃逸防护。', skills: ['Agent Sandbox', 'MicroVM', 'seccomp'] },
+      ],
+    },
+  })
+  assert.equal(res.roleClusters.some(rc => rc.id === 'game_dev'), false, '火山引擎 / 推理引擎 must never match game_dev')
+  assert.equal(res.companyTrackMatrix.source, 'ai')
+  const t0 = res.companyTrackMatrix.tracks.find(t => t.label === '异构算力与精细化调度')
+  const t1 = res.companyTrackMatrix.tracks.find(t => t.label === '推理服务性能与成本协同')
+  const t2 = res.companyTrackMatrix.tracks.find(t => t.label === 'Agent运行环境与安全隔离')
+  assert.equal(t0?.count >= 2, true, `Expected space-free 算力调度与AI基础设施 signal to match ML Infra & training platform jobs, got ${t0?.count}`)
+  assert.equal(t1?.count >= 1, true, `Expected inference track to match, got ${t1?.count}`)
+  assert.equal(t2?.count >= 4, true, `Expected Agent/Sandbox track to match Agent平台 + Env Sandbox + Agent沙箱 roles, got ${t2?.count}`)
+
+  // History snapshots recorded without basisResume still match by intentKey when viewing with a resume
+  const intentKey = res.intentKey
+  const withHistory = analyzeMarketCorpus({
+    opportunities: jobs,
+    allRawOpportunities: jobs,
+    scope: 'all',
+    locale: 'zh',
+    nowMs: Date.parse('2026-12-05T10:00:00.000Z'),
+    basisResume: { id: 'resume-new-version', title: '基础简历' },
+    history: [
+      { methodVersion: 2, scope: 'all', dateKey: '2026-12-03', at: '2026-12-03T10:00:00.000Z', activeCount: 7, jdCount: 7, intentKey, definitionKey: 'other-resume-def', topSkills: [{ id: 'agent', pct: 30 }] },
+      { methodVersion: 2, scope: 'all', dateKey: '2026-12-04', at: '2026-12-04T10:00:00.000Z', activeCount: 8, jdCount: 8, intentKey, definitionKey: 'other-resume-def', topSkills: [{ id: 'agent', pct: 35 }] },
+    ],
+  })
+  assert.equal(withHistory.v3.trendMeta.openSnapshotCount >= 3, true, `Expected openSnapshotCount>=3 via intentKey parity, got ${withHistory.v3.trendMeta.openSnapshotCount}`)
+})
