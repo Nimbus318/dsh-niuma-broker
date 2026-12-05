@@ -488,16 +488,28 @@
   }
 }
 .ca-ins-dock-cell-hit {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 5px;
-  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   padding: 0;
   border: 0;
   background: transparent;
   text-align: left;
   cursor: pointer;
+}
+.ca-ins-dock-num-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  line-height: 1;
+}
+.ca-ins-pulse-num-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .ca-ins-dock-cell-head {
   display: flex;
@@ -934,11 +946,6 @@
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-}
-.ca-ins-skill-or-note {
-  margin: 0;
-  font-size: 11.5px;
-  color: var(--ins-teal);
 }
 .ca-ins-skill-quotes {
   display: flex;
@@ -1407,11 +1414,11 @@
     flex-direction: column;
     align-items: flex-start;
   }
-  .ca-ins-dock-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .ca-ins-dock-cell {
+    padding: 12px 13px;
   }
-  .ca-ins-dock-cell + .ca-ins-dock-cell {
-    border-left: 0;
+  .ca-ins-pulse-num {
+    font-size: 24px;
   }
   .ca-ins-skill-compact-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -1419,6 +1426,32 @@
   .ca-ins-city-callout {
     flex-direction: column;
     align-items: flex-start;
+  }
+}
+
+@container ca-page (max-width: 600px) {
+  .ca-ins-dock-cell {
+    padding: 10px 10px;
+    gap: 3px;
+  }
+  .ca-ins-dock-cell-head .ca-ins-sparkline {
+    display: none;
+  }
+  .ca-ins-pulse-label {
+    font-size: 11.2px;
+    white-space: nowrap;
+  }
+  .ca-ins-pulse-num {
+    font-size: 21px;
+  }
+  .ca-ins-pulse-sub,
+  .ca-ins-pulse-muted-btn {
+    font-size: 10.8px;
+  }
+  .ca-ins-pulse-pill {
+    height: 18px;
+    padding: 0 5px;
+    font-size: 10.2px;
   }
 }
 
@@ -1433,19 +1466,20 @@
     padding: 12px 13px;
     gap: 10px;
   }
-  .ca-ins-dock-metrics {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .ca-ins-dock-cell {
-    padding: 12px 13px;
-  }
-  .ca-ins-dock-cell + .ca-ins-dock-cell {
-    border-top: 0.5px solid var(--ins-border);
-  }
   .ca-ins-list-row.is-company,
   .ca-ins-list-row.is-city {
     grid-template-columns: minmax(82px, 102px) minmax(36px, 1fr) auto;
     gap: 8px;
+  }
+}
+
+@container ca-page (max-width: 340px) {
+  .ca-ins-dock-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ca-ins-dock-cell + .ca-ins-dock-cell {
+    border-left: 0;
+    border-top: 0.5px solid var(--ins-border);
   }
 }
 

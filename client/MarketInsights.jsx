@@ -1080,55 +1080,57 @@ export default function MarketInsights({
             </div>
           ) : (
             <div className="ca-ins-dock-metrics">
-              <div className="ca-ins-dock-cell">
-                <button type="button" className="ca-ins-dock-cell-hit" onClick={openTargetCohort}>
-                  <div className="ca-ins-dock-cell-head">
-                    <PatrolEmblem size={18} active />
+              <div
+                className="ca-ins-dock-cell"
+                title={(stats?.verifiedCount !== undefined || stats?.candidateCount !== undefined) && scope === 'target'
+                  ? t('insights.pulseRoleFitBreakdown', { verified: stats?.verifiedCount ?? 0, candidate: stats?.candidateCount ?? 0 })
+                  : undefined}
+              >
+                <div className="ca-ins-dock-cell-head">
+                  <button type="button" className="ca-ins-dock-cell-hit" onClick={openTargetCohort}>
+                    <PatrolEmblem size={16} active />
                     <span className="ca-ins-pulse-label">
                       {scope === 'target' ? t('insights.pulseTileTarget') : t('insights.pulseTileAll')}
                     </span>
-                    {showSparkline && (
-                      <Sparkline7d series={postSeed7dSeries} ariaLabel={t('insights.pulseSparklineAria')} />
-                    )}
-                  </div>
-                  <strong className="ca-ins-pulse-num">{pulseOpenCount.toLocaleString()}</strong>
-                  {(stats?.verifiedCount !== undefined || stats?.candidateCount !== undefined) && scope === 'target' && (
-                    <span className="ca-ins-pulse-sub">
-                      {t('insights.pulseRoleFitBreakdown', { verified: stats?.verifiedCount ?? 0, candidate: stats?.candidateCount ?? 0 })}
-                    </span>
+                  </button>
+                  {showSparkline && (
+                    <Sparkline7d series={postSeed7dSeries} ariaLabel={t('insights.pulseSparklineAria')} />
                   )}
-                </button>
-                <div className="ca-ins-pulse-meta-row">
-                  {openedPostSeed7d > 0 ? (
+                </div>
+                <div className="ca-ins-pulse-num-row">
+                  <button type="button" className="ca-ins-dock-num-btn" onClick={openTargetCohort}>
+                    <strong className="ca-ins-pulse-num">{pulseOpenCount.toLocaleString()}</strong>
+                  </button>
+                  {openedPostSeed7d > 0 && (
                     <button
                       type="button"
                       className="ca-ins-pulse-pill"
                       onClick={() => {
                         if (openedPostSeed7dIds.length > 0) jumpToTermJobs(t('insights.pulseNew7dPill', { count: openedPostSeed7d }), openedPostSeed7dIds)
-                        else onOpenJobs?.()
+                        else openTargetCohort()
                       }}
                     >
                       {t('insights.pulseNew7dPill', { count: openedPostSeed7d })}
                     </button>
-                  ) : isDay1SeedOnly ? (
-                    <span className="ca-ins-pulse-sub">{t('insights.pulseDay1Tag', { companies: totalCompaniesCount })}</span>
-                  ) : null}
+                  )}
+                </div>
+                <div className="ca-ins-pulse-meta-row">
+                  {pulseUnscreenedCount > 0 && (
+                    <span className="ca-ins-pulse-sub">{t('insights.pulseUnscreenedNote', { count: pulseUnscreenedCount })}</span>
+                  )}
                   {stale14dCount > 0 && (
                     <button
                       type="button"
                       className="ca-ins-pulse-muted-btn"
                       onClick={() => {
                         if (stale14dIds.length > 0) jumpToTermJobs(t('insights.pulseStale14d', { count: stale14dCount }), stale14dIds)
-                        else onOpenJobs?.()
+                        else openTargetCohort()
                       }}
                     >
                       {t('insights.pulseStale14d', { count: stale14dCount })}
                     </button>
                   )}
-                  {pulseUnscreenedCount > 0 && (
-                    <span className="ca-ins-pulse-sub">{t('insights.pulseUnscreenedNote', { count: pulseUnscreenedCount })}</span>
-                  )}
-                  {openedPostSeed7d === 0 && !isDay1SeedOnly && stale14dCount === 0 && pulseUnscreenedCount === 0 && (
+                  {pulseUnscreenedCount === 0 && stale14dCount === 0 && (
                     <span className="ca-ins-pulse-sub">{t('insights.pulseDay1Tag', { companies: totalCompaniesCount })}</span>
                   )}
                 </div>
@@ -1253,7 +1255,7 @@ export default function MarketInsights({
             <div className="ca-inline">
               <h4>{t('insights.trendChartTitle')}</h4>
               {(trendMeta?.openSnapshotCount ?? 0) < 2 && pulseOpenCount > 0 && (
-                <span className="ca-ins-subtle-badge">
+                <span className="ca-ins-subtle-badge" title={t('insights.trendOpenCurrentTip')}>
                   {t('insights.trendOpenCurrentBadge', { count: pulseOpenCount.toLocaleString() })}
                 </span>
               )}
@@ -1382,6 +1384,16 @@ export default function MarketInsights({
                             : (isEn ? 'AI: Baseline' : 'AI：基础要求')}
                       </span>
                     )}
+                    {selectedSkill.isOrGroup ? (
+                      <span className="ca-ins-subtle-badge">{t('insights.quadrantOrNote')}</span>
+                    ) : (selectedSkill.orSatisfiedCount ?? 0) > 0 && (
+                      <span
+                        className="ca-ins-subtle-badge"
+                        title={t('insights.quadrantOrPartialTip', { orCount: selectedSkill.orSatisfiedCount })}
+                      >
+                        {t('insights.quadrantOrPartialNote', { orCount: selectedSkill.orSatisfiedCount })}
+                      </span>
+                    )}
                   </div>
                   <div className="ca-ins-skill-detail-actions">
                     {selectedSkill.coverage === 'in_work_only' && hasShareableEvidence && renderChatBtn({
@@ -1420,13 +1432,6 @@ export default function MarketInsights({
                     </Button>
                   </div>
                 </div>
-                {selectedSkill.isOrGroup ? (
-                  <p className="ca-ins-skill-or-note">{t('insights.quadrantOrNote')}</p>
-                ) : (selectedSkill.orSatisfiedCount ?? 0) > 0 && (
-                  <p className="ca-ins-skill-or-note">
-                    {t('insights.quadrantOrPartialNote', { orCount: selectedSkill.orSatisfiedCount })}
-                  </p>
-                )}
                 {list(selectedSkill.sampleQuotes).length > 0 && (
                   <div className="ca-ins-skill-quotes">
                     {list(selectedSkill.sampleQuotes).slice(0, 1).map((q, idx) => (
