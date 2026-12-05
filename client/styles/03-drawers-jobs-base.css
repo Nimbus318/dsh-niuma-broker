@@ -758,12 +758,13 @@
 }
 .ca-job-card.is-dimmed {
   background: var(--ca-layer);
+  border-color: var(--ca-line-subtle);
 }
-.ca-job-card.is-dimmed .ca-jc-eyebrow,
-.ca-job-card.is-dimmed .ca-jc-title-row,
-.ca-job-card.is-dimmed .ca-jc-summary,
-.ca-job-card.is-dimmed .ca-jc-facts {
-  opacity: 0.58;
+.ca-job-card.is-dimmed .ca-jc-title-row h3 {
+  color: var(--ca-ink-2);
+}
+.ca-job-card.is-dimmed .ca-jc-reason-text {
+  color: var(--ca-muted);
 }
 .ca-job-card.is-resolved .ca-jc-reason-text {
   color: var(--ca-muted);
@@ -913,6 +914,16 @@
   border: 0.5px solid var(--ca-line-subtle);
   background: var(--ca-layer);
   color: var(--ca-muted);
+}
+button.ca-jc-fact-chip {
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  transition: background-color 120ms var(--ca-out), border-color 120ms var(--ca-out);
+}
+button.ca-jc-fact-chip.is-warn:hover {
+  background: rgba(217, 119, 6, 0.14);
+  border-color: rgba(217, 119, 6, 0.36);
 }
 .ca-jc-fact-chip.is-warn {
   background: rgba(217, 119, 6, 0.08);

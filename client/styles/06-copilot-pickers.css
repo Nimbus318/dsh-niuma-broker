@@ -824,12 +824,7 @@
   color: var(--ca-muted);
 }
 
-.ca-job-card.is-dimmed {
-  opacity: 0.62;
-}
-.ca-job-card.is-dimmed:hover {
-  opacity: 1;
-}
+/* Low-relevance cards stay clickable & legible via calm surface tone (avoid opacity stacking-context traps) */
 /* Full-width JD Editorial Briefing Header + Compact Controls + Settings Popover */
 .ca-jd-brief-head {
   display: flex;

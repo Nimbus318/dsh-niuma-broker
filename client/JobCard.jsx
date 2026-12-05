@@ -142,7 +142,7 @@ function shortenCardCaution(rawCaution = '') {
     .replace(/[。；;！!]+$/u, '')
     .trim()
   if (!clean) return ''
-  return clean.length > 14 ? `${clean.slice(0, 13)}…` : clean
+  return clean.length > 26 ? `${clean.slice(0, 25)}…` : clean
 }
 
 function buildCardFactChips({
@@ -508,13 +508,28 @@ export function JobCard({
           />
         )}
         {factChips.map(chip => (
-          <span
-            key={chip.key}
-            className={`ca-jc-fact-chip is-${chip.tone}`}
-            title={chip.title || undefined}
-          >
-            {chip.text}
-          </span>
+          chip.key === 'caution' && isEvaluated ? (
+            <button
+              key={chip.key}
+              type="button"
+              className={`ca-jc-fact-chip is-${chip.tone}`}
+              title={chip.title || undefined}
+              onClick={event => {
+                event.stopPropagation()
+                setScoreOpen(v => !v)
+              }}
+            >
+              {chip.text}
+            </button>
+          ) : (
+            <span
+              key={chip.key}
+              className={`ca-jc-fact-chip is-${chip.tone}`}
+              title={chip.title || undefined}
+            >
+              {chip.text}
+            </span>
+          )
         ))}
       </div>
 

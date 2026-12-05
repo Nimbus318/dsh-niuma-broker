@@ -1432,6 +1432,38 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.deepEqual(exploredFilters.at(-1)?.ids, ['1', '2', '3'], 'Clicking target KPI tile must filter to verified+candidate target IDs')
     const cityBars = findAll(tfTree, n => typeof n.props?.className === 'string' && n.props.className.includes('ca-ins-bar-fill'))
     assert.ok(cityBars.length >= 1, 'City Distribution rows must render proportional horizontal visual bars')
+
+    // Low-relevance (tier='skip') JobCard keeps caution chip clickable to toggle score breakdown popover without 13-char clipping
+    ReactShim.__reset()
+    const skipCardProps = {
+      item: {
+        id: 'skip-caution-1',
+        company: '快手',
+        title: '【快 Star】GPU 混部调度研发工程师',
+        location: '北京',
+        stage: 'discovered',
+        match: {
+          zone: 'rubric_v2',
+          tier: 'skip',
+          mode: 'llm',
+          reason: '方向对口，但招聘限定的毕业届次明确不符。',
+          caution: '岗位限定2027届，与社招背景明确不符',
+          rubric: { D: 3, E: 2, L: 0 },
+        },
+      },
+      config: {},
+      personalSync: {},
+      act: noopAct,
+      onSelect: () => {},
+    }
+    const renderSkipCard = () => renderTree({ type: I18nProvider, props: { children: { type: JobCard, props: skipCardProps } } })
+    const skipTreeBefore = renderSkipCard()
+    const cautionBtn = findAll(skipTreeBefore, n => n.type === 'button' && String(n.props?.className || '').includes('ca-jc-fact-chip'))[0]
+    assert.ok(cautionBtn, 'Evaluated caution chip must render as clickable button')
+    assert.equal(String(cautionBtn.props?.children || '').includes('与社招背景明确不符'), true, 'Caution text up to 26 chars should not clip prematurely at 13 chars')
+    cautionBtn.props.onClick({ stopPropagation() {} })
+    const skipTreeAfter = renderSkipCard()
+    assert.equal(findAll(skipTreeAfter, n => n.type === 'article' && String(n.props?.className || '').includes('is-score-open')).length, 1, 'Clicking caution chip opens MatchScoreBadge popover')
   } finally {
     for (const key of globalKeys) {
       if (savedDescriptors[key]) Object.defineProperty(globalThis, key, savedDescriptors[key])
