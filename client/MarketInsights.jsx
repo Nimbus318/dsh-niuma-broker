@@ -621,42 +621,49 @@ export default function MarketInsights({
     }
   }
 
+  const renderTicketStub = ({ meta = '', title, desc = '', actions, warm = false }) => (
+    <section className={`ca-ins-dock-footer${warm ? ' is-warm' : ''}`} aria-label={t('insights.nextActionAria')}>
+      <div className="ca-ins-dock-footer-copy">
+        <div className="ca-ins-stub-head">
+          <span className="ca-ins-dock-footer-kicker">{t('insights.nextActionLabel')}</span>
+          {meta && <span className="ca-ins-stub-meta">{meta}</span>}
+        </div>
+        <h3>{title}</h3>
+        {desc && <p>{desc}</p>}
+      </div>
+      <div className="ca-ins-dock-footer-actions">
+        <span className="ca-ins-stub-code" aria-hidden="true" />
+        <div className="ca-ins-stub-btns">{actions}</div>
+      </div>
+    </section>
+  )
+
   const renderNextActionCard = () => {
     if (nextAction.kind === 'ready_to_apply') return null
     if (pulseEvaluatedCount === 0 && nextAction.kind === 'need_eval') return null
 
     if (nextAction.kind === 'need_boards') {
-      return (
-        <section className="ca-ins-dock-footer" aria-label={t('insights.nextActionAria')}>
-          <div className="ca-ins-dock-footer-copy">
-            <span className="ca-ins-dock-footer-kicker">{t('insights.nextActionLabel')}</span>
-            <h3>{t('insights.emptyTitle')}</h3>
-            <p>{t('insights.emptyDesc')}</p>
-          </div>
-          <div className="ca-ins-dock-footer-actions">
-            <Button variant="primary" size="sm" onClick={() => onOpenJobs?.()}>
-              {t('insights.emptyGoJobs')}
-            </Button>
-          </div>
-        </section>
-      )
+      return renderTicketStub({
+        title: t('insights.emptyTitle'),
+        desc: t('insights.emptyDesc'),
+        actions: (
+          <Button variant="primary" size="sm" onClick={() => onOpenJobs?.()}>
+            {t('insights.emptyGoJobs')}
+          </Button>
+        ),
+      })
     }
 
     if (nextAction.kind === 'need_resume') {
-      return (
-        <section className="ca-ins-dock-footer" aria-label={t('insights.nextActionAria')}>
-          <div className="ca-ins-dock-footer-copy">
-            <span className="ca-ins-dock-footer-kicker">{t('insights.nextActionLabel')}</span>
-            <h3>{nextAction.resumeTooShort ? t('insights.nextResumeShortTitle') : t('insights.nextNoResumeTitle')}</h3>
-            <p>{nextAction.resumeTooShort ? t('insights.nextResumeShortDesc') : t('insights.nextNoResumeDesc')}</p>
-          </div>
-          <div className="ca-ins-dock-footer-actions">
-            <Button variant="primary" size="sm" onClick={() => onOpenResume?.()}>
-              {nextAction.resumeTooShort ? t('insights.editResumeBtn') : t('insights.goImportResumeBtn')}
-            </Button>
-          </div>
-        </section>
-      )
+      return renderTicketStub({
+        title: nextAction.resumeTooShort ? t('insights.nextResumeShortTitle') : t('insights.nextNoResumeTitle'),
+        desc: nextAction.resumeTooShort ? t('insights.nextResumeShortDesc') : t('insights.nextNoResumeDesc'),
+        actions: (
+          <Button variant="primary" size="sm" onClick={() => onOpenResume?.()}>
+            {nextAction.resumeTooShort ? t('insights.editResumeBtn') : t('insights.goImportResumeBtn')}
+          </Button>
+        ),
+      })
     }
 
     if (nextAction.kind === 'work_gem') {
@@ -679,14 +686,13 @@ export default function MarketInsights({
           sourceIds,
         })
       }
-      return (
-        <section className="ca-ins-dock-footer is-warm" aria-label={t('insights.nextActionAria')}>
-          <div className="ca-ins-dock-footer-copy">
-            <span className="ca-ins-dock-footer-kicker">{t('insights.nextActionLabel')}</span>
-            <h3>{t('insights.nextWorkGemTitle', { evidence: nextAction.evidenceTitle || nextAction.skillLabel })}</h3>
-            <p>{t('insights.nextWorkGemDesc', { count: nextAction.jobCount, skill: nextAction.skillLabel })}</p>
-          </div>
-          <div className="ca-ins-dock-footer-actions">
+      return renderTicketStub({
+        warm: true,
+        meta: nextAction.jobCount ? (isEn ? `${nextAction.jobCount} roles` : `${nextAction.jobCount} 岗`) : '',
+        title: t('insights.nextWorkGemTitle', { evidence: nextAction.evidenceTitle || nextAction.skillLabel }),
+        desc: t('insights.nextWorkGemDesc', { count: nextAction.jobCount, skill: nextAction.skillLabel }),
+        actions: (
+          <>
             {renderChatBtn({
               label: t('insights.weaveIntoResume'),
               variant: 'primary',
@@ -697,27 +703,28 @@ export default function MarketInsights({
                 {t('insights.viewMatchedJobs', { count: list(nextAction.jobIds).length })}
               </Button>
             )}
-          </div>
-        </section>
-      )
+          </>
+        ),
+      })
     }
 
     if (nextAction.kind === 'missing_proof') {
       if (nextAction.quoteText) {
-        return (
-          <section className="ca-ins-dock-footer is-warm" aria-label={t('insights.nextActionAria')}>
-            <div className="ca-ins-dock-footer-copy">
-              <span className="ca-ins-dock-footer-kicker">{t('insights.nextActionLabel')}</span>
-              <h3>{t('insights.nextMissingTitle', { count: nextAction.jobCount, quote: nextAction.quoteText })}</h3>
-              <p>{t('insights.nextMissingDesc', { companies: nextAction.companyCount || 1 })}</p>
-            </div>
-            <div className="ca-ins-dock-footer-actions">
+        const cleanQuote = String(nextAction.quoteText).replace(/^\s*(?:\d+\s*[.、)\]]|[-•·])\s*/u, '').trim()
+        const compCnt = nextAction.companyCount || 1
+        return renderTicketStub({
+          warm: true,
+          meta: isEn ? `${nextAction.jobCount} roles · ${compCnt} cos` : `${nextAction.jobCount} 岗 · ${compCnt} 家`,
+          title: t('insights.nextMissingTitle', { count: nextAction.jobCount, quote: cleanQuote || nextAction.quoteText }),
+          desc: t('insights.nextMissingDesc', { companies: compCnt }),
+          actions: (
+            <>
               {renderChatBtn({
                 label: t('insights.fillGapBtn'),
                 variant: 'primary',
                 onTrigger: () => dispatchInsightsChat({
                   prompt: buildGapStudyPrompt({
-                    skill: nextAction.quoteText,
+                    skill: cleanQuote || nextAction.quoteText,
                     count: nextAction.jobCount,
                     goal: displayGoal,
                     locale,
@@ -727,39 +734,33 @@ export default function MarketInsights({
                 }),
               })}
               {list(nextAction.jobIds).length > 0 && (
-                <Button variant="outline" size="sm" onClick={() => jumpToTermJobs(truncateChipLabel(nextAction.quoteText), nextAction.jobIds)}>
+                <Button variant="outline" size="sm" onClick={() => jumpToTermJobs(truncateChipLabel(cleanQuote || nextAction.quoteText), nextAction.jobIds)}>
                   {t('insights.viewMatchedJobs', { count: list(nextAction.jobIds).length })}
                 </Button>
               )}
-            </div>
-          </section>
-        )
+            </>
+          ),
+        })
       }
-      return (
-        <section className="ca-ins-dock-footer" aria-label={t('insights.nextActionAria')}>
-          <div className="ca-ins-dock-footer-copy">
-            <span className="ca-ins-dock-footer-kicker">{t('insights.nextActionLabel')}</span>
-            <h3>{t('insights.nextThinProofTitle', { count: nextAction.jobCount })}</h3>
-            <p>{t('insights.nextThinProofDesc')}</p>
-          </div>
-          <div className="ca-ins-dock-footer-actions">
-            <Button variant="primary" size="sm" onClick={() => jumpToTermJobs(t('insights.pulseMissingShort', { count: nextAction.jobCount }), nextAction.jobIds)}>
-              {t('insights.viewMatchedJobs', { count: nextAction.jobCount })}
-            </Button>
-          </div>
-        </section>
-      )
+      return renderTicketStub({
+        meta: nextAction.jobCount ? (isEn ? `${nextAction.jobCount} roles` : `${nextAction.jobCount} 岗`) : '',
+        title: t('insights.nextThinProofTitle', { count: nextAction.jobCount }),
+        desc: t('insights.nextThinProofDesc'),
+        actions: (
+          <Button variant="primary" size="sm" onClick={() => jumpToTermJobs(t('insights.pulseMissingShort', { count: nextAction.jobCount }), nextAction.jobIds)}>
+            {t('insights.viewMatchedJobs', { count: nextAction.jobCount })}
+          </Button>
+        ),
+      })
     }
 
     if (nextAction.kind === 'level_gap_focus') {
-      return (
-        <section className="ca-ins-dock-footer" aria-label={t('insights.nextActionAria')}>
-          <div className="ca-ins-dock-footer-copy">
-            <span className="ca-ins-dock-footer-kicker">{t('insights.nextActionLabel')}</span>
-            <h3>{t('insights.nextLevelGapTitle', { count: nextAction.jobCount })}</h3>
-            <p>{t('insights.nextLevelGapDesc')}</p>
-          </div>
-          <div className="ca-ins-dock-footer-actions">
+      return renderTicketStub({
+        meta: nextAction.jobCount ? (isEn ? `${nextAction.jobCount} roles` : `${nextAction.jobCount} 岗`) : '',
+        title: t('insights.nextLevelGapTitle', { count: nextAction.jobCount }),
+        desc: t('insights.nextLevelGapDesc'),
+        actions: (
+          <>
             {renderChatBtn({
               label: t('insights.recalibrateBtn'),
               variant: 'primary',
@@ -783,42 +784,34 @@ export default function MarketInsights({
             <Button variant="outline" size="sm" onClick={() => jumpToTermJobs(t('insights.pulseLevelShort', { count: nextAction.jobCount }), nextAction.jobIds)}>
               {t('insights.viewMatchedJobs', { count: nextAction.jobCount })}
             </Button>
-          </div>
-        </section>
-      )
+          </>
+        ),
+      })
     }
 
     if (nextAction.kind === 'new_fit_roles') {
-      return (
-        <section className="ca-ins-dock-footer" aria-label={t('insights.nextActionAria')}>
-          <div className="ca-ins-dock-footer-copy">
-            <span className="ca-ins-dock-footer-kicker">{t('insights.nextActionLabel')}</span>
-            <h3>{t('insights.nextNewFitTitle', { count: nextAction.jobCount })}</h3>
-            <p>{list(nextAction.companies).join(' · ') || t('insights.nextNewFitDesc', { companies: String(nextAction.companyCount || 1) })}</p>
-          </div>
-          <div className="ca-ins-dock-footer-actions">
-            <Button variant="primary" size="sm" onClick={() => jumpToTermJobs(t('insights.nextNewFitShort'), nextAction.jobIds)}>
-              {t('insights.viewMatchedJobs', { count: nextAction.jobCount })}
-            </Button>
-          </div>
-        </section>
-      )
+      const compCnt = nextAction.companyCount || 1
+      return renderTicketStub({
+        meta: isEn ? `${nextAction.jobCount} roles · ${compCnt} cos` : `${nextAction.jobCount} 岗 · ${compCnt} 家`,
+        title: t('insights.nextNewFitTitle', { count: nextAction.jobCount }),
+        desc: list(nextAction.companies).join(' · ') || t('insights.nextNewFitDesc', { companies: String(compCnt) }),
+        actions: (
+          <Button variant="primary" size="sm" onClick={() => jumpToTermJobs(t('insights.nextNewFitShort'), nextAction.jobIds)}>
+            {t('insights.viewMatchedJobs', { count: nextAction.jobCount })}
+          </Button>
+        ),
+      })
     }
 
-    return (
-      <section className="ca-ins-dock-footer" aria-label={t('insights.nextActionAria')}>
-        <div className="ca-ins-dock-footer-copy">
-          <span className="ca-ins-dock-footer-kicker">{t('insights.nextActionLabel')}</span>
-          <h3>{nextAction.staleOnly ? t('insights.nextStaleEvalTitle') : t('insights.nextNeedEvalTitle')}</h3>
-          <p>{nextAction.staleOnly ? t('insights.nextStaleEvalDesc') : t('insights.nextNeedEvalDesc')}</p>
-        </div>
-        <div className="ca-ins-dock-footer-actions">
-          <Button variant="primary" size="sm" onClick={() => onOpenJobs?.()}>
-            {t('insights.goEvaluateJobsBtn')}
-          </Button>
-        </div>
-      </section>
-    )
+    return renderTicketStub({
+      title: nextAction.staleOnly ? t('insights.nextStaleEvalTitle') : t('insights.nextNeedEvalTitle'),
+      desc: nextAction.staleOnly ? t('insights.nextStaleEvalDesc') : t('insights.nextNeedEvalDesc'),
+      actions: (
+        <Button variant="primary" size="sm" onClick={() => onOpenJobs?.()}>
+          {t('insights.goEvaluateJobsBtn')}
+        </Button>
+      ),
+    })
   }
 
   const nearMissingPct = pulseNearFitCount > 0 ? Math.round((pulseMissingCount / pulseNearFitCount) * 100) : 0
@@ -1121,12 +1114,9 @@ export default function MarketInsights({
                     <span className={`ca-ins-source-badge ${activeReport ? 'is-ai' : 'is-rule'}`}>
                       {activeReport ? t('insights.aiBriefBadge') : t('insights.ruleFallbackBadge')}
                     </span>
-                    {pulseOpenCount > 0 && (
-                      <span className="ca-ins-ai-time">· {isEn ? `${pulseOpenCount} roles / ${totalCompaniesCount} cos` : `${pulseOpenCount} 岗 / ${totalCompaniesCount} 家`}</span>
-                    )}
-                    {stampText && <span className="ca-ins-ai-time">· {stampText}</span>}
                   </div>
                   <div className="ca-ins-ai-brief-actions">
+                    {stampText && <span className="ca-ins-ai-time">{stampText}</span>}
                     {hasAiDetails && (
                       <button
                         type="button"
@@ -1134,7 +1124,7 @@ export default function MarketInsights({
                         aria-expanded={aiExpanded}
                         onClick={() => setAiExpanded(v => !v)}
                       >
-                        <span>{aiExpanded ? (isEn ? 'Fold slip' : '收起要点') : (isEn ? 'Unfold slip' : '展开要点')}</span>
+                        <span>{aiExpanded ? (isEn ? 'Fold' : '收起要点') : (isEn ? 'Unfold' : '展开要点')}</span>
                         <svg className="ca-ins-ai-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
                           <path d="M2.5 4.25L6 7.75L9.5 4.25" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                         </svg>
@@ -1236,10 +1226,6 @@ export default function MarketInsights({
                               )}
                             </div>
                           )}
-                          <div className="ca-ins-rcpt-foot" data-ai-stagger="3">
-                            <span>{scope === 'target' ? (isEn ? 'SCOPE · TARGET' : '口径 · 对口岗位') : (isEn ? 'SCOPE · ALL' : '口径 · 全部在招')}</span>
-                            <span>{pulseOpenCount > 0 ? `${pulseOpenCount} / ${totalCompaniesCount}` : ''}{stampText ? ` · ${stampText}` : ''}</span>
-                          </div>
                         </div>
                       </div>
                     )}

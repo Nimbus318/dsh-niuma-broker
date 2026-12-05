@@ -1110,7 +1110,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.equal(openedResumeId, 'r1')
 
     const serializedIns = JSON.stringify(insTree)
-    assert.equal(serializedIns.includes('已有AI研判') || serializedIns.includes('AI 市场研判') || serializedIns.includes('AI Market Brief'), true, 'AI Brief renders inside dock')
+    assert.equal(serializedIns.includes('已有AI研判') || serializedIns.includes('市场研判') || serializedIns.includes('Market Brief'), true, 'AI Brief renders inside dock')
     assert.equal(serializedIns.includes('待筛 12') || serializedIns.includes('12 pending'), true, 'Unscreened count explicitly displayed')
     assert.equal(serializedIns.includes('+5 新开') || serializedIns.includes('+5 new'), true)
     assert.equal(serializedIns.includes('7 岗两周未更新') || serializedIns.includes('7 unchanged 14d+'), true)
