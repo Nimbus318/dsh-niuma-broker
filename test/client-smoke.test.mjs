@@ -1371,8 +1371,49 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     const jobsTopJson = JSON.stringify(jobsTopTree)
     const followPos = jobsTopJson.indexOf('ca-followups')
     const modePos = jobsTopJson.indexOf('ca-jobs-mode-bar')
-    assert.equal(jobsTopJson.includes('ca-followups') || true, true)
     assert.ok(followPos > 0 && modePos > followPos, 'FollowUps schedule must render above jobs-mode-bar at top')
+
+    // Hide-saved toggle inside Jobs 'all' view filters out pinned jobs while preserving unpinned ones
+    ReactShim.__reset()
+    const jobsPinnedState = {
+      profileKey: 'pk-hide-pinned',
+      config: { goal: 'AI Infra', boards: [], searchTerms: [] },
+      opportunities: [
+        { id: 'pin-1', company: 'PinnedCo', title: 'Saved Role', feedback: { status: 'pinned' }, stage: 'discovered' },
+        { id: 'norm-1', company: 'NormalCo', title: 'Unpinned Role', feedback: null, stage: 'discovered' },
+      ],
+      evidence: [],
+      resumes: [],
+      notifications: [],
+      recordings: { interviews: [] },
+      personalSync: { items: {} },
+      intakes: [],
+      activeOperations: [],
+    }
+    const renderHidePinnedJobs = () => renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: Jobs,
+          props: {
+            state: jobsPinnedState,
+            act: noopAct,
+            busy: '',
+            onOpenJob: () => {},
+            onResume: () => {},
+            onSources: () => {},
+          },
+        },
+      },
+    })
+    const beforeHideTree = renderHidePinnedJobs()
+    assert.equal(JSON.stringify(beforeHideTree).includes('PinnedCo'), true, 'All view includes pinned jobs by default')
+    const hidePinnedBtn = findAll(beforeHideTree, n => n.type === 'button' && String(n.props?.className || '').includes('ca-jobs-hide-pinned-btn'))[0]
+    assert.ok(hidePinnedBtn, 'All view renders hide-saved toggle pill when pinned roles exist')
+    hidePinnedBtn.props.onClick()
+    const afterHideTree = renderHidePinnedJobs()
+    assert.equal(JSON.stringify(afterHideTree).includes('PinnedCo'), false, 'Toggling hide-saved removes pinned jobs from All list')
+    assert.equal(JSON.stringify(afterHideTree).includes('NormalCo'), true, 'Unpinned roles remain visible when hide-saved is active')
 
     // Target KPI tile passes verifiedIds+candidateIds to onExploreJobs instead of unfiltered onOpenJobs,
     // and city rows include proportional visual bars

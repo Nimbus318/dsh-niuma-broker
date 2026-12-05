@@ -1710,6 +1710,31 @@
   flex-wrap: wrap;
   min-width: 0;
 }
+.ca-jobs-hide-pinned-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 0;
+  box-shadow: inset 0 0 0 0.5px var(--ins-border);
+  background: var(--ca-layer);
+  color: var(--ca-muted);
+  font-size: 11.8px;
+  font-weight: 520;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms var(--ca-out), color 120ms var(--ca-out), box-shadow 120ms var(--ca-out);
+}
+.ca-jobs-hide-pinned-btn:hover {
+  color: var(--ins-ink);
+  box-shadow: inset 0 0 0 0.5px var(--ins-border-strong);
+}
+.ca-jobs-hide-pinned-btn.is-active {
+  background: color-mix(in srgb, var(--ins-accent) 12%, transparent);
+  color: var(--ins-accent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--ins-accent) 36%, transparent);
+}
 .ca-dismissed-bar-pill {
   display: inline-flex;
   align-items: center;

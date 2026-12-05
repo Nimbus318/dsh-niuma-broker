@@ -436,6 +436,7 @@ function WatchTransparencyBar({ state, busy, act, compact = false, activeCompany
 const GOAL_GUIDE_DISMISSED_KEY = 'goalGuideDismissed'
 const TRIAGE_RECEIPT_DISMISSED_KEY = 'triageReceiptDismissedAt'
 const JOBS_VIEW_MODE_KEY = 'jobsViewMode'
+const JOBS_HIDE_PINNED_KEY = 'jobsHidePinned'
 const SPOTLIGHT_BATCH_KEY = 'jobsSpotlightBatch.v2'
 const SPOTLIGHT_EXPOSURE_KEY = 'jobsSpotlightExposures'
 
@@ -507,6 +508,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const [viewOverride, setViewOverride] = React.useState(() => readProfileLocal(JOBS_VIEW_MODE_KEY) || '')
   const [autoDefaultMode, setAutoDefaultMode] = React.useState('')
   const [showDismissed, setShowDismissed] = React.useState(false)
+  const [hidePinned, setHidePinned] = React.useState(() => readProfileLocal(JOBS_HIDE_PINNED_KEY) === '1')
   const [stageFilter, setStageFilter] = React.useState('all')
   const [companyFilter, setCompanyFilter] = React.useState(null) // { key, label } | null
   const [keywordFilter, setKeywordFilter] = React.useState('')
@@ -533,6 +535,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     setViewOverride(readProfileLocal(JOBS_VIEW_MODE_KEY) || '')
     setAutoDefaultMode('')
     setShowDismissed(false)
+    setHidePinned(readProfileLocal(JOBS_HIDE_PINNED_KEY) === '1')
     setCollectOpen(false)
     setExtraVisible(0)
     setLastRunReceipt(null)
@@ -653,9 +656,22 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     writeProfileLocal(TRIAGE_RECEIPT_DISMISSED_KEY, key)
   }, [])
 
+  const setHidePinnedPref = React.useCallback(next => {
+    const val = Boolean(next)
+    setHidePinned(val)
+    writeProfileLocal(JOBS_HIDE_PINNED_KEY, val ? '1' : '')
+  }, [])
+  const toggleHidePinned = React.useCallback(() => {
+    setHidePinned(cur => {
+      const next = !cur
+      writeProfileLocal(JOBS_HIDE_PINNED_KEY, next ? '1' : '')
+      return next
+    })
+  }, [])
+
   React.useEffect(() => {
     setExtraVisible(0)
-  }, [viewMode, showDismissed, stageFilter, companyFilter?.key, keywordFilter, aiFilter?.label, query])
+  }, [viewMode, showDismissed, hidePinned, stageFilter, companyFilter?.key, keywordFilter, aiFilter?.label, query])
 
   React.useEffect(() => {
     if (!pendingJobFilter) return
@@ -754,11 +770,14 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   )
   // One unified list for status filtering and recommendation ordering; counts ALWAYS match filtered list.
   const inDismissedMode = viewMode === 'all' && showDismissed
+  const excludePinnedInAll = viewMode === 'all' && !inDismissedMode && hidePinned && pinnedOpportunities.length > 0
   const scopeBase = viewMode === 'pinned'
     ? pinnedOpportunities
     : inDismissedMode
       ? dismissedOpportunities
-      : activeOpportunities
+      : excludePinnedInAll
+        ? activeOpportunities.filter(item => item.feedback?.status !== 'pinned')
+        : activeOpportunities
   const scopedPool = React.useMemo(() => {
     const base = scopeBase
     const kwNeedle = keywordFilter.trim().toLowerCase()
@@ -807,6 +826,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const externalFilterCount = (companyFilter ? 1 : 0) + (keywordFilter ? 1 : 0) + (aiFilter ? 1 : 0)
   const isNarrowed = viewMode === 'pinned' || (viewMode === 'all' && (
     inDismissedMode
+    || excludePinnedInAll
     || stageFilter !== 'all'
     || Boolean(companyFilter)
     || Boolean(keywordFilter)
@@ -1294,7 +1314,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
           />
         ) : (() => {
           const hasListSearch = scopeBase.length > 3 || Boolean(query.trim())
-          const hasListRight = viewMode === 'all' && !inDismissedMode && ((triage?.legacyCount || 0) > 0 || dismissedOpportunities.length > 0)
+          const hasListRight = viewMode === 'all' && !inDismissedMode && ((triage?.legacyCount || 0) > 0 || dismissedOpportunities.length > 0 || pinnedOpportunities.length > 0)
           const showListBar = opportunities.length > 0 && (inDismissedMode || hasListSearch || externalFilterCount > 0 || hasListRight)
           return (
           <div className="ca-jobs-list-shell">
@@ -1347,6 +1367,18 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                   <div className="ca-jobs-list-bar-right">
                     {!inDismissedMode && (triage?.legacyCount || 0) > 0 && (
                       <LegacyPurgeControl count={triage.legacyCount} purging={purgingLegacy} disabled={!!busy} onPurge={handlePurgeLegacy} />
+                    )}
+                    {!inDismissedMode && pinnedOpportunities.length > 0 && (
+                      <button
+                        type="button"
+                        className={`ca-jobs-hide-pinned-btn${excludePinnedInAll ? ' is-active' : ''}`}
+                        aria-pressed={excludePinnedInAll}
+                        onClick={toggleHidePinned}
+                      >
+                        {excludePinnedInAll
+                          ? t('jobs.hidePinnedActive', { count: pinnedOpportunities.length })
+                          : t('jobs.hidePinnedBtn', { count: pinnedOpportunities.length })}
+                      </button>
                     )}
                     {!inDismissedMode && dismissedOpportunities.length > 0 && (
                       <button
@@ -1408,6 +1440,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                 : ''
               const reasonParts = [
                 scopeReasonLabel,
+                excludePinnedInAll ? t('jobs.hidePinnedActive', { count: pinnedOpportunities.length }) : '',
                 stageReasonLabel,
                 companyFilter?.label || '',
                 keywordFilter ? t('jobs.keywordFilterChip', { keyword: keywordFilter }) : '',
@@ -1415,7 +1448,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                 query.trim() ? `“${query.trim()}”` : '',
               ].filter(Boolean)
               const hasRefineConstraint = Boolean(
-                (viewMode === 'all' && !inDismissedMode && stageFilter !== 'all')
+                (viewMode === 'all' && !inDismissedMode && (stageFilter !== 'all' || excludePinnedInAll))
                 || companyFilter || keywordFilter || aiFilter || query.trim(),
               )
               return (
@@ -1440,7 +1473,10 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                       <Button variant="outline" size="sm" onClick={() => setManual(true)}>{t('jobs.addJob')}</Button>
                     </> : <>
                       {hasRefineConstraint && (
-                        <Button variant="outline" size="sm" onClick={clearRefineFilters}>{t('jobs.clearFilters')}</Button>
+                        <Button variant="outline" size="sm" onClick={() => {
+                          clearRefineFilters()
+                          if (excludePinnedInAll) setHidePinnedPref(false)
+                        }}>{t('jobs.clearFilters')}</Button>
                       )}
                       {(viewMode === 'pinned' || inDismissedMode) && (
                         <Button variant="ghost" size="sm" onClick={() => {

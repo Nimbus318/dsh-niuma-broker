@@ -1208,6 +1208,8 @@
     "scopePinned": "Saved · {count}",
     "scopeDismissed": "Hidden · {count}",
     "showDismissedLink": "Hidden ({count})",
+    "hidePinnedBtn": "Hide saved ({count})",
+    "hidePinnedActive": "✓ Saved hidden ({count})",
     "dismissedBannerLabel": "{count} hidden role(s)",
     "backToActiveList": "Back to active",
     "pinJob": "Save",

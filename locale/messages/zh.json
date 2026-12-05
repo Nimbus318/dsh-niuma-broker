@@ -1208,6 +1208,8 @@
     "scopePinned": "收藏 · {count}",
     "scopeDismissed": "已忽略 · {count}",
     "showDismissedLink": "已忽略 ({count})",
+    "hidePinnedBtn": "不看已收藏 ({count})",
+    "hidePinnedActive": "✓ 已隐藏收藏 ({count})",
     "dismissedBannerLabel": "已忽略 {count} 个岗位",
     "backToActiveList": "返回全部在看",
     "pinJob": "收藏",
