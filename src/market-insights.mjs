@@ -3037,19 +3037,38 @@ export function analyzeMarketCorpus({
     const activeColIndices = tracks
       .map((_, colIdx) => (cells.some(row => (row[colIdx]?.count ?? 0) > 0) ? colIdx : -1))
       .filter(i => i >= 0)
-    const keptColIndices = activeColIndices.length >= 2 ? activeColIndices : tracks.map((_, i) => i)
-    const prunedTracks = keptColIndices.map(ci => tracks[ci])
-    const prunedPairs = compRows
+    const baseColIndices = activeColIndices.length >= 2 ? activeColIndices : tracks.map((_, i) => i)
+    const preliminaryPairs = compRows
       .map((comp, rowIdx) => {
-        const rowCells = keptColIndices.map(ci => cells[rowIdx][ci])
-        const rowSum = rowCells.reduce((acc, c) => acc + (c?.count || 0), 0)
-        return { comp, rowCells, rowSum }
+        const rowSum = baseColIndices.reduce((acc, ci) => acc + (cells[rowIdx][ci]?.count || 0), 0)
+        const rowMax = baseColIndices.reduce((acc, ci) => Math.max(acc, cells[rowIdx][ci]?.count || 0), 0)
+        return { comp, rowIdx, rowSum, rowMax }
       })
       .filter(p => p.rowSum > 0)
+      .sort((a, b) => (b.rowSum - a.rowSum) || (b.rowMax - a.rowMax) || (b.comp.count - a.comp.count) || (a.rowIdx - b.rowIdx))
       .slice(0, 7)
-    if (prunedPairs.length === 0) return null
+    if (preliminaryPairs.length === 0) return null
+    const keptColIndices = [...baseColIndices].sort((a, b) => {
+      const sumA = preliminaryPairs.reduce((acc, p) => acc + (cells[p.rowIdx][a]?.count || 0), 0)
+      const sumB = preliminaryPairs.reduce((acc, p) => acc + (cells[p.rowIdx][b]?.count || 0), 0)
+      if (sumB !== sumA) return sumB - sumA
+      const maxA = preliminaryPairs.reduce((acc, p) => Math.max(acc, cells[p.rowIdx][a]?.count || 0), 0)
+      const maxB = preliminaryPairs.reduce((acc, p) => Math.max(acc, cells[p.rowIdx][b]?.count || 0), 0)
+      if (maxB !== maxA) return maxB - maxA
+      return a - b
+    })
+    const prunedTracks = keptColIndices.map(ci => tracks[ci])
+    const prunedPairs = [...preliminaryPairs].sort((a, b) => {
+      const primary = (b.rowSum - a.rowSum) || (b.rowMax - a.rowMax)
+      if (primary !== 0) return primary
+      const leftA = cells[a.rowIdx][keptColIndices[0]]?.count || 0
+      const leftB = cells[b.rowIdx][keptColIndices[0]]?.count || 0
+      if (leftB !== leftA) return leftB - leftA
+      return (b.comp.count - a.comp.count) || (a.rowIdx - b.rowIdx)
+    })
     let localMax = 0
-    const finalCells = prunedPairs.map(p => p.rowCells.map(c => {
+    const finalCells = prunedPairs.map(p => keptColIndices.map(ci => {
+      const c = cells[p.rowIdx][ci]
       if ((c?.count || 0) > localMax) localMax = c.count
       return c
     }))

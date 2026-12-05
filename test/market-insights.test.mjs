@@ -3102,3 +3102,56 @@ test('domestic detail closure prober refreshes live jobs, verifies closures with
   assert.equal(todayPt?.closedCount, 1, 'Verified domestic closure shows up in trendSeries')
   assert.equal(unverifiedPt, undefined, 'Old unverified domestic closedAt must not pollute trendSeries')
 })
+
+test('companyTrackMatrix sorts both tracks and companies descending so hottest cell sits top-left', () => {
+  const mk = (id, company, title, jd) => ({
+    id, company, sourceId: `board:${company}`, title, jd, location: '北京',
+    firstSeenAt: '2026-12-01T08:00:00.000Z',
+  })
+  const jobs = [
+    // Company A has 1 sandbox, 2 inference, 5 k8s-gpu (total 8)
+    mk('a1', '字节跳动', 'Agent 沙箱工程师', 'Firecracker 沙箱隔离'),
+    mk('a2', '字节跳动', '推理引擎工程师', 'vLLM KV-Cache 推理加速'),
+    mk('a3', '字节跳动', '推理架构师', 'SGLang Prefill Decode 推理调度'),
+    mk('a4', '字节跳动', 'GPU 集群调度专家', 'Kubernetes Volcano GPU 算力调度'),
+    mk('a5', '字节跳动', 'K8s 算力平台专家', 'Kubernetes GPU 训推混部'),
+    mk('a6', '字节跳动', 'GPU 资源池架构师', 'Kubernetes GPU 资源池调度'),
+    mk('a7', '字节跳动', 'AI 基础设施调度专家', 'Volcano Kubernetes GPU 调度'),
+    mk('a8', '字节跳动', '异构算力调度工程师', 'Kubernetes GPU 算力集群调度'),
+    // Company B has 0 sandbox, 1 inference, 3 k8s-gpu (total 4)
+    mk('b1', '百度', '推理性能优化', 'vLLM KV-Cache 推理优化'),
+    mk('b2', '百度', 'GPU 集群调度', 'Kubernetes GPU 算力调度'),
+    mk('b3', '百度', 'K8s GPU 资源池', 'Kubernetes Volcano GPU 调度'),
+    mk('b4', '百度', '算力平台工程师', 'Kubernetes GPU 训推混部'),
+    // Company C has 1 sandbox, 0 inference, 0 k8s-gpu (total 1)
+    mk('c1', '美团', 'Agent 沙箱平台', 'Firecracker 沙箱隔离'),
+  ]
+  const res = analyzeMarketCorpus({
+    opportunities: jobs,
+    allRawOpportunities: jobs,
+    scope: 'all',
+    locale: 'zh',
+    nowMs: Date.parse('2026-12-05T10:00:00.000Z'),
+    aiReport: {
+      hotTrends: [
+        // Intentionally put smallest track first and largest track LAST
+        { title: 'Agent 执行沙箱', heat: 'surging', skills: ['Firecracker', '沙箱'] },
+        { title: '推理调度与 KV-Cache', heat: 'hot', skills: ['vLLM', 'SGLang', 'KV-Cache'] },
+        { title: 'K8s 源码级 GPU 调度', heat: 'hot', skills: ['Kubernetes', 'Volcano', 'GPU'] },
+      ],
+    },
+  })
+  const m = res.companyTrackMatrix
+  assert.equal(m.source, 'ai')
+  assert.deepEqual(
+    m.tracks.map(t => t.label),
+    ['K8s 源码级 GPU 调度', '推理调度与 KV-Cache', 'Agent 执行沙箱'],
+    'Heatmap columns must be sorted descending by total volume so hottest track is leftmost',
+  )
+  assert.deepEqual(
+    m.companies.map(c => c.company),
+    ['字节跳动', '百度', '美团'],
+    'Heatmap rows must be sorted descending by matrix volume',
+  )
+  assert.equal(m.cells[0][0].count, m.maxCell, 'Hottest cell must anchor at top-left [0][0]')
+})
