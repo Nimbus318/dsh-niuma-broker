@@ -9,18 +9,25 @@
 ## Core Capabilities
 
 ### 1. Define your target and find roles that actually fit
-- Enable **career board patrols** to keep subscribed public job listings up to date. Get a short match rationale and see which gaps to pay attention to.
-- **AI Deep Read & Red Flags**: Break down strengths and scope leaps against your track record, paired with ready-to-ask interview questions and direct jumps back to the original JD.
-- **Application tracking** brings New → Applied → Interview → Offer into one view, with sync to Calendar, Reminders or Things on macOS and `.ics` export.
+- **Goal-setting & privacy scope**: Set your target role direction, cities, and keywords while scoping work capture strictly to authorized folders.
+- **Career board patrols**: Subscribe to target employers' public boards to pull fresh openings and verify closed roles automatically, paired with match rationales and gap notes.
+- **AI Deep Read & Red Flags**: Break down strengths and scope leaps against your real track record, paired with ready-to-ask interview questions and direct jumps back to highlighted JD sentences.
+- **Application tracking & schedule sync**: Bring New → Applied → Interview → Offer into one view, with sync to Apple Calendar, Reminders, or Things on macOS and `.ics` export.
 
-### 2. Sense the market temperature and real hiring demand
-- **AI Market Brief & Velocity Trend**: Combine live openings, daily post-seed additions, and finalized resumes into an actionable readiness breakdown and market trend view.
-- **Skill Demand × Readiness Quadrant**: Plot requirement frequency, senior weight, and proof coverage (merging interchangeable "pick one language" groups cleanly), with one-click jumps to JD quotes, resume weaving, or DSH study sessions.
-- **Company Track Heatmap & City Expansion**: Compare employer hiring focus across tracks at a glance and preview net-new roles before expanding target cities.
+### 2. Sense the market temperature and real hiring demand (Market Insights)
+- **Market Brief & Hiring Velocity**: Combine live openings, 7-day additions, verified closures, and finalized resumes into a concise market brief and single next action.
+- **2D Skill Positioning Quadrant**: Map JD share, senior weight, and personal proof coverage (merging interchangeable language choices cleanly), with one-click jumps to JD quotes, resume weaving, or study chats.
+- **Company × Track Heatmap & City Expansion**: Rank employer hiring concentration from hottest top-left down and preview net-new roles before expanding target cities.
 
-### 3. Shape your daily work and capture high-value wins
-- **Work achievement capture** uses your own messages and verified delivery outcomes in authorized DSH workspaces to extract achievements with supporting excerpts. Review the details and metrics in the pending queue before marking them shareable.
-- **Multi-master & role-tailored branches**: Evolve your master resume alongside role-specific branches, sync updates cleanly from master, and edit via chat, Tab autocomplete, and live A4 PDF export.
+### 3. Adjust investments upstream and capture high-value wins
+- **Steer effort from Market Insights**: Use **Market Insights' market observation and priority breakthroughs** to turn live hiring demand and skill-quadrant gaps into clear priorities for daily work and deep study.
+- **Work achievement capture**: Reads only the DSH workspace folders you explicitly authorize to distill achievements with verbatim source excerpts. Review metrics in `Pending` before marking them `Shareable`.
+- **Multi-master & role-tailored branches**: Clean 3-lane version graph separating master resumes from tailored branches, with one-click master sync, live chat editing, Tab autocomplete, 18 on-demand templates, and A4 PDF export.
+
+### 4. Right Sidebar Workbench & Floating Chat Companion (v0.2.0)
+- **Docked inside DSH Right Sidebar**: Supports both split view and 1-click fullscreen—chat on the left while switching seamlessly across **Job Matrix**, **Resume Preview**, and **Market Insights** in the unified Right Sidebar workbench; reference roles/resumes with `@` or send any card or JD quote directly with `Add to chat` / `Ask in chat`.
+- **Fact-guarded line-by-line edits**: Switch between live A4 preview and monospace Markdown; AI edits never fabricate numbers and apply selectively line by line with 1-click undo.
+- **Recommended Companion · [`dsh-duangduang-chat`](https://github.com/Nimbus318/dsh-duangduang-chat)**: An independently installed floating conversation overlay so you can ask follow-up questions in fullscreen without breaking focus.
 
 > **In the end, everything falls into place naturally. To every builder and rising talent out there—wishing you a role you genuinely want to do!**
 
