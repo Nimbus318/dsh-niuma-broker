@@ -6,6 +6,7 @@ import test from 'node:test'
 import { createFetchHarness } from './_fetch-harness.mjs'
 
 import { apply } from '../src/host.mjs'
+import { mutateProfileDiskState, ProfileStore, readProfileDiskState } from '../src/profile-store.mjs'
 import {
   attachStagedReviewProvenance, buildUnifiedPlaybackSteps, computeReviewableLineChanges,
   rebaseReviewDecisions, resolveAcceptedReviewEvidenceIds, suggestEvidencePlacement,
@@ -164,7 +165,7 @@ test('Blocker 1: jobs board fetch (scope=boards) never reads work sessions, curs
         return
       }
       // Return empty JSON for non-distill background calls (e.g. triage/insight)
-      yield { type: 'text-delta', text: '{}' }
+      yield { type: 'text-delta', text: '{"records":[]}' }
       yield { type: 'finish', reason: { kind: 'stop' } }
     },
   }
@@ -210,7 +211,7 @@ test('Blocker 1: jobs board fetch (scope=boards) never reads work sessions, curs
   assert.equal(afterBoards.opportunities[0].title, 'Staff Distributed Systems Engineer')
   assert.equal(afterBoards.evidence.length, 0, 'evidence baseline must remain untouched')
 
-  const watchdogAfterBoards = JSON.parse(await readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8'))
+  const watchdogAfterBoards = await readProfileDiskState(join(dir, 'career-broker'))
   assert.deepEqual(watchdogAfterBoards.cursors, {}, 'session cursors on disk must stay empty after scope=boards')
 
   // 2) POSITIVE CASE: Library manual distill (`scope: 'sessions'`)
@@ -228,7 +229,7 @@ test('Blocker 1: jobs board fetch (scope=boards) never reads work sessions, curs
   assert.equal(afterSessions.evidence.length, 1, 'authorized session should produce 1 evidence proposal')
   assert.ok(afterSessions.evidence[0].text.includes(marker))
 
-  const watchdogAfterSessions = JSON.parse(await readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8'))
+  const watchdogAfterSessions = await readProfileDiskState(join(dir, 'career-broker'))
   assert.ok(watchdogAfterSessions.cursors['sess-synth-1'], 'session cursor should advance after scope=sessions')
 })
 
@@ -566,7 +567,7 @@ test('0.30.1 Blocker 1 (observe): board-only Save and Save-and-Fetch preserve qu
         yield { type: 'finish', reason: { kind: 'stop' } }
         return
       }
-      yield { type: 'text-delta', text: '{}' }
+      yield { type: 'text-delta', text: '{"records":[]}' }
       yield { type: 'finish', reason: { kind: 'stop' } }
     },
   }
@@ -641,7 +642,7 @@ test('0.30.1 Blocker 1 (observe): board-only Save and Save-and-Fetch preserve qu
   assert.equal(sessionReadCalls, baseReadCalls, 'board-only Save must not trigger session reads')
   assert.equal(distillCalls.length, baseDistillCount, 'board-only Save must not trigger distill LLM')
   assert.equal(boardFetchCalls, baseBoardCalls, 'board-only Save must not fetch boards')
-  const watchdogAfterSave = JSON.parse(await readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8'))
+  const watchdogAfterSave = await readProfileDiskState(join(dir, 'career-broker'))
   assert.equal(watchdogAfterSave.cursors['sess-obs-2'], undefined, 'second session cursor must stay untouched')
 
   // 2) Board "保存并拉取": configure({ boards }) + explicit run({ scope: 'boards' })
@@ -669,7 +670,7 @@ test('0.30.1 Blocker 1 (observe): board-only Save and Save-and-Fetch preserve qu
   assert.equal(sessionListCalls, baseListCalls, 'Save-and-Fetch must not trigger session listing')
   assert.equal(sessionReadCalls, baseReadCalls, 'Save-and-Fetch must not trigger session reads')
   assert.equal(distillCalls.length, baseDistillCount, 'Save-and-Fetch must not trigger distill LLM')
-  const watchdogAfterPull = JSON.parse(await readFile(join(dir, 'career-broker', 'watchdog.json'), 'utf8'))
+  const watchdogAfterPull = await readProfileDiskState(join(dir, 'career-broker'))
   assert.equal(watchdogAfterPull.cursors['sess-obs-2'], undefined, 'second session cursor must remain untouched after board pull')
 
   // 3) Positive check: once clock reaches scheduled wakeAt, background tick DOES distill sess-obs-2 normally
@@ -704,7 +705,10 @@ test('0.30.1 Blocker 2: sequential evidence previews from distinct sources prese
     },
   })
   const { CareerStore } = await import('../src/career.mjs')
-  const store = new CareerStore({ file: join(dir, 'career-broker', 'career.json') })
+  const store = new CareerStore({
+    file: join(dir, 'career-broker', 'career.json'),
+    engine: new ProfileStore({ dir: join(dir, 'career-broker'), defaultConfig: {} }).careerEngine(),
+  })
   const ingA = await store.ingestEvents([{
     id: 'ev-seq-a',
     sourceId: 'dsh-session',
@@ -823,4 +827,322 @@ test('0.30.1 Blocker 2: sequential evidence previews from distinct sources prese
   t.after(() => host3.close())
   assert.equal((await host3.action('export', { id: revOnlyBId })).status, 400, 'resume bound to Source B must be blocked after forgetting B')
   assert.equal((await host3.action('export', { id: baseId })).status, 200)
+})
+
+test('session wakeAt trigger does NOT run scanBoards or shorten future board watch.nextRun', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-wake-sep-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+
+  let fakeNow = Date.now() + 1000
+  const origNow = Date.now
+  Date.now = () => fakeNow
+  t.after(() => { Date.now = origNow })
+
+  let boardFetchCalls = 0
+  const origFetch = globalThis.fetch
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).includes('boards-api.greenhouse.io/v1/boards/sep-board')) {
+      boardFetchCalls += 1
+      return new Response(JSON.stringify({
+        jobs: [{
+          id: 9301,
+          title: 'Systems Engineer',
+          location: { name: 'Remote' },
+          absolute_url: 'https://job-boards.greenhouse.io/sep-board/jobs/9301',
+          updated_at: '2026-12-01T00:00:00Z',
+          content: '<p>Distributed systems role.</p>',
+        }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    return origFetch(url, opts)
+  }
+  t.after(() => { globalThis.fetch = origFetch })
+
+  const distillCalls = []
+  let sessionList = ['sess-1']
+  const sessionQuery = {
+    async listSessions() {
+      return sessionList.map(id => ({ header: { id, origin: null } }))
+    },
+    async readTitleSnapshots() { return [] },
+    async readSession(id) {
+      return {
+        session: { id, origin: null },
+        events: [
+          { seq: 1, type: 'user/message', time: fakeNow - 10_000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: `completed ${id}` }] } },
+          { seq: 2, type: 'turn/end', time: fakeNow - 5_000, data: {} },
+        ],
+      }
+    },
+  }
+  const llm = {
+    listProviders: () => [{ id: 'fixture' }],
+    async *stream({ messages = [] }) {
+      const txt = JSON.stringify(messages)
+      distillCalls.push(txt)
+      yield { type: 'text-delta', text: '{"records":[]}' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+
+  const host = await createHost({ dir, llm, sessionQuery, captureTimer: true })
+  t.after(() => host.close())
+
+  await host.action('session-scope', { projects: ['*'], mode: 'search', watchSessions: true, sendToModel: true, model: 'fixture:mock' })
+  await host.action('configure', {
+    config: {
+      mode: 'search',
+      watchSessions: true,
+      sendToModel: true,
+      model: 'fixture:mock',
+      intervalMinutes: 360,
+      boards: [{ provider: 'greenhouse', slug: 'sep-board', company: 'Sep Board' }],
+    },
+  })
+
+  await host.fireBackgroundTimer()
+  assert.equal(boardFetchCalls, 1)
+  const expectedBoardNextRun = new Date(fakeNow + 360 * 60_000).toISOString()
+  const afterInitial = await host.state()
+  assert.equal(afterInitial.watch.nextRun, expectedBoardNextRun)
+
+  // Session turn arrives 2 minutes later -> wakeAt triggers 15m later (far before 6h board patrol)
+  fakeNow += 2 * 60_000
+  sessionList = ['sess-1', 'sess-2']
+  host.emitSessionEvent({ id: 'sess-2', header: { id: 'sess-2', origin: null } }, { type: 'turn/end', seq: 2 })
+
+  fakeNow += 16 * 60_000
+  await host.fireBackgroundTimer()
+  assert.equal(boardFetchCalls, 1, 'session wakeAt trigger must NOT fetch boards before board nextRun is due')
+  assert.ok(distillCalls.length >= 2, 'session wakeAt trigger still processes queued session')
+  const afterWake = await host.state()
+  assert.equal(afterWake.watch.nextRun, expectedBoardNextRun, 'board watch.nextRun must remain 6h ahead')
+})
+
+test('host persists session backlog sessionNextRun across restart and anchors intervalMinutes on lastBoardRun', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'career-watch-restart-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+
+  const t0 = Date.now() + 1000
+  let fakeNow = t0
+  const origNow = Date.now
+  Date.now = () => fakeNow
+  t.after(() => { Date.now = origNow })
+
+  let boardFetchCalls = 0
+  const origFetch = globalThis.fetch
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).includes('boards-api.greenhouse.io/v1/boards/persist-board')) {
+      boardFetchCalls += 1
+      return new Response(JSON.stringify({
+        jobs: [{
+          id: 9401,
+          title: 'Systems Engineer',
+          location: { name: 'Remote' },
+          absolute_url: 'https://job-boards.greenhouse.io/persist-board/jobs/9401',
+          updated_at: '2026-12-01T00:00:00Z',
+          content: '<p>Distributed systems role.</p>',
+        }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    return origFetch(url, opts)
+  }
+  t.after(() => { globalThis.fetch = origFetch })
+
+  // 17 authorized sessions (>16 batch cap per tick) with short 1-day lookback window
+  const sessionIds = Array.from({ length: 17 }, (_, i) => `sess-b-${String(i + 1).padStart(2, '0')}`)
+  const distilledIds = []
+  const sessionQuery = {
+    async listSessions() {
+      return sessionIds.map(id => ({ header: { id, origin: null } }))
+    },
+    async readTitleSnapshots() { return [] },
+    async readSession(id) {
+      return {
+        session: { id, origin: null },
+        events: [
+          { seq: 1, type: 'user/message', time: fakeNow - 30_000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: `delivered ${id}` }] } },
+          { seq: 2, type: 'turn/end', time: fakeNow - 20_000, data: {} },
+        ],
+      }
+    },
+  }
+  const llm = {
+    listProviders: () => [{ id: 'fixture' }],
+    async *stream({ messages = [] }) {
+      const txt = JSON.stringify(messages)
+      for (const id of sessionIds) {
+        if (txt.includes(id)) distilledIds.push(id)
+      }
+      yield { type: 'text-delta', text: '{"records":[]}' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+
+  let host = await createHost({ dir, llm, sessionQuery, captureTimer: true })
+  try {
+    await host.action('session-scope', { projects: ['*'], mode: 'search', watchSessions: true, sendToModel: true, model: 'fixture:mock', historyDays: 1 })
+    await host.action('configure', {
+      config: {
+        mode: 'search',
+        watchSessions: true,
+        sendToModel: true,
+        model: 'fixture:mock',
+        intervalMinutes: 360,
+        boards: [{ provider: 'greenhouse', slug: 'persist-board', company: 'Persist Board' }],
+      },
+    })
+
+    // First tick scans board at t0 and processes 16 sessions, leaving 1 session in backlog (+1m)
+    await host.fireBackgroundTimer()
+    assert.equal(boardFetchCalls, 1)
+    assert.equal(distilledIds.length, 16)
+    const afterFirstTick = await host.state()
+    assert.equal(afterFirstTick.watch.lastBoardRun, new Date(t0).toISOString())
+    assert.ok(afterFirstTick.watch.sessionNextRun, 'sessionNextRun must be persisted on backlog')
+    assert.equal(afterFirstTick.watch.nextRun, new Date(t0 + 60_000).toISOString())
+  } finally {
+    await host.close()
+  }
+
+  // Restart host 2 minutes later -> persisted sessionNextRun wakes backlog without scanning board!
+  fakeNow = t0 + 2 * 60_000
+  host = await createHost({ dir, llm, sessionQuery, captureTimer: true })
+  t.after(() => host.close())
+  await host.fireBackgroundTimer()
+  assert.equal(boardFetchCalls, 1, 'restarted backlog wake must NOT re-scan boards before board nextRun')
+  assert.equal(distilledIds.length, 17, '17th backlog session must be processed right after restart')
+  const afterRestartTick = await host.state()
+  assert.equal(afterRestartTick.watch.lastBoardRun, new Date(t0).toISOString(), 'session tick must NOT overwrite lastBoardRun')
+  assert.equal(afterRestartTick.watch.sessionNextRun, null, 'sessionNextRun clears after backlog drains')
+
+  // Later at +296m another session tick fires, then cadence changes 6h -> 5h -> must anchor on t0 (300m), NOT +596m!
+  fakeNow = t0 + 296 * 60_000
+  sessionIds.push('sess-b-42')
+  host.emitSessionEvent({ id: 'sess-b-42', header: { id: 'sess-b-42', origin: null } }, { type: 'turn/end', seq: 2 })
+  fakeNow = t0 + 312 * 60_000 // only trigger session wake? wait: >296+15=311m (still < 360m board patrol)
+  await host.fireBackgroundTimer()
+  assert.equal(boardFetchCalls, 1)
+
+  const resized = await host.action('configure', { config: { intervalMinutes: 300 } })
+  assert.equal(resized.status, 200)
+  const afterResize = await host.state()
+  assert.equal(afterResize.watch.nextRun, new Date(t0 + 300 * 60_000).toISOString(), 'intervalMinutes must anchor on lastBoardRun')
+})
+
+test('restarted priority session backlog resumes before idle sessions and legacy lastRun upgrades into lastBoardRun', async t => {
+  // 1) Priority pendingTurns persisted across restart in a 60-session pool (where >40 idle sessions exist)
+  const dir = await mkdtemp(join(tmpdir(), 'career-watch-priority-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+
+  let fakeNow = Date.now() + 1000
+  const origNow = Date.now
+  Date.now = () => fakeNow
+  t.after(() => { Date.now = origNow })
+
+  const idleIds = Array.from({ length: 50 }, (_, i) => `sess-idle-${String(i + 1).padStart(2, '0')}`)
+  const hotIds = Array.from({ length: 6 }, (_, i) => `sess-hot-${i + 1}`)
+  const allIds = [...idleIds, ...hotIds]
+  const hotProcessed = new Set()
+
+  const sessionQuery = {
+    async listSessions() {
+      return allIds.map(id => ({ header: { id, origin: null } }))
+    },
+    async readTitleSnapshots() { return [] },
+    async readSession(id) {
+      if (hotIds.includes(id)) {
+        // 4 unread user messages per hot session -> 4 sessions saturate 16-message pass cap
+        return {
+          session: { id, origin: null },
+          events: [
+            { seq: 1, type: 'user/message', time: fakeNow - 40_000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: `hot-a ${id}` }] } },
+            { seq: 2, type: 'user/message', time: fakeNow - 30_000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: `hot-b ${id}` }] } },
+            { seq: 3, type: 'user/message', time: fakeNow - 20_000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: `hot-c ${id}` }] } },
+            { seq: 4, type: 'user/message', time: fakeNow - 10_000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: `hot-d ${id}` }] } },
+            { seq: 5, type: 'turn/end', time: fakeNow - 5_000, data: {} },
+          ],
+        }
+      }
+      return { session: { id, origin: null }, events: [{ seq: 1, type: 'turn/end', time: fakeNow - 120_000, data: {} }] }
+    },
+  }
+  const llm = {
+    listProviders: () => [{ id: 'fixture' }],
+    async *stream({ messages = [] }) {
+      const txt = JSON.stringify(messages)
+      for (const id of hotIds) if (txt.includes(id)) hotProcessed.add(id)
+      yield { type: 'text-delta', text: '{"records":[]}' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+
+  let host = await createHost({ dir, llm, sessionQuery, captureTimer: true })
+  try {
+    await host.action('session-scope', { projects: ['*'], mode: 'observe', watchSessions: true, sendToModel: true, model: 'fixture:mock', intervalMinutes: 360 })
+    // Drain initial cursor check across all idle sessions first
+    await host.fireBackgroundTimer()
+    await host.fireBackgroundTimer()
+    // Mark remaining hotIds via live turn/end events
+    fakeNow += 10_000
+    for (const id of hotIds) {
+      host.emitSessionEvent({ id, header: { id, origin: null } }, { type: 'turn/end', seq: 5 })
+    }
+    fakeNow += 16 * 60_000
+    await host.fireBackgroundTimer()
+    assert.equal(hotProcessed.size, 4, 'first pass processes first 4 priority hot sessions (4x4=16 messages)')
+    const afterFirst = await host.state()
+    assert.equal(afterFirst.watch.pendingSessionIds.length, 2, 'remaining 2 priority session IDs persist across restart')
+  } finally {
+    await host.close()
+  }
+
+  // Restart -> remaining 2 hot sessions are prioritized BEFORE the 50 idle sessions!
+  fakeNow += 2 * 60_000
+  host = await createHost({ dir, llm, sessionQuery, captureTimer: true })
+  t.after(() => host.close())
+  await host.fireBackgroundTimer()
+  assert.equal(hotProcessed.size, 6, 'all 6 priority sessions processed right after restart')
+
+  // 2) Legacy pre-lastBoardRun state upgrade preserves lastRun into lastBoardRun across session tick
+  const legDir = await mkdtemp(join(tmpdir(), 'career-watch-legacy-upgrade-'))
+  t.after(() => rm(legDir, { recursive: true, force: true }))
+  const tLegacy = fakeNow - 296 * 60_000
+  const legSessionQuery = {
+    async listSessions() { return [{ header: { id: 'sess-leg-1', origin: null } }] },
+    async readTitleSnapshots() { return [] },
+    async readSession(id) {
+      return {
+        session: { id, origin: null },
+        events: [
+          { seq: 1, type: 'user/message', time: fakeNow - 10_000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'leg msg' }] } },
+          { seq: 2, type: 'turn/end', time: fakeNow - 5_000, data: {} },
+        ],
+      }
+    },
+  }
+  let legHost = await createHost({ dir: legDir, llm, sessionQuery: legSessionQuery, captureTimer: true })
+  await legHost.action('session-scope', { projects: ['*'], mode: 'search', watchSessions: true, sendToModel: true, model: 'fixture:mock' })
+  await legHost.close()
+
+  await mutateProfileDiskState(join(legDir, 'career-broker'), legState => {
+    legState.config.intervalMinutes = 360
+    legState.config.boards = [{ provider: 'greenhouse', slug: 'legacy-board', company: 'Legacy' }]
+    legState.watch = {
+      lastRun: new Date(tLegacy).toISOString(),
+      nextRun: new Date(tLegacy + 360 * 60_000).toISOString(),
+      lastError: null,
+      results: [],
+    }
+  })
+
+  legHost = await createHost({ dir: legDir, llm, sessionQuery: legSessionQuery, captureTimer: true })
+  t.after(() => legHost.close())
+  legHost.emitSessionEvent({ id: 'sess-leg-1', header: { id: 'sess-leg-1', origin: null } }, { type: 'turn/end', seq: 2 })
+  fakeNow += 16 * 60_000
+  await legHost.fireBackgroundTimer()
+  await legHost.action('configure', { config: { intervalMinutes: 300 } })
+  const afterLegResize = await legHost.state()
+  assert.equal(afterLegResize.watch.lastBoardRun, new Date(tLegacy).toISOString(), 'legacy lastRun must migrate into lastBoardRun')
+  assert.equal(afterLegResize.watch.nextRun, new Date(tLegacy + 300 * 60_000).toISOString(), 'upgraded cadence resize must anchor on legacy board time')
 })

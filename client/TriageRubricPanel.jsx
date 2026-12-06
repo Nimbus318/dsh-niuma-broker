@@ -8,6 +8,24 @@ import { useI18n } from './i18n.jsx'
 
 const list = value => (Array.isArray(value) ? value : [])
 
+/** Resolves the enclosing `.ca-page` container and computes sidebar-clamped popover geometry. */
+function computeHostPopoverBox(triggerEl, maxWidth, minWidth = 240, margin = 12) {
+  const hostEl = triggerEl?.closest?.('.ca-page')
+    || (typeof document !== 'undefined' ? (document.querySelector('.ca-page') || document.body) : null)
+  const rect = triggerEl?.getBoundingClientRect?.()
+  if (!rect) return { hostEl, coords: null }
+  const useHostBounds = hostEl && hostEl !== document.body
+  const hostRect = useHostBounds
+    ? hostEl.getBoundingClientRect()
+    : { left: 0, right: window.innerWidth, width: window.innerWidth }
+  const availWidth = Math.max(minWidth, Math.floor((hostRect.width || window.innerWidth) - margin * 2))
+  const width = Math.min(maxWidth, availWidth)
+  const minLeft = Math.max(margin, (hostRect.left || 0) + margin)
+  const maxRight = Math.min(window.innerWidth - margin, (hostRect.right || window.innerWidth) - margin)
+  const left = Math.max(minLeft, Math.min(rect.right - width, maxRight - width))
+  return { hostEl, rect, width, left, margin }
+}
+
 /**
  * Strips machine citation IDs (`[J13_1]`, `[R12]`, `【J1】`) and optional leading Markdown
  * heading/bullet syntax so triage prose and quotes read cleanly to end users.
@@ -114,25 +132,28 @@ export function TriageReceiptBanner({ receipt, onDismiss }) {
       return
     }
     const updatePosition = () => {
-      const rect = triggerRef.current?.getBoundingClientRect()
+      const { rect, width, left, margin } = computeHostPopoverBox(triggerRef.current, 320)
       if (!rect) return
-      const popWidth = 286
-      const margin = 12
       const gap = 8
-      const left = Math.max(margin, Math.min(rect.right - popWidth, window.innerWidth - popWidth - margin))
       const spaceBelow = window.innerHeight - rect.bottom - margin - gap
       const spaceAbove = rect.top - margin - gap
       const openAbove = spaceBelow < 240 && spaceAbove > spaceBelow
       if (openAbove) {
-        setCoords({ left, bottom: window.innerHeight - rect.top + gap, maxHeight: Math.max(200, spaceAbove) })
+        setCoords({ left, width, bottom: window.innerHeight - rect.top + gap, maxHeight: Math.max(200, spaceAbove) })
       } else {
-        setCoords({ left, top: rect.bottom + gap, maxHeight: Math.max(200, spaceBelow) })
+        setCoords({ left, width, top: rect.bottom + gap, maxHeight: Math.max(200, spaceBelow) })
       }
     }
     updatePosition()
+    const { hostEl } = computeHostPopoverBox(triggerRef.current, 320)
+    const ro = (typeof ResizeObserver === 'function' && hostEl && hostEl !== document.body)
+      ? new ResizeObserver(updatePosition)
+      : null
+    if (ro && hostEl) ro.observe(hostEl)
     window.addEventListener('resize', updatePosition)
     window.addEventListener('scroll', updatePosition, true)
     return () => {
+      ro?.disconnect()
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
     }
@@ -185,7 +206,9 @@ export function TriageReceiptBanner({ receipt, onDismiss }) {
     ? formatCompactTokens(resolvedTotal)
     : t('jobs.receiptUsagePopoverTitle')
 
-  const portalHost = (typeof document !== 'undefined' && (document.querySelector('.ca-page') || document.body)) || null
+  const portalHost = triggerRef.current?.closest?.('.ca-page')
+    || (typeof document !== 'undefined' && (document.querySelector('.ca-page') || document.body))
+    || null
   const popoverNode = popoverActive ? (
     <div
       ref={popRef}
@@ -194,6 +217,7 @@ export function TriageReceiptBanner({ receipt, onDismiss }) {
       aria-label={t('jobs.receiptUsagePopoverTitle')}
       style={{
         left: `${coords.left}px`,
+        width: `${coords.width}px`,
         ...(coords.top != null ? { top: `${coords.top}px` } : {}),
         ...(coords.bottom != null ? { bottom: `${coords.bottom}px` } : {}),
         maxHeight: `${coords.maxHeight}px`,
@@ -321,19 +345,17 @@ export function MatchScoreBadge({ match, intel = null, isDismissed, basisResume 
       return
     }
     const updatePosition = () => {
-      const rect = triggerRef.current?.getBoundingClientRect()
+      const { rect, width, left, margin } = computeHostPopoverBox(triggerRef.current, 372)
       if (!rect) return
-      const popWidth = 372
       const measuredHeight = popRef.current?.getBoundingClientRect().height || 340
-      const margin = 12
       const gap = 8
       const spaceBelow = window.innerHeight - rect.bottom - margin - gap
       const spaceAbove = rect.top - margin - gap
       const openAbove = spaceBelow < measuredHeight && spaceAbove > spaceBelow
-      const left = Math.max(margin, Math.min(rect.right - popWidth, window.innerWidth - popWidth - margin))
       if (openAbove) {
         setCoords({
           left,
+          width,
           bottom: window.innerHeight - rect.top + gap,
           maxHeight: Math.max(240, spaceAbove),
           placement: 'top',
@@ -341,6 +363,7 @@ export function MatchScoreBadge({ match, intel = null, isDismissed, basisResume 
       } else {
         setCoords({
           left,
+          width,
           top: rect.bottom + gap,
           maxHeight: Math.max(240, spaceBelow),
           placement: 'bottom',
@@ -349,6 +372,11 @@ export function MatchScoreBadge({ match, intel = null, isDismissed, basisResume 
     }
     updatePosition()
     const raf = window.requestAnimationFrame(updatePosition)
+    const { hostEl } = computeHostPopoverBox(triggerRef.current, 372)
+    const ro = (typeof ResizeObserver === 'function' && hostEl && hostEl !== document.body)
+      ? new ResizeObserver(updatePosition)
+      : null
+    if (ro && hostEl) ro.observe(hostEl)
     const onResize = () => updatePosition()
     const onScroll = event => {
       if (popRef.current && event?.target instanceof Node && popRef.current.contains(event.target)) return
@@ -357,13 +385,16 @@ export function MatchScoreBadge({ match, intel = null, isDismissed, basisResume 
     window.addEventListener('resize', onResize)
     window.addEventListener('scroll', onScroll, true)
     return () => {
+      ro?.disconnect()
       window.cancelAnimationFrame(raf)
       window.removeEventListener('resize', onResize)
       window.removeEventListener('scroll', onScroll, true)
     }
   }, [open, evidenceOpen])
 
-  const portalHost = (typeof document !== 'undefined' && (document.querySelector('.ca-page') || document.body)) || null
+  const portalHost = triggerRef.current?.closest?.('.ca-page')
+    || (typeof document !== 'undefined' && (document.querySelector('.ca-page') || document.body))
+    || null
   const popoverActive = Boolean(open && coords && !isDismissed && match)
   const dismissPopoverOutside = React.useCallback(next => {
     if (!next) onClose?.()
@@ -450,6 +481,7 @@ export function MatchScoreBadge({ match, intel = null, isDismissed, basisResume 
       aria-label={t('jobs.scoreDetailsAria')}
       style={{
         left: `${coords.left}px`,
+        width: `${coords.width}px`,
         ...(coords.top != null ? { top: `${coords.top}px` } : {}),
         ...(coords.bottom != null ? { bottom: `${coords.bottom}px` } : {}),
         maxHeight: `${coords.maxHeight}px`,

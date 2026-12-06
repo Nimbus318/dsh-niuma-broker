@@ -1,16 +1,8 @@
 import React from 'react'
 import { Button, SegmentedControl, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import { AiThinkingBubble } from './AiActivity.jsx'
-import Composer from './Composer.jsx'
 import { DistillEmblem } from './Emblems.jsx'
 import { SideSheet } from './Motion.jsx'
 import { useI18n } from './i18n.jsx'
-import {
-  captureProfileContext,
-  checkProfileMismatch,
-  isProfileContextCurrent,
-  profileRequestHeaders,
-} from './profile-storage.js'
 import { dimensionLabel, download, list, readableDate, request, sourceLabel, validatedLink } from './shared.js'
 
 const paths = {
@@ -25,6 +17,7 @@ const paths = {
   chevron: 'M9 6l6 6-6 6',
   layers: 'm12 3 9 5-9 5-9-5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
   play: 'M7 5l11 7-11 7V5z',
+  chatPlus: 'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5zM12 8.5v6M9 11.5h6',
 }
 
 export function Icon({ name, size = 15 }) {
@@ -133,7 +126,9 @@ export function Evidence({ item, config, busy, act, onResume }) {
         {(item.sourceRef || item.eventId || (item.sourceId === 'dsh-session' && !item.revokedAt)) && (
           <details className="ca-details" onToggle={event => { if (event.currentTarget.open) void loadOriginal() }}>
             <summary>{t('evidence.viewSource')}</summary>
-            {(item.sourceRef || item.eventId) && <p className="ca-meta">{t('evidence.sourceRef', { ref: item.sourceRef || item.eventId })}</p>}
+            {(item.sourceRef || item.eventId) && sourceText !== (item.sourceRef || item.eventId) && (
+              <p className="ca-meta">{t('evidence.sourceRef', { ref: item.sourceRef || item.eventId })}</p>
+            )}
             {sourceLoading && <p className="ca-meta">{t('evidence.loadingSource')}</p>}
             {sourceErr && <p className="ca-form-error">{sourceErr}</p>}
             {sourceText && <blockquote className="ca-quote">{sourceText}</blockquote>}
@@ -207,11 +202,13 @@ function RecordEvidence({ config, busy, act, onDone }) {
   const [text, setText] = React.useState('')
   const [role, setRole] = React.useState('')
   const [impact, setImpact] = React.useState('')
+  const [sourceRef, setSourceRef] = React.useState('')
   const submit = async (event) => {
     event.preventDefault()
     const payload = {
       id: crypto.randomUUID(), sourceId: 'manual', projectId: project.trim() || 'personal',
       kind: 'manual', occurredAt: new Date().toISOString(),
+      ...(sourceRef.trim() ? { sourceRef: sourceRef.trim().slice(0, 240) } : {}),
       evidence: [{ title: title.trim(), text: text.trim(), role: role.trim() || undefined, impact: impact.trim() || undefined }],
     }
     if (await act('ingest', { event: payload }, t('evidence.toastRecorded'))) onDone()
@@ -223,6 +220,8 @@ function RecordEvidence({ config, busy, act, onDone }) {
       <label>{t('evidence.myRoleLabel')}<input value={role} onChange={event => setRole(event.target.value)} /></label>
       <label>{t('evidence.formMetricsLabel')}<input value={impact} onChange={event => setImpact(event.target.value)} /></label>
     </div>
+    <label>{t('evidence.formSourceRefLabel')}<input value={sourceRef} onChange={event => setSourceRef(event.target.value)} maxLength={240} placeholder={t('evidence.formSourceRefPlaceholder')} /></label>
+    <p className="ca-meta">{t('evidence.privateGuardHint')}</p>
     <div className="ca-form-actions">
       <Button variant="ghost" size="sm" onClick={onDone}>{t('common.cancel')}</Button>
       <Button type="submit" variant="primary" size="sm" disabled={!!busy}>{t('evidence.saveWin')}</Button>
@@ -230,193 +229,20 @@ function RecordEvidence({ config, busy, act, onDone }) {
   </form>
 }
 
-const PARSE_METHOD_KEYS = {
-  pdfkit: 'resume.methodPdfkit',
-  unpdf: 'resume.methodPdfkit',
-  'pdf-ocr': 'resume.methodPdfOcr',
-  'pdf-mixed': 'resume.methodPdfMixed',
-  pdftotext: 'resume.methodPdftotext',
-  'office-kit': 'resume.methodTextutil',
-  docx: 'resume.methodTextutil',
-  odt: 'resume.methodTextutil',
-  textutil: 'resume.methodTextutil',
-  'vision-ocr': 'resume.methodVisionOcr',
-  html: 'resume.methodText',
-  text: 'resume.methodText',
-}
-
 export function ResumeForm({ act, busy, onDone }) {
-  const { t, locale } = useI18n()
+  const { t } = useI18n()
   const [title, setTitle] = React.useState(() => t('common.baseResume'))
   const [text, setText] = React.useState('')
-  const [error, setError] = React.useState('')
-  const [parsing, setParsing] = React.useState(false)
-  const [parseStartedAt, setParseStartedAt] = React.useState(0)
-  const [parseFileName, setParseFileName] = React.useState('')
-  const [parseInfo, setParseInfo] = React.useState('')
-  const [dragging, setDragging] = React.useState(false)
-  const filePicker = React.useRef(null)
-
-  const handleSelectedFile = async file => {
-    if (!file || parsing) return
-    const reqCtx = captureProfileContext()
-    setError('')
-    setParseInfo('')
-    if (file.size === 0) {
-      setError(t('resume.fileEmptyError'))
-      return
-    }
-    if (file.size > 15 * 1024 * 1024) {
-      setError(t('resume.fileTooLargeError'))
-      return
-    }
-    const lower = (file.name || '').toLowerCase()
-    const isPlainMd = /\.(md|markdown)$/i.test(lower)
-    if (isPlainMd && file.size <= 400_000) {
-      try {
-        const body = await file.text()
-        if (!isProfileContextCurrent(reqCtx)) return
-        if (body.trim() && !body.includes('\0') && body.length <= 100_000) {
-          setText(body.trim())
-          const stem = file.name.replace(/\.[^.]+$/, '').trim()
-          if (stem) setTitle(stem.slice(0, 120))
-          setParseInfo(t('resume.fileReadMdInfo', { name: file.name }))
-          return
-        }
-      } catch {}
-    }
-
-    setParsing(true)
-    setParseStartedAt(Date.now())
-    setParseFileName(file.name)
-    try {
-      const response = await fetch('api/career-agent/parse-resume-file', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: profileRequestHeaders({
-          'content-type': 'application/octet-stream',
-          'x-career-locale': locale,
-          'x-resume-filename': encodeURIComponent(file.name || 'resume'),
-          'x-resume-mime': file.type || '',
-          'x-resume-use-ai': '1',
-        }, reqCtx),
-        body: file,
-      })
-      const payload = await response.json().catch(() => null)
-      checkProfileMismatch(response, payload)
-      if (!isProfileContextCurrent(reqCtx)) return
-      if (!response.ok || !payload?.ok || !payload.result?.text) {
-        throw new Error(payload?.error || t('resume.fileParseError'))
-      }
-      const res = payload.result
-      setText(res.text)
-      if (res.title) setTitle(res.title)
-      const methodLabel = PARSE_METHOD_KEYS[res.method] ? t(PARSE_METHOD_KEYS[res.method]) : t('resume.methodDefault')
-      const totalPages = Number(res.pages) || 0
-      const extractedPages = Number.isFinite(Number(res.extractedPages)) ? Number(res.extractedPages) : totalPages
-      const pagesSummary = totalPages > 0
-        ? (res.method === 'pdf-mixed' && Number(res.ocrPages) > 0
-          ? t('resume.fileParsedPagesMixed', {
-              extracted: extractedPages,
-              pages: totalPages,
-              text: Number(res.textPages) || 0,
-              ocr: Number(res.ocrPages) || 0,
-            })
-          : extractedPages < totalPages
-            ? t('resume.fileParsedPagesCoverage', { extracted: extractedPages, pages: totalPages })
-            : t('resume.fileParsedPages', { pages: totalPages }))
-        : ''
-      setParseInfo(res.warning
-        ? (pagesSummary ? `${methodLabel}${pagesSummary} · ${res.warning}` : res.warning)
-        : t('resume.fileParsedInfo', {
-            method: methodLabel,
-            ai: res.structuredByAi ? t('resume.fileParsedAi') : '',
-            name: file.name,
-            pages: pagesSummary,
-          }))
-    } catch (err) {
-      if (isProfileContextCurrent(reqCtx) && !checkProfileMismatch(null, err)) {
-        setError(err?.message || t('resume.fileParseFail'))
-      }
-    } finally {
-      if (isProfileContextCurrent(reqCtx)) {
-        setParsing(false)
-        setParseFileName('')
-      }
-    }
-  }
 
   return <form className="ca-form ca-import-form" onSubmit={async (event) => {
     event.preventDefault()
-    if (parsing || !text.trim()) return
+    if (!text.trim()) return
     const reply = await act('resume-import', { title: title.trim() || t('common.baseResume'), text: text.trim() }, t('resume.toastImported'))
     if (reply?.result?.id) {
       await act('resume-review', { id: reply.result.id, decision: 'approve' }, t('resume.toastImportedReady'))
       onDone(reply.result.id)
     }
   }}>
-    <div
-      className={`ca-file-dropzone${dragging ? ' is-dragging' : ''}${parsing ? ' is-busy' : ''}`}
-      onDragOver={e => { e.preventDefault(); if (!parsing) setDragging(true) }}
-      onDragLeave={() => setDragging(false)}
-      onDrop={e => {
-        e.preventDefault()
-        setDragging(false)
-        const f = e.dataTransfer?.files?.[0]
-        if (f) void handleSelectedFile(f)
-      }}
-      onClick={() => { if (!parsing) filePicker.current?.click() }}
-      role="button"
-      tabIndex={0}
-      onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && !parsing) { e.preventDefault(); filePicker.current?.click() } }}
-    >
-      <div className="ca-file-dropzone-icon" aria-hidden="true">
-        <Icon name="file" size={20} />
-      </div>
-      <div className="ca-file-dropzone-copy">
-        <strong>{t('resume.dropTitle')}</strong>
-      </div>
-      <div className="ca-file-format-tags" aria-hidden="true">
-        <span>PDF</span>
-        <span>Word</span>
-        <span>{t('resume.imageOcr')}</span>
-        <span>Markdown / TXT</span>
-      </div>
-    </div>
-
-    <input
-      ref={filePicker}
-      type="file"
-      accept=".pdf,.docx,.doc,.rtf,.odt,.html,.htm,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp,.heic,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*,text/*"
-      hidden
-      onChange={e => {
-        const file = e.currentTarget.files?.[0]
-        e.currentTarget.value = ''
-        if (file) void handleSelectedFile(file)
-      }}
-    />
-
-    {parsing && (
-      <AiThinkingBubble
-        title={t('resume.parsingBubble', { name: parseFileName })}
-        steps={[
-          { key: 'read', label: t('resume.stepExtract') },
-          { key: 'structure', label: t('resume.stepStructure') },
-        ]}
-        startedAt={parseStartedAt}
-        showSkeleton={false}
-      />
-    )}
-
-    {parseInfo && !parsing && (
-      <div className="ca-file-parse-ok" role="status">
-        <Icon name="check" size={13} />
-        <span>{parseInfo}</span>
-      </div>
-    )}
-
-    {error && <p className="ca-form-error" role="alert">{error}</p>}
-
     <label>
       <span>{t('resume.titleLabel')}</span>
       <input maxLength={120} value={title} onChange={e => setTitle(e.target.value)} placeholder={t('common.baseResume')} />
@@ -424,14 +250,14 @@ export function ResumeForm({ act, busy, onDone }) {
 
     <label>
       <span>{t('resume.bodyLabel')}</span>
-      <textarea spellCheck="false" required rows="10" maxLength={100000} disabled={parsing}
+      <textarea spellCheck="false" required rows="12" maxLength={100000} disabled={!!busy}
         placeholder={t('resume.bodyPlaceholder')}
         value={text} onChange={event => setText(event.target.value)} />
     </label>
 
     <div className="ca-form-actions">
-      <Button type="submit" variant="primary" size="sm" disabled={!!busy || parsing || !text.trim()}>
-        {parsing ? t('resume.parsing') : t('resume.importAndEdit')}
+      <Button type="submit" variant="primary" size="sm" disabled={!!busy || !text.trim()}>
+        {t('resume.importAndEdit')}
       </Button>
     </div>
   </form>
@@ -467,7 +293,7 @@ const SEVERITY_SPECS = {
   neutral: { labelKey: 'evidence.sentimentNeutralObs', tone: 'neutral' },
 }
 
-export function LibrarySheet({ evidence, reflections, state, config, busy, act, onResume, onSources, onClose }) {
+export function LibrarySheet({ evidence, reflections, state, config, busy, act, onResume, onSources, onClose, inSidebar = false, onStartSession = null }) {
   const { t, locale } = useI18n()
   const uid = React.useId()
   const [libTab, setLibTab] = React.useState('evidence')
@@ -478,7 +304,6 @@ export function LibrarySheet({ evidence, reflections, state, config, busy, act, 
   const [distillFeedback, setDistillFeedback] = React.useState(null)
   const activeEvidence = evidence.filter(item => ['pending', 'approved'].includes(item.status)).toReversed()
   const activeReflections = reflections.filter(item => ['pending', 'approved'].includes(item.status)).toReversed()
-  const libraryIntakes = list(state?.intakes).filter(entry => ['evidence', 'reflection', 'clarify'].includes(entry?.kind))
 
   const sessionSource = list(config.sources).find(s => s.id === 'dsh-session' && !s.revokedAt)
   const sessionProjects = sessionSource?.projects ?? []
@@ -624,23 +449,7 @@ export function LibrarySheet({ evidence, reflections, state, config, busy, act, 
         </div>
       )}
 
-      {/* Embedded natural-language quick capture right inside Library */}
-      <Composer
-        compact
-        surface="library"
-        config={config}
-        act={act}
-        busy={busy}
-        intakes={libraryIntakes}
-        placeholderOverride={t('evidence.libraryPlaceholder')}
-        fallbackOverride={t('evidence.libraryFallback')}
-        onApplied={kind => {
-          if (kind === 'reflection') setLibTab('reflections')
-          else if (kind === 'evidence') setLibTab('evidence')
-        }}
-      />
-
-      {/* Segmented tabs + manual add trigger */}
+      {/* Segmented tabs + inline chat/manual add triggers */}
       <div className="ca-library-tabs-row">
         <SegmentedControl
           id={`${uid}-lib`}
@@ -652,10 +461,26 @@ export function LibrarySheet({ evidence, reflections, state, config, busy, act, 
             { value: 'reflections', label: t('evidence.tabReflections', { count: activeReflections.length }) },
           ]}
         />
-        <Button variant="outline" size="sm" icon={<Icon name="plus" size={13} />}
-          onClick={() => setForm(cur => cur === libTab ? '' : libTab)}>
-          {form === libTab ? t('common.collapse') : t('evidence.manualAdd')}
-        </Button>
+        <div className="ca-inline">
+          {typeof onStartSession === 'function' && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="ca-add-to-chat-btn"
+              icon={<Icon name="chatPlus" size={13} />}
+              onClick={() => {
+                onStartSession({ prompt: t('workbench.nativeCaptureWinPrompt') })
+                onClose?.()
+              }}
+            >
+              {t('workbench.nativeCaptureWinBtn')}
+            </Button>
+          )}
+          <Button variant="outline" size="sm" icon={<Icon name="plus" size={13} />}
+            onClick={() => setForm(cur => cur === libTab ? '' : libTab)}>
+            {form === libTab ? t('common.collapse') : t('evidence.manualAdd')}
+          </Button>
+        </div>
       </div>
 
       {libTab === 'evidence' && <>

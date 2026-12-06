@@ -1,17 +1,18 @@
 import { createHash } from 'node:crypto'
-import { boardSourceId, collectOpportunities, MAX_SOURCES, validateBoardSource } from './opportunities.mjs'
+import { boardSourceId, canProbeDomesticClosure, collectOpportunities, MAX_SOURCES, mergeListedSalary, probeDomesticOpportunityStatuses, validateBoardSource } from './opportunities.mjs'
 import {
   extractEvidence, isLowSignalEpisode, modelRoute, observedInputs,
   resolveSessionProjects, SESSION_SOURCE, WORKSPACE_SCOPE_PREFIX,
 } from './watch.mjs'
 import { companyHiringBoards, findNamedCompanyBoards, hiringScopesFromText, parseBoardInput } from './company-boards.mjs'
-import { buildPatrolSearchProfile, rankPendingOpportunitiesBm25f } from './job-triage.mjs'
+import { buildPatrolSearchProfile, resolveCachedJobMatch } from './job-triage.mjs'
 import { analyzeMarketCorpus, recordMarketHistorySnapshot, shouldAutoRefreshMarketInsight } from './market-insights.mjs'
 import {
   normalizeRecordingList, normalizeRecordingNotice, normalizeRecordingSource,
   normalizeTranscript, RECORDING_PREFIX, RECORDING_PROJECT, workRecordingInputs,
 } from './recordings.mjs'
 import { CN_PROVIDERS, isShareableEvidence } from './host-provenance.mjs'
+import { pruneJobNotes, hasUserJobNote } from './job-notes.mjs'
 
 const MINUTE = 60_000
 export const RUN_SCOPES = new Set(['all', 'boards', 'sessions'])
@@ -321,6 +322,7 @@ export function createHostWatch(deps) {
       resumeText: primaryResumeText,
       goal: config.goal,
       searchTerms: config.searchTerms,
+      targetCities: config.targetCities,
       evidence: core?.evidence ?? [],
       feedback: control.jobFeedback ?? {},
     })
@@ -338,7 +340,7 @@ export function createHostWatch(deps) {
       queryKeywords = [...anchors, ...rotated]
     }
     if (config.discoverFromWeb && !sources.length && queryKeywords.length) {
-      const goalAndTerms = `${config.goal || ''} ${queryKeywords.join(' ')}`
+      const goalAndTerms = `${config.goal || ''} ${queryKeywords.join(' ')} ${(config.targetCities || []).join(' ')}`
       const wantsDomestic = /[\u4e00-\u9fff]|china|shanghai|beijing|shenzhen|hangzhou|guangzhou|chengdu/i.test(goalAndTerms)
       const configuredScopes = ['experienced', 'campus'].includes(config.hiringScope) ? [config.hiringScope] : []
       const goalScopes = hiringScopesFromText(config.goal)
@@ -376,7 +378,22 @@ export function createHostWatch(deps) {
         .map(job => job.id),
     )
     const result = await collectOpportunities([...sources, ...discovered], { keywords: queryKeywords, existingJdIds, signal })
-    return { ...result, discovered, patrolProfile, patrolConfigKey, results: [...notices, ...result.results] }
+    const priorityIds = new Set(
+      (latestControl.opportunities ?? [])
+        .filter(job => {
+          if (!job?.id || job.closedAt) return false
+          const m = latestControl.jobMatches?.[job.id]
+          return Boolean(m && m.tier !== 'skip' && m.rubric?.D !== 0)
+        })
+        .map(job => job.id),
+    )
+    const closureProbes = await probeDomesticOpportunityStatuses(latestControl.opportunities ?? [], {
+      incoming: result.opportunities,
+      results: result.results,
+      priorityIds,
+      signal,
+    }).catch(() => Object.create(null))
+    return { ...result, closureProbes, discovered, patrolProfile, patrolConfigKey, results: [...notices, ...result.results] }
   }
 
   async function recordingCall(signal, operation) {
@@ -482,8 +499,12 @@ export function createHostWatch(deps) {
     if (manual && runScope === 'sessions' && modeNow === 'off') return { paused: true }
     if (manual && runScope === 'boards' && !hasBoards) return { paused: true, results: [] }
     if (manual && runScope === 'all' && modeNow === 'off' && !hasBoards) return { paused: true }
-    const due = Math.min(Date.parse(control.watch.nextRun ?? new Date().toISOString()), getWakeAt() ?? Infinity)
-    if (!manual && due > Date.now()) return { due: false }
+    const now = Date.now()
+    const boardNextRunMs = Date.parse(control.watch.nextRun ?? '')
+    const boardDue = !Number.isFinite(boardNextRunMs) || boardNextRunMs <= now
+    const wakeAtMs = getWakeAt()
+    const wakeDue = wakeAtMs != null && wakeAtMs <= now
+    if (!manual && !boardDue && !wakeDue) return { due: false }
     const pass = await exclusive(async () => {
       if (isClosed() || getRun()) return { running: getRun() !== null }
       const core = await store.summary()
@@ -494,16 +515,24 @@ export function createHostWatch(deps) {
       if (manual && runScope === 'sessions' && core.mode === 'off') return { paused: true }
       if (manual && runScope === 'boards' && !boardsNow) return { paused: true, results: [] }
       if (manual && runScope === 'all' && core.mode === 'off' && !boardsNow) return { paused: true }
+      const nowExclusive = Date.now()
+      const ctrlBoardNextMs = Date.parse(ctrl.watch.nextRun ?? '')
+      const boardDueNow = manual || !Number.isFinite(ctrlBoardNextMs) || ctrlBoardNextMs <= nowExclusive
+      const wakeAtExclusive = getWakeAt()
+      const wakeDueNow = wakeAtExclusive != null && wakeAtExclusive <= nowExclusive
+      if (!manual && !boardDueNow && !wakeDueNow) return { due: false }
       const job = { abort: new AbortController(), revision: getRevision(), startedAt: Date.now(), scope: runScope }
       setRun(job)
       if (wantSessions) setWakeAt(null)
-      return { core, job, current: structuredClone(ctrl), pending: new Map(pendingTurns) }
+      return { core, job, boardDue: boardDueNow, current: structuredClone(ctrl), pending: new Map(pendingTurns) }
     })
     if (!pass.job) return pass
-    const { core, job, current, pending } = pass
+    const { core, job, boardDue: boardDueNow, current, pending } = pass
     const signal = job.abort.signal
     const runSessionScan = wantSessions && core.mode !== 'off'
-    const runBoardScan = wantBoards && (core.mode === 'search' || (manual && (current.config.boards.length > 0 || (current.config.discoverFromWeb === true && (current.config.searchTerms?.length ?? 0) > 0))))
+    const runBoardScan = wantBoards && (manual
+      ? (core.mode === 'search' || current.config.boards.length > 0 || (current.config.discoverFromWeb === true && (current.config.searchTerms?.length ?? 0) > 0))
+      : (core.mode === 'search' && boardDueNow))
     const runRecordingScan = wantRecordings && core.mode !== 'off'
     try {
       const allowExplicitDistill = manual && explicitManual === true && runScope === 'sessions'
@@ -524,6 +553,20 @@ export function createHostWatch(deps) {
         let freshResults = []
         let newJobsCount = 0
         let boardConfigFresh = true
+        const loc = activeLocale()
+        let snapshotResumeText = ''
+        let snapshotBasisResume = null
+        let snapshotCurrentModel = ''
+        if (runBoardScan && board.status === 'fulfilled' && (board.value.opportunities?.length ?? 0) > 0) {
+          const primaryResume = core ? resumeFor(core.resumes, undefined, core.defaultMasterTrackId) : null
+          snapshotBasisResume = primaryResume
+          snapshotResumeText = primaryResume
+            ? (await store.exportResume(primaryResume.id).catch(() => '')).slice(0, 4500)
+            : ''
+          snapshotCurrentModel = (typeof current.config.model === 'string' && current.config.model.trim())
+            || (typeof current.config.tabModel === 'string' && current.config.tabModel.trim())
+            || (await defaultModelRoute().catch(() => ''))
+        }
         await commit(next => {
           if (runSessionScan && session.status === 'fulfilled') Object.assign(next.cursors, session.value.cursors)
           if (runBoardScan && board.status === 'fulfilled') {
@@ -538,26 +581,59 @@ export function createHostWatch(deps) {
               if ((board.value.opportunities?.length ?? 0) > 0) {
                 const activeBoardSet = new Set(next.config.boards.map(boardSourceId))
                 const activeOpps = next.opportunities.filter(o => o && !o.closedAt && (o.provider === 'manual' || o.oneOff === true || activeBoardSet.has(o.sourceId)))
-                const cachedMatches = next.jobMatches ?? {}
-                const enriched = activeOpps.map(o => ({ ...o, ...(cachedMatches[o.id] ? { match: cachedMatches[o.id] } : {}) }))
+                const patrolProfile = buildPatrolSearchProfile({
+                  resumeText: snapshotResumeText,
+                  goal: next.config.goal,
+                  searchTerms: next.config.searchTerms,
+                  targetCities: next.config.targetCities,
+                  evidence: core.evidence,
+                  feedback: next.jobFeedback ?? {},
+                })
+                const enriched = enrichMarketOpportunities({
+                  opportunities: activeOpps,
+                  cachedMatches: next.jobMatches ?? {},
+                  feedbackMap: next.jobFeedback ?? {},
+                  searchTerms: next.config.searchTerms,
+                  patrolProfile,
+                  locale: loc,
+                  currentModel: snapshotCurrentModel,
+                })
+                const shareableEvidence = (core.evidence ?? []).filter(isShareableEvidence)
+                const watchResults = board.value.results ?? next.watch?.results ?? []
                 const nowIso = new Date().toISOString()
                 const targetSnap = analyzeMarketCorpus({
                   opportunities: enriched,
                   allRawOpportunities: next.opportunities,
                   activeBoardIds: activeBoardSet,
+                  watchResults,
+                  receipts: next.receipts ?? [],
+                  resumeText: snapshotResumeText,
+                  evidence: shareableEvidence,
+                  intent: next.intent ?? next.config.intent ?? null,
                   goal: next.config.goal,
                   searchTerms: next.config.searchTerms,
+                  targetCities: next.config.targetCities,
                   history: next.marketHistory ?? [],
                   scope: 'target',
+                  locale: loc,
+                  basisResume: snapshotBasisResume,
                 })
                 const allSnap = analyzeMarketCorpus({
                   opportunities: enriched,
                   allRawOpportunities: next.opportunities,
                   activeBoardIds: activeBoardSet,
+                  watchResults,
+                  receipts: next.receipts ?? [],
+                  resumeText: snapshotResumeText,
+                  evidence: shareableEvidence,
+                  intent: next.intent ?? next.config.intent ?? null,
                   goal: next.config.goal,
                   searchTerms: next.config.searchTerms,
+                  targetCities: next.config.targetCities,
                   history: next.marketHistory ?? [],
                   scope: 'all',
+                  locale: loc,
+                  basisResume: snapshotBasisResume,
                 })
                 let hist = recordMarketHistorySnapshot(next.marketHistory ?? [], targetSnap, nowIso)
                 hist = recordMarketHistorySnapshot(hist, allSnap, nowIso)
@@ -582,21 +658,47 @@ export function createHostWatch(deps) {
           freshResults = [...sessionResults, ...boardResults, ...recordingResults]
           const isSessionRow = row => row?.sourceId === SESSION_SOURCE || String(row?.sourceId || '').startsWith(RECORDING_PREFIX)
           const prevResults = Array.isArray(next.watch?.results) ? next.watch.results : []
+          const preserveBoardRows = !boardConfigFresh || (runScope === 'all' && !runBoardScan && core.mode === 'search')
           const mergedResults = runScope === 'boards'
-            ? (!boardConfigFresh ? prevResults : [...prevResults.filter(isSessionRow), ...boardResults])
+            ? (!runBoardScan || !boardConfigFresh ? prevResults : [...prevResults.filter(isSessionRow), ...boardResults])
             : runScope === 'sessions'
               ? [...sessionResults, ...recordingResults, ...prevResults.filter(row => !isSessionRow(row))]
-              : (!boardConfigFresh ? [...sessionResults, ...recordingResults, ...prevResults.filter(row => !isSessionRow(row))] : freshResults)
+              : (preserveBoardRows ? [...sessionResults, ...recordingResults, ...prevResults.filter(row => !isSessionRow(row))] : freshResults)
+          const boardScannedOk = runBoardScan && board.status === 'fulfilled' && boardConfigFresh
+          const hasRecordingBacklog = Boolean(
+            recorded?.work.length
+            && (next.recordings ?? []).some(row => row.kind === 'work' && row.status === 'pending' && !row.lastAttemptAt
+              && recordingSources.has(row.sourceId) && recordingGrant(core, row.sourceId)),
+          )
+          const hasSessionBacklog = (runSessionScan && session.status === 'fulfilled' && Boolean(session.value?.backlog)) || hasRecordingBacklog
+          const advanceBoardSchedule = runScope === 'all' && (manual || boardDueNow)
           const nextRunValue = core.mode === 'off'
             ? null
-            : runScope === 'all'
-              ? new Date(Date.now() + (session.value?.backlog ? 1 : next.config.intervalMinutes) * MINUTE).toISOString()
-              : (runSessionScan && session.value?.backlog)
-                ? new Date(Math.min(Date.parse(next.watch?.nextRun || '') || Infinity, Date.now() + MINUTE)).toISOString()
-                : (next.watch?.nextRun ?? new Date(Date.now() + next.config.intervalMinutes * MINUTE).toISOString())
+            : advanceBoardSchedule
+              ? new Date(Date.now() + next.config.intervalMinutes * MINUTE).toISOString()
+              : (next.watch?.nextRun ?? new Date(Date.now() + next.config.intervalMinutes * MINUTE).toISOString())
+          const finishedSet = runSessionScan && session.status === 'fulfilled'
+            ? (session.value?.finished ?? new Set())
+            : new Set()
+          const nextPendingSessionIds = core.mode === 'off'
+            ? []
+            : wantSessions
+              ? [...pending.keys()].filter(id => !finishedSet.has(id)).slice(0, 512)
+              : (Array.isArray(next.watch?.pendingSessionIds) ? next.watch.pendingSessionIds : [])
+          const prevLastBoardRun = next.watch?.lastBoardRun !== undefined
+            ? next.watch.lastBoardRun
+            : (next.watch?.lastRun ?? null)
+          const nextSessionWakeIso = core.mode === 'off'
+            ? null
+            : wantSessions
+              ? (hasSessionBacklog ? new Date(Date.now() + MINUTE).toISOString() : null)
+              : (next.watch?.sessionNextRun ?? null)
           next.watch = {
             lastRun: new Date(job.startedAt).toISOString(),
+            lastBoardRun: boardScannedOk ? new Date(job.startedAt).toISOString() : prevLastBoardRun,
             nextRun: nextRunValue,
+            sessionNextRun: nextSessionWakeIso,
+            pendingSessionIds: nextPendingSessionIds,
             lastError: errors.join(' / ') || null,
             results: mergedResults,
             queryRotation: Number(next.watch?.queryRotation) || 0,
@@ -605,6 +707,9 @@ export function createHostWatch(deps) {
         if (runSessionScan) {
           for (const id of session.value?.finished ?? []) {
             if (pendingTurns.get(id) === pending.get(id)) pendingTurns.delete(id)
+          }
+          if (session.status === 'fulfilled' && session.value?.backlog) {
+            setWakeAt(Math.min(getWakeAt() ?? Infinity, Date.now() + MINUTE))
           }
         }
         const postCommitControl = getControl()
@@ -642,8 +747,10 @@ export function createHostWatch(deps) {
                   activeBoardIds: activeBoards,
                   resumeText,
                   evidence: shareableEvidence,
+                  intent: postCommitControl.intent ?? postCommitControl.config.intent ?? null,
                   goal: postCommitControl.config.goal,
                   searchTerms: postCommitControl.config.searchTerms,
+                  targetCities: postCommitControl.config.targetCities,
                   history: postCommitControl.marketHistory ?? [],
                   scope: 'target',
                   locale: loc,
@@ -680,7 +787,7 @@ export function createHostWatch(deps) {
       await exclusive(() => commit(next => {
         next.watch.nextRun = getCurrentMode() === 'off'
           ? null
-          : (runScope === 'all' || !next.watch.nextRun)
+          : ((runScope === 'all' && (manual || boardDueNow)) || !next.watch.nextRun)
             ? new Date(Date.now() + next.config.intervalMinutes * MINUTE).toISOString()
             : next.watch.nextRun
         next.watch.lastError = error.message
@@ -712,6 +819,38 @@ export function createHostWatch(deps) {
   }
 }
 
+/**
+ * Enriches active opportunities with resolved cached/heuristic match (`zone`, `tier`, `score`, `rubric`)
+ * and user keyword hits so background watch snapshots match foreground `host.mjs` cohorts identically.
+ */
+export function enrichMarketOpportunities({
+  opportunities = [],
+  cachedMatches = {},
+  feedbackMap = {},
+  searchTerms = [],
+  patrolProfile = null,
+  locale = 'zh',
+  currentModel = '',
+} = {}) {
+  const terms = (Array.isArray(searchTerms) ? searchTerms : [])
+    .map(raw => ({ raw: String(raw || '').trim(), lower: String(raw || '').trim().toLowerCase() }))
+    .filter(entry => entry.lower)
+  const matchTerms = job => {
+    const hay = `${job.title || ''} ${job.location || ''} ${String(job.jd || '').slice(0, 1200)}`.toLowerCase()
+    return terms.filter(term => hay.includes(term.lower)).map(term => term.raw)
+  }
+  return (Array.isArray(opportunities) ? opportunities : []).map(job => {
+    const cached = cachedMatches?.[job.id]
+    const resolved = resolveCachedJobMatch(cached, job, patrolProfile, locale, { currentModel })
+    return {
+      ...job,
+      matches: matchTerms(job),
+      match: { ...resolved.match, zone: resolved.zone },
+      feedback: feedbackMap?.[job.id] ?? null,
+    }
+  })
+}
+
 /** Groups opportunity-scoped rows by `opportunityId`. */
 export function indexByOpportunity(rows = []) {
   const map = new Map()
@@ -726,7 +865,7 @@ export function indexByOpportunity(rows = []) {
 
 const DOMESTIC_STALE_MS = 14 * 24 * 60 * 60 * 1000
 
-/** Merges harvested board snapshots into `next.opportunities` while guarding protected/active items. */
+/** Merges harvested board snapshots into `next.opportunities` while decoupling observation retention from active profile intent. */
 export function mergeBoards(next, board) {
   const linked = new Set((next.receipts ?? []).map(row => row.opportunityId))
   const isProtectedOpportunity = job => Boolean(job) && (
@@ -734,27 +873,14 @@ export function mergeBoards(next, board) {
     || job.oneOff === true
     || linked.has(job.id)
     || Boolean(next.jobFeedback?.[job.id])
+    || hasUserJobNote(next.jobNotes?.[job.id])
     || (next.jobMatches?.[job.id]?.mode === 'llm'
       && next.jobMatches[job.id]?.tier !== 'skip'
       && next.jobMatches[job.id]?.rubric?.D !== 0)
   )
   const existingIds = new Set((next.opportunities ?? []).map(job => job?.id).filter(Boolean))
-  const rawIncoming = board.opportunities ?? []
-  let admittedIncoming = rawIncoming
-  if (board.patrolProfile?.effectiveQueries?.length > 0 && rawIncoming.length > 0) {
-    const newCandidates = rawIncoming.filter(job => job?.id && !existingIds.has(job.id) && !isProtectedOpportunity(job))
-    if (newCandidates.length > 0) {
-      const bm25f = rankPendingOpportunitiesBm25f(newCandidates, board.patrolProfile, { feedbackMap: next.jobFeedback ?? {} })
-      const dropIds = new Set()
-      for (const job of newCandidates) {
-        const rawScore = bm25f.byId.get(job.id)?.bm25fRaw ?? 0
-        if (!job.jdPreview && rawScore <= 0) dropIds.add(job.id)
-      }
-      if (dropIds.size > 0) {
-        admittedIncoming = rawIncoming.filter(job => !dropIds.has(job?.id))
-      }
-    }
-  }
+  // Keep all structurally valid scraped observations so later intent/city changes never lose past board jobs.
+  const admittedIncoming = (board.opportunities ?? []).filter(job => Boolean(job?.id))
 
   const existingOpenIds = new Set(
     (next.opportunities ?? []).filter(job => job && !job.closedAt).map(job => job.id),
@@ -766,8 +892,23 @@ export function mergeBoards(next, board) {
       newCount += 1
     }
   }
-  const seen = new Map(admittedIncoming.map(job => [job.id, job]))
+  const existingSourceIds = new Set((next.opportunities ?? []).map(job => job?.sourceId).filter(Boolean))
   const okSources = new Set((board.results ?? []).filter(row => row.status === 'ok').map(row => row.sourceId))
+  const incomingCountBySource = new Map()
+  for (const job of admittedIncoming) {
+    if (job?.sourceId) incomingCountBySource.set(job.sourceId, (incomingCountBySource.get(job.sourceId) || 0) + 1)
+  }
+  const okSourceHasRows = new Set(
+    (board.results ?? [])
+      .filter(row => row?.sourceId && row.status === 'ok' && ((row.count ?? 0) > 0 || (incomingCountBySource.get(row.sourceId) || 0) > 0))
+      .map(row => row.sourceId),
+  )
+  const closureProbes = board.closureProbes && typeof board.closureProbes === 'object' ? board.closureProbes : null
+  const initialSeedSources = new Set([...okSources].filter(sid => !existingSourceIds.has(sid)))
+  const seen = new Map(admittedIncoming.map(job => {
+    const isInitial = Boolean(job?.id && !existingIds.has(job.id) && job.sourceId && initialSeedSources.has(job.sourceId))
+    return [job.id, isInitial ? { ...job, initialSeed: true } : job]
+  }))
   // Domestic adapters return keyword/page samples. An omitted job may still be open until stale TTL expires.
   const complete = new Set((board.results ?? []).filter(row => row.status === 'ok' && !row.rejected
     && row.complete !== false && (!CN_PROVIDERS.has(row.sourceId.split(':')[0]) || row.complete === true))
@@ -778,7 +919,15 @@ export function mergeBoards(next, board) {
   for (const job of next.opportunities) {
     const current = seen.get(job.id)
     if (current) {
-      const merged = { ...current, jd: current.jd?.trim() ? current.jd : (job.jd || ''), firstSeenAt: job.firstSeenAt }
+      const listedSalary = mergeListedSalary(job.listedSalary, current.listedSalary)
+      const merged = {
+        ...current,
+        ...(job.initialSeed ? { initialSeed: true } : {}),
+        ...(listedSalary ? { listedSalary } : {}),
+        jd: current.jd?.trim() ? current.jd : (job.jd || ''),
+        firstSeenAt: job.firstSeenAt,
+      }
+      if (!listedSalary) delete merged.listedSalary
       if (!current.oneOff) delete merged.oneOff
       const currentTrim = (current.jd || '').trim()
       const jobTrim = (job.jd || '').trim()
@@ -795,9 +944,16 @@ export function mergeBoards(next, board) {
         if (next.jobMatches?.[job.id]) delete next.jobMatches[job.id]
       }
       seen.set(job.id, merged)
+    } else if (closureProbes?.[job.id] === 'open') {
+      const refreshed = { ...job, verifiedAt: now }
+      delete refreshed.closedAt
+      delete refreshed.closureVerified
+      seen.set(job.id, refreshed)
+    } else if (closureProbes?.[job.id] === 'closed' && job.provider !== 'manual' && job.oneOff !== true) {
+      seen.set(job.id, { ...job, closedAt: job.closedAt ?? now, closureVerified: true })
     } else if (complete.has(job.sourceId)) {
       seen.set(job.id, { ...job, closedAt: job.closedAt ?? now })
-    } else if (!job.closedAt && CN_PROVIDERS.has(String(job.sourceId || '').split(':')[0]) && okSources.has(job.sourceId) && !isProtectedOpportunity(job)) {
+    } else if (!job.closedAt && CN_PROVIDERS.has(String(job.sourceId || '').split(':')[0]) && okSourceHasRows.has(job.sourceId) && !isProtectedOpportunity(job) && !(closureProbes && canProbeDomesticClosure(job))) {
       const lastSeenMs = Date.parse(job.verifiedAt || job.firstSeenAt || '')
       const expired = Number.isFinite(lastSeenMs) && (nowMs - lastSeenMs) >= DOMESTIC_STALE_MS
       seen.set(job.id, expired ? { ...job, closedAt: now } : job)
@@ -808,8 +964,18 @@ export function mergeBoards(next, board) {
   const terms = next.config.searchTerms.map(term => term.toLowerCase())
   const score = job => Number(isProtectedOpportunity(job)) * 1000
     + Number(!job.closedAt) * 100 + terms.filter(term => `${job.title} ${job.location}`.toLowerCase().includes(term)).length
-  next.opportunities = [...seen.values()].sort((a, b) =>
-    score(b) - score(a) || (b.verifiedAt ?? '').localeCompare(a.verifiedAt ?? '')
-  ).slice(0, 2000)
+  const MAX_RETAINED_OPPORTUNITIES = 5000
+  const ranked = [...seen.values()].sort((a, b) =>
+    score(b) - score(a) || (b.verifiedAt ?? '').localeCompare(a.verifiedAt ?? ''),
+  )
+  const retained = []
+  for (const job of ranked) {
+    if (retained.length < MAX_RETAINED_OPPORTUNITIES || isProtectedOpportunity(job)) retained.push(job)
+  }
+  next.opportunities = retained
+  if (next.jobNotes) {
+    const protectedNoteIds = new Set(retained.map(o => o.id))
+    next.jobNotes = pruneJobNotes(next.jobNotes, protectedNoteIds)
+  }
   return { newCount, jdChanged }
 }

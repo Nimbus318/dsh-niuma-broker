@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import {
-  defaultLocalResumeTemplate, localResumeTemplates, renderLocalResume,
+  buildPrintableResumeHtml, defaultLocalResumeTemplate, localResumeTemplates, renderLocalResume,
 } from '../src/local-templates.mjs';
+import { findLocalPdfBrowser, renderLocalResumePdf } from '../src/local-pdf.mjs';
 import { templateIds, templateLayouts as catalogLayouts } from '../src/vendor/reactive-resume-templates.mjs';
 
 const resume = [
@@ -85,4 +86,78 @@ test('bundled renderer omits inert unencrypted third-party doc URLs while retain
   assert.doesNotMatch(bundle, /css-infos\.net|dottoro\.com|cssdot\.ru|phrogz\.net/iu);
   const httpHosts = [...new Set(bundle.match(/http:\/\/[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g) || [])].sort();
   assert.deepEqual(httpHosts, ['http://json-schema.org', 'http://www.w3.org']);
+});
+
+test('splits diverse contact delimiters, preserves visible clickable links across header & body, and applies editorial spacing', async () => {
+  const md = [
+    '# 林予安',
+    '邮箱：[yuan.lin@example.com](mailto:yuan.lin@example.com) | 手机：138-0013-8024 | 地址：上海 · 可接受远程 | GitHub：github.com/linyuan-infra',
+    '## 个人简介',
+    '主导 <https://github.com/linyuan-infra/vllm-lite> 与 https://example.org/docs 建设。',
+  ].join('\n');
+  const page = await renderLocalResume({ text: md, template: 'onyx' });
+  assert.ok(page.html.includes('上海 · 可接受远程'));
+  assert.match(page.html, /rr-contact-pair"><span class="[^"]*rr-contact-affix">邮箱：<\/span><a[^>]*class="[^"]*rr-contact-link[^"]*"[^>]*href="mailto:yuan\.lin@example\.com"[^>]*>[\s\S]*?yuan\.lin@example\.com[\s\S]*?<\/a>/u);
+  assert.match(page.html, /rr-contact-pair"><span class="[^"]*rr-contact-affix">GitHub：<\/span><a[^>]*class="[^"]*rr-contact-link[^"]*"[^>]*href="https:\/\/github\.com\/linyuan-infra"[^>]*>[\s\S]*?github\.com\/linyuan-infra[\s\S]*?<\/a>/u);
+  assert.doesNotMatch(page.html, /<a[^>]*>(?:(?!<\/a>)[\s\S])*?GitHub：/u);
+  assert.doesNotMatch(page.html, /<a[^>]*>(?:(?!<\/a>)[\s\S])*?邮箱：/u);
+  assert.match(page.html, /<a[^>]*href="https:\/\/github\.com\/linyuan-infra\/vllm-lite"[^>]*>/u);
+  assert.match(page.html, /<a[^>]*href="https:\/\/example\.org\/docs"[^>]*>/u);
+  assert.doesNotMatch(page.html, /<a[^>]*href="mailto:yuan\.lin@example\.com"[^>]*>(?:(?!<\/a>)[\s\S])*?138-0013-8024/u);
+  assert.match(page.css, /\.rr a\[href\]\s*\{[^}]*text-decoration:\s*underline/u);
+  assert.match(page.css, /column-gap:\s*13pt/u);
+
+  const printable = buildPrintableResumeHtml({ ...page, title: '林予安' });
+  assert.doesNotMatch(printable, /pointer-events:\s*none/u);
+
+  const rawContactPage = await renderLocalResume({
+    text: '# 林予安\n邮箱：yuan.lin@example.com | GitHub：github.com/linyuan-infra\n## 经历\n- 构建推理平台',
+    template: 'onyx',
+  });
+  assert.match(rawContactPage.html, /rr-contact-pair"><span class="[^"]*rr-contact-affix">邮箱：<\/span><a[^>]*class="[^"]*rr-contact-link[^"]*"[^>]*href="mailto:yuan\.lin@example\.com"[^>]*>[\s\S]*?yuan\.lin@example\.com[\s\S]*?<\/a>/u);
+  assert.match(rawContactPage.html, /rr-contact-pair"><span class="[^"]*rr-contact-affix">GitHub：<\/span><a[^>]*class="[^"]*rr-contact-link[^"]*"[^>]*href="https:\/\/github\.com\/linyuan-infra"[^>]*>[\s\S]*?github\.com\/linyuan-infra[\s\S]*?<\/a>/u);
+  assert.doesNotMatch(rawContactPage.html, /<a[^>]*>(?:(?!<\/a>)[\s\S])*?GitHub：/u);
+
+  // Also handles middle-dot, double-space, and space-separated labeled contacts without relying on `|`
+  const dotPage = await renderLocalResume({
+    text: '# Alex Chen\nalex@example.com · 415-555-0199 · github.com/alexchen\n## Experience\n- Built telemetry',
+    template: 'chikorita',
+  });
+  assert.match(dotPage.html, /<a[^>]*href="mailto:alex@example\.com"/u);
+  assert.match(dotPage.html, /<a[^>]*href="https:\/\/github\.com\/alexchen"/u);
+  assert.match(dotPage.css, /column-gap:\s*13pt/u);
+
+  const labelSpacePage = await renderLocalResume({
+    text: '# 张三\n邮箱：zhangsan@example.com 手机：139-0000-1111 GitHub：github.com/zhangsan\n## 经历\n- 架构升级',
+    template: 'rhyhorn',
+  });
+  assert.match(labelSpacePage.html, /<a[^>]*href="mailto:zhangsan@example\.com"/u);
+  assert.match(labelSpacePage.html, /<a[^>]*href="https:\/\/github\.com\/zhangsan"/u);
+  assert.match(labelSpacePage.css, /padding-right:\s*7pt/u);
+
+  const porygonPage = await renderLocalResume({ text: md, template: 'porygon' });
+  assert.doesNotMatch(porygonPage.css, /column-gap:\s*13pt/u);
+
+  if (findLocalPdfBrowser()) {
+    const pdfRes = await renderLocalResumePdf({ title: '林予安', text: md, template: 'onyx' });
+    const latin = pdfRes.pdf.toString('latin1');
+    assert.match(latin, /\/Subtype\s*\/Link/u);
+    assert.match(latin, /mailto:yuan\.lin@example\.com/u);
+    assert.match(latin, /https:\/\/github\.com\/linyuan-infra/u);
+  }
+});
+
+test('falls back to fullWidth on two-column templates when no sidebar sections exist and preserves date lines', async () => {
+  const md = [
+    '# 林予安',
+    '2019.07 - 2023.06',
+    '## 技术栈',
+    '- Kubernetes、Go、Rust',
+  ].join('\n');
+  for (const tpl of localResumeTemplates.filter(t => t.columns === 2)) {
+    const page = await renderLocalResume({ text: md, template: tpl.id });
+    assert.doesNotMatch(page.html, /data-region="sidebar"/u, `${tpl.id} should collapse empty sidebar`);
+    assert.ok(page.html.includes('2019.07 - 2023.06'), `${tpl.id} must preserve pure date range line`);
+    assert.ok(page.html.includes('Kubernetes、Go、Rust'), `${tpl.id} must preserve section body`);
+  }
 });

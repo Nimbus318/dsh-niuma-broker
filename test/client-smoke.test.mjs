@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build as esbuild } from 'esbuild'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -271,9 +271,13 @@ async function bundleIifeForIdentifierScan(entryOptions) {
   return res.outputFiles[0].text
 }
 
-test('client production bundle has zero unbound global identifiers and catches split ReferenceError regressions', async () => {
+test('client production bundle and lazy chunks have zero unbound global identifiers and catch split ReferenceError regressions', async () => {
   const prodBundle = await bundleIifeForIdentifierScan({ entryPoints: [join(ROOT, 'client', 'index.jsx')] })
   assert.deepEqual(extractFreeIdentifiers(prodBundle), [])
+  const chartsBundle = await bundleIifeForIdentifierScan({ entryPoints: [join(ROOT, 'client', 'market-charts.jsx')] })
+  assert.deepEqual(extractFreeIdentifiers(chartsBundle), [])
+  const previewsBundle = await bundleIifeForIdentifierScan({ entryPoints: [join(ROOT, 'client', 'template-gallery-previews.json')] })
+  assert.deepEqual(extractFreeIdentifiers(previewsBundle), [])
 
   const brokenBundle = await bundleIifeForIdentifierScan({
     stdin: {
@@ -296,7 +300,7 @@ test('client production bundle has zero unbound global identifiers and catches s
   }
 })
 
-test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidence request, and Composer dismiss cleanly', async () => {
+test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidence request, and RecordEvidence sourceRef cleanly', async () => {
   const tempDir = await mkdtemp(join(tmpdir(), 'niuma-client-smoke-'))
   const tempOut = join(tempDir, 'probe.mjs')
   const globalKeys = ['window', 'document', 'sessionStorage', 'localStorage', 'fetch']
@@ -352,6 +356,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     export function useCallback(fn, deps) { return useMemo(() => fn, deps); }
     export function useEffect() { cursor++; }
     export function useLayoutEffect() { cursor++; }
+    export function useImperativeHandle() { cursor++; }
     export function useId() { const slots = getSlots(); const i = cursor++; slots[i] = slots[i] || ('id-' + i); return slots[i]; }
     export function useContext(ctx) { return ctx?._currentValue ?? ctx?.defaultValue ?? undefined; }
     export function useSyncExternalStore(_sub, getSnap) { return getSnap(); }
@@ -368,7 +373,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       return { type, props: { ...(props || {}), ...(flat !== undefined ? { children: flat } : {}) } };
     }
     export default {
-      useState, useReducer, useRef, useMemo, useCallback, useEffect, useLayoutEffect,
+      useState, useReducer, useRef, useMemo, useCallback, useEffect, useLayoutEffect, useImperativeHandle,
       useId, useContext, useSyncExternalStore, createContext, memo, forwardRef,
       Fragment, isValidElement, createElement,
     };
@@ -401,14 +406,16 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     const entrySrc = `
       import { apply } from ${JSON.stringify(join(ROOT, 'client', 'index.jsx'))};
       import { Evidence, LibrarySheet } from ${JSON.stringify(join(ROOT, 'client', 'ResumeLibrary.jsx'))};
-      import Composer from ${JSON.stringify(join(ROOT, 'client', 'Composer.jsx'))};
       import Jobs from ${JSON.stringify(join(ROOT, 'client', 'JobsView.jsx'))};
+      import { JobCard } from ${JSON.stringify(join(ROOT, 'client', 'JobCard.jsx'))};
+      import JobNotesSection from ${JSON.stringify(join(ROOT, 'client', 'JobNotesSection.jsx'))};
       import JobsSpotlightDeck from ${JSON.stringify(join(ROOT, 'client', 'JobsSpotlightDeck.jsx'))};
       import { AnnotatedJd } from ${JSON.stringify(join(ROOT, 'client', 'JobJdWorkbench.jsx'))};
-      import { getComposerState, updateComposerStore } from ${JSON.stringify(join(ROOT, 'client', 'draft-store.js'))};
+      import MarketInsights from ${JSON.stringify(join(ROOT, 'client', 'MarketInsights.jsx'))};
+      import LocalTemplatePaper from ${JSON.stringify(join(ROOT, 'client', 'LocalTemplatePaper.jsx'))};
       import { I18nProvider } from ${JSON.stringify(join(ROOT, 'client', 'i18n.jsx'))};
       import * as ReactShim from 'react';
-      export { apply, Evidence, LibrarySheet, Composer, Jobs, JobsSpotlightDeck, AnnotatedJd, getComposerState, updateComposerStore, I18nProvider, ReactShim };
+      export { apply, Evidence, LibrarySheet, Jobs, JobCard, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, LocalTemplatePaper, I18nProvider, ReactShim };
     `
 
     await esbuild({
@@ -453,7 +460,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     setGlobal('sessionStorage', { getItem: () => null, setItem() {}, removeItem() {} })
     setGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} })
 
-    const { apply, Evidence, LibrarySheet, Composer, Jobs, JobsSpotlightDeck, AnnotatedJd, getComposerState, updateComposerStore, I18nProvider, ReactShim } = await import(tempOut)
+    const { apply, Evidence, LibrarySheet, Jobs, JobCard, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, LocalTemplatePaper, I18nProvider, ReactShim } = await import(tempOut)
 
     const renderTree = (el, keyPath = '0') => {
       if (!el || typeof el !== 'object') return el
@@ -545,32 +552,11 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.equal(fetchCalls.length, 1)
     assert.equal(fetchCalls[0].url, 'api/career-agent/action')
 
-    // 4. Dismiss AssistantReplyCard in Composer without ReferenceError: setHistory
+    // 4. Render LibrarySheet in RecordEvidence mode and verify sourceRef input renders cleanly
     ReactShim.__reset()
-    updateComposerStore('jobs', {
-      assistantReply: { kind: 'answer', summary: 'Done', data: { answer: 'Detailed reply' } },
-      history: [{ role: 'user', text: 'Prior question' }],
-    })
-    const composerTree = renderTree({
-      type: I18nProvider,
-      props: {
-        children: {
-          type: Composer,
-          props: {
-            config: { sources: [], model: 'deepseek-chat' },
-            act: noopAct,
-            busy: '',
-            opportunities: [],
-            surface: 'jobs',
-          },
-        },
-      },
-    })
-    const dismissBtn = findAll(composerTree, n => n.type === 'button' && n.props?.className === 'ca-copilot-close')[0]
-    assert.equal(typeof dismissBtn?.props?.onClick, 'function', 'Composer AssistantReplyCard dismiss button should render')
-    dismissBtn.props.onClick()
-    assert.equal(getComposerState('jobs').assistantReply, null)
-    assert.deepEqual(getComposerState('jobs').history, [])
+    findAll(renderLib(), n => n.type === 'Button' && n.props?.icon?.props?.name === 'plus')[0].props.onClick()
+    const sourceRefInputs = findAll(renderLib(), n => n.type === 'input' && /PR|Issue|Doc|RFC/i.test(String(n.props?.placeholder || '')))
+    assert.equal(sourceRefInputs.length, 1, 'RecordEvidence should render sourceRef input')
 
     // 5. Render JobsView in Spotlight mode AND switch to All Roles + Scope Filter tabs cleanly
     ReactShim.__reset()
@@ -632,16 +618,17 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       pendingOpportunities: [],
       recordings: { sources: [] },
       notifications: [],
-      intakes: [],
+      intakes: [{ id: 'intake-1', status: 'pending', kind: 'receipt', opportunityId: 'j-spot-1', summary: 'Submitted' }],
       personalSync: { items: {} },
     }
-    const renderJobs = () => renderTree({
+    const renderJobs = (inSidebar = false) => renderTree({
       type: I18nProvider,
       props: {
         children: {
           type: Jobs,
           props: {
             state: jobsState,
+            inSidebar,
             act: noopAct,
             busy: '',
             onOpenJob: () => {},
@@ -652,9 +639,12 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
         },
       },
     })
-    const spotlightTree = renderJobs()
+    const spotlightTree = renderJobs(false)
+    assert.equal(findAll(spotlightTree, n => n.type === 'select').length, 0, 'Patrol bar must use custom PatrolCadencePicker instead of native <select>')
+    assert.equal(findAll(spotlightTree, n => n.props?.className === 'ca-watch-freq-trigger').length, 1)
+    assert.equal(findAll(spotlightTree, n => n.props?.className === 'ca-sb-intake-foot').length, 1, 'Standalone mode must still render pending intake confirm/dismiss controls')
     assert.ok(findAll(spotlightTree, n => n.props?.['data-surface'] === 'jobs-spotlight').length === 1)
-    assert.ok(findAll(spotlightTree, n => n.props?.className === 'ca-pin-btn').length >= 1)
+    assert.ok(findAll(spotlightTree, n => String(n.props?.className || '').split(/\s+/).includes('ca-pin-btn')).length >= 1)
     const modeTab = findAll(spotlightTree, n => n.type === 'SegmentedControl' && n.props?.id === 'jobs-view-mode')[0]
     assert.ok(modeTab, 'Top mode SegmentedControl should render')
     assert.deepEqual(modeTab.props?.options?.map(o => o.value), ['spotlight', 'all', 'pinned'])
@@ -670,12 +660,59 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     const filteredRolesTree = renderJobs()
     assert.equal(findAll(filteredRolesTree, n => n.props?.className === 'ca-active-filters').length, 0)
     const listBar = findAll(filteredRolesTree, n => n.props?.className === 'ca-jobs-list-bar')[0]
-    assert.equal(findAll(listBar, n => n.type === 'button' && String(n.props?.className || '').includes('ca-filter-chip')).length, 1)
+    const activeChip = findAll(listBar, n => n.type === 'button' && String(n.props?.className || '').includes('ca-filter-chip'))[0]
+    assert.ok(activeChip)
+    assert.ok(activeChip.props?.title, 'Filter chip exposes full label tooltip on hover')
+    assert.equal(findAll(activeChip, n => n.props?.className === 'ca-filter-chip-text').length, 1, 'Filter chip wraps text in single-line ellipsis span')
     modeTab.props.onChange('pinned')
     const pinnedTree = renderJobs()
     const pinnedCards = findAll(pinnedTree, n => n.type === 'article' && String(n.props?.className || '').includes('ca-job-card'))
     assert.equal(pinnedCards.length, 1)
     assert.equal(pinnedCards[0].props?.['data-job-id'], 'j-pinned-1')
+
+    // Regression: in compact sidebar mode, WatchTransparencyBar still collapses/expands when a company filter is active
+    ReactShim.__reset()
+    const renderCompactWatchJobs = () => renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: Jobs,
+          props: {
+            inSidebar: true,
+            pendingJobFilter: { company: { key: 'greenhouse:acme', label: 'Acme' }, nonce: 1 },
+            state: {
+              config: { goal: 'AI Infra', targetCities: ['杭州'], mode: 'search', boards: [{ provider: 'greenhouse', slug: 'acme', company: 'Acme' }], searchTerms: ['GPU'] },
+              opportunities: [{ id: 'o1', company: 'Acme', title: 'GPU Infra', stage: 'discovered', sourceId: 'greenhouse:acme' }],
+              evidence: [],
+              resumes: [],
+              notifications: [],
+              recordings: { interviews: [] },
+              personalSync: { items: {} },
+              intakes: [],
+              activeOperations: [],
+            },
+            act: noopAct,
+            busy: '',
+            onOpenJob: () => {},
+            onResume: () => {},
+            onSources: () => {},
+          },
+        },
+      },
+    })
+    const compactJobsTree = renderCompactWatchJobs()
+    assert.equal(findAll(compactJobsTree, n => n.props?.className === 'ca-goal-city-badge').length, 1, 'Goal anchor pill surfaces added targetCities badge')
+    assert.equal(JSON.stringify(findAll(compactJobsTree, n => n.props?.className === 'ca-goal-city-badge')[0]).includes('杭州'), true)
+    assert.equal(findAll(compactJobsTree, n => n.props?.className === 'ca-watch-strip').length, 0, 'Compact patrol strip starts folded even when a company filter is active')
+    const expandWatchBtn = findAll(compactJobsTree, n => n.type === 'button' && n.props?.className === 'ca-watch-fold-btn')[0]
+    assert.ok(expandWatchBtn)
+    expandWatchBtn.props.onClick()
+    const expandedCompactTree = renderCompactWatchJobs()
+    assert.equal(findAll(expandedCompactTree, n => n.props?.className === 'ca-watch-strip').length, 1, 'Clicking fold chevron expands patrol strip')
+    const collapseWatchBtn = findAll(expandedCompactTree, n => n.type === 'button' && n.props?.className === 'ca-watch-fold-btn')[0]
+    collapseWatchBtn.props.onClick()
+    const recollapsedCompactTree = renderCompactWatchJobs()
+    assert.equal(findAll(recollapsedCompactTree, n => n.props?.className === 'ca-watch-strip').length, 0, 'Clicking fold chevron collapses patrol strip even while company filter is active')
 
     // 6. E1: ResumeLibrary must not hardcode x-resume-explicit-ai (respects user's sendToModel=false boundary)
     const resumeLibSrc = await readFile(join(ROOT, 'client', 'ResumeLibrary.jsx'), 'utf8')
@@ -735,6 +772,45 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     const topicBtns = findAll(openLearnTree, n => n.type === 'button' && String(n.props?.className || '').includes('ca-jd-topic-pill'))
     assert.ok(topicBtns.some(btn => findAll(btn, c => c.type === 'span' && c.props?.children === 'RDMA').length > 0))
 
+    // 7b. Regression: matched resume terms stay out of learnItems even if previously probed, and clicking them never fires jd-probe
+    ReactShim.__reset()
+    let matchProbeCalls = 0
+    const matchAct = Object.assign(async action => {
+      if (action === 'jd-probe') matchProbeCalls += 1
+      return { ok: true }
+    }, { background: async () => ({ ok: true }) })
+    const matchProps = {
+      job: {
+        id: 'j-match-no-probe',
+        company: 'MockCo',
+        title: 'Infra',
+        jd: '熟悉 Kubernetes 与 RDMA 调优。',
+        intel: { roleRealism: '偏底层', insights: [], riskNotes: [], diligence: [], lookupTerms: ['RDMA'] },
+        probes: [{ term: 'Kubernetes', isBonus: false, summary: '历史误查缓存', messages: [] }],
+      },
+      state: {
+        resumes: [{ id: 'r-1', status: 'approved', text: '负责 Kubernetes 集群调度架构开发' }],
+        evidence: [],
+        reflections: [],
+        config: {},
+        activeOperations: [],
+      },
+      tailoredResumes: [],
+      busy: '',
+      act: matchAct,
+    }
+    const matchTree = renderTree({ type: I18nProvider, props: { children: { type: AnnotatedJd, props: matchProps } } })
+    const matchLearnTab = findAll(matchTree, n => n.type === 'button' && n.props?.role === 'tab')[0]
+    assert.equal(findAll(matchLearnTab, n => n.type === 'span' && n.props?.className === 'ca-jd-lens-count')[0]?.props?.children, 1)
+    const k8sMark = findAll(matchTree, n => n.type === 'mark' && n.props?.['data-jd-term'] === 'kubernetes')[0]
+    assert.ok(k8sMark && String(k8sMark.props?.className || '').includes('is-match'))
+    k8sMark.props.onClick()
+    const afterMatchClick = renderTree({ type: I18nProvider, props: { children: { type: AnnotatedJd, props: matchProps } } })
+    assert.equal(matchProbeCalls, 0, 'Clicking a matched JD term must never invoke jd-probe')
+    assert.ok(findAll(afterMatchClick, n => n.type === 'mark' && n.props?.['data-jd-term'] === 'kubernetes' && String(n.props?.className || '').includes('is-pinned')).length > 0)
+    const afterLearnTab = findAll(afterMatchClick, n => n.type === 'button' && n.props?.role === 'tab')[0]
+    assert.equal(afterLearnTab?.props?.['aria-selected'], false, 'Clicking a matched term must not open unlisted terms panel')
+
     // 8. F5: Empty Spotlight deck shows Eval button when pending manual roles exist
     ReactShim.__reset()
     const emptySpotTree = renderTree({
@@ -755,6 +831,647 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     })
     const evalButtons = findAll(emptySpotTree, n => n.type === 'Button' && n.props?.variant === 'primary')
     assert.equal(evalButtons.length, 1, 'Empty spotlight deck must offer eval CTA when pending manual jobs exist')
+
+    // 9. Insights v4: Day-1 honest banner, 4-band mature layout, gating, anomaly-only company CTAs, Band 4, and privacy gate
+    ReactShim.__reset()
+    let day1OpenedJobs = 0
+    const day1Tree = renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: MarketInsights,
+          props: {
+            state: {
+              config: { goal: '北京产品运营', sendToModel: false },
+              evidence: [],
+              resumes: [],
+              opportunities: [],
+              activeOperations: [],
+              marketRadar: {
+                loading: false,
+                basisResume: null,
+                target: {
+                  activeCount: 18,
+                  jdCount: 18,
+                  v3: {
+                    meta: { evaluatedCount: 0, evaluatedD2: 0, totalOpenCount: 18, jdCount: 18, hasResume: false, resumeTooShort: false, pendingEvidenceCount: 0 },
+                    pulse: { openCount: 18, evaluatedCount: 0, unscreenedCount: 18, totalCompanies: 4, isDay1SeedOnly: true, postSeed7dSeries: [], postSeedNew7d: 0, stale14dCount: 0, topCount: 0, goodCount: 0, fitCount: 0, missingProofCount: 0, levelGapCount: 0 },
+                    hasShareableEvidence: false,
+                    companyFit: {
+                      items: [
+                        { company: 'SeedCo', openNow: 6, evaluatedCount: 0, topCount: 0, goodCount: 0, fitCount: 0, openedPostSeed7d: 0, opened28d: 0, closed28d: null, stale14dCount: 0, trend: 'seed', fitJobIds: [], allJobIds: ['s1'] },
+                      ],
+                      totalCompanies: 4,
+                      hasEvaluated: false,
+                      maxBarValue: 6,
+                    },
+                    cityFit: { items: [], totalCities: 0, hasCityFilter: false, hasEvaluated: false, maxBarValue: 1, offTargetHighlight: null },
+                    skillBars: {
+                      items: [
+                        { id: 'user_growth', label: '用户增长', count: 10, pct: 56, coverage: 'gap', deltaPct: null, trend: 'steady', highSeniorPull: false, jobIds: ['s1'] },
+                      ],
+                      maxCount: 10,
+                    },
+                    resumeHighlights: { hasResume: false, resumeTooShort: false, matchedEvalCount: 0, staleEvalCount: 0, topLines: [{ id: 'l1', text: '不应该显示', jobCount: 3, jobIds: [] }], unusedCount: 0, unusedLines: [] },
+                    nextAction: { kind: 'need_eval', evaluatedCount: 0, jdCount: 18, staleOnly: false },
+                  },
+                },
+                all: { activeCount: 18, jdCount: 18 },
+              },
+            },
+            act: noopAct,
+            busy: '',
+            onExploreJobs: () => {},
+            onOpenJobs: () => { day1OpenedJobs += 1 },
+            onOpenResume: () => {},
+            onResumeWithPrompt: () => {},
+            onStartSession: () => {},
+            onSources: () => {},
+          },
+        },
+      },
+    })
+    assert.equal(findAll(day1Tree, n => n.props?.className === 'ca-ins-day1-banner').length, 1, 'Day-1 renders honest 2-part banner')
+    assert.equal(findAll(day1Tree, n => n.props?.className === 'ca-ins-dock-metrics').length, 0, 'Day-1 hides 3-cell metric strip')
+    assert.equal(findAll(day1Tree, n => n.props?.className === 'ca-ins-sparkline').length, 0, 'Day-1 hides sparkline')
+    assert.equal(findAll(day1Tree, n => String(n.props?.className || '').includes('ca-ins-resume-card')).length, 0, 'Band 4 hidden on Day 1')
+    const day1Json = JSON.stringify(day1Tree)
+    assert.equal(day1Json.includes('首批收录') || day1Json.includes('Initial batch'), true)
+    assert.equal(day1Json.includes('尚未评估匹配度') || day1Json.includes('Not screened yet'), true)
+    assert.equal(day1Json.includes('现在就能投') || day1Json.includes('Ready to Apply'), false)
+    assert.equal(day1Json.includes('你做过·未写入') || day1Json.includes('Done at work · Not on resume'), false, 'Work-only legend hidden when no shareable evidence')
+    const screenFirstBtn = findAll(day1Tree, n => n.type === 'Button' && (n.props?.children === '先帮你筛一遍' || n.props?.children === 'Screen roles first'))[0]
+    assert.ok(screenFirstBtn)
+    screenFirstBtn.props.onClick()
+    assert.equal(day1OpenedJobs, 1)
+
+    let openedResumeId = ''
+    let routedSourcesTarget = ''
+    let startedPayload = null
+    let exploredFilters = []
+    let actCalls = []
+    ReactShim.__reset()
+    const buildMatureProps = sendToModel => ({
+      state: {
+        config: { goal: '上海 / 北京产品运营', careerLevel: '资深', sendToModel, mode: 'search', boards: [{ provider: 'greenhouse', slug: 'acme' }] },
+        resumes: [{ id: 'r1', title: '产品运营简历', status: 'approved', text: '负责核心业务留存体系建设' }],
+        evidence: [
+          { id: 'ev-approved', sourceId: 'src-shareable', title: '留存分析项目', text: 'SQL 数据分析留存体系', status: 'approved', shareable: true },
+          { id: 'ev-private', sourceId: 'src-private', title: '内部未公开记录', text: 'SQL 数据分析', status: 'approved', shareable: false },
+          { id: 'ev-pending', sourceId: 'src-pending', title: '待确认记录', text: '用户增长', status: 'pending', shareable: true },
+        ],
+        opportunities: [
+          { id: '1', company: 'Acme', title: '高级产品运营' },
+          { id: '2', company: 'StaleCo', title: '增长运营' },
+          { id: '3', company: 'ChurnCo', title: '商业化运营' },
+        ],
+        activeOperations: [],
+        marketRadar: {
+          loading: false,
+          basisResume: { id: 'r1', title: '产品运营简历' },
+          reports: {
+            target: {
+              generatedAt: '2026-12-03T06:30:00Z',
+              headline: 'AI 市场研判：高匹配岗集中于增长与数据分析方向',
+              marketSummary: 'Acme 等 4 家关注公司近期连续释放岗位，资深岗位更看重实验与转化指标。',
+              personalAlignment: {
+                verdict: '你已覆盖用户增长基本盘，优先将工作里的留存分析项目补入简历。',
+                strengths: [],
+                hiddenGems: [],
+                gaps: [],
+              },
+              hotTrends: [],
+              requirementProfile: { baseline: [], differentiators: [], emerging: [] },
+            },
+          },
+          target: {
+            activeCount: 40,
+            verifiedCount: 28,
+            candidateCount: 12,
+            jdCount: 36,
+            roleClusters: [{ id: 'growth', label: '增长运营', shortLabel: '增长', count: 14, jobIds: ['1'] }],
+            companyTrackMatrix: {
+              companies: [{ company: 'Acme', count: 6, new7d: 2 }, { company: 'SteadyCo', count: 5, new7d: 1 }],
+              tracks: [{ id: 'growth', label: '增长运营', shortLabel: '增长', count: 14 }, { id: 'biz', label: '商业化', shortLabel: '商业化', count: 8 }],
+              cells: [[{ count: 4, new7d: 2, jobIds: ['1'] }, { count: 2, new7d: 0, jobIds: ['1'] }], [{ count: 3, new7d: 1, jobIds: ['1'] }, { count: 2, new7d: 0, jobIds: ['1'] }]],
+              maxCell: 4,
+            },
+            v3: {
+              meta: { evaluatedCount: 28, evaluatedD2: 20, totalOpenCount: 40, jdCount: 36, hasResume: true, resumeTooShort: false, pendingEvidenceCount: 0, lastEvaluatedAt: '2026-12-03T06:29:00Z' },
+              trendSeries: [
+                { dateKey: '2026-12-02', label: '12-02', openCount: 38, newCount: 2, closedCount: null, isSeedDay: false },
+                { dateKey: '2026-12-03', label: '12-03', openCount: 40, newCount: 3, closedCount: null, isSeedDay: false },
+              ],
+              trendMeta: { observedDays: 2, hasTrend: false, canShowClosed: false, postSeedNew7d: 5, topCluster: { id: 'growth', label: '增长运营', count: 14, jobIds: ['1'] } },
+              pulse: {
+                openCount: 40,
+                evaluatedCount: 28,
+                unscreenedCount: 12,
+                totalCompanies: 8,
+                isDay1SeedOnly: false,
+                postSeed7dSeries: [0, 1, 2, 1, 3, 2, 4],
+                openedPostSeed7d: 5,
+                openedPostSeed7dIds: ['1', '4'],
+                newFit7dCount: 1,
+                newFit7dIds: ['1'],
+                stale14dCount: 7,
+                stale14dIds: ['2'],
+                topCount: 10,
+                goodCount: 6,
+                fitCount: 16,
+                fitIds: ['1', '2'],
+                missingProofCount: 5,
+                missingProofIds: ['2'],
+                levelGapCount: 6,
+                levelGapIds: ['3'],
+                levelGapRatio: 0.25,
+              },
+              hasShareableEvidence: true,
+              companyFit: {
+                items: [
+                  { company: 'Acme', sampleUrl: 'https://acme.example/jobs/1', openNow: 6, evaluatedCount: 5, topCount: 4, goodCount: 1, fitCount: 5, openedPostSeed7d: 2, opened28d: 3, closed28d: null, stale14dCount: 0, trend: 'expanding', lowSample: false, fitJobIds: ['1'], allJobIds: ['1'] },
+                  { company: 'SteadyCo', openNow: 5, evaluatedCount: 5, topCount: 2, goodCount: 2, fitCount: 4, openedPostSeed7d: 1, opened28d: 2, closed28d: null, stale14dCount: 0, trend: 'steady', lowSample: false, fitJobIds: ['1'], allJobIds: ['1'] },
+                  { company: 'StaleCo', openNow: 4, evaluatedCount: 4, topCount: 0, goodCount: 1, fitCount: 1, openedPostSeed7d: 0, opened28d: 0, closed28d: null, stale14dCount: 4, trend: 'stale', lowSample: false, fitJobIds: ['2'], allJobIds: ['2'] },
+                  { company: 'ChurnCo', openNow: 5, evaluatedCount: 5, topCount: 1, goodCount: 1, fitCount: 2, openedPostSeed7d: 3, opened28d: 6, closed28d: 4, stale14dCount: 0, trend: 'churning', lowSample: false, fitJobIds: ['3'], allJobIds: ['3'] },
+                  { company: 'SurgeCo', openNow: 4, evaluatedCount: 4, topCount: 0, goodCount: 0, fitCount: 0, openedPostSeed7d: 3, opened28d: 3, closed28d: null, stale14dCount: 0, trend: 'expanding', lowSample: false, fitJobIds: [], allJobIds: ['4'] },
+                  { company: 'PeerCo1', openNow: 3, evaluatedCount: 3, topCount: 1, goodCount: 1, fitCount: 2, openedPostSeed7d: 1, opened28d: 1, closed28d: null, stale14dCount: 0, trend: 'steady', lowSample: true, fitJobIds: ['1'], allJobIds: ['1'] },
+                ],
+                totalCompanies: 7,
+                hasEvaluated: true,
+                maxBarValue: 5,
+              },
+              cityFit: {
+                items: [
+                  { id: 'beijing', label: '北京', addToken: '北京', isTarget: true, openNow: 18, evaluatedCount: 14, topCount: 5, goodCount: 3, fitCount: 8, marginalAddCount: 0, fitJobIds: ['1'], allJobIds: ['1'] },
+                  { id: 'hangzhou', label: '杭州', addToken: '杭州', isTarget: false, openNow: 12, evaluatedCount: 10, topCount: 4, goodCount: 2, fitCount: 6, marginalAddCount: 2, marginalAddIds: ['2'], fitJobIds: ['2'], allJobIds: ['2'] },
+                ],
+                totalCities: 2,
+                hasCityFilter: true,
+                hasEvaluated: true,
+                maxBarValue: 8,
+                offTargetHighlight: { id: 'hangzhou', label: '杭州', addToken: '杭州', isTarget: false, openNow: 12, fitCount: 6, marginalAddCount: 2, marginalAddIds: ['2'], fitJobIds: ['2'], allJobIds: ['2'] },
+              },
+              skillBars: {
+                items: [
+                  { id: 'user_growth', label: '用户增长', count: 22, pct: 61, coverage: 'covered', evidenceTitle: '', deltaPct: null, trend: 'steady', highSeniorPull: false, jobIds: ['1'] },
+                  { id: 'sql_bi', label: 'SQL 数据分析', count: 18, pct: 50, coverage: 'in_work_only', evidenceTitle: '留存分析项目', deltaPct: 8, trend: 'rising', highSeniorPull: true, jobIds: ['2'] },
+                  { id: 'ab_testing', label: 'A/B 实验', count: 12, pct: 33, coverage: 'gap', evidenceTitle: '', deltaPct: -5, trend: 'cooling', highSeniorPull: false, jobIds: ['3'] },
+                  { id: 'funnel_ops', label: '漏斗转化', count: 8, pct: 22, coverage: 'gap', evidenceTitle: '', deltaPct: 0, trend: 'steady', highSeniorPull: false, jobIds: ['1'] },
+                ],
+                maxCount: 22,
+              },
+              skillQuadrant: {
+                sufficient: true,
+                items: [
+                  { id: 'user_growth', label: '用户增长', shortLabel: '用户增长', count: 22, pct: 61, seniorPct: 35, companyCount: 4, coverage: 'covered', isOrGroup: false, evidenceTitle: '', sampleQuotes: [{ company: 'Acme', title: '高级产品运营', quote: '负责核心业务用户增长策略落地', jobId: '1' }], highSeniorPull: false, jobIds: ['1'] },
+                  { id: 'sql_bi', label: 'SQL 数据分析', shortLabel: 'SQL', count: 18, pct: 50, seniorPct: 68, companyCount: 3, coverage: 'in_work_only', isOrGroup: false, evidenceTitle: '留存分析项目', sampleQuotes: [], highSeniorPull: true, jobIds: ['2'] },
+                  { id: 'ab_testing', label: 'A/B 实验', shortLabel: 'A/B 实验', count: 12, pct: 33, seniorPct: 40, companyCount: 3, coverage: 'gap', isOrGroup: false, evidenceTitle: '', sampleQuotes: [], highSeniorPull: false, jobIds: ['3'] },
+                ],
+              },
+              resumeHighlights: {
+                hasResume: true,
+                resumeTooShort: false,
+                matchedEvalCount: 20,
+                staleEvalCount: 0,
+                topLines: [{ id: 'rl1', text: '主导核心留存体系改版，次月留存提升 8%', jobCount: 14, jobIds: ['1'], sampleJobs: [{ id: '1', company: 'Acme', title: '高级产品运营', jdQuote: '具备大型商业化产品核心指标留存优化经验' }] }],
+                unusedCount: 1,
+                unusedLines: [{ id: 'rl2', text: '负责日常周报与部门行政协调' }],
+              },
+              nextAction: { kind: 'ready_to_apply', readyCount: 16, jobIds: ['1', '2'] },
+            },
+          },
+          all: { activeCount: 55, jdCount: 50 },
+        },
+      },
+      act: async (action, args) => { actCalls.push({ action, args }); return { ok: true } },
+      busy: '',
+      onExploreJobs: filter => { exploredFilters.push(filter) },
+      onOpenJobs: () => {},
+      onOpenResume: id => { openedResumeId = id || '' },
+      onResumeWithPrompt: () => {},
+      onStartSession: payload => { startedPayload = payload },
+      onSources: target => { routedSourcesTarget = target },
+    })
+
+    const lockedTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: buildMatureProps(false) } } })
+    assert.equal(findAll(lockedTree, n => n.props?.className === 'ca-ins-funnel').length, 0, 'Retired funnel removed')
+    assert.equal(findAll(lockedTree, n => String(n.props?.className || '').includes('ca-ins-strategy-card')).length, 0, 'Retired 3-tab AI essay card removed')
+    assert.equal(findAll(lockedTree, n => n.props?.className === 'ca-ins-dock-metrics').length, 1, 'Band 1 mineral dock metrics rendered')
+    assert.equal(findAll(lockedTree, n => n.props?.className === 'ca-ins-sparkline').length, 1, 'Day-30 sparkline rendered')
+    assert.equal(findAll(lockedTree, n => n.type === 'section' && String(n.props?.className || '').includes('ca-ins-dock-footer')).length, 0, 'ready_to_apply omits duplicate bottom card because featured Ready tile is primary CTA')
+    assert.equal(findAll(lockedTree, n => n.props?.className === 'ca-ins-charts-grid').length, 1, 'Band 3 grid rendered')
+    assert.equal(findAll(lockedTree, n => String(n.props?.className || '').includes('ca-ins-resume-card')).length, 0, 'Retired Band 4 resume highlights card removed')
+
+    // Non-ready_to_apply nextAction (e.g. work_gem) renders seamlessly inside .ca-ins-dock-footer
+    ReactShim.__reset()
+    const workGemProps = buildMatureProps(true)
+    workGemProps.state.marketRadar.target.v3.nextAction = {
+      kind: 'work_gem',
+      skillLabel: 'SQL 数据分析',
+      jobCount: 18,
+      evidenceTitle: '留存分析项目',
+      jobIds: ['2'],
+    }
+    const workGemTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: workGemProps } } })
+    assert.equal(findAll(workGemTree, n => n.type === 'section' && String(n.props?.className || '').includes('ca-ins-dock-footer')).length, 1, 'Non-ready nextAction renders integrated dock footer')
+
+    // Refresh data with sendToModel=false runs local board patrol (NEVER market-insight LLM synthesis)
+    const refreshBtn = findAll(lockedTree, n => n.type === 'Button' && (n.props?.children === '刷新数据' || n.props?.children === 'Refresh'))[0]
+    assert.ok(refreshBtn, 'Refresh button rendered')
+    await refreshBtn.props.onClick()
+    assert.equal(actCalls.some(c => c.action === 'market-insight'), false, 'Refresh must NEVER invoke market-insight LLM')
+    assert.deepEqual(actCalls[0], { action: 'run', args: { scope: 'boards' } })
+
+    const lockedCtas = findAll(lockedTree, n => n.props?.['data-locked'] === 'true')
+    assert.ok(lockedCtas.length >= 4, 'Insights->Chat CTAs render muted/locked when sendToModel=false')
+    lockedCtas[0].props.onClick()
+    assert.equal(routedSourcesTarget, 'model', 'Locked Chat CTA routes to onSources("model")')
+    assert.equal(startedPayload, null, 'Locked Chat CTA never calls onStartSession')
+
+    ReactShim.__reset()
+    const insTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: buildMatureProps(true) } } })
+    const new7dBtn = findAll(insTree, n => n.type === 'button' && n.props?.className === 'ca-ins-pulse-pill')[0]
+    assert.ok(new7dBtn)
+    new7dBtn.props.onClick()
+    assert.deepEqual(exploredFilters.at(-1)?.ids, ['1', '4'], '+N new pill must jump to openedPostSeed7dIds, not fit subset')
+    const staleBtn = findAll(insTree, n => n.type === 'button' && n.props?.className === 'ca-ins-pulse-muted-btn')[0]
+    assert.ok(staleBtn, 'Stale 14d count must be clickable when stale14dIds present')
+    staleBtn.props.onClick()
+    assert.deepEqual(exploredFilters.at(-1)?.ids, ['2'])
+    assert.equal(findAll(insTree, n => n.props?.['data-locked'] === 'true').length, 0)
+    assert.equal(findAll(insTree, n => typeof n.props?.className === 'string' && n.props.className.includes('ca-ins-help-anchor')).length, 1, 'Scope help tooltip anchor rendered')
+    const helpPops = findAll(insTree, n => n.props?.role === 'tooltip' && String(n.props?.className || '').includes('ca-ins-help-pop'))
+    assert.equal(helpPops.length, 1)
+    assert.equal(JSON.stringify(helpPops[0]).includes('更新于') || JSON.stringify(helpPops[0]).includes('Updated'), false)
+    const basisAnchors = findAll(insTree, n => typeof n.props?.className === 'string' && n.props.className.includes('ca-ins-basis-anchor'))
+    assert.equal(basisAnchors.length, 1)
+    const basisPops = findAll(basisAnchors[0], n => n.props?.role === 'tooltip' && String(n.props?.className || '').includes('ca-ins-basis-pop'))
+    assert.equal(JSON.stringify(basisPops[0]).includes('更新于') || JSON.stringify(basisPops[0]).includes('Updated'), true)
+    const basisChips = findAll(insTree, n => typeof n.props?.className === 'string' && n.props.className.includes('ca-ins-basis-chip'))
+    assert.equal(basisChips[0].props['data-kind'], 'niuma-resume')
+    assert.equal(basisChips[0].props.title, undefined)
+    basisChips[0].props.onClick()
+    assert.equal(openedResumeId, 'r1')
+
+    const serializedIns = JSON.stringify(insTree)
+    assert.equal(serializedIns.includes('已有AI研判') || serializedIns.includes('市场研判') || serializedIns.includes('Market Brief'), true, 'AI Brief renders inside dock')
+    assert.equal(serializedIns.includes('待筛 12') || serializedIns.includes('12 pending'), true, 'Unscreened count explicitly displayed')
+    assert.equal(serializedIns.includes('+5 新开') || serializedIns.includes('+5 new'), true)
+    assert.equal(serializedIns.includes('7 岗两周未更新') || serializedIns.includes('7 unchanged 14d+'), true)
+    assert.equal(findAll(insTree, n => n.props?.className === 'ca-ins-skill-senior-badge').length, 1, '资深岗更看重 gated strictly to highSeniorPull === true')
+    assert.equal(serializedIns.includes('api/career-agent/logo?domain=acme.example'), true)
+    assert.equal(serializedIns.includes('「杭州」可净增 2 个对口岗') || serializedIns.includes('Add 杭州 for +2 net matching roles'), true)
+    assert.equal(serializedIns.includes('6 岗适合'), false, 'Off-target city row uses marginalAddCount (+2 净新增) instead of gross fitCount (6 岗适合)')
+    assert.equal(serializedIns.includes('加入目标') || serializedIns.includes('Add to target'), true)
+    assert.equal(serializedIns.includes('聊聊值不值得扩目标') || serializedIns.includes('Worth expanding goal?'), true)
+    assert.equal(serializedIns.includes('评估职级与方向') || serializedIns.includes('Review level & track'), true)
+    assert.equal(serializedIns.includes('+2 净新增') || serializedIns.includes('+2 net new'), true)
+    assert.equal(serializedIns.includes('已确认 28 · 本地候选 12') || serializedIns.includes('28 verified · 12 candidates'), true)
+    assert.equal(serializedIns.includes('{quote}') || serializedIns.includes('{city}') || serializedIns.includes('{count}'), false)
+
+    // Clicking '聊聊值不值得扩目标' passes clean marginal text with NO file-looking JD attachments
+    startedPayload = null
+    const cityChatBtn = findAll(insTree, n => n.type === 'button' && String(n.props?.className || '').includes('ca-ins-city-chat-btn'))[0]
+    assert.ok(cityChatBtn)
+    cityChatBtn.props.onClick()
+    assert.equal(startedPayload?.jobs, undefined, 'Macro city expansion prompt must not dump JD chips into composer')
+    assert.match(startedPayload?.prompt || '', /净新增 2 个|2 net new/)
+
+    // Company CTAs appear ONLY on anomalous rows (StaleCo + ChurnCo + SurgeCo = 3 buttons, never on Acme/SteadyCo/PeerCo)
+    const companyCtas = findAll(insTree, n => n.type === 'button' && String(n.props?.className || '').includes('ca-ins-company-cta'))
+    assert.equal(companyCtas.length, 3, 'Company Chat CTAs gated strictly to anomalous rows')
+    assert.equal(findAll(insTree, n => String(n.props?.className || '').split(/\s+/).includes('ca-ins-company-row')).length, 6, 'Top 6 companies shown before expand')
+    assert.equal(serializedIns.includes('近 7 天新收录多') || serializedIns.includes('High recent additions'), true, 'Server trend=expanding maps to active badge')
+    assert.equal(serializedIns.includes('两周未见更新') || serializedIns.includes('Unchanged 14d+'), true)
+    assert.equal(serializedIns.includes('查上新还是旧岗') || serializedIns.includes('New or stale roles?'), true)
+    assert.equal(serializedIns.includes('近期调整频繁') || serializedIns.includes('Frequent turnover'), true)
+    assert.equal(serializedIns.includes('查扩招还是换人') || serializedIns.includes('Growth or backfill?'), true)
+    assert.equal(serializedIns.includes('排查为什么不匹配') || serializedIns.includes('Check why 0 fit'), true)
+    companyCtas[2].props.onClick()
+    assert.doesNotMatch(startedPayload.prompt, /两周未更新|aged\/mismatched/, 'surge_no_fit prompt must not mention aged listings')
+
+    // Adding Hangzhou uses atomic targetCityAdd (NOT overwriting goal or full array)
+    actCalls = []
+    const addCityBtn = findAll(insTree, n => n.type === 'Button' && (n.props?.children === '加入目标' || n.props?.children === 'Add to target'))[0]
+    assert.ok(addCityBtn)
+    await addCityBtn.props.onClick()
+    assert.deepEqual(actCalls[0], { action: 'configure', args: { config: { targetCityAdd: '杭州' } } }, 'City add must dispatch atomic targetCityAdd')
+
+    // City added via targetCities renders clear 已加目标 badge alongside 移出 action
+    ReactShim.__reset()
+    const addedCityProps = buildMatureProps(true)
+    addedCityProps.state.config.targetCities = ['杭州']
+    addedCityProps.state.marketRadar.target.v3.cityFit.items = [
+      { id: 'beijing', label: '北京', addToken: '北京', isTarget: true, addedViaTargetCities: false, openNow: 18, evaluatedCount: 14, topCount: 5, goodCount: 3, fitCount: 8, fitJobIds: ['1'], allJobIds: ['1'] },
+      { id: 'hangzhou', label: '杭州', addToken: '杭州', isTarget: true, addedViaTargetCities: true, openNow: 12, evaluatedCount: 10, topCount: 4, goodCount: 2, fitCount: 6, fitJobIds: ['2'], allJobIds: ['2'] },
+    ]
+    addedCityProps.state.marketRadar.target.v3.cityFit.offTargetHighlight = null
+    const addedCityTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: addedCityProps } } })
+    assert.equal(findAll(addedCityTree, n => n.props?.className === 'ca-ins-added-city-tag').length, 1, 'City added via targetCities shows clear badge')
+
+    // Zero readyCount with non-empty fitIds disables Tile 2 jump and never falls back to fitIds
+    ReactShim.__reset()
+    exploredFilters = []
+    let zeroOpenedJobs = 0
+    const zeroReadyProps = buildMatureProps(true)
+    zeroReadyProps.onOpenJobs = () => { zeroOpenedJobs += 1 }
+    zeroReadyProps.state.marketRadar.target.v3.pulse.readyCount = 0
+    zeroReadyProps.state.marketRadar.target.v3.pulse.readyTopCount = 0
+    zeroReadyProps.state.marketRadar.target.v3.pulse.readyGoodCount = 0
+    zeroReadyProps.state.marketRadar.target.v3.pulse.readyIds = []
+    const zeroReadyTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: zeroReadyProps } } })
+    const zeroReadyTile = findAll(zeroReadyTree, n => n.type === 'button' && String(n.props?.className || '').includes('is-featured'))[0]
+    assert.equal(zeroReadyTile?.props?.disabled, true, 'Ready=0 featured tile must be disabled')
+    zeroReadyTile?.props?.onClick?.()
+    assert.equal(exploredFilters.length, 0, 'Clicking 0-ready tile must never open stretch/fit fallback IDs')
+    assert.equal(zeroOpenedJobs, 0)
+
+    // Company sort toggle is hidden when all companies are initial seed / fresh order matches fit order
+    ReactShim.__reset()
+    const noFreshProps = buildMatureProps(true)
+    noFreshProps.state.marketRadar.target.v3.companyFit.items = noFreshProps.state.marketRadar.target.v3.companyFit.items.map(c => ({
+      ...c, openedPostSeed7d: 0, opened28d: 0,
+    }))
+    const noFreshTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: noFreshProps } } })
+    assert.equal(findAll(noFreshTree, n => n.props?.className === 'ca-ins-sort-pills').length, 1, 'Heatmap/List toggle remains available while fresh sort pill stays hidden')
+
+    // Recalibrate prompt localizes careerLevel ('ic' -> '在职进阶') and avoids '可投 0 岗' when evaluatedCount===0
+    ReactShim.__reset()
+    startedPayload = null
+    const recalZeroProps = buildMatureProps(true)
+    recalZeroProps.state.config.careerLevel = 'ic'
+    recalZeroProps.state.marketRadar.target.v3.meta.evaluatedCount = 0
+    recalZeroProps.state.marketRadar.target.v3.pulse.evaluatedCount = 0
+    recalZeroProps.state.marketRadar.target.v3.pulse.readyCount = 0
+    recalZeroProps.state.marketRadar.target.v3.pulse.fitCount = 0
+    recalZeroProps.state.marketRadar.target.v3.pulse.levelGapCount = 0
+    const recalZeroTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: recalZeroProps } } })
+    const recalBtn = findAll(recalZeroTree, n => String(n.props?.className || '').includes('ca-ins-recalibrate-btn'))[0]
+    assert.ok(recalBtn)
+    recalBtn.props.onClick()
+    assert.equal(startedPayload.prompt.includes('期望职级：在职进阶') || startedPayload.prompt.includes('level: Mid IC'), true, 'careerLevel enum must be localized')
+    assert.equal(startedPayload.prompt.includes('可投 0 岗'), false, 'Unevaluated state must NOT claim 0 ready jobs')
+    assert.equal(startedPayload.prompt.includes('0 个对口岗卡在'), false, 'Zero level-gap must NOT be printed')
+
+    // Skill Quadrant detail strip selects actionable in_work_only skill and enforces shareable sourceIds
+    const skillDetail = findAll(insTree, n => n.props?.className === 'ca-ins-skill-detail')[0]
+    assert.ok(skillDetail, 'Quadrant renders actionable detail panel for selected skill')
+    const weaveSkillBtn = findAll(skillDetail, n => String(n.props?.className || '').includes('ca-ins-skill-cta'))[0]
+    assert.ok(weaveSkillBtn, 'Shareable in_work_only skill detail renders [写进简历]')
+    weaveSkillBtn.props.onClick()
+    assert.ok(startedPayload && typeof startedPayload.prompt === 'string', 'Structured handoff dispatched')
+    assert.equal(startedPayload.resume?.id, 'r1')
+    assert.deepEqual(startedPayload.jobs?.map(j => j.id), ['2'])
+    assert.deepEqual(startedPayload.sourceIds, ['src-shareable'], 'Only approved+shareable evidence sourceIds pass through')
+
+    // Wrapped { report: { headline, ... } } shape from live host + granted=false evidence isolation in MarketInsights
+    ReactShim.__reset()
+    const wrappedProps = buildMatureProps(true)
+    wrappedProps.state.evidence = wrappedProps.state.evidence.map(e => (e.id === 'e-share' ? { ...e, granted: false } : e))
+    wrappedProps.state.marketRadar.target.reports = undefined
+    wrappedProps.state.marketRadar.reports = {
+      target: {
+        generatedAt: '2026-12-04T15:00:00Z',
+        report: {
+          headline: 'Wrapped Report Headline Visible',
+          marketSummary: 'Live host wrapper test',
+          personalAlignment: { verdict: 'Wrapped verdict' },
+          hotTrends: [],
+        },
+      },
+    }
+    const wrappedTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: wrappedProps } } })
+    assert.equal(JSON.stringify(wrappedTree).includes('Wrapped Report Headline Visible'), true, 'MarketInsights must unwrap host { report } envelope')
+    const wrappedDetail = findAll(wrappedTree, n => n.props?.className === 'ca-ins-skill-detail')[0]
+    const leakedWeaveBtn = wrappedDetail ? findAll(wrappedDetail, n => String(n.props?.className || '').includes('ca-ins-skill-cta') && String(n.props?.children || '').includes('写进简历')) : []
+    assert.equal(leakedWeaveBtn.length, 0, 'Evidence with granted=false must never expose weave CTA')
+
+    // Band 4 hidden when staleEvalCount > 0 and matchedEvalCount < 5
+    ReactShim.__reset()
+    const staleBand4Props = buildMatureProps(true)
+    staleBand4Props.state.marketRadar.target.v3.resumeHighlights.staleEvalCount = 3
+    staleBand4Props.state.marketRadar.target.v3.resumeHighlights.matchedEvalCount = 2
+    const staleTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: staleBand4Props } } })
+    assert.equal(findAll(staleTree, n => String(n.props?.className || '').includes('ca-ins-resume-card')).length, 0, 'Band 4 hidden when evals are stale and <5 matched')
+
+    // 10. JobCard renders exact 5-slot subgrid structure, salary pill, fact chips, and symmetrical footer action
+    ReactShim.__reset()
+    const jcTree = renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: JobCard,
+          props: {
+            item: {
+              id: 'jc-1',
+              company: 'ByteDance',
+              title: 'Infra',
+              location: '杭州',
+              stage: 'interview_confirmed',
+              receipts: [{ id: 'rc-1', type: 'interview_confirmed', round: '二面', occurredAt: '2026-12-03T10:00:00Z', startsAt: '2026-12-04T07:00:00Z' }],
+              match: {
+                zone: 'rubric_v2',
+                tier: 'top',
+                reason: '方向匹配核心系统调度需求',
+                caution: '工作地杭州，不在目标城市内',
+                rubric: { D: 2, E: 2, L: 2 },
+                factSignals: [{ key: 'location', kind: 'caution', label: '地点偏好', detail: '地点在 杭州' }],
+              },
+              jobNote: { slots: { comp: { text: '35k×15', source: 'chat' }, place: { text: '杭州', source: 'chat' } }, body: '' },
+            },
+            config: {},
+            personalSync: {},
+            act: noopAct,
+            onSelect: () => {},
+          },
+        },
+      },
+    })
+    const cardArticle = findAll(jcTree, n => n.type === 'article' && String(n.props?.className || '').includes('ca-job-card'))[0]
+    assert.equal(cardArticle.props.children.length, 5, 'JobCard article must always render exactly 5 direct children for CSS subgrid')
+    const jcJson = JSON.stringify(jcTree)
+    assert.equal(jcJson.includes('35k×15'), true)
+    assert.equal(jcJson.includes('ca-jc-note-dot'), true)
+    assert.equal(jcJson.includes('ca-jc-summary'), true)
+    assert.equal(jcJson.includes('ca-jc-facts'), true)
+    assert.equal(jcJson.includes('ca-jc-footer'), true)
+    assert.equal(jcJson.includes('记进展') || jcJson.includes('Update'), true)
+
+    ReactShim.__reset()
+    const jnTree = renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: JobNotesSection,
+          props: {
+            job: {
+              id: 'jc-1',
+              jobNote: {
+                slots: { comp: { text: '35k×15', source: 'chat', at: '2026-12-03T10:00:00Z', parsed: { currency: 'CNY', monthlyMin: 35000, months: 15 } } },
+                body: '',
+                log: [{ id: 'l1', slot: 'comp', prev: null, next: { text: '35k×15' } }],
+                pendingSuggestions: {},
+              },
+            },
+          },
+        },
+      },
+    })
+    const jnJson = JSON.stringify(jnTree)
+    assert.equal(jnJson.includes('35k×15'), true)
+    assert.equal(jnJson.includes('52.5') || jnJson.includes('525k'), true)
+    assert.equal(jnJson.includes('ca-jd-notes-chip'), true)
+
+    ReactShim.__reset()
+    const futureIso = new Date(Date.now() + 86_400_000).toISOString()
+    const jobsTopTree = renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: Jobs,
+          props: {
+            state: {
+              config: { goal: 'AI Infra', boards: [], searchTerms: [] },
+              opportunities: [{
+                id: 'opp-sched',
+                company: 'ByteDance',
+                title: 'AI Infra',
+                stage: 'interview_confirmed',
+                receipts: [{ id: 'rc-1', type: 'interview_confirmed', round: '一面', occurredAt: new Date().toISOString(), startsAt: futureIso, endsAt: futureIso, source: 'manual', confirmed: true }],
+              }],
+              evidence: [],
+              resumes: [],
+              notifications: [],
+              recordings: { interviews: [] },
+              personalSync: { items: {} },
+              intakes: [],
+              activeOperations: [],
+            },
+            act: noopAct,
+            busy: '',
+            onOpenJob: () => {},
+            onResume: () => {},
+            onSources: () => {},
+          },
+        },
+      },
+    })
+    const jobsTopJson = JSON.stringify(jobsTopTree)
+    const followPos = jobsTopJson.indexOf('ca-followups')
+    const modePos = jobsTopJson.indexOf('ca-jobs-mode-bar')
+    assert.ok(followPos > 0 && modePos > followPos, 'FollowUps schedule must render above jobs-mode-bar at top')
+
+    // Hide-saved toggle inside Jobs 'all' view filters out pinned jobs while preserving unpinned ones
+    ReactShim.__reset()
+    const jobsPinnedState = {
+      profileKey: 'pk-hide-pinned',
+      config: { goal: 'AI Infra', boards: [], searchTerms: [] },
+      opportunities: [
+        { id: 'pin-1', company: 'PinnedCo', title: 'Saved Role', feedback: { status: 'pinned' }, stage: 'discovered' },
+        { id: 'norm-1', company: 'NormalCo', title: 'Unpinned Role', feedback: null, stage: 'discovered' },
+      ],
+      evidence: [],
+      resumes: [],
+      notifications: [],
+      recordings: { interviews: [] },
+      personalSync: { items: {} },
+      intakes: [],
+      activeOperations: [],
+    }
+    const renderHidePinnedJobs = () => renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: Jobs,
+          props: {
+            state: jobsPinnedState,
+            act: noopAct,
+            busy: '',
+            onOpenJob: () => {},
+            onResume: () => {},
+            onSources: () => {},
+          },
+        },
+      },
+    })
+    const beforeHideTree = renderHidePinnedJobs()
+    assert.equal(JSON.stringify(beforeHideTree).includes('PinnedCo'), true, 'All view includes pinned jobs by default')
+    const hidePinnedBtn = findAll(beforeHideTree, n => n.type === 'button' && String(n.props?.className || '').includes('ca-jobs-hide-pinned-btn'))[0]
+    assert.ok(hidePinnedBtn, 'All view renders hide-saved toggle pill when pinned roles exist')
+    hidePinnedBtn.props.onClick()
+    const afterHideTree = renderHidePinnedJobs()
+    assert.equal(JSON.stringify(afterHideTree).includes('PinnedCo'), false, 'Toggling hide-saved removes pinned jobs from All list')
+    assert.equal(JSON.stringify(afterHideTree).includes('NormalCo'), true, 'Unpinned roles remain visible when hide-saved is active')
+
+    // Target KPI tile passes verifiedIds+candidateIds to onExploreJobs instead of unfiltered onOpenJobs,
+    // and city rows include proportional visual bars
+    ReactShim.__reset()
+    exploredFilters = []
+    let unfilteredOpenCalls = 0
+    const targetFilterProps = buildMatureProps(true)
+    targetFilterProps.onOpenJobs = () => { unfilteredOpenCalls += 1 }
+    targetFilterProps.state.marketRadar.target.verifiedIds = ['1', '2']
+    targetFilterProps.state.marketRadar.target.candidateIds = ['3']
+    const tfTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: targetFilterProps } } })
+    const targetHitBtn = findAll(tfTree, n => n.type === 'button' && n.props?.className === 'ca-ins-dock-cell-hit')[0]
+    assert.ok(targetHitBtn, 'Target KPI button must render')
+    targetHitBtn.props.onClick()
+    assert.equal(unfilteredOpenCalls, 0, 'Clicking target KPI tile must NOT call unfiltered onOpenJobs when target IDs exist')
+    assert.deepEqual(exploredFilters.at(-1)?.ids, ['1', '2', '3'], 'Clicking target KPI tile must filter to verified+candidate target IDs')
+    const cityBars = findAll(tfTree, n => typeof n.props?.className === 'string' && n.props.className.includes('ca-ins-bar-fill'))
+    assert.ok(cityBars.length >= 1, 'City Distribution rows must render proportional horizontal visual bars')
+
+    // Low-relevance (tier='skip') JobCard keeps caution chip clickable to toggle score breakdown popover without 13-char clipping
+    ReactShim.__reset()
+    const skipCardProps = {
+      item: {
+        id: 'skip-caution-1',
+        company: '快手',
+        title: '【快 Star】GPU 混部调度研发工程师',
+        location: '北京',
+        stage: 'discovered',
+        match: {
+          zone: 'rubric_v2',
+          tier: 'skip',
+          mode: 'llm',
+          reason: '方向对口，但招聘限定的毕业届次明确不符。',
+          caution: '岗位限定2027届，与社招背景明确不符',
+          rubric: { D: 3, E: 2, L: 0 },
+        },
+      },
+      config: {},
+      personalSync: {},
+      act: noopAct,
+      onSelect: () => {},
+    }
+    const renderSkipCard = () => renderTree({ type: I18nProvider, props: { children: { type: JobCard, props: skipCardProps } } })
+    const skipTreeBefore = renderSkipCard()
+    const cautionBtn = findAll(skipTreeBefore, n => n.type === 'button' && String(n.props?.className || '').includes('ca-jc-fact-chip'))[0]
+    assert.ok(cautionBtn, 'Evaluated caution chip must render as clickable button')
+    assert.equal(String(cautionBtn.props?.children || '').includes('与社招背景明确不符'), true, 'Caution text up to 26 chars should not clip prematurely at 13 chars')
+    cautionBtn.props.onClick({ stopPropagation() {} })
+    const skipTreeAfter = renderSkipCard()
+    assert.equal(findAll(skipTreeAfter, n => n.type === 'article' && String(n.props?.className || '').includes('is-score-open')).length, 1, 'Clicking caution chip opens MatchScoreBadge popover')
+
+    // LocalTemplatePaper keeps gallery preview thumbnails lazy (skeletons until stripOpen resolves previews)
+    ReactShim.__reset()
+    const paperTree = renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: LocalTemplatePaper,
+          props: {
+            title: 'Test Resume',
+            text: '# Test\n- Bullet',
+            templates: [{ id: 'onyx', columns: 1, defaultAccent: '#18181b' }],
+            template: 'onyx',
+            onSelectTemplate: () => {},
+          },
+        },
+      },
+    })
+    assert.equal(findAll(paperTree, n => n.type === 'img').length, 0, 'LocalTemplatePaper must not render broken <img> before template previews chunk resolves')
+    assert.ok(findAll(paperTree, n => n.props?.className === 'ca-mini-paper-skeleton').length >= 1, 'LocalTemplatePaper renders skeleton placeholder inside .ca-strip-thumb before chunk resolves')
   } finally {
     for (const key of globalKeys) {
       if (savedDescriptors[key]) Object.defineProperty(globalThis, key, savedDescriptors[key])

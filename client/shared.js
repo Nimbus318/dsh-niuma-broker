@@ -372,3 +372,40 @@ export function extractCustomReceiptEvidence(evidence, { label = '', company = '
   }
   return text
 }
+
+export const SIDEBAR_ENTRY_GUIDE_KEY = 'sidebarEntryGuideSeen'
+export const V020_UPGRADE_NOTICE_DISMISSED_KEY = 'v020UpgradeNoticeDismissed'
+let redirectGuideHoldCount = 0
+
+export function holdSidebarGuideAutoSeen(active) {
+  redirectGuideHoldCount = Math.max(0, redirectGuideHoldCount + (active ? 1 : -1))
+}
+
+export function isSidebarGuideAutoSeenHeld() { return redirectGuideHoldCount > 0 }
+
+/** Decide whether to show the one-time v0.2.0 upgrade explanation (existing pre-v0.2.0 users only). */
+export function resolveV020UpgradeNotice({ state = null, dismissedBefore = false } = {}) {
+  const isExistingUser = state?.upgradeEligibleFromPreV020 === true
+  return {
+    show: Boolean(!dismissedBefore && isExistingUser),
+    isExistingUser,
+  }
+}
+
+/** Decide first-click left-entry spotlight variant and default tab from user data state. */
+export function resolveSidebarEntryGuide({ state = null, seenBefore = false } = {}) {
+  const isReturning = Boolean(
+    state && (
+      (Array.isArray(state.resumes) && state.resumes.length > 0)
+      || (Array.isArray(state.opportunities) && state.opportunities.length > 0)
+      || (Array.isArray(state.config?.boards) && state.config.boards.length > 0)
+      || (Array.isArray(state.evidence) && state.evidence.length > 0)
+      || (Array.isArray(state.sources) && state.sources.length > 0)
+      || Boolean(String(state.config?.goal || '').trim())
+    ),
+  )
+  return {
+    variant: seenBefore ? 'none' : (isReturning ? 'migrated' : 'welcome'),
+    isReturning,
+  }
+}

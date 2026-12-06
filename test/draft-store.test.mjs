@@ -2,26 +2,20 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   clearDraft,
-  consumeComposerPendingFilter,
   consumeResumeChatPendingEffects,
-  getComposerState,
   getDraft,
   getResumeChatState,
   hasAnyResumeChatStreaming,
-  hasRunningComposer,
   invalidateDraftsBySource,
   migrateResumeChatScope,
   registerResumeChatCallbacks,
   resetDraftStoreForTests,
   resetResumeChatStore,
-  runComposerTask,
   setDraft,
   setResumeChatState,
   sourceMatchesForgotten,
   startResumeChatStream,
-  stopComposerTask,
   stopResumeChatStream,
-  updateComposerStore,
 } from '../client/draft-store.js'
 import { activateProfileScope, resetProfileStorageForTests } from '../client/profile-storage.js'
 
@@ -75,78 +69,6 @@ test('draft store persists across scopes, cleans up empty drafts, and isolates k
     assert.equal(storage.backing.has('niuma.p.draft-test-profile.draft.v1:resume-agent:text'), false)
     assert.equal(storage.backing.has('niuma.p.draft-test-profile.draft.v1:debrief:job-1:text'), false)
     assert.equal(storage.backing.has('niuma.p.draft-test-profile.draft.v1:add-job'), false)
-  } finally {
-    resetDraftStoreForTests()
-    storage.restore()
-  }
-})
-
-test('composer store preserves drafts, tracks running tasks across unmounts, and retains pending AI filters', async () => {
-  resetDraftStoreForTests()
-  const storage = installMockSessionStorage()
-  try {
-    updateComposerStore('jobs', { text: '筛出上海的 AI Infra 岗', selectedJobIds: ['job-1', 'job-2'] })
-    updateComposerStore('job:job-99', { text: '准备约一面' })
-
-    assert.equal(getComposerState('jobs').text, '筛出上海的 AI Infra 岗')
-    assert.deepEqual(getComposerState('jobs').selectedJobIds, ['job-1', 'job-2'])
-    assert.equal(getComposerState('job:job-99').text, '准备约一面')
-
-    const pending = Promise.withResolvers()
-    const taskPromise = runComposerTask('jobs', {
-      label: '分析中…',
-      nextText: '筛出上海的 AI Infra 岗',
-      runnerFn: () => pending.promise,
-    })
-
-    assert.equal(getComposerState('jobs').submitting, true)
-    assert.equal(hasRunningComposer('jobs'), true)
-    assert.equal(hasRunningComposer('job:job-99'), false)
-
-    // Simulate task finishing while user is away on another tab
-    pending.resolve({
-      ok: true,
-      result: {
-        ephemeral: true,
-        kind: 'filter',
-        summary: '已筛选 1 个匹配岗位',
-        data: { label: '上海 · AI Infra', opportunityIds: ['job-1'], reasons: { 'job-1': '匹配' } },
-      },
-    })
-    await taskPromise
-
-    assert.equal(getComposerState('jobs').submitting, false)
-    assert.equal(hasRunningComposer('jobs'), false)
-    assert.equal(getComposerState('jobs').text, '')
-    assert.equal(getComposerState('jobs').assistantReply?.kind, 'filter')
-    assert.equal(getComposerState('jobs').history.length, 2)
-
-    const consumed = consumeComposerPendingFilter('jobs')
-    assert.equal(consumed?.clear, false)
-    assert.deepEqual(consumed?.value?.ids, ['job-1'])
-    assert.equal(consumeComposerPendingFilter('jobs'), null)
-
-    // stopComposerTask aborts active composer call, clears submitting, restores text, and leaves no error
-    updateComposerStore('jobs', { text: '' })
-    let capturedSignal = null
-    const stopPending = Promise.withResolvers()
-    const abortedRun = runComposerTask('jobs', {
-      label: '对比中…',
-      nextText: '对比两个岗位',
-      runnerFn: sig => {
-        capturedSignal = sig
-        sig.addEventListener('abort', () => stopPending.reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })), { once: true })
-        return stopPending.promise
-      },
-    })
-    assert.equal(getComposerState('jobs').submitting, true)
-    assert.equal(stopComposerTask('jobs'), true)
-    assert.equal(capturedSignal?.aborted, true)
-    const stoppedRes = await abortedRun
-    assert.equal(stoppedRes?.aborted, true)
-    assert.equal(getComposerState('jobs').submitting, false)
-    assert.equal(getComposerState('jobs').text, '对比两个岗位')
-    assert.equal(getComposerState('jobs').sendError, '')
   } finally {
     resetDraftStoreForTests()
     storage.restore()

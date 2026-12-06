@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { apply, inject } from '../src/host.mjs'
+import { readProfileDiskState } from '../src/profile-store.mjs'
 import { modelJson } from '../src/watch.mjs'
 
 function createHostHarness(dir, {
   agentDefaultModel = null,
   timer = null,
-  officeKit = null,
   attachments = null,
   llm = null,
 } = {}) {
@@ -19,7 +19,6 @@ function createHostHarness(dir, {
   const services = {
     agentDefaultModel,
     timer,
-    officeKit,
     attachments,
     web: null,
     workspaceRegistry: { list: () => [] },
@@ -108,15 +107,6 @@ function createHostHarness(dir, {
   }
 }
 
-const VALID_PNG_BYTES = Buffer.from(
-  '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
-  'hex',
-)
-
-function buildEmptyScannedPdf(pages = 6) {
-  return Buffer.from(`%PDF-1.4\n% ${pages} blank scanned page placeholder\n%%EOF\n`, 'latin1')
-}
-
 test('per-profile isolation: clean profile B cannot see profile A data, grants, or goal; profile A persists across restart', async () => {
   assert.ok(!inject.includes('storageDomain'), 'host inject must NOT declare storageDomain')
 
@@ -150,7 +140,7 @@ test('per-profile isolation: clean profile B cannot see profile A data, grants, 
     await hostA1.stop()
 
     // Verify per-profile files reside strictly under profile-a directory
-    const watchdogA = JSON.parse(await readFile(join(dirA, 'career-broker', 'watchdog.json'), 'utf8'))
+    const watchdogA = await readProfileDiskState(join(dirA, 'career-broker'))
     assert.equal(watchdogA.config.goal, 'Profile A Confidential Goal')
 
     // 2) Clean Profile B must see ZERO resumes, ZERO sources, empty goal
@@ -175,98 +165,6 @@ test('per-profile isolation: clean profile B cannot see profile A data, grants, 
     await hostA2.stop()
   } finally {
     await rm(root, { recursive: true, force: true })
-  }
-})
-
-test('parse-resume-file preserves binary stream & text import while never auto-saving scanned PDF/image bytes to attachments or sending to LLM', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'niuma-scanned-guard-'))
-  try {
-    let renderCalls = 0
-    let savedImagesCount = 0
-    let llmCalls = 0
-
-    const harness = createHostHarness(dir, {
-      agentDefaultModel: { currentSelection: () => ({ provider: 'provider-a', model: 'alpha-pro', reasoningEffort: 'low' }) },
-      officeKit: {
-        async renderImages() {
-          renderCalls += 1
-          return { images: [{ png: new Uint8Array(VALID_PNG_BYTES), width: 100, height: 140, page: 1 }], pageCount: 6, dpi: 150, missingFonts: [] }
-        },
-      },
-      attachments: {
-        async saveImages(inputs) {
-          savedImagesCount += inputs.length
-          return inputs.map((_, i) => ({ attachmentId: `att-${i}`, mediaType: 'image/png', bytes: 10, width: 100, height: 140 }))
-        },
-      },
-      llm: {
-        listProviders: () => [{ id: 'provider-a', name: 'Provider A' }],
-        listModels: async () => [{ id: 'alpha-pro', name: 'Alpha Pro' }],
-        async *stream() {
-          llmCalls += 1
-          yield {
-            type: 'text-delta',
-            index: 0,
-            text: JSON.stringify({ title: '林予安 · 基础简历', markdown: '# 林予安\n资深后端与基础设施工程师\n## 工作经历\n### 星辰科技 · 高级工程师 (2022 - 2026)\n- 设计千万级并发网关，P99 延迟下降 40%。' }),
-          }
-          yield { type: 'finish', reason: { kind: 'stop' } }
-        },
-      },
-    })
-    await harness.start()
-
-    // 1) Normal binary octet-stream text upload (with Chinese filename & explicit AI formatting) still works cleanly
-    const plainText = Buffer.from('林予安\n资深后端与基础设施工程师\n工作经历：设计千万级并发网关，P99 延迟下降 40%。', 'utf8')
-    const binRes = await harness.call('POST', '/api/career-agent/parse-resume-file', plainText, {
-      'x-resume-filename': encodeURIComponent('林予安_简历_2026.txt'),
-      'x-resume-mime': 'text/plain',
-      'x-resume-use-ai': '1',
-      'x-resume-explicit-ai': '1',
-    })
-    assert.equal(binRes.status, 200)
-    assert.equal(binRes.json.result.method, 'text')
-    assert.equal(binRes.json.result.structuredByAi, true)
-    assert.equal(renderCalls, 0)
-    assert.equal(savedImagesCount, 0)
-    assert.equal(llmCalls, 1)
-
-    // 2) Legacy JSON dataBase64 upload compatibility
-    const jsonRes = await harness.call('POST', '/api/career-agent/parse-resume-file', {
-      filename: 'legacy.md',
-      mimeType: 'text/markdown',
-      dataBase64: Buffer.from('# Legacy Resume\n- Built distributed services.', 'utf8').toString('base64'),
-      useAi: false,
-    })
-    assert.equal(jsonRes.status, 200)
-    assert.equal(jsonRes.json.result.method, 'text')
-
-    // 3) Scanned 6-page PDF & unreadable image: MUST NOT save images or invoke LLM or renderImages!
-    const llmCallsBefore = llmCalls
-    const scannedPdfRes = await harness.call('POST', '/api/career-agent/parse-resume-file', buildEmptyScannedPdf(6), {
-      'x-resume-filename': encodeURIComponent('六页扫描件.pdf'),
-      'x-resume-mime': 'application/pdf',
-      'x-resume-use-ai': '1',
-      'x-resume-explicit-ai': '1',
-    })
-    assert.equal(scannedPdfRes.status, 400)
-    assert.equal(renderCalls, 0)
-    assert.equal(savedImagesCount, 0)
-    assert.equal(llmCalls, llmCallsBefore)
-
-    const blankPngRes = await harness.call('POST', '/api/career-agent/parse-resume-file', Buffer.from(VALID_PNG_BYTES), {
-      'x-resume-filename': encodeURIComponent('blank-scan.png'),
-      'x-resume-mime': 'image/png',
-      'x-resume-use-ai': '1',
-      'x-resume-explicit-ai': '1',
-    })
-    assert.equal(blankPngRes.status, 400)
-    assert.equal(renderCalls, 0)
-    assert.equal(savedImagesCount, 0)
-    assert.equal(llmCalls, llmCallsBefore)
-
-    await harness.stop()
-  } finally {
-    await rm(dir, { recursive: true, force: true })
   }
 })
 
@@ -629,7 +527,7 @@ test('modelJson follows DSH providerRetryPolicy and providerRetryAfterMs on the 
   assert.equal(attempts6, 1)
 })
 
-test('unregistered DSH default (missing:approved) never silently falls over to local:valid; request.signal aborts parse-resume-file AI call', async () => {
+test('unregistered DSH default (missing:approved) never silently falls over to local:valid; request.signal aborts AI action call', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'niuma-missing-default-'))
   try {
     let validCalls = 0
@@ -639,7 +537,6 @@ test('unregistered DSH default (missing:approved) never silently falls over to l
       listModels: async () => [{ id: 'valid', name: 'Valid' }],
       async *stream() {
         validCalls += 1
-        abortController.abort(new Error('client cancelled'))
         yield { type: 'text-delta', index: 0, text: '{}' }
         yield { type: 'finish', reason: { kind: 'stop' } }
       },
@@ -656,20 +553,7 @@ test('unregistered DSH default (missing:approved) never silently falls over to l
     assert.equal(modelsRes.status, 200)
     assert.equal(modelsRes.json.some(r => r.provider === 'missing'), false)
 
-    // 2) parse-resume-file keeps missing:approved -> falls back cleanly to local preview without touching local:valid
-    const txt = Buffer.from('Synthetic Candidate\nBuilt reliable systems for distributed workloads.', 'utf8')
-    const parseRes = await harnessMissing.call('POST', '/api/career-agent/parse-resume-file', {
-      filename: 'candidate.txt',
-      mimeType: 'text/plain',
-      dataBase64: txt.toString('base64'),
-      useAi: true,
-      explicitUseAi: true,
-    })
-    assert.equal(parseRes.status, 200)
-    assert.equal(parseRes.json.result.structuredByAi, false)
-    assert.equal(validCalls, 0, 'Must NEVER fail over from missing:approved to local:valid')
-
-    // 3) job-intel keeps missing:approved -> returns 400 error mentioning missing without touching local:valid
+    // 2) job-intel keeps missing:approved -> returns 400 error mentioning missing without touching local:valid
     const jobRes = await harnessMissing.call('POST', '/api/career-agent/action', {
       action: 'job-add',
       job: { company: 'Acme', title: 'Systems', jd: 'Distributed systems engineering role with Kubernetes.' },
@@ -684,7 +568,7 @@ test('unregistered DSH default (missing:approved) never silently falls over to l
     assert.equal(validCalls, 0)
     await harnessMissing.stop()
 
-    // 4) parse-resume-file forwards request.signal to modelJson so abort cancels instead of returning fallback 200
+    // 3) request.signal forwards into suggest-directions LLM call so client abort cancels cleanly
     const routes = new Map()
     const disposers = []
     await apply({
@@ -695,7 +579,7 @@ test('unregistered DSH default (missing:approved) never silently falls over to l
         listProviders: () => [{ id: 'local', name: 'Local' }],
         listModels: async () => [{ id: 'valid', name: 'Valid' }],
         async *stream(req) {
-          assert.ok(req.signal, 'parse-resume-file modelJson must receive request.signal')
+          assert.ok(req.signal, 'suggest-directions modelJson must receive request.signal')
           abortController.abort(new DOMException('Aborted', 'AbortError'))
           req.signal.throwIfAborted()
         },
@@ -708,22 +592,15 @@ test('unregistered DSH default (missing:approved) never silently falls over to l
       effect(fn) { disposers.push(fn()) },
       logger: { warn() {} },
     })
-    const abortReq = new Request('https://plugin.local/api/career-agent/parse-resume-file', {
+    const abortReq = new Request('https://plugin.local/api/career-agent/suggest-directions', {
       method: 'POST',
       signal: abortController.signal,
       headers: { 'x-career-agent': '1', 'content-type': 'application/json' },
-      body: JSON.stringify({
-        filename: 'abort.txt',
-        mimeType: 'text/plain',
-        dataBase64: txt.toString('base64'),
-        useAi: true,
-        explicitUseAi: true,
-      }),
+      body: JSON.stringify({ goal: 'AI Infrastructure', explicitInteractive: true }),
     })
-    const abortRes = await routes.get('/api/career-agent/parse-resume-file').fetch(abortReq)
-    assert.equal(abortRes.status, 400)
-    const abortJson = await abortRes.json()
-    assert.notEqual(abortJson.ok, true)
+    const abortRes = await routes.get('/api/career-agent/suggest-directions').fetch(abortReq)
+    assert.equal(abortRes.status, 200)
+    assert.equal(abortController.signal.aborted, true)
     for (const d of disposers.reverse()) await d?.()
   } finally {
     await rm(dir, { recursive: true, force: true })

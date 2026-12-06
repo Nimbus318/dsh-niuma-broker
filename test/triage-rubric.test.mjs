@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { apply } from '../src/host.mjs'
+import { mutateProfileDiskState } from '../src/profile-store.mjs'
 import {
   RESUME_SNAPSHOT_MAX_CHARS,
   RUBRIC_PROTOCOL_VERSION,
@@ -382,51 +383,48 @@ test('25-job scope: filtered empty/over-25 caps, pending-first before legacy_v1 
   await dispose()
 
   // Seed 28 pending jobs + 3 legacy_v1 jobs directly before restarting host
-  const fs = await import('node:fs/promises')
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
-  const ctrl = JSON.parse(await fs.readFile(controlPath, 'utf8'))
-
-  for (let i = 0; i < 28; i += 1) {
-    ctrl.opportunities.push({
-      id: `greenhouse:acme:pending-${i}`,
-      externalId: `pending-${i}`,
-      provider: 'greenhouse',
-      sourceId: 'greenhouse:acme',
-      company: 'Acme',
-      title: 'AI Infra 推理工程师',
-      location: '上海',
-      jd: `负责 GPU 分布式推理系统核心开发 ${i}。`,
-      verifiedAt: `2026-11-25T01:${String(i).padStart(2, '0')}:00.000Z`,
-    })
-  }
-  for (let i = 0; i < 3; i += 1) {
-    const id = `greenhouse:acme:legacy-${i}`
-    const jd = `负责旧版 AI Infra 调度与容器编排建设 ${i}。`
-    ctrl.opportunities.push({
-      id,
-      externalId: `legacy-${i}`,
-      provider: 'greenhouse',
-      sourceId: 'greenhouse:acme',
-      company: 'Acme',
-      title: 'AI Infra 工程师',
-      location: '上海',
-      jd,
-      verifiedAt: `2026-11-24T01:${String(i).padStart(2, '0')}:00.000Z`,
-    })
-    ctrl.jobMatches ??= {}
-    ctrl.jobMatches[id] = {
-      opportunityId: id,
-      score: 88,
-      tier: 'top',
-      primaryRoleFit: 'match',
-      roleQuote: `负责旧版 AI Infra 调度与容器编排建设 ${i}`,
-      reason: '旧版直出评分',
-      mode: 'llm',
-      fingerprint: fp,
-      updatedAt: '2026-11-24T01:00:00.000Z',
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    for (let i = 0; i < 28; i += 1) {
+      ctrl.opportunities.push({
+        id: `greenhouse:acme:pending-${i}`,
+        externalId: `pending-${i}`,
+        provider: 'greenhouse',
+        sourceId: 'greenhouse:acme',
+        company: 'Acme',
+        title: 'AI Infra 推理工程师',
+        location: '上海',
+        jd: `负责 GPU 分布式推理系统核心开发 ${i}。`,
+        verifiedAt: `2026-11-25T01:${String(i).padStart(2, '0')}:00.000Z`,
+      })
     }
-  }
-  await fs.writeFile(controlPath, JSON.stringify(ctrl, null, 2))
+    for (let i = 0; i < 3; i += 1) {
+      const id = `greenhouse:acme:legacy-${i}`
+      const jd = `负责旧版 AI Infra 调度与容器编排建设 ${i}。`
+      ctrl.opportunities.push({
+        id,
+        externalId: `legacy-${i}`,
+        provider: 'greenhouse',
+        sourceId: 'greenhouse:acme',
+        company: 'Acme',
+        title: 'AI Infra 工程师',
+        location: '上海',
+        jd,
+        verifiedAt: `2026-11-24T01:${String(i).padStart(2, '0')}:00.000Z`,
+      })
+      ctrl.jobMatches ??= {}
+      ctrl.jobMatches[id] = {
+        opportunityId: id,
+        score: 88,
+        tier: 'top',
+        primaryRoleFit: 'match',
+        roleQuote: `负责旧版 AI Infra 调度与容器编排建设 ${i}`,
+        reason: '旧版直出评分',
+        mode: 'llm',
+        fingerprint: fp,
+        updatedAt: '2026-11-24T01:00:00.000Z',
+      }
+    }
+  })
 
   const h2 = createFetchHarness()
   await apply({
@@ -841,21 +839,19 @@ test('PR4 adversarial regressions: auth downgrade guard, scoped filter empty gua
   const stInit = (await harness.call('GET', '/api/career-agent/state')).json
   await disposeHost()
 
-  const fs = await import('node:fs/promises')
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
-  const ctrl = JSON.parse(await fs.readFile(controlPath, 'utf8'))
   const legId = 'greenhouse:acme:leg-1'
-  ctrl.opportunities.push({
-    id: legId, provider: 'greenhouse', sourceId: 'greenhouse:acme', company: 'Acme',
-    title: 'GPU 工程师', location: '上海', jd: '负责千卡 GPU 分布式集群研发。', verifiedAt: '2026-11-25T01:00:00.000Z',
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.opportunities.push({
+      id: legId, provider: 'greenhouse', sourceId: 'greenhouse:acme', company: 'Acme',
+      title: 'GPU 工程师', location: '上海', jd: '负责千卡 GPU 分布式集群研发。', verifiedAt: '2026-11-25T01:00:00.000Z',
+    })
+    ctrl.jobMatches = {
+      [legId]: {
+        opportunityId: legId, score: 88, tier: 'top', roleQuote: '负责千卡 GPU 分布式集群研发',
+        reason: '旧卡有效', mode: 'llm', fingerprint: stInit.triageSummary.fingerprint,
+      },
+    }
   })
-  ctrl.jobMatches = {
-    [legId]: {
-      opportunityId: legId, score: 88, tier: 'top', roleQuote: '负责千卡 GPU 分布式集群研发',
-      reason: '旧卡有效', mode: 'llm', fingerprint: stInit.triageSummary.fingerprint,
-    },
-  }
-  await fs.writeFile(controlPath, JSON.stringify(ctrl, null, 2))
   await apply({
     profileContext: { dir },
     connection: harness.connection,

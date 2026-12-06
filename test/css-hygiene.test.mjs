@@ -296,23 +296,31 @@ export function findOrphanCaClasses(css, prodCode, dynamicPrefixes = DYNAMIC_CLA
 }
 
 async function readProdCode() {
-  // Scan the tree-shaken client bundle (CSS stubbed out) plus server modules so
-  // unreferenced dead components in client/*.jsx cannot hide orphaned CSS rules.
-  const bundleResult = await esbuild({
-    entryPoints: [join(ROOT, 'client', 'index.jsx')],
-    bundle: true,
-    write: false,
-    format: 'cjs',
-    platform: 'browser',
-    target: 'chrome120',
-    jsx: 'transform',
-    jsxFactory: 'React.createElement',
-    jsxFragment: 'React.Fragment',
-    external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/dsh-client-ui-primitives'],
-    loader: { '.svg': 'dataurl' },
-    define: { __CAREER_AGENT_CSS__: '""' },
-  })
-  const parts = [bundleResult.outputFiles[0].text]
+  // Scan the main client bundle and lazy chunks (CSS stubbed out) plus server modules
+  // so unreferenced dead components in client/*.jsx cannot hide orphaned CSS rules.
+  const bundleSpecs = [
+    join(ROOT, 'client', 'index.jsx'),
+    join(ROOT, 'client', 'market-charts.jsx'),
+    join(ROOT, 'client', 'template-gallery-previews.json'),
+  ]
+  const parts = []
+  for (const entry of bundleSpecs) {
+    const bundleResult = await esbuild({
+      entryPoints: [entry],
+      bundle: true,
+      write: false,
+      format: 'cjs',
+      platform: 'browser',
+      target: 'chrome120',
+      jsx: 'transform',
+      jsxFactory: 'React.createElement',
+      jsxFragment: 'React.Fragment',
+      external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/dsh-client-ui-primitives'],
+      loader: { '.svg': 'dataurl' },
+      define: { __CAREER_AGENT_CSS__: '""' },
+    })
+    parts.push(bundleResult.outputFiles[0].text)
+  }
   const srcDir = join(ROOT, 'src')
   for (const entry of (await readdir(srcDir)).filter(name => name.endsWith('.mjs')).sort()) {
     parts.push(await readFile(join(srcDir, entry), 'utf8'))
@@ -453,4 +461,16 @@ test('client CSS manifest covers all style files cleanly and enforces zero-orpha
     findOrphanCaClasses(synthetic, '<button className="ca-live-btn" id={`ca-fq-${id}`} />'),
     ['ca-unused-dead-rule']
   )
+})
+
+test('narrow sidebar container queries replace viewport @media width rules and default sidebar Resume to preview', async () => {
+  const [css, resumeSrc] = await Promise.all([
+    readClientCss(),
+    readFile(join(ROOT, 'client', 'ResumeWorkbench.jsx'), 'utf8'),
+  ])
+  const widthMediaMatches = css.match(/@media[^{]*\b(?:max|min)-width\s*:/gi) || []
+  assert.deepEqual(widthMediaMatches, [], `Unexpected viewport width @media rules found: ${widthMediaMatches.join(', ')}`)
+  assert.match(css, /container:\s*ca-page\s*\/\s*inline-size/)
+  assert.match(css, /container:\s*ca-sheet\s*\/\s*inline-size/)
+  assert.match(resumeSrc, /useState\(\(\)\s*=>\s*\(inSidebar\s*\?\s*'preview'\s*:\s*'edit'\)\)/)
 })

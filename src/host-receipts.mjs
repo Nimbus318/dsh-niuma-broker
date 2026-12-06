@@ -132,6 +132,7 @@ export function createHostReceipts(deps) {
     publish,
     picked,
     string,
+    deleteSchedule = deletePersonalSchedule,
   } = deps
 
   async function ensureApprovedMaterialIfKnown(record, locale = 'zh') {
@@ -304,7 +305,7 @@ export function createHostReceipts(deps) {
         continue
       }
       try {
-        await deletePersonalSchedule({
+        await deleteSchedule({
           destination: synced.destination,
           id,
           target: synced.target,
@@ -449,7 +450,13 @@ export function createHostReceipts(deps) {
         }
         return [{ task, hash: semanticHash, semanticHash, previous }]
       })
-      if (tasks.length === 0) return
+      if (tasks.length === 0) {
+        const afterPruneControl = getControl()
+        const hasPendingDeletes = Object.values(afterPruneControl.personalSync?.items ?? {})
+          .some(item => item?.pendingDelete === true)
+        if (hasPendingDeletes) setNextSyncAt(Date.now() + 10 * MINUTE)
+        return
+      }
       setNextSyncAt(Date.now() + 10 * MINUTE)
       const results = []
       for (const { task, hash, semanticHash, previous } of tasks.slice(0, 20)) {

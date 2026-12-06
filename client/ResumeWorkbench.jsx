@@ -1,11 +1,10 @@
 import React from 'react'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AiTraceCard, useTrackedOperation } from './AiActivity.jsx'
-import { resolveDefaultModelRow, useModels } from './Composer.jsx'
+import { BrokerBrandEmblem, DeepSeekMark } from './Emblems.jsx'
 import LocalTemplatePaper from './LocalTemplatePaper.jsx'
 import { LocalRichEditor, requiresMarkdownSource, resolveRichEditorLine } from './LocalRichEditor.jsx'
 import ResumeLines from './ResumeLines.jsx'
-import { ModelSelectMenu, ReasoningEffortMenu } from './Sources.jsx'
 import CompanyAvatar from './CompanyAvatar.jsx'
 import { getActiveLocale, useI18n } from './i18n.jsx'
 import {
@@ -24,128 +23,15 @@ import { buildResumePlayback, ResumePlaybackControls, ResumePlaybackCursor, useR
 import ResumeGraphModal from './ResumeGraphModal.jsx'
 import VersionMenu from './ResumeVersionMenu.jsx'
 import { Evidence, Icon, LibrarySheet, ResumeForm } from './ResumeLibrary.jsx'
-import { API_BASE as BASE, displayResume, list, readableDate, sourceLabel, stripBulletPrefix, stripMarkdownInline } from './shared.js'
+import { EditorialDiff, EditorialReviewCard, EditorialReviewRow, GapsPanel, NativeProposalReview } from './EditorialReview.jsx'
+import { API_BASE as BASE, displayResume, list, readableDate, request, sourceLabel, stripBulletPrefix } from './shared.js'
 import { applyResumeConversation, applyTailoredSelection } from '../src/resume-apply.mjs'
 import {
-  applyReviewDecisions, attachStagedReviewProvenance, buildUnifiedPlaybackSteps, computeReviewableLineChanges,
-  rebaseReviewDecisions, resolveAcceptedReviewEvidenceIds, suggestEvidencePlacement,
+  applyReviewDecisions, attachStagedReviewProvenance, buildUnifiedPlaybackSteps, computeNativeProposalPreviewText,
+  computeReviewableLineChanges, rebaseReviewDecisions, resolveAcceptedReviewEvidenceIds, suggestEvidencePlacement,
 } from '../src/resume-diff.mjs'
 import { normalizeResumeStyle } from '../src/resume-style.mjs'
 import { isArchivedResume, organizeResumeVersions } from '../src/resume-versions.mjs'
-
-function computeSpanDelta(before, after) {
-  if (before === after) return { changed: false }
-  let start = 0
-  const minLen = Math.min(before.length, after.length)
-  while (start < minLen && before[start] === after[start]) start += 1
-  let end = 0
-  while (end < minLen - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end += 1
-  const removed = before.slice(start, before.length - end)
-  const added = after.slice(start, after.length - end)
-  const localized = (start + end) >= Math.max(4, Math.floor(after.length * 0.3))
-  return { changed: true, start, end, removed, added, localized }
-}
-
-function EditorialDiff({ source, text, kept, rank, promoted }) {
-  const { t } = useI18n()
-  const before = stripMarkdownInline(stripBulletPrefix(source))
-  const after = stripMarkdownInline(stripBulletPrefix(text))
-  const delta = React.useMemo(() => computeSpanDelta(before, after), [before, after])
-
-  if (!kept) {
-    return <div className="ca-ed-card is-rejected">
-      <p className="ca-ed-main">{before}</p>
-      <span className="ca-ed-note">{t('resume.keptOriginalNote')}</span>
-    </div>
-  }
-
-  if (!delta.changed) {
-    return <div className="ca-ed-card">
-      <p className="ca-ed-main">{after}</p>
-      {promoted && <span className="ca-ed-note">{t('resume.promotedOnlyNote', { rank })}</span>}
-    </div>
-  }
-
-  const head = after.slice(0, delta.start)
-  const tail = delta.end > 0 ? after.slice(after.length - delta.end) : ''
-  const compactOld = delta.localized && delta.removed && delta.removed.length <= 18
-
-  return <div className="ca-ed-card">
-    <p className="ca-ed-main">
-      {delta.localized && delta.added ? (
-        <>{head}<mark className="ca-ed-mark">{delta.added}</mark>{tail}</>
-      ) : after}
-    </p>
-    {compactOld ? (
-      <span className="ca-ed-note">{t('resume.originalDeltaNote', { removed: delta.removed, added: delta.added || t('resume.trimmed') })}</span>
-    ) : (
-      <p className="ca-ed-origin">
-        <span>{t('resume.originalLine')}</span>
-        <span>{before}</span>
-      </p>
-    )}
-  </div>
-}
-
-function parseGapChips(raw = '') {
-  const clean = String(raw || '').trim()
-  if (!clean) return { lead: '', chips: [] }
-  // Split intro before "需确认：" / "缺少证据：" / "如下：" if followed by semicolon/newline list
-  let lead = ''
-  let body = clean
-  const colonMatch = /^(.{6,90}?[：:])\s*([\s\S]+)$/.exec(clean)
-  if (colonMatch && /[;；\n]/.test(colonMatch[2])) {
-    lead = colonMatch[1].replace(/[：:]\s*$/, '')
-    body = colonMatch[2]
-  }
-  const parts = body
-    .split(/[;；\n]+/u)
-    .map(s => s.replace(/^[\s•·\-–—\d.、]+|[。；;.\s]+$/gu, '').trim())
-    .filter(Boolean)
-  if (parts.length <= 1) return { lead: '', chips: [], prose: clean }
-  return { lead, chips: parts, prose: '' }
-}
-
-function GapsPanel({ gaps, onPickGap }) {
-  const { t } = useI18n()
-  const [expanded, setExpanded] = React.useState(false)
-  const parsed = React.useMemo(() => parseGapChips(gaps), [gaps])
-  if (!gaps) return null
-  const limit = 6
-  const visible = expanded ? parsed.chips : parsed.chips.slice(0, limit)
-  const hiddenCount = Math.max(0, parsed.chips.length - visible.length)
-
-  return <div className="ca-gaps-panel">
-    <div className="ca-gaps-head">
-      <div className="ca-inline">
-        <strong>{t('resume.gapsTitle')}</strong>
-        {parsed.chips.length > 0 && <span className="ca-gaps-count">{t('common.countItems', { count: parsed.chips.length })}</span>}
-      </div>
-      {onPickGap && <button type="button" className="ca-text-button" onClick={() => onPickGap(t('resume.askAiGapsPrompt'))}>{t('resume.askAiGaps')}</button>}
-    </div>
-    {parsed.lead && <p className="ca-gaps-lead">{parsed.lead}</p>}
-    {parsed.chips.length > 0 ? <>
-      <div className="ca-gaps-chips">
-        {visible.map((chip, idx) => (
-          <button key={idx} type="button" className="ca-gap-chip" title={t('resume.gapChipTitle')}
-            onClick={() => onPickGap?.(t('resume.gapChipSeed', { chip }))}>
-            <span className="ca-gap-plus" aria-hidden="true">+</span>
-            <span>{chip}</span>
-          </button>
-        ))}
-        {hiddenCount > 0 && (
-          <button type="button" className="ca-gap-chip is-more" onClick={() => setExpanded(true)}>
-            {t('resume.expandMoreGaps', { count: hiddenCount })}
-          </button>
-        )}
-        {expanded && parsed.chips.length > limit && (
-          <button type="button" className="ca-gap-chip is-more" onClick={() => setExpanded(false)}>{t('common.collapse')}</button>
-        )}
-      </div>
-      <p className="ca-gaps-tip">{t('resume.gapsTip')}</p>
-    </> : <p className="ca-gaps-prose">{parsed.prose}</p>}
-  </div>
-}
 
 function readSavedStyle() {
   try {
@@ -199,46 +85,11 @@ function writeVersionAppearance(id, template, style, opts) {
   } catch {}
 }
 
-function buildStarterMarkdown({ name, role, highlights, skills, locale }) {
-  const isEn = locale === 'en'
-  const cleanName = String(name || '').trim() || (isEn ? 'My Resume' : '个人简历')
-  const cleanRole = String(role || '').trim()
-  const rawLines = String(highlights || '').replace(/\r\n?/gu, '\n').split('\n').map(l => l.trim()).filter(Boolean)
-  const bullets = rawLines.length
-    ? rawLines.map(l => /^[-*+•]\s+/u.test(l) ? `- ${l.replace(/^[-*+•]\s+/u, '')}` : `- ${l}`)
-    : [isEn ? '- Key project and delivery highlight (click to edit or ask AI to refine).' : '- 在此补充一段核心项目与量化成果（可直接编辑，或在下方与 AI 对话润色）。']
-  const cleanSkills = String(skills || '').trim()
-  const parts = [`# ${cleanName}`]
-  if (cleanRole) parts.push(`_${cleanRole}_`)
-  parts.push('')
-  parts.push(isEn ? '## Experience & Projects' : '## 核心工作与项目经历')
-  if (cleanRole) parts.push(`### ${cleanRole}`)
-  parts.push(...bullets)
-  if (cleanSkills) {
-    parts.push('')
-    parts.push(isEn ? '## Core Skills' : '## 核心技能')
-    parts.push(`- ${cleanSkills}`)
-  }
-  return `${parts.join('\n')}\n`
-}
-
 function buildBlankResumeMarkdown(locale) {
   if (locale === 'en') {
     return '# Your Name\n_Target Role · City · Email_\n\n## Summary\n\n## Experience\n\n## Projects\n\n## Education\n\n## Skills\n'
   }
   return '# 你的姓名\n_求职方向 · 城市 · 联系方式_\n\n## 个人简介\n\n## 工作经历\n\n## 项目经历\n\n## 教育背景\n\n## 核心技能\n'
-}
-
-const ROLE_WORD_RE = /(?:engineer|infra|ai|ml|product|manager|design|stack|backend|frontend|data|ops|后端|前端|全栈|算法|产品|架构|开发|经理|运营|设计|工程|平台)/iu
-
-function parseIdentityInput(raw) {
-  const clean = String(raw || '').trim()
-  if (!clean) return { name: '', role: '' }
-  const parts = clean.split(/[，,\n]+/u).map(s => s.trim()).filter(Boolean)
-  if (parts.length >= 2 && parts[0].length <= 16 && !ROLE_WORD_RE.test(parts[0])) {
-    return { name: parts[0].slice(0, 60), role: parts.slice(1).join(' · ').slice(0, 120) }
-  }
-  return { name: '', role: clean.slice(0, 120) }
 }
 
 function readLocalDraft(id, expectedBase, opts) {
@@ -276,6 +127,7 @@ function ResumeWorkbench({
   onVersion, agent, playback, onReplay, onTriggerStagedPlayback, onEditorReady, retainedPreviewRef,
   onOpenImport, onOpenLibrary, evidenceCountTotal, pendingEvidence, unmergedCount, unmergedEvidence = [],
   hasSources, onSources, seedPrompt, onConsumeSeedPrompt,
+  inSidebar = false, onStartSession = null, resumeProposalBridge = null, returnJob = null,
 }) {
   const { t, locale } = useI18n()
   const ownerProfileRef = React.useRef(null)
@@ -286,14 +138,19 @@ function ResumeWorkbench({
   const editorOpts = React.useMemo(() => ({ profileKey: ownerProfileRef.current.profileKey }), [])
   const baseText = displayResume(item, resumes)
   const initialApp = React.useMemo(() => readVersionAppearance(item), [item.id])
-  const [draftText, setDraftText] = React.useState(() => readLocalDraft(item.id, baseText) ?? baseText)
+  const [draftText, setDraftText] = React.useState(() => readLocalDraft(item.id, baseText, editorOpts) ?? baseText)
   const [saveState, setSaveState] = React.useState(() => item.autoSaved ? 'saved' : 'idle')
   const [excluded, setExcluded] = React.useState([])
   const [stagedProposal, setStagedProposal] = React.useState(null)
   const [stagedOpen, setStagedOpen] = React.useState(true)
   const [lastAppliedUndo, setLastAppliedUndo] = React.useState(null)
   const [evidenceSourcePreviews, setEvidenceSourcePreviews] = React.useState({})
-  const [mobilePane, setMobilePane] = React.useState('edit')
+  const [mobilePane, setMobilePane] = React.useState(() => (inSidebar ? 'preview' : 'edit'))
+  const wasPlayingRef = React.useRef(false)
+  React.useEffect(() => {
+    if (playback.active && !wasPlayingRef.current) setMobilePane('edit')
+    wasPlayingRef.current = Boolean(playback.active)
+  }, [playback.active])
   const [templateChoice, setTemplateChoice] = React.useState(() => initialApp.template)
   const [styleOverrides, setStyleOverrides] = React.useState(() => initialApp.style)
   const [highlightLine, setHighlightLine] = React.useState(null)
@@ -312,6 +169,7 @@ function ResumeWorkbench({
   const autoSaveTimerRef = React.useRef(null)
   const autoSaveSeqRef = React.useRef(0)
   const autoSavedIdsRef = React.useRef(new Set())
+  const inFlightAutoSaveRef = React.useRef(null)
   const latestRef = React.useRef({
     id: item.id, draftText, baseText, editable: ['pending', 'approved'].includes(item.status),
     isAutoSavedPending: item.status === 'pending' && item.autoSaved === true, dirty: false,
@@ -356,18 +214,37 @@ function ResumeWorkbench({
     persistVersionAppearance(nextTpl, nextStyle)
   }, [templateChoice, styleOverrides, persistVersionAppearance])
 
+  const activeSeed = localSeedPrompt || seedPrompt
+  React.useEffect(() => {
+    if (!inSidebar || typeof onStartSession !== 'function' || !activeSeed) return
+    const seedText = typeof activeSeed === 'string'
+      ? activeSeed
+      : (activeSeed && typeof activeSeed === 'object' ? String(activeSeed.text || '') : '')
+    if (!seedText) return
+    const seedJob = (activeSeed && typeof activeSeed === 'object' && activeSeed.job?.id ? activeSeed.job : null)
+      || (returnJob?.id ? returnJob : null)
+      || (item.opportunityId ? opportunities.find(o => o.id === item.opportunityId) || null : null)
+    const sourceIds = activeSeed && typeof activeSeed === 'object' && Array.isArray(activeSeed.sourceIds)
+      ? activeSeed.sourceIds.filter(Boolean) : []
+    onStartSession({ prompt: seedText, sourceIds, resume: item, ...(seedJob ? { job: seedJob } : {}) })
+    setLocalSeedPrompt('')
+    onConsumeSeedPrompt?.()
+  }, [inSidebar, activeSeed, item, opportunities, onStartSession, onConsumeSeedPrompt])
+
   React.useEffect(() => {
     if (prevIdRef.current !== item.id || prevBaseTextRef.current !== baseText) {
       const switchedVersion = prevIdRef.current !== item.id
+      const inFlight = inFlightAutoSaveRef.current
       const fromOwnAutoSave = autoSavedIdsRef.current.has(item.id)
-      if (fromOwnAutoSave) autoSavedIdsRef.current.delete(item.id)
+        || Boolean(inFlight && (inFlight.sourceId === item.id || baseText === inFlight.text))
+      if (autoSavedIdsRef.current.has(item.id)) autoSavedIdsRef.current.delete(item.id)
       prevIdRef.current = item.id
       prevBaseTextRef.current = baseText
       if (fromOwnAutoSave) {
         // Keep user's in-flight typing if they typed ahead while auto-save was completing.
         setDraftText(cur => cur === baseText ? baseText : cur)
       } else {
-        const recovered = readLocalDraft(item.id, baseText)
+        const recovered = readLocalDraft(item.id, baseText, editorOpts)
         setDraftText(recovered ?? baseText)
         setSaveState(recovered ? 'saving' : (item.autoSaved ? 'saved' : 'idle'))
       }
@@ -421,6 +298,9 @@ function ResumeWorkbench({
     return rebaseReviewDecisions(draftText, stagedProposal.baseText, stagedProposal.items, stagedProposal.rejectedIds)
   }, [hasUnappliedStaged, draftText, stagedProposal])
 
+  const nativeProposal = resumeProposalBridge?.proposal?.items?.length ? resumeProposalBridge.proposal : null
+  const nativeProposalMatchesCurrent = Boolean(nativeProposal && (!nativeProposal.resumeId || nativeProposal.resumeId === item.id))
+
   // editorText is ALWAYS the real editable draft (or animated playback frame while read-only).
   // Unapproved staged suggestions NEVER enter the editor document, localStorage, auto-save, Cmd+S, or export.
   const editorText = React.useMemo(() => {
@@ -442,12 +322,26 @@ function ResumeWorkbench({
     return baseText
   }, [playback.active, playback.text, draftText, baseText, hasPartialSelection, resumes, item.baseId, item.variant, selectedIndices, items])
 
+  const editorDetachedFromBase = editorText !== baseText
+  const nativeProposalPreviewText = React.useMemo(
+    () => computeNativeProposalPreviewText({
+      matchesCurrent: nativeProposalMatchesCurrent,
+      hasUnappliedStaged,
+      proposal: nativeProposal,
+      selectedEditIds: resumeProposalBridge?.selectedEditIds,
+      baseText,
+      editorText,
+    }),
+    [nativeProposalMatchesCurrent, hasUnappliedStaged, nativeProposal, resumeProposalBridge?.selectedEditIds, baseText, editorText],
+  )
+
   // previewText drives the right-hand A4 layout preview: shows unapproved staged lines visually without persisting them.
   const previewText = React.useMemo(() => {
     if (playback.active && playback.text !== undefined) return playback.text
     if (stagedPreviewText !== null) return stagedPreviewText
+    if (nativeProposalPreviewText !== null) return nativeProposalPreviewText
     return editorText
-  }, [playback.active, playback.text, stagedPreviewText, editorText])
+  }, [playback.active, playback.text, stagedPreviewText, nativeProposalPreviewText, editorText])
 
   const dirty = editable && !playback.active && draftText !== baseText
   latestRef.current = {
@@ -469,38 +363,45 @@ function ResumeWorkbench({
     const forkingJob = Boolean(opportunityId && opportunityId !== item.opportunityId)
     if (!snap.editable || !bodyText?.trim() || (!forkingJob && bodyText === snap.baseText)) return null
     const seq = ++autoSaveSeqRef.current
+    const inPlaceSave = !forkingJob && snap.isAutoSavedPending && !title
+    inFlightAutoSaveRef.current = { seq, sourceId: snap.id, text: bodyText, inPlace: inPlaceSave }
+    if (inPlaceSave) autoSavedIdsRef.current.add(snap.id)
     setSaveState('saving')
-    const reply = await silentAct?.('resume-revise', {
-      id: snap.id,
-      text: bodyText,
-      autoSaved: true,
-      inPlace: !forkingJob && snap.isAutoSavedPending && !title,
-      ...(Array.isArray(evidenceIds) && evidenceIds.length ? { evidenceIds } : {}),
-      ...(opportunityId ? { opportunityId } : {}),
-      ...(title ? { title } : {}),
-      ...(variant ? { variant } : {}),
-      ...(ctxSnap.profileKey ? { profileKey: ctxSnap.profileKey } : {}),
-    })
-    if (!isProfileContextCurrent(ctxSnap)) return null
-    if (seq !== autoSaveSeqRef.current) return reply?.result?.id ?? null
-    if (reply?.result?.id) {
-      const savedId = reply.result.id
-      clearLocalDraft(snap.id, editorOpts)
-      if (latestRef.current.draftText === bodyText) {
-        clearLocalDraft(savedId, editorOpts)
-        setSaveState('saved')
-      } else {
-        writeLocalDraft(savedId, latestRef.current.draftText, bodyText, editorOpts)
+    try {
+      const reply = await silentAct?.('resume-revise', {
+        id: snap.id,
+        text: bodyText,
+        autoSaved: true,
+        inPlace: inPlaceSave,
+        ...(Array.isArray(evidenceIds) && evidenceIds.length ? { evidenceIds } : {}),
+        ...(opportunityId ? { opportunityId } : {}),
+        ...(title ? { title } : {}),
+        ...(variant ? { variant } : {}),
+        ...(ctxSnap.profileKey ? { profileKey: ctxSnap.profileKey } : {}),
+      })
+      if (!isProfileContextCurrent(ctxSnap)) return null
+      if (seq !== autoSaveSeqRef.current) return reply?.result?.id ?? null
+      if (reply?.result?.id) {
+        const savedId = reply.result.id
+        clearLocalDraft(snap.id, editorOpts)
+        if (latestRef.current.draftText === bodyText) {
+          clearLocalDraft(savedId, editorOpts)
+          setSaveState('saved')
+        } else {
+          writeLocalDraft(savedId, latestRef.current.draftText, bodyText, editorOpts)
+        }
+        if (savedId !== snap.id) {
+          autoSavedIdsRef.current.add(savedId)
+          migrateResumeChatScope(snap.id, savedId)
+          onVersion(savedId)
+        }
+        return savedId
       }
-      if (savedId !== snap.id) {
-        autoSavedIdsRef.current.add(savedId)
-        migrateResumeChatScope(snap.id, savedId)
-        onVersion(savedId)
-      }
-      return savedId
+      setSaveState('error')
+      return null
+    } finally {
+      if (inFlightAutoSaveRef.current?.seq === seq) inFlightAutoSaveRef.current = null
     }
-    setSaveState('error')
-    return null
   }, [silentAct, onVersion, item.opportunityId])
 
   const scheduleAutoSave = React.useCallback(nextText => {
@@ -557,7 +458,30 @@ function ResumeWorkbench({
     }
   }, [])
 
+  const editorSavingOrDirty = dirty || saveState === 'saving'
   React.useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    window.dispatchEvent(new CustomEvent('niuma:resume-dirty', { detail: { dirty: editorSavingOrDirty, resumeId: item.id } }))
+    return () => {
+      window.dispatchEvent(new CustomEvent('niuma:resume-dirty', { detail: { dirty: false, resumeId: item.id } }))
+    }
+  }, [editorSavingOrDirty, item.id])
+
+  React.useEffect(() => {
+    const onCancelAutoSave = event => {
+      const targetResumeId = String(event?.detail?.targetResumeId || '').trim()
+      if (targetResumeId && targetResumeId !== latestRef.current.id) return
+      window.clearTimeout(autoSaveTimerRef.current)
+      autoSaveSeqRef.current += 1
+      if (event?.detail?.clearDraft) {
+        clearLocalDraft(latestRef.current.id, editorOpts)
+        setDraftText(latestRef.current.baseText)
+        setSaveState('idle')
+      }
+      if (event?.detail?.clearLocalUndo) {
+        setLastAppliedUndo(null)
+      }
+    }
     const onForgotten = () => {
       window.clearTimeout(autoSaveTimerRef.current)
       clearAllLocalDrafts(editorOpts)
@@ -567,9 +491,31 @@ function ResumeWorkbench({
       if (retainedPreviewRef) retainedPreviewRef.current = null
       setSaveState('idle')
     }
+    window.addEventListener('niuma:cancel-resume-autosave', onCancelAutoSave)
     window.addEventListener('niuma:source-forgotten', onForgotten)
-    return () => window.removeEventListener('niuma:source-forgotten', onForgotten)
+    return () => {
+      window.removeEventListener('niuma:cancel-resume-autosave', onCancelAutoSave)
+      window.removeEventListener('niuma:source-forgotten', onForgotten)
+    }
   }, [retainedPreviewRef])
+
+  const [moreOpen, setMoreOpen] = React.useState(false)
+  const moreRef = React.useRef(null)
+  React.useEffect(() => {
+    if (!moreOpen) return
+    const onDown = e => {
+      if (moreRef.current && !moreRef.current.contains(e.target)) setMoreOpen(false)
+    }
+    const onKey = e => {
+      if (e.key === 'Escape') setMoreOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [moreOpen])
 
   const stageReviewProposal = React.useCallback((proposedMarkdown, meta = {}) => {
     if (meta.targetResumeId && meta.targetResumeId !== latestRef.current.id) return 'noop'
@@ -736,24 +682,43 @@ function ResumeWorkbench({
     }
   }, [lastAppliedUndo, persistDraftNow, editorOpts])
 
-  const jumpToStagedItem = React.useCallback(row => {
+  const jumpToMatchingLine = React.useCallback((candidates = [], { fallbackSection = '', fallbackLine = null, exactIdx = -1 } = {}) => {
     const lines = editorText.split(/\r?\n/u)
+    let idx = exactIdx
+    if (idx < 0) {
+      for (const raw of candidates) {
+        if (!raw) continue
+        const clean = stripBulletPrefix(raw)
+        idx = lines.findIndex(line => line === raw || stripBulletPrefix(line) === clean)
+        if (idx >= 0) break
+      }
+    }
+    if (idx < 0 && fallbackSection) idx = lines.findIndex(line => line.trim().includes(fallbackSection))
+    if (idx < 0 && fallbackLine !== null) idx = Math.max(0, Math.min(lines.length - 1, fallbackLine))
+    if (idx >= 0) {
+      setMobilePane('edit')
+      setHighlightLine({ line: idx, token: Date.now() })
+    }
+  }, [editorText])
+
+  const jumpToStagedItem = React.useCallback(row => {
     const rejected = stagedProposal?.rejectedIds?.includes(row.id)
-    const candidates = [
-      (!rejected && row.text) ? stripBulletPrefix(row.text) : '',
-      row.source ? stripBulletPrefix(row.source) : '',
-    ].filter(Boolean)
-    let idx = -1
-    for (const targetText of candidates) {
-      idx = lines.findIndex(line => stripBulletPrefix(line) === targetText || line === row.text || line === row.source)
-      if (idx >= 0) break
-    }
-    if (idx < 0 && row.section) {
-      idx = lines.findIndex(line => line.trim().includes(row.section))
-    }
-    if (idx < 0) idx = Math.max(0, Math.min(lines.length - 1, row.line ?? 0))
-    setHighlightLine({ line: idx, token: Date.now() })
-  }, [editorText, stagedProposal?.rejectedIds])
+    jumpToMatchingLine([(!rejected && row.text) || '', row.source || ''], {
+      fallbackSection: row.section,
+      fallbackLine: row.line ?? 0,
+    })
+  }, [jumpToMatchingLine, stagedProposal?.rejectedIds])
+
+  const jumpToNativeProposalItem = React.useCallback(row => {
+    const lines = editorText.split(/\r?\n/u)
+    const exactIdx = (Number.isInteger(row.lineIndex) && (lines[row.lineIndex] === row.originalLine || lines[row.lineIndex] === row.proposedLine))
+      ? row.lineIndex
+      : -1
+    jumpToMatchingLine([row.originalLine, row.proposedLine], {
+      exactIdx,
+      fallbackLine: Number.isInteger(row.lineIndex) ? row.lineIndex : 0,
+    })
+  }, [editorText, jumpToMatchingLine])
 
   const previewUnmergedEvidence = React.useCallback(ev => {
     if (hasUnappliedStaged && stagedProposal.items.some(row => Array.isArray(row.evidenceIds) && row.evidenceIds.includes(ev.id))) {
@@ -891,18 +856,13 @@ function ResumeWorkbench({
     else if (reply) agent.dismiss()
   }
 
-  const jumpToChange = row => {
-    const lines = editorText.split(/\r?\n/u)
-    const stripped = stripBulletPrefix(row.text)
-    const idx = lines.findIndex(line => stripBulletPrefix(line) === stripped || line === row.source)
-    if (idx >= 0) setHighlightLine({ line: idx, token: Date.now() })
-  }
+  const jumpToChange = row => jumpToMatchingLine([row.text, row.source])
 
   const jumpToPlacement = placement => {
-    const lines = editorText.split(/\r?\n/u)
     const target = stripBulletPrefix(placement?.bullet || '')
     if (!target) return
     const head = target.slice(0, 18)
+    const lines = editorText.split(/\r?\n/u)
     const idx = lines.findIndex(line => {
       const clean = stripBulletPrefix(line)
       return clean === target || (head.length >= 6 && clean.includes(head))
@@ -925,7 +885,10 @@ function ResumeWorkbench({
       const hits = tokens.filter(t => lower.includes(t)).length
       if (hits > bestHits) { bestHits = hits; bestIdx = idx }
     })
-    if (bestIdx >= 0) setHighlightLine({ line: bestIdx, token: Date.now() })
+    if (bestIdx >= 0) {
+      setMobilePane('edit')
+      setHighlightLine({ line: bestIdx, token: Date.now() })
+    }
   }, [editorText])
 
   const handleSmartMergeEvidence = React.useCallback(async () => {
@@ -1012,6 +975,16 @@ function ResumeWorkbench({
     [act, item.id],
   )
 
+  const handleQuoteSelection = React.useMemo(
+    () => (inSidebar && typeof onStartSession === 'function'
+      ? quoteText => onStartSession({
+          resume: item,
+          quote: { label: t('workbench.tabResume'), title: item.title, text: quoteText },
+        })
+      : null),
+    [inSidebar, onStartSession, item, t],
+  )
+
   return <div className="ca-studio">
     <div className="ca-studio-bar" data-agent-toolbar>
       <div className="ca-studio-bar-left">
@@ -1036,35 +1009,105 @@ function ResumeWorkbench({
           </span>
         )}
 
-        {(activeResumeCount >= 2 || archivedResumeCount > 0) && (
+        {inSidebar && typeof onStartSession === 'function' && (
           <button
             type="button"
-            className={`ca-graph-trigger-btn${graphFilter ? ' is-open' : ''}`}
-            aria-label={t('graph.triggerAria')}
-            title={t('graph.triggerTitle')}
-            disabled={busy === 'resume-optimize' || playback.active}
-            onClick={() => setGraphFilter('all')}
+            className="ca-studio-icon-btn ca-add-to-chat-btn"
+            disabled={locked}
+            aria-label={t('workbench.addToChatBtn')}
+            title={t('workbench.addResumeToChatTitle')}
+            onClick={() => onStartSession({ resume: item })}
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <circle cx="4.5" cy="3.5" r="1.8" stroke="currentColor" strokeWidth="1.4" />
-              <circle cx="4.5" cy="12.5" r="1.8" stroke="currentColor" strokeWidth="1.4" />
-              <circle cx="11.5" cy="6.2" r="1.8" stroke="currentColor" strokeWidth="1.4" />
-              <path d="M4.5 5.3v5.4M11.5 8v1.1c0 1.8-1.4 3.2-3.2 3.2H6.3" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-            </svg>
+            <Icon name="chatPlus" size={15} />
           </button>
         )}
 
-        <Button variant="ghost" size="sm" icon={<Icon name="plus" size={13} />} disabled={locked} onClick={onOpenImport}>{t('resume.importBtn')}</Button>
+        <div className="ca-studio-more-wrap" ref={moreRef}>
+          <button
+            type="button"
+            className={`ca-studio-icon-btn${moreOpen ? ' is-open' : ''}`}
+            disabled={locked}
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            aria-label={t('resume.moreActionsAria')}
+            title={t('resume.moreActionsAria')}
+            onClick={() => setMoreOpen(v => !v)}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="4" cy="8" r="1.25" fill="currentColor" />
+              <circle cx="8" cy="8" r="1.25" fill="currentColor" />
+              <circle cx="12" cy="8" r="1.25" fill="currentColor" />
+            </svg>
+          </button>
+          {moreOpen && (() => {
+            const linkedJob = item.opportunityId ? opportunities.find(o => o.id === item.opportunityId) || null : null
+            const showAiActions = Boolean(inSidebar && editable && typeof onStartSession === 'function')
+            return (
+              <div className="ca-menu-panel ca-popover-surface ca-studio-more-menu" role="menu">
+                {showAiActions && (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="ca-studio-menu-item"
+                      onClick={() => { setMoreOpen(false); onStartSession({ prompt: t('workbench.nativeRefineResumePrompt'), resume: item }) }}
+                    >
+                      <DeepSeekMark size={13} />
+                      <span>{t('workbench.nativeRefineResumeBtn')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="ca-studio-menu-item"
+                      onClick={() => { setMoreOpen(false); onStartSession({ prompt: t('workbench.nativeDiagnoseResumePrompt'), resume: item }) }}
+                    >
+                      <DeepSeekMark size={13} />
+                      <span>{t('workbench.nativeDiagnoseResumeBtn')}</span>
+                    </button>
+                    {linkedJob && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="ca-studio-menu-item"
+                        onClick={() => { setMoreOpen(false); onStartSession({ prompt: t('workbench.nativeTailorJobPrompt'), resume: item, job: linkedJob }) }}
+                      >
+                        <DeepSeekMark size={13} />
+                        <span>{t('workbench.nativeTailorJobBtn', { job: [linkedJob.company, linkedJob.title].filter(Boolean).join(' · ') || linkedJob.id })}</span>
+                      </button>
+                    )}
+                    <div className="ca-studio-menu-sep" role="separator" />
+                  </>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ca-studio-menu-item"
+                  onClick={() => { setMoreOpen(false); onOpenImport?.() }}
+                >
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M11.6 7.4 6.9 12.1a2.7 2.7 0 0 1-3.8-3.8l5.5-5.5a1.8 1.8 0 0 1 2.55 2.55L5.7 10.8a.9.9 0 0 1-1.27-1.27l4.4-4.4" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <span>{t('resume.importBtn')}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ca-studio-menu-item"
+                  onClick={() => { setMoreOpen(false); onOpenLibrary?.() }}
+                >
+                  <Icon name="layers" size={13} />
+                  <span>{evidenceCountTotal > 0 ? t('resume.libraryBtnCount', { count: evidenceCountTotal }) : t('resume.libraryBtn')}</span>
+                </button>
+              </div>
+            )
+          })()}
+        </div>
 
         {hasPendingWork && <button type="button" className="ca-studio-work-pill"
           aria-expanded={pendingOpen} onClick={() => setPendingOpen(v => !v)}>
           <i aria-hidden="true" />
           {pendingEvidence.length > 0 ? t('resume.newEvidencePill', { count: pendingEvidence.length }) : t('resume.unmergedPill', { count: unmergedCount })}
         </button>}
-
-        <Button variant="ghost" size="sm" disabled={locked} onClick={onOpenLibrary}>
-          {evidenceCountTotal > 0 ? t('resume.libraryBtnCount', { count: evidenceCountTotal }) : t('resume.libraryBtn')}
-        </Button>
       </div>
 
       <div className="ca-studio-bar-right">
@@ -1175,10 +1218,19 @@ function ResumeWorkbench({
     </div>}
 
     <div className="ca-narrow-switcher" role="tablist" aria-label={t('resume.switchPaneAria')}>
-      <button type="button" role="tab" aria-selected={mobilePane === 'edit'} onClick={() => setMobilePane('edit')}>{t('resume.editBody')}</button>
-      <button type="button" role="tab" aria-selected={mobilePane === 'preview'} onClick={() => setMobilePane('preview')}>
-        {t('resume.layoutPreview')}{activeTemplate ? ` · ${activeTemplate.label}` : ''}
-      </button>
+      {['edit', 'preview'].map(pane => (
+        <button
+          key={pane}
+          type="button"
+          role="tab"
+          aria-selected={mobilePane === pane}
+          onClick={() => setMobilePane(pane)}
+        >
+          {pane === 'preview'
+            ? <>{t('resume.layoutPreview')}{activeTemplate ? ` · ${activeTemplate.label}` : ''}</>
+            : <>{t('resume.editBody')}{dirty ? ' ·' : ''}</>}
+        </button>
+      ))}
     </div>
 
     <div className="ca-studio-split" data-mobile-pane={mobilePane} data-agent-paper>
@@ -1205,6 +1257,19 @@ function ResumeWorkbench({
                 {rebaseOp.running ? t('resume.syncing') : t('version.syncMaster')}
               </Button>
             </div>
+          )}
+          {!playback.active && (
+            <NativeProposalReview
+              bridge={resumeProposalBridge}
+              resumes={resumes}
+              currentResumeId={item.id}
+              busy={busy}
+              hasStaged={hasUnappliedStaged}
+              hasStagedOrUndo={Boolean(stagedProposal || lastAppliedUndo)}
+              editorDetachedFromBase={editorDetachedFromBase}
+              onSelectVersion={onVersion}
+              onJumpToRow={jumpToNativeProposalItem}
+            />
           )}
           {lastAppliedUndo && !stagedProposal && !playback.active && (
             <div className="ca-rebase-banner" role="status">
@@ -1235,225 +1300,181 @@ function ResumeWorkbench({
               : selectedCount === 0
                 ? t('resume.stagedNoneHint')
                 : t('resume.stagedMultiHint', { selected: selectedCount, total: totalCount })
-            return <section ref={reviewCardRef} className={`ca-review-card${stagedOpen ? ' is-open' : ''}`} data-surface="unified-review">
-            <div className="ca-review-bar">
-              <button type="button" className="ca-review-bar-toggle" aria-expanded={stagedOpen}
-                onClick={() => setStagedOpen(v => !v)}>
-                <svg className="ca-review-chevron" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <span className="ca-review-bar-title">
-                  {isEvidence
-                    ? t('resume.stagedEvidenceTitle')
-                    : stagedProposal.applied
-                      ? t('resume.appliedChatTitle')
-                      : t('resume.stagedChatTitle')}
-                </span>
-                {showBatchControls && (
-                  <Tag tone={stagedProposal.applied ? 'success' : 'info'}>
-                    {t('resume.selectedEdits', {
-                      selected: selectedCount,
-                      total: totalCount,
-                    })}
-                  </Tag>
-                )}
-                {stagedProposal.sourceLabel && <Tag tone="neutral">{stagedProposal.sourceLabel}</Tag>}
-              </button>
-              <div className="ca-inline" style={{ flexWrap: 'nowrap', flexShrink: 0 }}>
-                <Button variant="ghost" size="sm" icon={<Icon name="play" size={11} />} onClick={replayStagedProposal}>{t('resume.replay')}</Button>
-                {stagedProposal.applied ? <>
-                  <button type="button" className="ca-text-button" onClick={discardStagedProposal}>{t('agent.undoStep')}</button>
-                  <button type="button" className="ca-text-button" onClick={() => setStagedProposal(null)}>{t('common.close')}</button>
-                </> : (!isSingle && (
-                  <button type="button" className="ca-text-button" onClick={() => setStagedProposal(cur => cur ? {
-                    ...cur,
-                    rejectedIds: cur.rejectedIds.length > 0 ? [] : cur.items.map(it => it.id),
-                  } : cur)}>
-                    {stagedProposal.rejectedIds.length > 0 ? t('resume.includeAllEdits') : t('resume.skipAllEdits')}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="ca-review-collapse" aria-hidden={!stagedOpen}>
-              <div className="ca-review-collapse-inner">
+            return (
+              <EditorialReviewCard
+                cardRef={reviewCardRef}
+                open={stagedOpen}
+                onToggleOpen={() => setStagedOpen(v => !v)}
+                surface="unified-review"
+                title={isEvidence
+                  ? t('resume.stagedEvidenceTitle')
+                  : stagedProposal.applied
+                    ? t('resume.appliedChatTitle')
+                    : t('resume.stagedChatTitle')}
+                headerTags={
+                  <>
+                    {showBatchControls && (
+                      <Tag tone={stagedProposal.applied ? 'success' : 'info'}>
+                        {t('resume.selectedEdits', { selected: selectedCount, total: totalCount })}
+                      </Tag>
+                    )}
+                    {stagedProposal.sourceLabel && <Tag tone="neutral">{stagedProposal.sourceLabel}</Tag>}
+                  </>
+                }
+                headerRight={
+                  <div className="ca-inline" style={{ flexWrap: 'nowrap', flexShrink: 0 }}>
+                    <Button variant="ghost" size="sm" icon={<Icon name="play" size={11} />} onClick={replayStagedProposal}>{t('resume.replay')}</Button>
+                    {stagedProposal.applied ? <>
+                      <button type="button" className="ca-text-button" onClick={discardStagedProposal}>{t('agent.undoStep')}</button>
+                      <button type="button" className="ca-text-button" onClick={() => setStagedProposal(null)}>{t('common.close')}</button>
+                    </> : (!isSingle && (
+                      <button type="button" className="ca-text-button" onClick={() => setStagedProposal(cur => cur ? {
+                        ...cur,
+                        rejectedIds: cur.rejectedIds.length > 0 ? [] : cur.items.map(it => it.id),
+                      } : cur)}>
+                        {stagedProposal.rejectedIds.length > 0 ? t('resume.includeAllEdits') : t('resume.skipAllEdits')}
+                      </button>
+                    ))}
+                  </div>
+                }
+                footHint={footHint}
+                footActions={!stagedProposal.applied ? (
+                  <>
+                    <Button variant="ghost" size="sm" onClick={discardStagedProposal}>{t('resume.discardProposal')}</Button>
+                    <Button variant="primary" size="sm" disabled={!!busy || selectedCount === 0} onClick={() => void applyStagedProposal()}>
+                      {primaryCommitLabel}
+                    </Button>
+                  </>
+                ) : null}
+              >
                 <div className="ca-review-list">
                   {stagedProposal.items.map((row, index) => {
                     const kept = !stagedProposal.rejectedIds.includes(row.id)
                     const multiSource = new Set(stagedProposal.items.map(it => it.sourceLabel).filter(Boolean)).size > 1
-                    const kindLabel = row.kind === 'insert'
-                      ? t('agent.changeAdd')
-                      : row.kind === 'delete'
-                        ? t('agent.changeDelete')
-                        : t('agent.changeEdit')
-                    return <div className="ca-ed-row" key={row.id}
-                      data-staged-change={index} data-excluded={!kept || undefined}
-                      onClick={() => jumpToStagedItem(row)}>
-                      <span className="ca-ed-rank" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
-                      <div className="ca-ed-body">
-                        <div className="ca-ed-row-head">
-                          <span className={`ca-ed-kind${row.kind === 'insert' ? ' is-add' : row.kind === 'delete' ? ' is-del' : ' is-edit'}`}>{kindLabel}</span>
-                          {row.section && <span className="ca-ed-kind is-section" title={row.section}>{row.section}</span>}
-                          {multiSource && row.sourceLabel && <span className="ca-ed-kind is-section" title={row.sourceLabel}>{row.sourceLabel}</span>}
-                          {row.reason && <span className="ca-ed-reason">{row.reason}</span>}
-                          {showBatchControls && (
-                            <button type="button"
-                              className={`ca-ed-toggle${stagedProposal.applied ? ' is-applied-revert' : ''}${kept ? ' is-kept' : ''}`}
-                              aria-pressed={kept}
-                              disabled={locked}
-                              onClick={event => {
-                                event.stopPropagation()
-                                toggleStagedItem(row.id)
-                              }}>
-                              {stagedProposal.applied
-                                ? (kept ? t('resume.revertLineBtn') : t('resume.reapplyLineBtn'))
-                                : (kept ? <>✓ {t('resume.includeEditPill')}</> : t('resume.skippedEditPill'))}
-                            </button>
-                          )}
-                        </div>
-                        {row.kind === 'edit' ? (
-                          <EditorialDiff source={row.source} text={row.text} kept={kept} rank={index + 1} promoted={false} />
-                        ) : row.kind === 'insert' ? (
-                          <div className={`ca-ed-card${!kept ? ' is-rejected' : ''}`}>
-                            <p className="ca-ed-main">
-                              {kept
-                                ? <mark className="ca-ed-mark">{stripMarkdownInline(stripBulletPrefix(row.text))}</mark>
-                                : stripMarkdownInline(stripBulletPrefix(row.text))}
-                            </p>
-                            <span className="ca-ed-note">{kept ? t('resume.addedLineNote') : t('resume.skippedInsertNote')}</span>
-                          </div>
-                        ) : (
-                          <div className={`ca-ed-card${!kept ? ' is-rejected' : ''}`}>
-                            <p className="ca-ed-main">
-                              {kept
-                                ? <del className="ca-ed-del">{stripMarkdownInline(stripBulletPrefix(row.source))}</del>
-                                : stripMarkdownInline(stripBulletPrefix(row.source))}
-                            </p>
-                            <span className="ca-ed-note">{kept ? t('resume.removedLineNote') : t('resume.keptOriginalNote')}</span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
+                    const kindLabel = row.kind === 'insert' ? t('agent.changeAdd') : row.kind === 'delete' ? t('agent.changeDelete') : t('agent.changeEdit')
+                    return (
+                      <EditorialReviewRow
+                        key={row.id}
+                        rank={index + 1}
+                        kept={kept}
+                        kindLabel={kindLabel}
+                        kindClass={row.kind === 'insert' ? 'is-add' : row.kind === 'delete' ? 'is-del' : 'is-edit'}
+                        badges={
+                          <>
+                            {row.section && <span className="ca-ed-kind is-section" title={row.section}>{row.section}</span>}
+                            {multiSource && row.sourceLabel && <span className="ca-ed-kind is-section" title={row.sourceLabel}>{row.sourceLabel}</span>}
+                          </>
+                        }
+                        reason={row.reason}
+                        dataAttr={{ 'data-staged-change': index }}
+                        onClick={() => jumpToStagedItem(row)}
+                        toggle={showBatchControls ? {
+                          extraClass: stagedProposal.applied ? 'is-applied-revert' : '',
+                          disabled: locked,
+                          label: stagedProposal.applied
+                            ? (kept ? t('resume.revertLineBtn') : t('resume.reapplyLineBtn'))
+                            : (kept ? <>✓ {t('resume.includeEditPill')}</> : t('resume.skippedEditPill')),
+                          onToggle: () => toggleStagedItem(row.id),
+                        } : null}
+                      >
+                        <EditorialDiff kind={row.kind} source={row.source} text={row.text} kept={kept} rank={index + 1} promoted={false} />
+                      </EditorialReviewRow>
+                    )
                   })}
                 </div>
-                {!stagedProposal.applied && (
-                  <div className="ca-review-staged-foot">
-                    <span className="ca-review-staged-foot-hint">{footHint}</span>
-                    <div className="ca-review-staged-foot-actions">
-                      <Button variant="ghost" size="sm" onClick={discardStagedProposal}>{t('resume.discardProposal')}</Button>
-                      <Button variant="primary" size="sm" disabled={!!busy || selectedCount === 0} onClick={() => void applyStagedProposal()}>
-                        {primaryCommitLabel}
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </section>
+              </EditorialReviewCard>
+            )
           })()}
-          {hasMergeSummary && !playback.active && <section className={`ca-review-card${reviewOpen ? ' is-open' : ''}`}>
-            <div className="ca-review-bar">
-              <button type="button" className="ca-review-bar-toggle" aria-expanded={reviewOpen}
-                onClick={() => setReviewOpen(v => !v)}>
-                <svg className="ca-review-chevron" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <span className="ca-review-bar-title">
-                  {item.origin === 'rebase' ? t('resume.rebaseSummary') : t('resume.mergeSummary')}
-                </span>
+          {hasMergeSummary && !playback.active && (
+            <EditorialReviewCard
+              open={reviewOpen}
+              onToggleOpen={() => setReviewOpen(v => !v)}
+              title={item.origin === 'rebase' ? t('resume.rebaseSummary') : t('resume.mergeSummary')}
+              headerTags={
                 <Tag tone={item.status === 'pending' ? 'info' : 'neutral'}>
                   {mergePlacements.length ? t('resume.placementsCount', { count: mergePlacements.length }) : t('resume.merged')}
                 </Tag>
-                {item.summary && !reviewOpen && <span className="ca-review-bar-sub">{item.summary}</span>}
-              </button>
-            </div>
-
-            <div className="ca-review-collapse" aria-hidden={!reviewOpen}>
-              <div className="ca-review-collapse-inner">
-                {item.summary && <p className="ca-change-summary">{item.summary}</p>}
-                {mergePlacements.length > 0 && <div className="ca-review-list">
-                  {mergePlacements.map((pl, index) => (
-                    <div className="ca-ed-row" key={`${pl.evidenceId || index}-${index}`} onClick={() => jumpToPlacement(pl)}>
-                      <span className="ca-ed-rank" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
-                      <div className="ca-ed-body">
-                        <div className="ca-ed-row-head is-wrap">
-                          {pl.section && <span className="ca-ed-kind is-edit is-section" title={pl.section}>{pl.section}</span>}
-                          {pl.reason && <span className="ca-ed-reason">{pl.reason}</span>}
-                        </div>
-                        {pl.bullet && <p className="ca-ed-merge-bullet">{String(pl.bullet).replace(/\*\*([^*]+)\*\*/g, '$1').replace(/^\*+(?!\s)/, '')}</p>}
+              }
+              barSub={item.summary ? <span className="ca-review-bar-sub">{item.summary}</span> : null}
+            >
+              {item.summary && <p className="ca-change-summary">{item.summary}</p>}
+              {mergePlacements.length > 0 && <div className="ca-review-list">
+                {mergePlacements.map((pl, index) => (
+                  <div className="ca-ed-row" key={`${pl.evidenceId || index}-${index}`} onClick={() => jumpToPlacement(pl)}>
+                    <span className="ca-ed-rank" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+                    <div className="ca-ed-body">
+                      <div className="ca-ed-row-head is-wrap">
+                        {pl.section && <span className="ca-ed-kind is-edit is-section" title={pl.section}>{pl.section}</span>}
+                        {pl.reason && <span className="ca-ed-reason">{pl.reason}</span>}
                       </div>
+                      {pl.bullet && <p className="ca-ed-merge-bullet">{String(pl.bullet).replace(/\*\*([^*]+)\*\*/g, '$1').replace(/^\*+(?!\s)/, '')}</p>}
                     </div>
-                  ))}
-                </div>}
-              </div>
-            </div>
-          </section>}
-          {isReviewable && !playback.active && <section className={`ca-review-card${reviewOpen ? ' is-open' : ''}`}>
-            <div className="ca-review-bar">
-              <button type="button" className="ca-review-bar-toggle" aria-expanded={reviewOpen}
-                onClick={() => setReviewOpen(v => !v)}>
-                <svg className="ca-review-chevron" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <span className="ca-review-bar-title">
-                  {item.variant === 'conversation' ? t('resume.reviewEdits') : t('resume.tailorSummary')}
-                </span>
+                  </div>
+                ))}
+              </div>}
+            </EditorialReviewCard>
+          )}
+          {isReviewable && !playback.active && (
+            <EditorialReviewCard
+              open={reviewOpen}
+              onToggleOpen={() => setReviewOpen(v => !v)}
+              title={item.variant === 'conversation' ? t('resume.reviewEdits') : t('resume.tailorSummary')}
+              headerTags={
                 <Tag tone={canSelectChanges ? 'info' : 'neutral'}>
                   {canSelectChanges ? t('resume.selectedEdits', { selected: selectedIndices.length, total: items.length }) : t('resume.optimizationsCount', { count: items.length })}
                 </Tag>
-                {item.gaps && !reviewOpen && <span className="ca-review-bar-sub">{t('resume.hasGapsHint')}</span>}
-              </button>
-              <div className="ca-inline">
-                {canSelectChanges && (
-                  <button type="button" className="ca-text-button" onClick={() => setExcluded(excluded.length > 0 ? [] : items.map((_, i) => i))}>
-                    {excluded.length > 0 ? t('resume.selectAllEdits') : t('resume.keepAllOriginal')}
-                  </button>
-                )}
-                {onReplay && <Button variant="ghost" size="sm" icon={<Icon name="play" size={11} />}
-                  onClick={onReplay}>{t('resume.replay')}</Button>}
-              </div>
-            </div>
-
-            <div className="ca-review-collapse" aria-hidden={!reviewOpen}>
-              <div className="ca-review-collapse-inner">
-                {item.summary && <p className="ca-change-summary">{item.summary}</p>}
-
-                <div className="ca-review-list">
-                  {items.map((row, index) => {
-                    const kept = !excluded.includes(index)
-                    const promoted = row.promote === true || item.variant !== 'conversation'
-                    const textChanged = stripBulletPrefix(row.source) !== stripBulletPrefix(row.text)
-                    const changeKind = promoted && textChanged ? t('resume.changePromotedEdited') : promoted ? t('resume.changePromoted') : t('resume.changeEdited')
-                    const rank = index + 1
-                    return <div className="ca-ed-row" key={index}
-                      data-agent-change={index} data-excluded={!kept || undefined}
-                      onClick={() => jumpToChange(row)}>
-                      <span className="ca-ed-rank" aria-hidden="true">{String(rank).padStart(2, '0')}</span>
-                      <div className="ca-ed-body">
-                        <div className="ca-ed-row-head">
-                          <span className={`ca-ed-kind${textChanged ? ' is-edit' : ''}`}>{changeKind}</span>
-                          {row.reason && <span className="ca-ed-reason">{row.reason}</span>}
-                          {canSelectChanges && <button type="button"
-                            className={`ca-ed-toggle${kept ? ' is-kept' : ''}`}
-                            aria-pressed={kept}
-                            disabled={locked}
-                            onClick={event => {
-                              event.stopPropagation()
-                              setExcluded(kept ? [...excluded, index] : excluded.filter(v => v !== index))
-                            }}>
-                            {kept ? t('resume.kept') : t('resume.keepOriginal')}
-                          </button>}
-                        </div>
-                        <EditorialDiff source={row.source} text={row.text} kept={kept} rank={rank} promoted={promoted} />
-                      </div>
-                    </div>
-                  })}
+              }
+              barSub={item.gaps ? <span className="ca-review-bar-sub">{t('resume.hasGapsHint')}</span> : null}
+              headerRight={
+                <div className="ca-inline">
+                  {canSelectChanges && (
+                    <button type="button" className="ca-text-button" onClick={() => setExcluded(excluded.length > 0 ? [] : items.map((_, i) => i))}>
+                      {excluded.length > 0 ? t('resume.selectAllEdits') : t('resume.keepAllOriginal')}
+                    </button>
+                  )}
+                  {onReplay && <Button variant="ghost" size="sm" icon={<Icon name="play" size={11} />}
+                    onClick={onReplay}>{t('resume.replay')}</Button>}
                 </div>
-
-                <GapsPanel gaps={item.gaps} onPickGap={prompt => setLocalSeedPrompt(prompt)} />
+              }
+            >
+              {item.summary && <p className="ca-change-summary">{item.summary}</p>}
+              <div className="ca-review-list">
+                {items.map((row, index) => {
+                  const kept = !excluded.includes(index)
+                  const promoted = row.promote === true || item.variant !== 'conversation'
+                  const textChanged = stripBulletPrefix(row.source) !== stripBulletPrefix(row.text)
+                  const changeKind = promoted && textChanged ? t('resume.changePromotedEdited') : promoted ? t('resume.changePromoted') : t('resume.changeEdited')
+                  const rank = index + 1
+                  return (
+                    <EditorialReviewRow
+                      key={index}
+                      rank={rank}
+                      kept={kept}
+                      kindLabel={changeKind}
+                      kindClass={textChanged ? 'is-edit' : ''}
+                      reason={row.reason}
+                      dataAttr={{ 'data-agent-change': index }}
+                      onClick={() => jumpToChange(row)}
+                      toggle={canSelectChanges ? {
+                        disabled: locked,
+                        label: kept ? t('resume.kept') : t('resume.keepOriginal'),
+                        onToggle: () => setExcluded(kept ? [...excluded, index] : excluded.filter(v => v !== index)),
+                      } : null}
+                    >
+                      <EditorialDiff source={row.source} text={row.text} kept={kept} rank={rank} promoted={promoted} />
+                    </EditorialReviewRow>
+                  )
+                })}
               </div>
-            </div>
-          </section>}
+              <GapsPanel gaps={item.gaps} onPickGap={prompt => {
+                if (inSidebar && typeof onStartSession === 'function') {
+                  onStartSession({ prompt, resume: item })
+                } else {
+                  setLocalSeedPrompt(prompt)
+                }
+              }} />
+            </EditorialReviewCard>
+          )}
 
           <div className="ca-editor-host">
             {playback.active && requiresMarkdownSource(editorText)
@@ -1461,11 +1482,12 @@ function ResumeWorkbench({
               : <LocalRichEditor
                 ariaLabel={playback.active ? t('editor.lineByLineAria') : t('editor.ariaLabel')}
                 text={editorText}
-                disabled={!editable || locked}
+                disabled={!editable || locked || Boolean(resumeProposalBridge?.busy)}
                 playing={playback.active}
                 showToolbar={!playback.active}
                 toolbarMeta={toolbarMeta}
                 highlightLine={highlightLine}
+                onQuoteSelection={handleQuoteSelection}
                 onChange={next => {
                   if (!playback.active) {
                     if (next === editorText) return
@@ -1485,7 +1507,7 @@ function ResumeWorkbench({
           </div>
         </div>
 
-        {editable && <FloatingResumeCommandBar
+        {editable && !inSidebar && <FloatingResumeCommandBar
           resumeId={item.id}
           resumeVersion={`${item.id}:${item.updatedAt || item.createdAt || ''}:${item.versionTag || ''}:${baseText.length}`}
           resumeTitle={item.title || ''}
@@ -1521,7 +1543,7 @@ function ResumeWorkbench({
         <LocalTemplatePaper
           title={item.title}
           text={previewText}
-          previewingUnapplied={hasUnappliedStaged}
+          previewingUnapplied={hasUnappliedStaged || Boolean(nativeProposalPreviewText)}
           templates={templates}
           template={templateChoice}
           onSelectTemplate={selectTemplate}
@@ -1536,6 +1558,7 @@ function ResumeWorkbench({
           externalExportRef={paperExportRef}
           onExportState={setExportState}
           beforeExport={beforeExport}
+          onQuoteSelection={handleQuoteSelection}
         />
       </div>
     </div>
@@ -1567,97 +1590,12 @@ function ResumeWorkbench({
   </div>
 }
 
-function OnboardingModelCard({ config, busy, act }) {
-  const { t } = useI18n()
-  const models = useModels()
-  const mainModel = config?.model || ''
-  const reasoningEffort = config?.reasoningEffort || ''
-  const defaultSystemRow = resolveDefaultModelRow(models.rows)
-  const effectiveMainRow = (mainModel ? models.rows.find(r => r.route === mainModel) : null) ?? defaultSystemRow
-  const mainDefaultOpt = React.useMemo(() => ({
-    route: '',
-    name: t('sources.modelFollowDsh'),
-    provider: defaultSystemRow ? t('sources.modelCurrent', { name: defaultSystemRow.name }) : t('sources.modelAuto'),
-  }), [defaultSystemRow, t])
-
-  const changeModel = nextRoute => {
-    if (busy || nextRoute === mainModel) return
-    const runner = typeof act?.background === 'function' ? act.background : act
-    const chosen = nextRoute ? models.rows.find(r => r.route === nextRoute) : defaultSystemRow
-    const nextEfforts = chosen?.reasoning?.efforts ?? []
-    const keepEffort = !reasoningEffort || nextEfforts.some(e => e.id === reasoningEffort)
-    const tabEffort = config?.tabReasoningEffort || ''
-    const keepTabEffort = Boolean(config?.tabModel) || !tabEffort || nextEfforts.some(e => e.id === tabEffort)
-    void runner(
-      'configure',
-      {
-        config: {
-          model: nextRoute,
-          ...(keepEffort ? {} : { reasoningEffort: '' }),
-          ...(keepTabEffort ? {} : { tabReasoningEffort: '' }),
-        },
-      },
-      nextRoute
-        ? t('sources.toastMainModelSet', { name: chosen?.name || nextRoute })
-        : t('sources.toastMainModelFollow'),
-    )
-  }
-
-  const changeReasoning = nextEffort => {
-    if (busy || nextEffort === reasoningEffort) return
-    const runner = typeof act?.background === 'function' ? act.background : act
-    const chosen = effectiveMainRow?.reasoning?.efforts?.find(e => e.id === nextEffort)
-    void runner(
-      'configure',
-      { config: { reasoningEffort: nextEffort } },
-      nextEffort
-        ? t('sources.toastReasoningSet', { name: chosen?.name || nextEffort })
-        : t('sources.toastReasoningReset'),
-    )
-  }
-
-  return <section className="ca-onboarding-model-card" data-surface="onboarding-model" aria-label={t('resume.onboardingModelTitle')}>
-    <div className="ca-onboarding-model-label">
-      <strong>{t('resume.onboardingModelTitle')}</strong>
-      <span className="ca-info-tip" tabIndex={0} role="note" aria-label={t('resume.onboardingModelNote')}>
-        <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.25" />
-          <path d="M8 7.3v3.5" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-          <circle cx="8" cy="5.1" r="0.8" fill="currentColor" />
-        </svg>
-        <span className="ca-info-tip-pop is-down" role="tooltip">
-          {t('resume.onboardingModelNote')}
-        </span>
-      </span>
-    </div>
-    <div className="ca-onboarding-model-picker">
-      <div className="ca-model-select-pair">
-        <ModelSelectMenu
-          value={mainModel}
-          rows={models.rows}
-          pending={models.pending}
-          disabled={!!busy}
-          defaultOption={mainDefaultOpt}
-          ariaLabel={t('sources.mainModelAria')}
-          placement="down"
-          onChange={changeModel}
-        />
-        <ReasoningEffortMenu
-          value={reasoningEffort}
-          reasoning={effectiveMainRow?.reasoning}
-          disabled={!!busy}
-          placement="down"
-          onChange={changeReasoning}
-        />
-      </div>
-    </div>
-  </section>
-}
-
-export default function Resume({ state, busy, act, silentAct, initialId, onSources, retainedPreviewRef, seedPrompt, onConsumeSeedPrompt, pendingTailor, onConsumeTailor, returnJob, onReturnToJob, onDismissReturnJob }) {
+export default function Resume({ state, busy, act, silentAct, initialId, onConsumeFocusedResume = null, onSources, retainedPreviewRef, seedPrompt, onConsumeSeedPrompt, pendingTailor, onConsumeTailor, returnJob, onReturnToJob, onDismissReturnJob, inSidebar = false, onStartSession = null, resumeProposalBridge = null, navDrawer = null }) {
   const { t, locale } = useI18n()
   const [sheet, setSheet] = React.useState('')
   const resumeProfileKey = state.profileKey || getActiveProfileKey()
+  const resumesRef = React.useRef(state.resumes)
+  resumesRef.current = state.resumes
   const [selected, setSelectedState] = React.useState(() => {
     if (initialId) return initialId
     return readProfileLocal(SELECTED_RESUME_KEY, { profileKey: resumeProfileKey }) || ''
@@ -1671,15 +1609,14 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
     if (next) writeProfileLocal(SELECTED_RESUME_KEY, next, { profileKey: resumeProfileKey })
     else removeProfileLocal(SELECTED_RESUME_KEY, { profileKey: resumeProfileKey })
     if (next && returnJob?.id) {
-      const targetRow = list(state.resumes).find(r => r.id === next)
+      const targetRow = list(resumesRef.current).find(r => r.id === next)
       if (targetRow?.opportunityId && targetRow.opportunityId !== returnJob.id) {
         onDismissReturnJob?.()
       }
     }
-  }, [returnJob?.id, state.resumes, onDismissReturnJob, resumeProfileKey])
+  }, [returnJob?.id, onDismissReturnJob, resumeProfileKey])
   const [replaySeed, setReplaySeed] = React.useState(0)
   const [stagedPlayback, setStagedPlayback] = React.useState(null)
-  const [agentDraftSeed, setAgentDraftSeed] = React.useState('')
   const canvas = React.useRef(null)
   const richEditor = React.useRef(null)
   const fallbackPreviewRef = React.useRef(null)
@@ -1687,10 +1624,18 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
   const onEditorReady = React.useCallback(editor => { richEditor.current = editor }, [])
   const agent = useResumeAgent(act, id => setSelected(id), state.activeOperations)
   const tailorTriggeredRef = React.useRef(0)
+  const appliedInitialIdRef = React.useRef('')
 
   React.useEffect(() => {
-    if (initialId) setSelected(initialId)
-  }, [initialId, setSelected])
+    if (!initialId) {
+      appliedInitialIdRef.current = ''
+      return
+    }
+    if (appliedInitialIdRef.current === initialId) return
+    appliedInitialIdRef.current = initialId
+    setSelected(initialId)
+    onConsumeFocusedResume?.()
+  }, [initialId, setSelected, onConsumeFocusedResume])
 
   React.useEffect(() => {
     if (!pendingTailor?.id || pendingTailor.nonce === tailorTriggeredRef.current) return
@@ -1713,10 +1658,13 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
   const current = activeResumes.find(row => row.id === selected) ?? defaultResume
 
   React.useEffect(() => {
-    if (current?.id) {
-      writeProfileLocal(SELECTED_RESUME_KEY, current.id, { profileKey: resumeProfileKey })
+    if (!current?.id) return
+    writeProfileLocal(SELECTED_RESUME_KEY, current.id, { profileKey: resumeProfileKey })
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('niuma:active-resume-changed', { detail: { resumeId: current.id } }))
     }
-  }, [current?.id, resumeProfileKey])
+    void request('inspector-action', { type: 'select-resume', resumeId: current.id }, undefined, { locale }).catch(() => {})
+  }, [current?.id, resumeProfileKey, locale])
 
   const activeSources = list(state.config?.sources)
   const isSourceUsable = item => {
@@ -1741,9 +1689,9 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
   const unmergedCount = unmergedEvidence.length
   const hasSources = (state.config?.sources?.length > 0) || state.recordings?.sources?.some(row => row.enabled)
 
-  const tailoredPlaybackToken = agent.activity?.phase === 'ready' && current?.id === agent.activity.version
-    ? `${agent.activity.id}:${replaySeed}`
-    : replaySeed > 0 && current?.kind === 'tailored' ? `replay:${current.id}:${replaySeed}` : null
+  const tailoredPlaybackToken = replaySeed > 0 && current?.kind === 'tailored'
+    ? `replay:${current.id}:${replaySeed}`
+    : null
   const parent = tailoredPlaybackToken && current?.baseId ? resumes.find(row => row.id === current.baseId) : null
   const tailoredBefore = parent ? displayResume(parent, resumes) : ''
   const tailoredSteps = React.useMemo(() => tailoredPlaybackToken && tailoredBefore && current ? buildResumePlayback({
@@ -1772,44 +1720,111 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
     },
   })
 
-  const createBlankResume = async ({ withAgent = false } = {}) => {
+  const createBlankResume = async () => {
     if (busy) return
     const md = buildBlankResumeMarkdown(locale)
     const reply = await act('resume-import', { title: t('resume.blankResumeTitle'), text: md }, t('resume.toastBlankCreated'))
     if (reply?.result?.id) {
       await act('resume-review', { id: reply.result.id, decision: 'approve' })
-      if (withAgent) setAgentDraftSeed(t('resume.agentDraftStarterPrompt'))
       setSelected(reply.result.id)
     }
   }
 
+  const seedLeftChat = (promptText, opts = {}) => {
+    if (typeof onStartSession === 'function') {
+      onStartSession({ prompt: promptText, replaceSeeded: true, ...opts })
+    } else {
+      setSheet('import')
+    }
+  }
+
+  React.useEffect(() => {
+    if (navDrawer?.drawer === 'library') setSheet('library')
+  }, [navDrawer?.seq, navDrawer?.drawer])
+
+  React.useEffect(() => {
+    if (current || !inSidebar || typeof onStartSession !== 'function' || !seedPrompt) return
+    const seedText = typeof seedPrompt === 'string'
+      ? seedPrompt
+      : (seedPrompt && typeof seedPrompt === 'object' ? String(seedPrompt.text || '') : '')
+    if (!seedText) return
+    const seedJob = (seedPrompt && typeof seedPrompt === 'object' && seedPrompt.job?.id ? seedPrompt.job : null) || (returnJob?.id ? returnJob : null)
+    const sourceIds = seedPrompt && typeof seedPrompt === 'object' && Array.isArray(seedPrompt.sourceIds)
+      ? seedPrompt.sourceIds.filter(Boolean) : []
+    onStartSession({ prompt: seedText, sourceIds, ...(seedJob ? { job: seedJob } : {}) })
+    onConsumeSeedPrompt?.()
+  }, [current, inSidebar, seedPrompt, onStartSession, onConsumeSeedPrompt])
+
+  const sheetOverlays = <>
+    {sheet === 'import' && <SideSheet title={t('resume.importSheetTitle')} onClose={() => setSheet('')}>
+      {() => <div className="ca-sheet-body">
+        <ResumeForm busy={busy} act={act} onDone={id => { setSelected(id); setSheet('') }} />
+      </div>}
+    </SideSheet>}
+    {sheet === 'library' && <LibrarySheet evidence={evidence} reflections={reflections}
+      state={state} config={state.config} busy={busy} act={act}
+      inSidebar={inSidebar} onStartSession={onStartSession}
+      onResume={id => setSelected(id)} onSources={onSources} onClose={() => setSheet('')} />}
+  </>
+
   if (!current) {
-    return <div className="ca-width ca-content">
-      <AgentTailorBanner activity={agent.activity} onDismiss={agent.dismiss} />
-      <section className="ca-resume-onboarding" data-surface="resume-onboarding">
-        <OnboardingModelCard config={state.config} busy={busy} act={act} />
-        <div className="ca-resume-onboarding-head is-split">
-          <h2>{t('resume.emptyTitle')}</h2>
-          <div className="ca-inline">
+    return <>
+      <div className="ca-width ca-content">
+        <AgentTailorBanner activity={agent.activity} onDismiss={agent.dismiss} />
+        <section className="ca-resume-onboarding" data-surface="resume-onboarding">
+          <div className="ca-resume-onboarding-hero">
+            <span className="ca-resume-onboarding-mark" aria-hidden="true">
+              <BrokerBrandEmblem size={38} />
+            </span>
+            <h2>{t('resume.emptyTitle')}</h2>
+            <div className="ca-resume-onboarding-actions">
+              <Button
+                variant="primary"
+                size="sm"
+                className="ca-onboarding-chat-btn"
+                disabled={!!busy}
+                data-onboarding-path="left-draft"
+                onClick={() => seedLeftChat(t('resume.agentDraftStarterPrompt'))}
+              >
+                <DeepSeekMark size={13} />
+                <span>{t('resume.onboardingChatCta')}</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="ca-onboarding-import-btn"
+                disabled={!!busy}
+                data-onboarding-path="left-import"
+                onClick={() => seedLeftChat(t('resume.leftImportStarterPrompt'), { openFilePicker: true })}
+              >
+                <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M11.6 7.4 6.9 12.1a2.7 2.7 0 0 1-3.8-3.8l5.5-5.5a1.8 1.8 0 0 1 2.55 2.55L5.7 10.8a.9.9 0 0 1-1.27-1.27l4.4-4.4" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <span>{t('resume.onboardingDropLeftCta')}</span>
+              </Button>
+            </div>
+            <p className="ca-resume-onboarding-hint">{t('resume.emptyHint')}</p>
+          </div>
+
+          <div className="ca-resume-onboarding-foot">
             {shareableEvidence.length > 0 && (
-              <Button variant="primary" size="sm" disabled={!!busy} onClick={async () => {
+              <Button variant="outline" size="sm" disabled={!!busy} onClick={async () => {
                 const reply = await act('resume-generate', {}, t('resume.toastGenerated'))
                 if (reply?.result?.id) setSelected(reply.result.id)
               }}>{t('resume.generateFromEvidence', { count: shareableEvidence.length })}</Button>
             )}
-            <Button variant="outline" size="sm" disabled={!!busy} onClick={() => void createBlankResume({ withAgent: true })}>
-              {t('resume.onboardingChatTitle')}
-            </Button>
+            <button type="button" className="ca-text-button ca-nowrap-btn" disabled={!!busy} onClick={() => setSheet('import')}>
+              {t('resume.onboardingManualPaste')}
+            </button>
+            <span className="ca-resume-onboarding-sep" aria-hidden="true">·</span>
             <button type="button" className="ca-text-button ca-nowrap-btn" disabled={!!busy} onClick={() => void createBlankResume()}>
               {t('resume.skipToBlankEditor')}
             </button>
           </div>
-        </div>
-        <div className="ca-formbox">
-          <ResumeForm busy={busy} act={act} onDone={id => setSelected(id)} />
-        </div>
-      </section>
-    </div>
+        </section>
+      </div>
+      {sheetOverlays}
+    </>
   }
 
   return <div className="ca-resume-canvas" ref={canvas}>
@@ -1849,7 +1864,13 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
       onTriggerStagedPlayback={setStagedPlayback}
       onEditorReady={onEditorReady}
       retainedPreviewRef={previewCacheRef}
-      onOpenImport={() => setSheet('import')}
+      onOpenImport={() => {
+        if (inSidebar && typeof onStartSession === 'function') {
+          seedLeftChat(t('resume.leftImportStarterPrompt'), { openFilePicker: true })
+        } else {
+          setSheet('import')
+        }
+      }}
       onOpenLibrary={() => setSheet('library')}
       evidenceCountTotal={evidence.filter(e => ['pending', 'approved'].includes(e.status)).length + reflections.filter(r => ['pending', 'approved'].includes(r.status)).length}
       pendingEvidence={pendingEvidence}
@@ -1857,16 +1878,13 @@ export default function Resume({ state, busy, act, silentAct, initialId, onSourc
       unmergedEvidence={unmergedEvidence}
       hasSources={hasSources}
       onSources={onSources}
-      seedPrompt={agentDraftSeed || seedPrompt}
-      onConsumeSeedPrompt={() => { setAgentDraftSeed(''); onConsumeSeedPrompt?.() }}
+      inSidebar={inSidebar}
+      onStartSession={onStartSession}
+      resumeProposalBridge={resumeProposalBridge}
+      returnJob={returnJob}
+      seedPrompt={seedPrompt}
+      onConsumeSeedPrompt={onConsumeSeedPrompt}
     />
-    {sheet === 'import' && <SideSheet title={t('resume.importSheetTitle')} onClose={() => setSheet('')}>
-      {({ dismiss }) => <div className="ca-sheet-body">
-        <ResumeForm busy={busy} act={act} onDone={id => { setSelected(id); dismiss() }} />
-      </div>}
-    </SideSheet>}
-    {sheet === 'library' && <LibrarySheet evidence={evidence} reflections={reflections}
-      state={state} config={state.config} busy={busy} act={act}
-      onResume={id => setSelected(id)} onSources={onSources} onClose={() => setSheet('')} />}
+    {sheetOverlays}
   </div>
 }

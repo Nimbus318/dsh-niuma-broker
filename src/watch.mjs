@@ -141,7 +141,7 @@ export const WORKSPACE_SCOPE_PREFIX = 'workspace:'
 const FAILED_TURN_REASONS = new Set(['error', 'aborted', 'cancelled', 'canceled', 'rejected', 'interrupted'])
 const LOW_SIGNAL_ACK_RE = /^(?:ok|okay|yes|no|sure|yep|thanks|thank\s+you|thx|got\s+it|sounds\s+good|continue|go\s+on|next|retry|lgtm|好的|好|行|嗯|收到|谢谢|感谢|没问题|可以|继续|下一步|再试一次|重跑|帮我看下|看下|这是什么)[.!！。?？,\s]*$/iu
 const HIGH_SIGNAL_OUTCOME_RE = /(?:pass(?:ed)?|merge[sd]?|deploy(?:ed)?|shipped|build\s+succeeded|exit\s+code\s+0|tests?\s+\d+|passed\s+\d+|通过|已合并|已上线|已发布|构建成功)/iu
-const PASSIVE_INSPECT_TOOL_RE = /^(?:read|view|open|cat|ls|list|find|glob|grep|search|inspect|stat|head|tail|fetch|web)(?:[_-].*)?$/iu
+const PASSIVE_INSPECT_TOOL_RE = /^(?:read|view|open|cat|ls|list|find|glob|grep|search|inspect|stat|head|tail|fetch|web|career_broker)(?:[_-].*)?$/iu
 const NEGATED_OUTCOME_RE = /(?:没有|未曾?|还没(?:有)?|尚未|未能|暂未|不能|无法|不曾|failed\s+to|did\s+not|didn't|has\s+not|hasn't|have\s+not|haven't|not\s+yet|not)\s*(?:通过|已完成|完成|已上线|上线|已交付|交付|已发布|发布|已合并|合并|通过测试|pass(?:ed)?|merge[sd]?|deploy(?:ed)?|shipped)/iu
 const ENV_SECRET_RE = /\b([A-Za-z0-9_]*(?:API_?KEY|ACCESS_?KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_?KEY|CREDENTIAL)[A-Za-z0-9_]*)\s*([:=])\s*(?:"[^"\n]{4,}"|'[^'\n]{4,}'|(?:(?:bearer|basic)\s+)?[^\s'"`\\;]{4,})/giu
 const SECRET_SCRUB_RE = /(?:-----BEGIN [A-Z0-9 ]+PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]+PRIVATE KEY-----|authorization\s*:\s*(?:bearer|basic)\s+[^\s;,]+|(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}|sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|AKIA[0-9A-Z]{16})/giu
@@ -164,13 +164,21 @@ function extractTextParts(content) {
 }
 
 function summarizeTurnDelivery(turnEvents) {
+  const callNamesById = new Map()
+  for (const ev of turnEvents) {
+    if (ev.type === 'tool/call' && ev.data?.callId && ev.data?.name) {
+      callNamesById.set(String(ev.data.callId), String(ev.data.name))
+    }
+  }
   const toolNotes = []
   let assistantNote = ''
   for (const ev of turnEvents) {
     if (ev.type === 'tool/result') {
       if (ev.error || ev.data?.error || ev.data?.message?.isError) continue
       const msg = ev.data?.message ?? ev.data
-      const toolName = bounded(msg?.toolName || msg?.name || ev.data?.name || 'tool', 40)
+      const callId = String(msg?.source?.callId || msg?.toolCallId || ev.data?.callId || '')
+      const rawToolName = msg?.toolName || msg?.name || ev.data?.name || (callId ? callNamesById.get(callId) : '') || 'tool'
+      const toolName = bounded(rawToolName, 40)
       if (PASSIVE_INSPECT_TOOL_RE.test(toolName)) continue
       const rawText = typeof msg?.content === 'string' ? msg.content : extractTextParts(msg?.content)
       const clean = scrubSecretText(rawText)

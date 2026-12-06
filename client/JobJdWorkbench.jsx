@@ -1,36 +1,16 @@
 import React from 'react'
-import { Button, Switch, Tag, UserMessageBubble, useDismissOnOutsidePointer, useModalLayer } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Switch, Tag, useDismissOnOutsidePointer, useModalLayer } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AiThinkingBubble, AiTraceCard, TRACE_STEPS, useTrackedOperation } from './AiActivity.jsx'
-import { resolveDefaultModelRoute, useModels } from './Composer.jsx'
-import GhostInput from './GhostInput.jsx'
-import MarkdownProse from './MarkdownProse.jsx'
+import { resolveDefaultModelRoute, useModels } from './model-route.js'
 import { CopyButton } from './Motion.jsx'
-import TurnProcess from './TurnProcess.jsx'
 import { DeepSeekMark } from './Emblems.jsx'
 import { buildAutoIntelTogglePatch } from '../src/automation-toggles.mjs'
-import { getActiveLocale, useI18n } from './i18n.jsx'
+import { useI18n } from './i18n.jsx'
 import { annotateJd, buildDiligencePrompt, buildStudyPrompt, buildUserJdSignals, mergeJdRiskItems } from '../src/jd-highlight.mjs'
-import { getDraft, usePersistedDraft } from './draft-hooks.jsx'
-import {
-  captureProfileContext,
-  checkProfileMismatch,
-  isProfileContextCurrent,
-  profileRequestHeaders,
-  subscribeProfileChange,
-} from './profile-storage.js'
-
-function buildEscalatedStudyPrompt({ job, term, isBonus, matched, probe, locale, t }) {
-  const base = buildStudyPrompt({ job, term, isBonus, matched, locale })
-  const msgs = Array.isArray(probe?.messages) ? probe.messages : []
-  if (!msgs.length) return base
-  const sep = locale === 'en' ? ': ' : '：'
-  const digest = msgs.slice(-6).map(m => `${m.role === 'user' ? t('jobDetail.studyMyFollowup') : t('jobDetail.studyPriorPoints')}${sep}${String(m.text || '').replace(/\s+/gu, ' ').slice(0, 180)}`).join('\n')
-  return `${base}\n\n${t('jobDetail.studyContextPrefix')}\n${digest}`
-}
 
 export const AUTO_INTEL_ATTEMPTED = new Set()
 
-export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, onStartSession }) {
+export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, inSidebar = false, onStartSession, onQuoteJd = null, onSources = null }) {
   const { t, locale } = useI18n()
   const catalog = useModels()
   // Editorial highlight filter: 'all' | 'match' | 'learn' | 'risk' | 'off'
@@ -40,12 +20,9 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
   const [pinnedTerm, setPinnedTerm] = React.useState('')
   const [pinPulse, setPinPulse] = React.useState(0)
   const [activeProbeTerm, setActiveProbeTerm] = React.useState('')
-  const [studyOpen, setStudyOpen] = React.useState(false)
-  const studyDraftKey = activeProbeTerm ? `study:${job.id}:${activeProbeTerm}` : ''
-  const [studyInput, setStudyInput] = usePersistedDraft(studyDraftKey, '')
-  const [liveStudyTurn, setLiveStudyTurn] = React.useState(null)
-  const studyAbortRef = React.useRef(null)
-  const studyThinkingMapRef = React.useRef(new Map())
+  const [selectionQuote, setSelectionQuote] = React.useState(null)
+  const onQuoteJdRef = React.useRef(onQuoteJd)
+  onQuoteJdRef.current = onQuoteJd
   const intelOp = useTrackedOperation(act, {
     scopeKey: job?.id ? `job-intel:${job.id}` : '',
     nonBlocking: true,
@@ -59,36 +36,73 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
   const probing = probeOp.running
   const bodyRef = React.useRef(null)
   const inspectorRef = React.useRef(null)
-  const studyInputRef = React.useRef(null)
-  const studyMsgsRef = React.useRef(null)
-
-  const abortStudyStream = React.useCallback(() => {
-    try { studyAbortRef.current?.abort() } catch {}
-  }, [])
 
   const model = state.config?.model || resolveDefaultModelRoute(catalog.rows)
-  const tabModel = state.config?.tabModel || model
-
-  React.useEffect(() => () => {
-    abortStudyStream()
-  }, [abortStudyStream])
-
-  React.useEffect(() => subscribeProfileChange(() => {
-    studyThinkingMapRef.current.clear()
-    abortStudyStream()
-    setLiveStudyTurn(null)
-  }), [abortStudyStream])
 
   React.useEffect(() => {
-    abortStudyStream()
-    setLiveStudyTurn(null)
     setHlFilter('all')
     setActiveLens('')
     setPinnedTerm('')
     setActiveProbeTerm('')
-    setStudyOpen(false)
-    setStudyInput('')
-  }, [job?.id, abortStudyStream])
+    setSelectionQuote(null)
+  }, [job?.id])
+
+  React.useEffect(() => {
+    const dom = bodyRef.current
+    if (!dom || typeof document === 'undefined' || typeof window === 'undefined') return undefined
+    const syncSelectionQuote = () => {
+      if (typeof onQuoteJdRef.current !== 'function') {
+        setSelectionQuote(null)
+        return
+      }
+      const sel = window.getSelection?.()
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        setSelectionQuote(null)
+        return
+      }
+      if (!dom.contains(sel.anchorNode) || !dom.contains(sel.focusNode)) {
+        setSelectionQuote(null)
+        return
+      }
+      const raw = String(sel.toString() || '').replace(/\s+/gu, ' ').trim()
+      if (raw.length < 2) {
+        setSelectionQuote(null)
+        return
+      }
+      const range = sel.getRangeAt(0)
+      const rect = range.getBoundingClientRect()
+      const host = dom.getBoundingClientRect()
+      if (!rect || !host || (!rect.width && !rect.height)) {
+        setSelectionQuote(null)
+        return
+      }
+      const x = Math.max(64, Math.min(Math.max(64, host.width - 64), (rect.left - host.left) + rect.width / 2))
+      const relTop = rect.top - host.top
+      const y = relTop < 42 ? Math.max(6, (rect.bottom - host.top) + 6) : Math.max(6, relTop - 36)
+      setSelectionQuote({ text: raw.slice(0, 600), left: x, top: y })
+    }
+    const scheduleSync = () => window.requestAnimationFrame(syncSelectionQuote)
+    const onSelectionChange = () => {
+      const sel = window.getSelection?.()
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !dom.contains(sel.anchorNode) || !dom.contains(sel.focusNode)) {
+        setSelectionQuote(null)
+      }
+    }
+    const onPointerDown = event => {
+      if (event.target instanceof Element && event.target.closest?.('.ca-jd-quote-pill')) return
+      setSelectionQuote(null)
+    }
+    dom.addEventListener('mouseup', scheduleSync)
+    dom.addEventListener('keyup', scheduleSync)
+    dom.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('selectionchange', onSelectionChange)
+    return () => {
+      dom.removeEventListener('mouseup', scheduleSync)
+      dom.removeEventListener('keyup', scheduleSync)
+      dom.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('selectionchange', onSelectionChange)
+    }
+  }, [job?.id, job?.jd])
 
   const autoIntelEnabled = state.config?.autoJobIntel === true
     && state.config?.sendToModel === true
@@ -131,18 +145,23 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
   const { matched, focused, learn = [], gaps, risks } = annotated.summary
   const learnItems = React.useMemo(() => {
     const base = Array.isArray(learn) ? learn : []
+    const matchedKeys = new Set(
+      [...matched, ...focused]
+        .map(item => String(item?.term || '').toLowerCase())
+        .filter(Boolean),
+    )
     const seen = new Set(base.map(item => String(item?.term || '').toLowerCase()).filter(Boolean))
     const savedExtra = []
     for (const p of Array.isArray(job.probes) ? job.probes : []) {
       const term = String(p?.term || '').trim()
       if (!term) continue
       const key = term.toLowerCase()
-      if (seen.has(key)) continue
+      if (matchedKeys.has(key) || seen.has(key)) continue
       seen.add(key)
       savedExtra.push({ term, isBonus: Boolean(p.isBonus), reason: '' })
     }
     return savedExtra.length > 0 ? [...base, ...savedExtra] : base
-  }, [learn, job.probes])
+  }, [learn, matched, focused, job.probes])
   const matchCount = matched.length + focused.length
   const learnCount = learnItems.length + gaps.length
   const riskCount = risks.length
@@ -157,39 +176,15 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
   }, [job.probes])
 
   const activeProbe = activeProbeTerm ? probesByKey.get(activeProbeTerm.toLowerCase()) ?? null : null
-  const activeProbeKey = (job?.id && activeProbeTerm) ? `${job.id}::${activeProbeTerm.toLowerCase()}` : ''
-  const activeStudyTurn = liveStudyTurn && liveStudyTurn.probeKey === activeProbeKey ? liveStudyTurn : null
-  const studyStreaming = Boolean(activeStudyTurn?.streaming)
   const activeLearnItem = activeProbeTerm
     ? learnItems.find(l => l.term.toLowerCase() === activeProbeTerm.toLowerCase())
     : null
-  const studyUserTurns = (activeProbe?.messages ?? []).filter(m => m.role === 'user').length
-  const showEscalateBanner = studyOpen && studyUserTurns >= 3
 
   const activeStudyPrompt = React.useMemo(() => (
-    activeProbeTerm ? buildEscalatedStudyPrompt({
-      job, term: activeProbeTerm, isBonus: Boolean(activeProbe?.isBonus || activeLearnItem?.isBonus), matched, probe: activeProbe, locale, t,
+    activeProbeTerm ? buildStudyPrompt({
+      job, term: activeProbeTerm, isBonus: Boolean(activeProbe?.isBonus || activeLearnItem?.isBonus), matched, locale,
     }) : ''
-  ), [job, activeProbeTerm, activeProbe, activeLearnItem?.isBonus, matched, locale, t])
-
-  const explicitTabModel = state.config?.tabModel || state.config?.model || ''
-  const allowStudySuggest = state.config?.tabAutocomplete !== false
-  const studySuggestContext = React.useMemo(() => ({
-    enabled: allowStudySuggest && studyOpen && Boolean(activeProbeTerm) && !probing && !studyStreaming && Boolean(tabModel),
-    tabEnabled: allowStudySuggest,
-    key: `jd-study:${allowStudySuggest ? 1 : 0}:${job.id}:${activeProbeTerm}:${studyUserTurns}`,
-    opportunityId: job.id,
-    topic: activeProbeTerm,
-    model: explicitTabModel,
-    history: (activeProbe?.messages ?? []).slice(-4).map(m => ({ role: m.role, content: String(m.text || '').slice(0, 260) })),
-  }), [allowStudySuggest, studyOpen, activeProbeTerm, probing, studyStreaming, tabModel, explicitTabModel, job.id, studyUserTurns, activeProbe?.messages])
-
-  const studyFallbackHint = React.useMemo(() => {
-    if (!activeProbeTerm) return ''
-    if (studyUserTurns === 0) return t('jobDetail.studyHint0', { term: activeProbeTerm })
-    if (studyUserTurns === 1) return t('jobDetail.studyHint1', { term: activeProbeTerm })
-    return t('jobDetail.studyHint2', { term: activeProbeTerm })
-  }, [activeProbeTerm, studyUserTurns, t])
+  ), [job, activeProbeTerm, activeProbe, activeLearnItem?.isBonus, matched, locale])
 
   const intel = job.intel ?? null
   const [intelPrefOpen, setIntelPrefOpen] = React.useState(false)
@@ -211,7 +206,7 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
 
   const launchDshSession = prompt => {
     if (!prompt) return
-    dismiss?.()
+    if (!inSidebar) dismiss?.()
     onStartSession?.(prompt)
   }
 
@@ -222,19 +217,10 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
     })
   }
 
-  React.useEffect(() => {
-    if (liveStudyTurn?.streaming && studyMsgsRef.current) {
-      studyMsgsRef.current.scrollTop = studyMsgsRef.current.scrollHeight
-    }
-  }, [liveStudyTurn?.streaming, liveStudyTurn?.content, liveStudyTurn?.trace?.steps?.length, liveStudyTurn?.trace?.thinkingText])
-
   const closeInspector = () => {
-    abortStudyStream()
-    setLiveStudyTurn(null)
     setActiveLens('')
     setActiveProbeTerm('')
     setPinnedTerm('')
-    setStudyOpen(false)
   }
 
   // Explicitly scroll to & spotlight a term inside the JD body (NEVER hijacks viewport when opening a probe card!)
@@ -252,13 +238,8 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
   const openProbe = async (term, isBonus = false, { scrollToInspector = false } = {}) => {
     const clean = String(term || '').trim()
     if (!clean) return
-    if (clean.toLowerCase() !== activeProbeTerm.toLowerCase()) {
-      abortStudyStream()
-      setLiveStudyTurn(null)
-    }
     setActiveLens('learn')
     setActiveProbeTerm(clean)
-    setStudyOpen(false)
     setPinnedTerm(clean.toLowerCase())
     if (scrollToInspector) {
       window.requestAnimationFrame(() => {
@@ -267,237 +248,6 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
     }
     if (probesByKey.has(clean.toLowerCase()) || probing) return
     await probeOp.run('jd-probe', { id: job.id, term: clean, isBonus }, { kind: 'jd-probe', label: clean })
-  }
-
-  const submitStudyQuestion = async (overrideQuestion = '', { replaceLast = false, expectedUpdatedAt = '', replaceTurnId = '' } = {}) => {
-    const q = (typeof overrideQuestion === 'string' && overrideQuestion.trim() ? overrideQuestion : studyInput).trim()
-    if (!q || !activeProbeTerm || !activeProbe || probing || studyStreaming) return
-    const ctxSnap = captureProfileContext()
-    const targetJobId = job.id
-    const targetTerm = activeProbeTerm
-    const probeKey = `${targetJobId}::${targetTerm.toLowerCase()}`
-    const turnId = globalThis.crypto?.randomUUID?.() || `study-${Date.now()}-${Math.random().toString(36).slice(2)}`
-    const explicitModel = state.config?.model || ''
-    const resolvedExpectedAt = replaceLast ? (expectedUpdatedAt || activeProbe.updatedAt || '') : ''
-    const resolvedReplaceTurnId = replaceLast
-      ? (replaceTurnId || activeProbe.messages?.at(-1)?.trace?.turnId || '')
-      : ''
-    if (typeof overrideQuestion !== 'string' || !overrideQuestion.trim()) {
-      setStudyInput('')
-    }
-    setStudyOpen(true)
-    abortStudyStream()
-    const controller = new AbortController()
-    studyAbortRef.current = controller
-    const isActiveTurn = () => studyAbortRef.current === controller && isProfileContextCurrent(ctxSnap)
-    const startedAt = Date.now()
-    const updateLive = updater => {
-      if (!isActiveTurn()) return
-      setLiveStudyTurn(cur => (cur && cur.turnId === turnId ? updater(cur) : cur))
-    }
-    setLiveStudyTurn({
-      probeKey,
-      turnId,
-      question: q,
-      replaceLast,
-      expectedUpdatedAt: resolvedExpectedAt,
-      replaceTurnId: resolvedReplaceTurnId,
-      content: '',
-      error: '',
-      retryQuestion: '',
-      streaming: true,
-      trace: {
-        turnId,
-        startedAt,
-        attemptStartedAt: 0,
-        elapsedMs: 0,
-        outcome: 'running',
-        route: '',
-        modelName: '',
-        effort: '',
-        contextItems: [],
-        citedEvidenceCount: 0,
-        thinkingText: '',
-        thinkingStartedAt: 0,
-        thinkingMs: 0,
-        steps: [],
-      },
-    })
-
-    const freezeThinking = trace => (trace.thinkingMs > 0
-      ? trace.thinkingMs
-      : (trace.thinkingStartedAt ? Math.max(100, Date.now() - trace.thinkingStartedAt) : 0))
-
-    let lastSeq = 0
-    let receivedDone = false
-    try {
-      const response = await fetch('api/career-agent/jd-study-chat', {
-        method: 'POST',
-        credentials: 'same-origin',
-        signal: controller.signal,
-        headers: profileRequestHeaders({
-          'content-type': 'application/json',
-          'x-career-locale': getActiveLocale(),
-        }, ctxSnap),
-        body: JSON.stringify({
-          id: targetJobId,
-          term: targetTerm,
-          question: q,
-          turnId,
-          ...(replaceLast ? {
-            replaceLast: true,
-            ...(resolvedExpectedAt ? { expectedUpdatedAt: resolvedExpectedAt } : {}),
-            ...(resolvedReplaceTurnId ? { replaceTurnId: resolvedReplaceTurnId } : {}),
-          } : {}),
-          ...(explicitModel ? { model: explicitModel } : {}),
-        }),
-      })
-      if (!response.ok) {
-        const failed = await response.json().catch(() => null)
-        checkProfileMismatch(response, failed)
-        if (!isProfileContextCurrent(ctxSnap)) {
-          setLiveStudyTurn(null)
-          return
-        }
-        if (response.status === 404) {
-          throw new Error(t('agent.backendOutdated'))
-        }
-        throw new Error(failed?.error || t('activity.actionFailedFallback'))
-      }
-      const reader = response.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done || !isActiveTurn()) break
-        buffer += decoder.decode(value, { stream: true })
-        let newlineIdx
-        while ((newlineIdx = buffer.indexOf('\n')) >= 0) {
-          if (!isActiveTurn()) break
-          const line = buffer.slice(0, newlineIdx).trim()
-          buffer = buffer.slice(newlineIdx + 1)
-          if (!line) continue
-          let event
-          try { event = JSON.parse(line) } catch { continue }
-          if (!event || typeof event !== 'object') continue
-          if (event.turnId && event.turnId !== turnId) continue
-          if (Number.isInteger(event.seq)) {
-            if (event.seq <= lastSeq) continue
-            lastSeq = event.seq
-          }
-          if (event.type === 'context') {
-            const items = Array.isArray(event.items) ? event.items : []
-            updateLive(cur => ({ ...cur, trace: { ...cur.trace, contextItems: items } }))
-          } else if (event.type === 'attempt') {
-            updateLive(cur => ({
-              ...cur,
-              trace: {
-                ...cur.trace,
-                attemptStartedAt: cur.trace.attemptStartedAt || Date.now(),
-                route: event.route || cur.trace.route,
-                modelName: event.modelName || cur.trace.modelName,
-                effort: typeof event.effort === 'string' ? event.effort : cur.trace.effort,
-              },
-            }))
-          } else if (event.type === 'thinking') {
-            updateLive(cur => {
-              const thinkingStartedAt = cur.trace.thinkingStartedAt || cur.trace.attemptStartedAt || cur.trace.startedAt || Date.now()
-              const nextThinking = `${cur.trace.thinkingText || ''}${event.delta || ''}`.slice(0, 8000)
-              if (studyThinkingMapRef.current.size >= 20) {
-                const oldest = studyThinkingMapRef.current.keys().next().value
-                if (oldest) studyThinkingMapRef.current.delete(oldest)
-              }
-              studyThinkingMapRef.current.set(turnId, nextThinking)
-              return { ...cur, trace: { ...cur.trace, thinkingStartedAt, thinkingText: nextThinking } }
-            })
-          } else if (event.type === 'text') {
-            updateLive(cur => ({
-              ...cur,
-              content: cur.content + (event.delta || ''),
-              trace: { ...cur.trace, thinkingMs: freezeThinking(cur.trace) },
-            }))
-          } else if (event.type === 'error') {
-            receivedDone = true
-            updateLive(cur => ({
-              ...cur,
-              streaming: false,
-              error: event.message || t('activity.actionFailedFallback'),
-              retryQuestion: q,
-              trace: {
-                ...cur.trace,
-                outcome: 'error',
-                thinkingMs: freezeThinking(cur.trace),
-                elapsedMs: Math.max(100, Date.now() - cur.trace.startedAt),
-              },
-            }))
-          } else if (event.type === 'done') {
-            receivedDone = true
-            updateLive(cur => ({
-              ...cur,
-              streaming: false,
-              trace: {
-                ...cur.trace,
-                outcome: event.outcome || 'ok',
-                thinkingMs: freezeThinking(cur.trace),
-                elapsedMs: Number(event.elapsedMs) || Math.max(100, Date.now() - cur.trace.startedAt),
-                route: event.route || cur.trace.route,
-                modelName: event.modelName || cur.trace.modelName,
-                effort: typeof event.effort === 'string' && event.effort ? event.effort : cur.trace.effort,
-              },
-            }))
-            await act?.reload?.()
-            if (isActiveTurn()) {
-              setLiveStudyTurn(cur => (cur && cur.turnId === turnId ? null : cur))
-            }
-          }
-        }
-      }
-      if (isActiveTurn() && !receivedDone && !controller.signal.aborted) {
-        updateLive(cur => ({
-          ...cur,
-          streaming: false,
-          retryQuestion: q,
-          trace: {
-            ...cur.trace,
-            outcome: 'interrupted',
-            thinkingMs: freezeThinking(cur.trace),
-            elapsedMs: Math.max(100, Date.now() - cur.trace.startedAt),
-          },
-        }))
-      }
-    } catch (err) {
-      if (!isActiveTurn()) return
-      if (err?.name === 'AbortError') {
-        if (!replaceLast && (!studyDraftKey || !String(getDraft(studyDraftKey, '') || '').trim())) setStudyInput(q)
-        updateLive(cur => ({
-          ...cur,
-          streaming: false,
-          retryQuestion: q,
-          trace: {
-            ...cur.trace,
-            outcome: 'stopped',
-            thinkingMs: freezeThinking(cur.trace),
-            elapsedMs: Math.max(100, Date.now() - cur.trace.startedAt),
-          },
-        }))
-      } else {
-        if (!replaceLast && (!studyDraftKey || !String(getDraft(studyDraftKey, '') || '').trim())) setStudyInput(q)
-        updateLive(cur => ({
-          ...cur,
-          streaming: false,
-          error: err?.message || t('activity.actionFailedFallback'),
-          retryQuestion: q,
-          trace: {
-            ...cur.trace,
-            outcome: 'error',
-            thinkingMs: freezeThinking(cur.trace),
-            elapsedMs: Math.max(100, Date.now() - cur.trace.startedAt),
-          },
-        }))
-      }
-    } finally {
-      if (studyAbortRef.current === controller) studyAbortRef.current = null
-    }
   }
 
   // Collapse 5 internal categories into 3 calm editorial tones: match | learn | risk
@@ -522,14 +272,21 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
           translation: seg.translation,
           question: seg.question ? t('jobDetail.jdRiskQuestion', { question: seg.question }) : '',
         })
-      : t('jobDetail.jdTermTooltip', { reason: seg.reason, term: seg.term })
+      : bucket === 'match'
+        ? t('jobDetail.jdMatchTooltip', { reason: seg.reason, term: seg.term })
+        : t('jobDetail.jdTermTooltip', { reason: seg.reason, term: seg.term })
     const handleClick = () => {
+      const selected = typeof window !== 'undefined' ? String(window.getSelection?.()?.toString() || '').trim() : ''
+      if (selected.length >= 2) return
       if (bucket === 'risk') {
         setActiveLens('risk')
         setPinnedTerm(key)
         window.requestAnimationFrame(() => {
           inspectorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
         })
+      } else if (bucket === 'match') {
+        setPinnedTerm(cur => (cur === key ? '' : key))
+        setPinPulse(v => v + 1)
       } else {
         void openProbe(seg.term || seg.text, Boolean(seg.isBonus), { scrollToInspector: true })
       }
@@ -564,6 +321,12 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
   })()
 
   const inspectorOpen = activeLens !== ''
+  const configuredModel = state.config?.model || ''
+  const backgroundModelLabel = React.useMemo(() => {
+    if (!configuredModel) return t('sources.modelFollowDsh')
+    const matched = catalog.rows.find(r => r.route === configuredModel)
+    return matched?.name || configuredModel.split(':')[1] || configuredModel
+  }, [configuredModel, catalog.rows, t])
 
   return <div className="ca-jd-workspace">
     {/* Layer 1: Full-Width Editorial Briefing Bar + Compact Header Tools */}
@@ -639,6 +402,25 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
                     }}
                   />
                 </div>
+                {onSources && (
+                  <div className="ca-jd-pref-row is-model">
+                    <span className="ca-jd-pref-model-meta">
+                      <strong>{t('sources.backgroundModelShort')}</strong>
+                      <small>{backgroundModelLabel}</small>
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setIntelPrefOpen(false)
+                        dismiss?.()
+                        onSources('model')
+                      }}
+                    >
+                      {t('sources.changeModelBtn')}
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -854,153 +636,13 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
                   </div>
 
                   <div className="ca-jd-probe-actions">
-                    <Button variant={studyOpen ? 'outline' : 'primary'} size="sm"
-                      onClick={() => setStudyOpen(v => !v)}>
-                      {studyOpen ? t('jobDetail.collapseStudy') : (studyUserTurns > 0 ? t('jobDetail.continueStudy', { count: studyUserTurns }) : t('jobDetail.startStudy'))}
-                    </Button>
                     {onStartSession && (
-                      <Button variant="outline" size="sm" onClick={() => launchDshSession(activeStudyPrompt)}>
+                      <Button variant="primary" size="sm" onClick={() => launchDshSession(inSidebar ? { prompt: activeStudyPrompt, job } : activeStudyPrompt)}>
                         {t('jobDetail.openDshStudy')}
                       </Button>
                     )}
                     <CopyButton text={activeStudyPrompt} label={t('jobDetail.copyDshStudy')} />
                   </div>
-
-                  {studyOpen && (() => {
-                    const rawMsgs = Array.isArray(activeProbe.messages) ? activeProbe.messages : []
-                    const hideTrailingForRegen = Boolean(activeStudyTurn?.replaceLast && rawMsgs.length >= 2)
-                    const persistedMsgs = hideTrailingForRegen ? rawMsgs.slice(0, -2) : rawMsgs
-                    return <div className="ca-jd-study-thread">
-                      {(persistedMsgs.length > 0 || activeStudyTurn) && (
-                        <div className="ca-jd-study-msgs" ref={studyMsgsRef}>
-                          {persistedMsgs.map((m, idx) => {
-                            if (m.role === 'user') {
-                              return (
-                                <div key={idx} className="ca-chat-msg ca-chat-user">
-                                  <UserMessageBubble className="ca-chat-user-bubble">{m.text}</UserMessageBubble>
-                                </div>
-                              )
-                            }
-                            const memThinking = m.trace?.turnId ? (studyThinkingMapRef.current.get(m.trace.turnId) || '') : ''
-                            const hydratedTrace = m.trace ? (memThinking ? { ...m.trace, thinkingText: memThinking } : m.trace) : null
-                            const isLatest = idx === persistedMsgs.length - 1 && !activeStudyTurn
-                            const prevUser = persistedMsgs[idx - 1]?.role === 'user' ? persistedMsgs[idx - 1].text : ''
-                            return (
-                              <div key={idx} className="ca-chat-msg ca-chat-assistant">
-                                {hydratedTrace && (
-                                  <TurnProcess trace={hydratedTrace} streaming={false} hasContent={Boolean(m.text)} />
-                                )}
-                                {m.text && <MarkdownProse text={m.text} />}
-                                {m.text && (
-                                  <div className="ca-chat-msg-tools">
-                                    <CopyButton text={m.text} label={t('agent.copyReply')} className="ca-chat-tool-btn" />
-                                    {isLatest && prevUser && (
-                                      <button
-                                        type="button"
-                                        className="ca-chat-tool-btn"
-                                        disabled={studyStreaming || probing}
-                                        onClick={() => void submitStudyQuestion(prevUser, {
-                                          replaceLast: true,
-                                          expectedUpdatedAt: activeProbe.updatedAt || '',
-                                          replaceTurnId: m.trace?.turnId || '',
-                                        })}
-                                      >
-                                        {t('agent.regenerate')}
-                                      </button>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            )
-                          })}
-                          {activeStudyTurn && (
-                            <>
-                              <div className="ca-chat-msg ca-chat-user">
-                                <UserMessageBubble className="ca-chat-user-bubble">{activeStudyTurn.question}</UserMessageBubble>
-                              </div>
-                              <div className="ca-chat-msg ca-chat-assistant">
-                                <TurnProcess
-                                  trace={activeStudyTurn.trace}
-                                  streaming={Boolean(activeStudyTurn.streaming)}
-                                  hasContent={Boolean(activeStudyTurn.content)}
-                                  fallbackStatus={t('jobDetail.mentorThinkingShort')}
-                                />
-                                {activeStudyTurn.content && (
-                                  <MarkdownProse text={activeStudyTurn.content} streaming={Boolean(activeStudyTurn.streaming)} />
-                                )}
-                                {!activeStudyTurn.streaming && activeStudyTurn.error && (
-                                  <p className="ca-form-error" role="alert">{activeStudyTurn.error}</p>
-                                )}
-                                {!activeStudyTurn.streaming && activeStudyTurn.retryQuestion && (
-                                  <div className="ca-chat-msg-tools">
-                                    <button
-                                      type="button"
-                                      className="ca-chat-tool-btn"
-                                      disabled={probing}
-                                      onClick={() => void submitStudyQuestion(activeStudyTurn.retryQuestion, {
-                                        replaceLast: Boolean(activeStudyTurn.replaceLast),
-                                        expectedUpdatedAt: activeStudyTurn.expectedUpdatedAt || '',
-                                        replaceTurnId: activeStudyTurn.replaceTurnId || '',
-                                      })}
-                                    >
-                                      {t('agent.regenerate')}
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      )}
-
-                      <div className={`ca-study-escalate${showEscalateBanner ? ' is-visible' : ''}`} aria-hidden={!showEscalateBanner}>
-                        <div className="ca-study-escalate-inner">
-                          <div className="ca-study-escalate-card">
-                            <div className="ca-study-escalate-copy">
-                              <strong>{t('jobDetail.escalateTitle', { count: studyUserTurns, term: activeProbeTerm })}</strong>
-                              <small>{t('jobDetail.escalateDesc')}</small>
-                            </div>
-                            <Button variant="primary" size="sm" onClick={() => launchDshSession(activeStudyPrompt)}>
-                              {t('jobDetail.escalateBtn')}
-                            </Button>
-                          </div>
-                        </div>
-                      </div>
-
-                      <form className="ca-jd-study-composer" onSubmit={e => { e.preventDefault(); void submitStudyQuestion() }}>
-                        <div className="ca-jd-study-ghost">
-                          <GhostInput
-                            inputRef={studyInputRef}
-                            surface="jd-study"
-                            value={studyInput}
-                            onChange={setStudyInput}
-                            onSubmit={() => void submitStudyQuestion()}
-                            disabled={probing || studyStreaming}
-                            minRows={1}
-                            maxLength={1200}
-                            ariaLabel={t('jobDetail.studyInputAria', { term: activeProbeTerm })}
-                            placeholder={t('jobDetail.studyInputPlaceholder', { term: activeProbeTerm })}
-                            suggestContext={studySuggestContext}
-                            fallbackSuggestion={studyFallbackHint}
-                          />
-                        </div>
-                        <div className="ca-jd-study-foot">
-                          <span className="ca-compose-hint">
-                            {studyStreaming ? t('jobDetail.mentorThinkingShort') : ''}
-                          </span>
-                          {studyStreaming ? (
-                            <Button type="button" variant="outline" size="sm" onClick={abortStudyStream}>
-                              {t('common.stop')}
-                            </Button>
-                          ) : (
-                            <Button type="submit" variant="primary" size="sm" disabled={probing || !studyInput.trim()}>
-                              {t('jobDetail.askBtn')}
-                            </Button>
-                          )}
-                        </div>
-                      </form>
-                    </div>
-                  })()}
                 </> : null}
               </div>
             )}
@@ -1088,7 +730,7 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
             )}
             <div className="ca-jd-diligence-actions">
               {onStartSession && (
-                <Button variant="primary" size="sm" onClick={() => launchDshSession(diligencePrompt)}>
+                <Button variant="primary" size="sm" onClick={() => launchDshSession(inSidebar ? { prompt: diligencePrompt, job } : diligencePrompt)}>
                   {t('jobDetail.openDshDiligence')}
                 </Button>
               )}
@@ -1162,6 +804,25 @@ export function AnnotatedJd({ job, state, tailoredResumes, busy, act, dismiss, o
           }
           return <p key={idx} className="ca-jd-p">{renderSegments(block.segments)}</p>
         })}
+        {selectionQuote && onQuoteJd && (
+          <button
+            type="button"
+            className="ca-jd-quote-pill"
+            style={{ left: selectionQuote.left, top: selectionQuote.top, transform: 'translateX(-50%)' }}
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => {
+              const quoteText = selectionQuote.text
+              setSelectionQuote(null)
+              try { window.getSelection()?.removeAllRanges?.() } catch {}
+              onQuoteJd(quoteText)
+            }}
+          >
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3.5 6.5h3.2v3.2H4.2c-.4 0-.7-.3-.7-.7V6.5Zm0 0c0-1.9 1-3.1 2.8-3.6M9.3 6.5h3.2v3.2H10c-.4 0-.7-.3-.7-.7V6.5Zm0 0c0-1.9 1-3.1 2.8-3.6" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>{t('workbench.quoteSelectionBtn')}</span>
+          </button>
+        )}
       </div>
     </section>
   </div>

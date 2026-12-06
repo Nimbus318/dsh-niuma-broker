@@ -218,15 +218,18 @@ test('supports expanded Chinese big-tech boards (Alibaba, Aliyun, Baidu, Xiaohon
   const res = await collectOpportunities(expanded, {
     now,
     keywords: ['AI'],
-    fetchImpl: async url => {
+    fetchImpl: async (url, opts) => {
       if (url.includes('/off-campus/position-list')) {
         return new Response('<html></html>', { status: 200, headers: { 'set-cookie': 'XSRF-TOKEN=xsrf-tok; Path=/' } });
       }
-      if (url.includes('talent-holding.alibaba.com/position/search')) {
-        return json({ content: { datas: [{ id: 10005264, name: 'AI 系统专家', workLocations: ['杭州'], department: '基础架构', description: '负责 AI 平台', requirement: '熟悉 Go' }] } });
-      }
-      if (url.includes('careers.aliyun.com/position/search')) {
-        return json({ content: { datas: [{ id: 10009999, name: '阿里云 AI Agent 专家', workLocations: ['北京'], description: '负责百炼平台', requirement: '3年以上' }] } });
+      if (url.includes('talent.alibaba.com/position/search')) {
+        const body = JSON.parse(opts.body);
+        if (body.circleCodes?.includes('60000')) {
+          return json({ content: { datas: [{ id: 10005264, name: 'AI 系统专家', workLocations: ['杭州'], department: '基础架构', description: '负责 AI 平台', requirement: '熟悉 Go' }] } });
+        }
+        if (body.circleCodes?.includes('60002')) {
+          return json({ content: { datas: [{ id: 10009999, name: '阿里云 AI Agent 专家', workLocations: ['北京'], description: '负责百炼平台', requirement: '3年以上' }] } });
+        }
       }
       if (url.includes('talent.baidu.com/httservice/getPostListNew')) {
         return json({ status: 'ok', data: { list: [{ postId: '70a4972a-3131-41b6-9fb5-b7a989948823', name: '文心大模型推理工程师', workPlace: '北京市', bgShortName: 'TPG', workContent: '负责推理优化', serviceCondition: '熟悉 CUDA' }] } });
@@ -264,6 +267,21 @@ test('supports expanded Chinese big-tech boards (Alibaba, Aliyun, Baidu, Xiaohon
   for (const job of res.opportunities) {
     assert.equal(prepareApplicationHandoff(job, { material: 'v1' }).url, job.url);
   }
+  const legacyAliyun = {
+    ...res.opportunities.find(o => o.sourceId === 'alibaba:aliyun'),
+    url: 'https://careers.aliyun.com/off-campus/position-detail?positionId=10009999',
+  };
+  assert.equal(
+    prepareApplicationHandoff(legacyAliyun, { material: 'v1' }).url,
+    'https://talent.alibaba.com/off-campus/position-detail?positionId=10009999',
+  );
+  assert.throws(
+    () => prepareApplicationHandoff({
+      ...legacyAliyun,
+      url: 'https://evil.example/off-campus/position-detail?positionId=10009999',
+    }, { material: 'v1' }),
+    /Invalid public board opportunity/,
+  );
 });
 
 test('mihoyo enriches beyond the first 12 postings, skips already-cached IDs, and supports on-demand JD detail hydration', async () => {
@@ -335,7 +353,7 @@ test('Chinese boards do not fall back to empty-keyword full-site dumps when keyw
       seenQueries.push(['feishu', JSON.parse(opts.body).keyword]);
       return json({ code: 0, data: { job_post_list: [] } });
     }
-    if (url.includes('talent-holding.alibaba.com/position/search')) {
+    if (url.includes('talent.alibaba.com/position/search')) {
       seenQueries.push(['alibaba', JSON.parse(opts.body).key]);
       return json({ content: { datas: [] } });
     }

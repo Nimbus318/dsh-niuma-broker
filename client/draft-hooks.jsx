@@ -1,31 +1,23 @@
 import React from 'react'
 import {
   clearDraft,
-  consumeComposerPendingFilter,
   consumeResumeChatPendingEffects,
-  getComposerState,
   getDraft,
   getDraftSources,
   getResumeChatState,
   hasAnyResumeChatStreaming,
-  hasRunningComposer,
   invalidateDraftsBySource,
   migrateResumeChatScope,
   registerResumeChatCallbacks,
   resetResumeChatStore,
-  runComposerTask,
   setDraft,
   setResumeChatState,
   sourceMatchesForgotten,
   startResumeChatStream,
-  stopComposerTask,
   stopResumeChatStream,
-  subscribeComposer,
   subscribeDraft,
   subscribeResumeChat,
   subscribeResumeChatStreaming,
-  subscribeRunningComposers,
-  updateComposerStore,
 } from './draft-store.js'
 
 export function usePersistedDraft(key, initialValue = '') {
@@ -60,24 +52,6 @@ export function usePersistedDraft(key, initialValue = '') {
   return [key ? storedValue : localValue, setValue, clearValue]
 }
 
-export function useComposerStore(scopeKey) {
-  const state = React.useSyncExternalStore(
-    React.useCallback(listener => subscribeComposer(scopeKey, listener), [scopeKey]),
-    () => getComposerState(scopeKey),
-    () => getComposerState(scopeKey),
-  )
-  const update = React.useCallback(patchOrFn => updateComposerStore(scopeKey, patchOrFn), [scopeKey])
-  return [state, update]
-}
-
-export function useHasRunningComposer(scopeKey = '') {
-  return React.useSyncExternalStore(
-    subscribeRunningComposers,
-    () => hasRunningComposer(scopeKey),
-    () => false,
-  )
-}
-
 export function useResumeChatStore(resumeId = 'default') {
   return React.useSyncExternalStore(
     React.useCallback(listener => subscribeResumeChat(resumeId, listener), [resumeId]),
@@ -95,7 +69,6 @@ export function useHasResumeChatStreaming() {
 }
 
 export {
-  consumeComposerPendingFilter,
   consumeResumeChatPendingEffects,
   getDraft,
   getDraftSources,
@@ -103,11 +76,8 @@ export {
   migrateResumeChatScope,
   registerResumeChatCallbacks,
   resetResumeChatStore,
-  runComposerTask,
   setResumeChatState,
   sourceMatchesForgotten,
   startResumeChatStream,
-  stopComposerTask,
   stopResumeChatStream,
-  updateComposerStore,
 }

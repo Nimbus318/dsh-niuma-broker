@@ -135,7 +135,7 @@ const editorStyles = `
 .ca-local-rich-content [data-resume-whitespace='preserve'] { white-space: pre-wrap; }
 .ca-local-rich-content .selectedCell { background: var(--ca-hover, #f5f6f8); }
 .ca-local-rich-content :is(td, th) { min-width: 2.5em; padding: 3px 8px; border: 0.5px solid var(--ca-line, #d8dce3); }
-.ca-local-rich-source { padding: 18px 28px 128px; }
+.ca-local-rich-source { position: relative; padding: 18px 28px 128px; }
 .ca-local-rich-source textarea {
   box-sizing: border-box;
   width: 100%;
@@ -166,19 +166,39 @@ const editorStyles = `
 }
 `
 
+function EditorQuotePill({ label, style, onQuote }) {
+  return (
+    <button
+      type="button"
+      className="ca-paper-quote-pill"
+      style={style}
+      onMouseDown={event => event.preventDefault()}
+      onClick={onQuote}
+    >
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M3.5 6.5h3.2v3.2H4.2c-.4 0-.7-.3-.7-.7V6.5Zm0 0c0-1.9 1-3.1 2.8-3.6M9.3 6.5h3.2v3.2H10c-.4 0-.7-.3-.7-.7V6.5Zm0 0c0-1.9 1-3.1 2.8-3.6" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      <span>{label}</span>
+    </button>
+  )
+}
+
 function RichEditor({
   text, onChange, disabled, ariaLabel, onEditorReady, showToolbar,
-  playing, toolbarMeta, onSaveShortcut, onUserInteract, highlightLine,
+  playing, toolbarMeta, onSaveShortcut, onUserInteract, highlightLine, onQuoteSelection = null,
 }) {
   const mount = useRef(null)
   const scrollBox = useRef(null)
   const editor = useRef(null)
   const source = useRef(text)
   const composing = useRef(false)
+  const onQuoteRef = useRef(onQuoteSelection)
+  onQuoteRef.current = onQuoteSelection
   const current = useRef({ text, onChange, disabled, ariaLabel, onSaveShortcut, onUserInteract })
   const [active, setActive] = useState({})
   const [history, setHistory] = useState({ undo: false, redo: false })
   const [jumpBox, setJumpBox] = useState(null)
+  const [selectionQuote, setSelectionQuote] = useState(null)
   current.current = { text, onChange, disabled, ariaLabel, onSaveShortcut, onUserInteract }
 
   useLayoutEffect(() => {
@@ -205,6 +225,38 @@ function RichEditor({
       onSelectionUpdate: syncState,
     })
     const dom = instance.view.dom
+    const syncSelectionQuote = () => {
+      if (typeof onQuoteRef.current !== 'function') {
+        setSelectionQuote(null)
+        return
+      }
+      const sel = typeof window !== 'undefined' ? window.getSelection?.() : null
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        setSelectionQuote(null)
+        return
+      }
+      if (!dom.contains(sel.anchorNode) || !dom.contains(sel.focusNode)) {
+        setSelectionQuote(null)
+        return
+      }
+      const raw = String(sel.toString() || '').replace(/\s+/gu, ' ').trim()
+      if (raw.length < 2) {
+        setSelectionQuote(null)
+        return
+      }
+      const range = sel.getRangeAt(0)
+      const rect = range.getBoundingClientRect()
+      const host = scrollBox.current?.getBoundingClientRect?.()
+      if (!rect || !host || (!rect.width && !rect.height)) {
+        setSelectionQuote(null)
+        return
+      }
+      const x = Math.max(64, Math.min(Math.max(64, host.width - 64), (rect.left - host.left) + rect.width / 2))
+      const relTop = rect.top - host.top
+      const y = relTop < 42 ? Math.max(6, (rect.bottom - host.top) + 6) : Math.max(6, relTop - 36)
+      setSelectionQuote({ text: raw.slice(0, 600), left: x, top: y })
+    }
+    const dismissSelectionQuote = () => setSelectionQuote(null)
     const onCompStart = () => { composing.current = true; current.current.onUserInteract?.() }
     const onCompEnd = () => { composing.current = false }
     const onKeyDown = event => {
@@ -215,11 +267,17 @@ function RichEditor({
       }
       if (!event.metaKey && !event.ctrlKey && !event.altKey) current.current.onUserInteract?.()
     }
-    const onPointerDown = () => current.current.onUserInteract?.()
+    const onPointerDown = () => {
+      dismissSelectionQuote()
+      current.current.onUserInteract?.()
+    }
     dom.addEventListener('compositionstart', onCompStart)
     dom.addEventListener('compositionend', onCompEnd)
     dom.addEventListener('keydown', onKeyDown)
     dom.addEventListener('pointerdown', onPointerDown)
+    dom.addEventListener('mouseup', syncSelectionQuote)
+    dom.addEventListener('keyup', syncSelectionQuote)
+    dom.addEventListener('blur', dismissSelectionQuote)
     editor.current = instance
     source.current = input.text
     syncState({ editor: instance })
@@ -228,6 +286,9 @@ function RichEditor({
       dom.removeEventListener('compositionend', onCompEnd)
       dom.removeEventListener('keydown', onKeyDown)
       dom.removeEventListener('pointerdown', onPointerDown)
+      dom.removeEventListener('mouseup', syncSelectionQuote)
+      dom.removeEventListener('keyup', syncSelectionQuote)
+      dom.removeEventListener('blur', dismissSelectionQuote)
       editor.current = null
       instance.destroy()
     }
@@ -237,9 +298,13 @@ function RichEditor({
     const instance = editor.current
     if (!instance) return
     if (source.current !== text && !composing.current) {
+      const normPrev = normalizeCjkBoldMarkdown(source.current)
+      const normNext = normalizeCjkBoldMarkdown(text)
       source.current = text
-      instance.commands.setContent(normalizeCjkBoldMarkdown(text), { contentType: 'markdown', emitUpdate: false })
-      setHistory({ undo: instance.can().undo(), redo: instance.can().redo() })
+      if (normPrev !== normNext) {
+        instance.commands.setContent(normNext, { contentType: 'markdown', emitUpdate: false })
+        setHistory({ undo: instance.can().undo(), redo: instance.can().redo() })
+      }
     }
     if (instance.isEditable === disabled) instance.setEditable(!disabled, false)
     instance.view.dom.setAttribute('aria-label', ariaLabel)
@@ -336,23 +401,62 @@ function RichEditor({
       {jumpBox && <div key={jumpBox.key} className="ca-editor-jump-pulse" aria-hidden="true"
         style={{ left: jumpBox.left, top: jumpBox.top, width: jumpBox.width, height: jumpBox.height }} />}
       <div ref={mount} />
+      {selectionQuote && onQuoteSelection && (
+        <EditorQuotePill
+          label={t('workbench.quoteSelectionBtn')}
+          style={{ left: selectionQuote.left, top: selectionQuote.top, transform: 'translateX(-50%)' }}
+          onQuote={() => {
+            const quoteText = selectionQuote.text
+            setSelectionQuote(null)
+            try { window.getSelection()?.removeAllRanges?.() } catch {}
+            onQuoteSelection(quoteText)
+          }}
+        />
+      )}
     </div>
   </div>
 }
 
 export function LocalRichEditor({
   text = '', onChange, disabled = false, ariaLabel, onEditorReady, showToolbar = true,
-  playing = false, toolbarMeta = null, onSaveShortcut, onUserInteract, highlightLine = null,
+  playing = false, toolbarMeta = null, onSaveShortcut, onUserInteract, highlightLine = null, onQuoteSelection = null,
 }) {
   const { t } = useI18n()
   const resolvedAria = ariaLabel || t('editor.ariaLabel')
   const editSource = useMemo(() => requiresMarkdownSource(text), [text])
+  const [sourceQuote, setSourceQuote] = useState('')
+  const syncTextareaQuote = event => {
+    if (typeof onQuoteSelection !== 'function') {
+      if (sourceQuote) setSourceQuote('')
+      return
+    }
+    const el = event?.currentTarget
+    const start = el?.selectionStart ?? 0
+    const end = el?.selectionEnd ?? 0
+    const raw = end > start ? String(el.value.slice(start, end) || '').replace(/\s+/gu, ' ').trim() : ''
+    setSourceQuote(raw.length >= 2 ? raw.slice(0, 600) : '')
+  }
   return <>
     <style>{editorStyles + directionStyles}</style>
     {editSource
       ? <div className="ca-local-rich-editor ca-local-rich-source" data-playing={playing || undefined}>
         <small>{t('editor.markdownSourceHint')}</small>
+        {sourceQuote && typeof onQuoteSelection === 'function' && (
+          <EditorQuotePill
+            label={t('workbench.quoteSelectionBtn')}
+            style={{ top: 12, right: 28 }}
+            onQuote={() => {
+              const quoteText = sourceQuote
+              setSourceQuote('')
+              onQuoteSelection(quoteText)
+            }}
+          />
+        )}
         <textarea rows={14} value={text} onChange={event => onChange?.(event.target.value)}
+          onMouseDown={() => setSourceQuote('')}
+          onMouseUp={syncTextareaQuote}
+          onKeyUp={syncTextareaQuote}
+          onBlur={() => setSourceQuote('')}
           onKeyDown={event => {
             if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
               event.preventDefault()
@@ -363,7 +467,7 @@ export function LocalRichEditor({
       </div>
       : <RichEditor {...{
         text, onChange, disabled, ariaLabel: resolvedAria, onEditorReady, showToolbar,
-        playing, toolbarMeta, onSaveShortcut, onUserInteract, highlightLine,
+        playing, toolbarMeta, onSaveShortcut, onUserInteract, highlightLine, onQuoteSelection,
       }} />}
   </>
 }

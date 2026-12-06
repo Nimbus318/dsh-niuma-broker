@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { mutateProfileDiskState, readProfileDiskState } from '../src/profile-store.mjs'
 import {
   buildMissingJdMatch,
   buildPatrolSearchProfile,
@@ -1562,25 +1563,23 @@ test('GET /state never triggers background triage, while board patrol & manual t
   await action({ action: 'resume-review', id: masterImp.id, decision: 'approve' })
   // Seed a manual job + an unreviewed fresh one-off board job while sendToModel is FALSE -> 0 background calls!
   await action({ action: 'job-add', job: { company: '旧公司', title: 'AI Infra 平台架构', location: '上海', jd: '负责 AI Infra 架构设计。' } })
-  const fs = await import('node:fs/promises')
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
-  const ctrl = JSON.parse(await fs.readFile(controlPath, 'utf8'))
-  ctrl.watch.nextRun = new Date(Date.now() + 8 * 3600_000).toISOString()
-  ctrl.opportunities.push({
-    id: 'oneoff:fresh-901',
-    externalId: '901',
-    provider: 'greenhouse',
-    sourceId: 'greenhouse:acme',
-    company: 'MockAcme',
-    title: '算力平台专家',
-    location: '上海',
-    jd: previewJd,
-    jdPreview: true,
-    oneOff: true,
-    firstSeenAt: '2026-11-22T01:00:00.000Z',
-    verifiedAt: '2026-11-22T01:00:00.000Z',
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.watch.nextRun = new Date(Date.now() + 8 * 3600_000).toISOString()
+    ctrl.opportunities.push({
+      id: 'oneoff:fresh-901',
+      externalId: '901',
+      provider: 'greenhouse',
+      sourceId: 'greenhouse:acme',
+      company: 'MockAcme',
+      title: '算力平台专家',
+      location: '上海',
+      jd: previewJd,
+      jdPreview: true,
+      oneOff: true,
+      firstSeenAt: '2026-11-22T01:00:00.000Z',
+      verifiedAt: '2026-11-22T01:00:00.000Z',
+    })
   })
-  await fs.writeFile(controlPath, JSON.stringify(ctrl, null, 2))
   await dispose()
   await apply(ctx)
 
@@ -1628,11 +1627,11 @@ test('GET /state never triggers background triage, while board patrol & manual t
   // Updating JD content invalidates jobFingerprint cleanly and re-evaluates that single opened role once after hydration
   returnRevised901 = true
   await dispose()
-  const ctrlUpdated = JSON.parse(await fs.readFile(controlPath, 'utf8'))
-  const row901 = ctrlUpdated.opportunities.find(o => o.id === 'oneoff:fresh-901')
-  row901.jd = ''
-  row901.jdPreview = true
-  await fs.writeFile(controlPath, JSON.stringify(ctrlUpdated, null, 2))
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrlUpdated => {
+    const row901 = ctrlUpdated.opportunities.find(o => o.id === 'oneoff:fresh-901')
+    row901.jd = ''
+    row901.jdPreview = true
+  })
   await apply(ctx)
   const reevalRes = await action({ action: 'fetch-job-jd', id: 'oneoff:fresh-901' })
   assert.equal(reevalRes.fetched, true)
@@ -1742,32 +1741,33 @@ test('61 open jobs: GET /state makes zero calls, patrol caps at 20/round, explic
   })
   await dispose()
 
-  const fs = await import('node:fs/promises')
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
-  const ctrl = JSON.parse(await fs.readFile(controlPath, 'utf8'))
-  ctrl.watch.nextRun = new Date(Date.now() + 8 * 3600_000).toISOString()
-  ctrl.opportunities = Array.from({ length: 61 }, (_, i) => ({
-    id: `board:q-${i}`,
-    provider: 'greenhouse',
-    sourceId: 'greenhouse:acme',
-    company: '星火实验室',
-    title: 'AI Infra 平台工程师',
-    location: '上海',
-    jd: '负责千卡 GPU 算力调度与实时推理平台研发，优化分布式集群可靠性与容器冷启动性能。',
-    oneOff: true,
-    firstSeenAt: '2026-11-22T01:00:00.000Z',
-    verifiedAt: '2026-11-22T01:00:00.000Z',
-  }))
-  const withNotes = ctrl.opportunities.at(-1)
-  withNotes.verifiedAt = '2026-11-20T01:00:00.000Z'
-  const historyOnly = { ...withNotes, id: 'board:history', oneOff: false, sourceId: 'greenhouse:inactive' }
-  ctrl.opportunities.push(historyOnly)
-  ctrl.interviewNotes = [
-    { id: 'round-1', opportunityId: withNotes.id },
-    { id: 'round-2', opportunityId: withNotes.id },
-    { id: 'history-note', opportunityId: historyOnly.id },
-  ]
-  await fs.writeFile(controlPath, JSON.stringify(ctrl, null, 2))
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.watch.nextRun = new Date(Date.now() + 8 * 3600_000).toISOString()
+    ctrl.opportunities = Array.from({ length: 61 }, (_, i) => ({
+      id: `board:q-${i}`,
+      provider: 'greenhouse',
+      sourceId: 'greenhouse:acme',
+      company: '星火实验室',
+      title: 'AI Infra 平台工程师',
+      location: '上海',
+      jd: '负责千卡 GPU 算力调度与实时推理平台研发，优化分布式集群可靠性与容器冷启动性能。',
+      oneOff: true,
+      firstSeenAt: '2026-11-22T01:00:00.000Z',
+      verifiedAt: '2026-11-22T01:00:00.000Z',
+    }))
+    const withNotes = ctrl.opportunities.at(-1)
+    withNotes.verifiedAt = '2026-11-20T01:00:00.000Z'
+    const historyOnly = { ...withNotes, id: 'board:history', oneOff: false, sourceId: 'greenhouse:inactive' }
+    ctrl.opportunities.push(historyOnly)
+    ctrl.interviewNotes = [
+      { id: 'round-1', opportunityId: withNotes.id },
+      { id: 'round-2', opportunityId: withNotes.id },
+      { id: 'history-note', opportunityId: historyOnly.id },
+    ]
+  })
+  const seededDisk = await readProfileDiskState(join(dir, 'career-broker'))
+  const withNotes = seededDisk.opportunities.at(-2)
+  const historyOnly = seededDisk.opportunities.at(-1)
   await apply(ctx)
 
   // Multiple GET /state polls must make 0 LLM calls and leave watch.lastRun null
@@ -1789,7 +1789,7 @@ test('61 open jobs: GET /state makes zero calls, patrol caps at 20/round, explic
   assert.equal(wireBatches.length, 0, 'Board patrol must NOT auto-trigger AI job matching')
 
   await action({ action: 'triage-jobs', limit: 20 })
-  const midDisk = JSON.parse(await fs.readFile(controlPath, 'utf8'))
+  const midDisk = await readProfileDiskState(join(dir, 'career-broker'))
   assert.equal(wireBatches.flat().length, 20, 'Manual batch #1 sends at most 20 jobs')
   assert.equal(midDisk.triageMeta.autoKey, '', 'Failed triage batch must NOT lock autoKey')
   assert.ok(midDisk.triageMeta.lastFailure?.failedBatches >= 1)
@@ -2219,52 +2219,50 @@ test('A1 e2e: 4 sample types hydrate before scoring, withhold confident AI score
 
   // Inject Sample 1 (complete), Sample 3 (hydratable preview), Sample 4 (hydration-failed empty board row)
   await dispose()
-  const fs = await import('node:fs/promises')
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
-  const ctrl = JSON.parse(await fs.readFile(controlPath, 'utf8'))
-  ctrl.opportunities.push(
-    {
-      id: 'oneoff:complete-901',
-      externalId: '901',
-      provider: 'greenhouse',
-      sourceId: 'greenhouse:acme',
-      company: 'MockAcme',
-      title: 'GPU 平台工程师',
-      location: '上海',
-      jd: '负责千卡 GPU 计算平台、容器调度系统与分布式训练网络优化。',
-      oneOff: true,
-      firstSeenAt: '2026-11-24T01:00:00.000Z',
-      verifiedAt: '2026-11-24T01:00:00.000Z',
-    },
-    {
-      id: 'oneoff:hydratable-902',
-      externalId: '902',
-      provider: 'greenhouse',
-      sourceId: 'greenhouse:acme',
-      company: 'MockAcme',
-      title: '推理平台工程师',
-      location: '上海',
-      jd: '列表摘要',
-      jdPreview: true,
-      oneOff: true,
-      firstSeenAt: '2026-11-24T01:00:00.000Z',
-      verifiedAt: '2026-11-24T01:00:00.000Z',
-    },
-    {
-      id: 'oneoff:failed-904',
-      externalId: '904',
-      provider: 'greenhouse',
-      sourceId: 'greenhouse:acme',
-      company: 'MockAcme',
-      title: '集群研发专家',
-      location: '上海',
-      jd: '',
-      oneOff: true,
-      firstSeenAt: '2026-11-24T01:00:00.000Z',
-      verifiedAt: '2026-11-24T01:00:00.000Z',
-    },
-  )
-  await fs.writeFile(controlPath, JSON.stringify(ctrl, null, 2))
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.opportunities.push(
+      {
+        id: 'oneoff:complete-901',
+        externalId: '901',
+        provider: 'greenhouse',
+        sourceId: 'greenhouse:acme',
+        company: 'MockAcme',
+        title: 'GPU 平台工程师',
+        location: '上海',
+        jd: '负责千卡 GPU 计算平台、容器调度系统与分布式训练网络优化。',
+        oneOff: true,
+        firstSeenAt: '2026-11-24T01:00:00.000Z',
+        verifiedAt: '2026-11-24T01:00:00.000Z',
+      },
+      {
+        id: 'oneoff:hydratable-902',
+        externalId: '902',
+        provider: 'greenhouse',
+        sourceId: 'greenhouse:acme',
+        company: 'MockAcme',
+        title: '推理平台工程师',
+        location: '上海',
+        jd: '列表摘要',
+        jdPreview: true,
+        oneOff: true,
+        firstSeenAt: '2026-11-24T01:00:00.000Z',
+        verifiedAt: '2026-11-24T01:00:00.000Z',
+      },
+      {
+        id: 'oneoff:failed-904',
+        externalId: '904',
+        provider: 'greenhouse',
+        sourceId: 'greenhouse:acme',
+        company: 'MockAcme',
+        title: '集群研发专家',
+        location: '上海',
+        jd: '',
+        oneOff: true,
+        firstSeenAt: '2026-11-24T01:00:00.000Z',
+        verifiedAt: '2026-11-24T01:00:00.000Z',
+      },
+    )
+  })
   await apply({
     profileContext: { dir },
     connection: harness.connection,
@@ -2497,44 +2495,42 @@ test('legacy profile upgrade replaces stale LLM scores on incomplete JDs and re-
     oneOff: true,
   }
 
-  const fs = await import('node:fs/promises')
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
-  const ctrl = JSON.parse(await fs.readFile(controlPath, 'utf8'))
-  ctrl.opportunities.push(legacyFull, legacyEmptyGh, legacyEmptyFeishu)
-  ctrl.jobMatches = {
-    [legacyFull.id]: {
-      opportunityId: legacyFull.id,
-      score: 90,
-      tier: 'top',
-      roleQuote: legacyFull.jd.slice(0, 24),
-      reason: '旧版已评完整岗位',
-      mode: 'llm',
-      locale: 'zh',
-      fingerprint: hostFpUp,
-      jobFingerprint: jobContentFingerprint(legacyFull),
-    },
-    [legacyEmptyGh.id]: {
-      opportunityId: legacyEmptyGh.id,
-      score: 90,
-      tier: 'top',
-      reason: '旧版仅标题打分',
-      mode: 'llm',
-      locale: 'zh',
-      fingerprint: hostFpUp,
-      jobFingerprint: jobContentFingerprint(legacyEmptyGh),
-    },
-    [legacyEmptyFeishu.id]: {
-      opportunityId: legacyEmptyFeishu.id,
-      score: 90,
-      tier: 'top',
-      reason: '旧版飞书空正文打分',
-      mode: 'llm',
-      locale: 'zh',
-      fingerprint: hostFpUp,
-      jobFingerprint: jobContentFingerprint(legacyEmptyFeishu),
-    },
-  }
-  await fs.writeFile(controlPath, JSON.stringify(ctrl, null, 2))
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.opportunities.push(legacyFull, legacyEmptyGh, legacyEmptyFeishu)
+    ctrl.jobMatches = {
+      [legacyFull.id]: {
+        opportunityId: legacyFull.id,
+        score: 90,
+        tier: 'top',
+        roleQuote: legacyFull.jd.slice(0, 24),
+        reason: '旧版已评完整岗位',
+        mode: 'llm',
+        locale: 'zh',
+        fingerprint: hostFpUp,
+        jobFingerprint: jobContentFingerprint(legacyFull),
+      },
+      [legacyEmptyGh.id]: {
+        opportunityId: legacyEmptyGh.id,
+        score: 90,
+        tier: 'top',
+        reason: '旧版仅标题打分',
+        mode: 'llm',
+        locale: 'zh',
+        fingerprint: hostFpUp,
+        jobFingerprint: jobContentFingerprint(legacyEmptyGh),
+      },
+      [legacyEmptyFeishu.id]: {
+        opportunityId: legacyEmptyFeishu.id,
+        score: 90,
+        tier: 'top',
+        reason: '旧版飞书空正文打分',
+        mode: 'llm',
+        locale: 'zh',
+        fingerprint: hostFpUp,
+        jobFingerprint: jobContentFingerprint(legacyEmptyFeishu),
+      },
+    }
+  })
   await apply(ctx)
   t.after(async () => { if (typeof dispose === 'function') await dispose() })
 
@@ -2632,38 +2628,36 @@ test('incomplete jobs from non-detail adapters do not consume batch triage quota
   })
   await dispose()
 
-  const fs = await import('node:fs/promises')
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
-  const ctrl = JSON.parse(await fs.readFile(controlPath, 'utf8'))
-  for (let i = 0; i < 30; i += 1) {
-    ctrl.opportunities.push({
-      id: `feishu:acme:no-jd-${i}`,
-      externalId: `no-jd-${i}`,
-      provider: 'feishu',
-      sourceId: 'feishu:acme',
-      company: 'FeishuCo',
-      title: 'AI Infra 平台研发工程师',
-      location: '上海',
-      jd: '',
-      firstSeenAt: `2026-11-24T01:${String(i).padStart(2, '0')}:00.000Z`,
-      verifiedAt: `2026-11-24T01:${String(i).padStart(2, '0')}:00.000Z`,
-    })
-  }
-  for (let i = 0; i < 25; i += 1) {
-    ctrl.opportunities.push({
-      id: `greenhouse:acme:full-${i}`,
-      externalId: `full-${i}`,
-      provider: 'greenhouse',
-      sourceId: 'greenhouse:acme',
-      company: 'GhCo',
-      title: 'AI Infra 平台研发工程师',
-      location: '上海',
-      jd: '负责 GPU 调度平台研发与集群稳定性建设。',
-      firstSeenAt: `2026-11-23T01:${String(i).padStart(2, '0')}:00.000Z`,
-      verifiedAt: `2026-11-23T01:${String(i).padStart(2, '0')}:00.000Z`,
-    })
-  }
-  await fs.writeFile(controlPath, JSON.stringify(ctrl, null, 2))
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    for (let i = 0; i < 30; i += 1) {
+      ctrl.opportunities.push({
+        id: `feishu:acme:no-jd-${i}`,
+        externalId: `no-jd-${i}`,
+        provider: 'feishu',
+        sourceId: 'feishu:acme',
+        company: 'FeishuCo',
+        title: 'AI Infra 平台研发工程师',
+        location: '上海',
+        jd: '',
+        firstSeenAt: `2026-11-24T01:${String(i).padStart(2, '0')}:00.000Z`,
+        verifiedAt: `2026-11-24T01:${String(i).padStart(2, '0')}:00.000Z`,
+      })
+    }
+    for (let i = 0; i < 25; i += 1) {
+      ctrl.opportunities.push({
+        id: `greenhouse:acme:full-${i}`,
+        externalId: `full-${i}`,
+        provider: 'greenhouse',
+        sourceId: 'greenhouse:acme',
+        company: 'GhCo',
+        title: 'AI Infra 平台研发工程师',
+        location: '上海',
+        jd: '负责 GPU 调度平台研发与集群稳定性建设。',
+        firstSeenAt: `2026-11-23T01:${String(i).padStart(2, '0')}:00.000Z`,
+        verifiedAt: `2026-11-23T01:${String(i).padStart(2, '0')}:00.000Z`,
+      })
+    }
+  })
 
   await apply({
     profileContext: { dir },
@@ -2787,19 +2781,19 @@ test('disposed or paused triage stops waiting on hung hydration without overwrit
   })
   await dispose1()
 
-  const ctrl1 = JSON.parse(await fs.readFile(controlPath, 'utf8'))
-  ctrl1.opportunities.push({
-    id: 'oneoff:hang-801',
-    externalId: '801',
-    provider: 'greenhouse',
-    sourceId: 'greenhouse:acme',
-    company: 'MockAcme',
-    title: 'AI Infra 研发',
-    location: '上海',
-    jd: '',
-    oneOff: true,
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl1 => {
+    ctrl1.opportunities.push({
+      id: 'oneoff:hang-801',
+      externalId: '801',
+      provider: 'greenhouse',
+      sourceId: 'greenhouse:acme',
+      company: 'MockAcme',
+      title: 'AI Infra 研发',
+      location: '上海',
+      jd: '',
+      oneOff: true,
+    })
   })
-  await fs.writeFile(controlPath, JSON.stringify(ctrl1, null, 2))
 
   const h1b = createFetchHarness()
   let dispose1b
@@ -2822,7 +2816,7 @@ test('disposed or paused triage stops waiting on hung hydration without overwrit
 
   gate.resolve()
   await new Promise(r => setTimeout(r, 50))
-  const diskAfterResolve = JSON.parse(await fs.readFile(controlPath, 'utf8'))
+  const diskAfterResolve = await readProfileDiskState(join(dir, 'career-broker'))
   assert.equal(diskAfterResolve.config.goal, '新目标不能被覆盖', 'Stale disposed host must never overwrite newer host config')
   assert.equal(diskAfterResolve.opportunities.find(o => o.id === 'oneoff:hang-801')?.jd || '', '')
 
@@ -2842,7 +2836,7 @@ test('disposed or paused triage stops waiting on hung hydration without overwrit
 
   gate.resolve()
   await new Promise(r => setTimeout(r, 50))
-  const diskAfterPause = JSON.parse(await fs.readFile(controlPath, 'utf8'))
+  const diskAfterPause = await readProfileDiskState(join(dir, 'career-broker'))
   assert.equal(diskAfterPause.opportunities.find(o => o.id === 'oneoff:hang-801')?.jd || '', '', 'Aborted hydration with no active caller must not write JD')
 
   // (c) Concurrent fetch-job-jd shares the single in-flight upstream fetch and persists JD even after triage aborts
@@ -2869,15 +2863,13 @@ test('disposed or paused triage stops waiting on hung hydration without overwrit
   assert.equal(detailRes.status, 200)
   assert.equal(detailRes.json.result.fetched, true)
   assert.ok(detailRes.json.result.jd.includes('共享请求完整 JD'))
-  const diskAfterShared = JSON.parse(await fs.readFile(controlPath, 'utf8'))
+  const diskAfterShared = await readProfileDiskState(join(dir, 'career-broker'))
   assert.ok(diskAfterShared.opportunities.find(o => o.id === 'oneoff:hang-801')?.jd.includes('共享请求完整 JD'))
 })
 
 test('mihoyo jobSummary preview stays missing_jd across summary-only detail until real description arrives', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'career-mihoyo-preview-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
-  const fs = await import('node:fs/promises')
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
 
   const originalFetch = globalThis.fetch
   t.after(() => { globalThis.fetch = originalFetch })
@@ -2990,9 +2982,9 @@ test('mihoyo jobSummary preview stays missing_jd across summary-only detail unti
   })
   await dispose0()
 
-  const ctrl = JSON.parse(await fs.readFile(controlPath, 'utf8'))
-  ctrl.opportunities.push(summaryOpp)
-  await fs.writeFile(controlPath, JSON.stringify(ctrl, null, 2))
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.opportunities.push(summaryOpp)
+  })
 
   const harness = createFetchHarness()
   let dispose
@@ -3043,8 +3035,6 @@ test('greenhouse empty HTML detail normalizes to blank string and stays missing_
 
   const dir = await mkdtemp(join(tmpdir(), 'career-gh-blank-html-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
-  const fs = await import('node:fs/promises')
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
   const originalFetch = globalThis.fetch
   t.after(() => { globalThis.fetch = originalFetch })
 
@@ -3095,20 +3085,20 @@ test('greenhouse empty HTML detail normalizes to blank string and stays missing_
   })
   await dispose0()
 
-  const ctrl = JSON.parse(await fs.readFile(controlPath, 'utf8'))
-  ctrl.opportunities.push({
-    id: 'greenhouse:acme:901',
-    externalId: '901',
-    provider: 'greenhouse',
-    sourceId: 'greenhouse:acme',
-    company: 'GhCo',
-    title: 'AI Infra Engineer',
-    location: 'Shanghai',
-    jd: '',
-    firstSeenAt: '2026-11-24T01:00:00.000Z',
-    verifiedAt: '2026-11-24T01:00:00.000Z',
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.opportunities.push({
+      id: 'greenhouse:acme:901',
+      externalId: '901',
+      provider: 'greenhouse',
+      sourceId: 'greenhouse:acme',
+      company: 'GhCo',
+      title: 'AI Infra Engineer',
+      location: 'Shanghai',
+      jd: '',
+      firstSeenAt: '2026-11-24T01:00:00.000Z',
+      verifiedAt: '2026-11-24T01:00:00.000Z',
+    })
   })
-  await fs.writeFile(controlPath, JSON.stringify(ctrl, null, 2))
 
   const harness = createFetchHarness()
   let dispose
@@ -3128,8 +3118,6 @@ test('greenhouse empty HTML detail normalizes to blank string and stays missing_
 test('legacy mihoyo jobSummary record upgrades to jdPreview on refresh while legacy full JD keeps score', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'career-mihoyo-legacy-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
-  const fs = await import('node:fs/promises')
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
   const originalFetch = globalThis.fetch
   t.after(() => { globalThis.fetch = originalFetch })
 
@@ -3258,32 +3246,32 @@ test('legacy mihoyo jobSummary record upgrades to jdPreview on refresh while leg
   await dispose0()
 
   const profile = buildPatrolSearchProfile({ goal: '上海 AI Infra 平台研发', searchTerms: ['AI'] })
-  const ctrl = JSON.parse(await fs.readFile(controlPath, 'utf8'))
-  ctrl.opportunities.push(legacySummaryOpp, legacyFullOpp)
-  ctrl.jobMatches = {
-    [legacySummaryOpp.id]: {
-      opportunityId: legacySummaryOpp.id,
-      score: 88,
-      tier: 'top',
-      mode: 'llm',
-      reason: '旧版误把摘要当正文打分',
-      fingerprint: profile.fingerprint,
-      jobFingerprint: jobContentFingerprint(legacySummaryOpp),
-      evaluatedAt: '2026-11-20T01:05:00.000Z',
-    },
-    [legacyFullOpp.id]: {
-      opportunityId: legacyFullOpp.id,
-      score: 82,
-      tier: 'good',
-      roleQuote: legacyFullOpp.jd.slice(0, 24),
-      mode: 'llm',
-      reason: '旧版完整 JD 已确认评估结果',
-      fingerprint: profile.fingerprint,
-      jobFingerprint: jobContentFingerprint(legacyFullOpp),
-      evaluatedAt: '2026-11-20T01:05:00.000Z',
-    },
-  }
-  await fs.writeFile(controlPath, JSON.stringify(ctrl, null, 2))
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.opportunities.push(legacySummaryOpp, legacyFullOpp)
+    ctrl.jobMatches = {
+      [legacySummaryOpp.id]: {
+        opportunityId: legacySummaryOpp.id,
+        score: 88,
+        tier: 'top',
+        mode: 'llm',
+        reason: '旧版误把摘要当正文打分',
+        fingerprint: profile.fingerprint,
+        jobFingerprint: jobContentFingerprint(legacySummaryOpp),
+        evaluatedAt: '2026-11-20T01:05:00.000Z',
+      },
+      [legacyFullOpp.id]: {
+        opportunityId: legacyFullOpp.id,
+        score: 82,
+        tier: 'good',
+        roleQuote: legacyFullOpp.jd.slice(0, 24),
+        mode: 'llm',
+        reason: '旧版完整 JD 已确认评估结果',
+        fingerprint: profile.fingerprint,
+        jobFingerprint: jobContentFingerprint(legacyFullOpp),
+        evaluatedAt: '2026-11-20T01:05:00.000Z',
+      },
+    }
+  })
 
   const harness = createFetchHarness()
   let dispose
@@ -3479,37 +3467,35 @@ test('PR2 read/queue parity, 4-zone sort, clean triageSummary, emptyTarget, and 
 
   const sameScore = scoreOpportunityHeuristic(legacyValidSameScoreJob, profile, 'zh').score
   await dispose()
-  const fs = await import('node:fs/promises')
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
-  const ctrl = JSON.parse(await fs.readFile(controlPath, 'utf8'))
-  ctrl.opportunities.push(rubricV2Job, legacyValidSameScoreJob, legacyInvalidEmptyQuoteJob, pendingHighHeurJob, missingJdJob)
-  ctrl.jobMatches = {
-    [rubricV2Job.id]: {
-      opportunityId: rubricV2Job.id, mode: 'llm', protocolVersion: 'rubric-v2', tier: 'good',
-      rubric: {
-        version: 'rubric-v2',
-        D: 2,
-        E: 2,
-        L: null,
-        incomplete: false,
-        jdEvidence: [{ id: 'J1', text: '负责 GPU 集群分布式推理服务与容器调度优化。' }],
-        resumeEvidence: [{ id: 'R1', text: '主导千卡 GPU 算力调度平台建设。' }],
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.opportunities.push(rubricV2Job, legacyValidSameScoreJob, legacyInvalidEmptyQuoteJob, pendingHighHeurJob, missingJdJob)
+    ctrl.jobMatches = {
+      [rubricV2Job.id]: {
+        opportunityId: rubricV2Job.id, mode: 'llm', protocolVersion: 'rubric-v2', tier: 'good',
+        rubric: {
+          version: 'rubric-v2',
+          D: 2,
+          E: 2,
+          L: null,
+          incomplete: false,
+          jdEvidence: [{ id: 'J1', text: '负责 GPU 集群分布式推理服务与容器调度优化。' }],
+          resumeEvidence: [{ id: 'R1', text: '主导千卡 GPU 算力调度平台建设。' }],
+        },
+        roleQuote: '负责 GPU 集群分布式推理服务与容器调度优化', reason: '主责契合且有可迁移经历',
+        fingerprint: hostFpZ, jobFingerprint: jobContentFingerprint(rubricV2Job),
       },
-      roleQuote: '负责 GPU 集群分布式推理服务与容器调度优化', reason: '主责契合且有可迁移经历',
-      fingerprint: hostFpZ, jobFingerprint: jobContentFingerprint(rubricV2Job),
-    },
-    [legacyValidSameScoreJob.id]: {
-      opportunityId: legacyValidSameScoreJob.id, mode: 'llm', tier: 'stretch', score: sameScore, heuristicScore: sameScore,
-      roleQuote: '负责分布式系统内存池与服务化框架设计研发', reason: 'Previously evaluated LLM reason',
-      fingerprint: hostFpZ, jobFingerprint: jobContentFingerprint(legacyValidSameScoreJob),
-    },
-    [legacyInvalidEmptyQuoteJob.id]: {
-      opportunityId: legacyInvalidEmptyQuoteJob.id, mode: 'llm', tier: 'top', score: 95,
-      roleQuote: '', reason: 'Pre-PR2 corrupt unquoted row',
-      fingerprint: hostFpZ, jobFingerprint: jobContentFingerprint(legacyInvalidEmptyQuoteJob),
-    },
-  }
-  await fs.writeFile(controlPath, JSON.stringify(ctrl, null, 2))
+      [legacyValidSameScoreJob.id]: {
+        opportunityId: legacyValidSameScoreJob.id, mode: 'llm', tier: 'stretch', score: sameScore, heuristicScore: sameScore,
+        roleQuote: '负责分布式系统内存池与服务化框架设计研发', reason: 'Previously evaluated LLM reason',
+        fingerprint: hostFpZ, jobFingerprint: jobContentFingerprint(legacyValidSameScoreJob),
+      },
+      [legacyInvalidEmptyQuoteJob.id]: {
+        opportunityId: legacyInvalidEmptyQuoteJob.id, mode: 'llm', tier: 'top', score: 95,
+        roleQuote: '', reason: 'Pre-PR2 corrupt unquoted row',
+        fingerprint: hostFpZ, jobFingerprint: jobContentFingerprint(legacyInvalidEmptyQuoteJob),
+      },
+    }
+  })
   await apply(ctx)
 
   // Verify 4-zone ordering, read downgrade of empty-quote legacy row, preservation of equal-score legacy row, and clean triageSummary
@@ -3595,9 +3581,9 @@ test('PR2 UI wiring: removes /100 scores & meters across index & Composer, simpl
   const { readFile } = await import('node:fs/promises')
   const indexSrc = await readFile(new URL('../client/index.jsx', import.meta.url), 'utf8')
   const jobsViewSrc = await readFile(new URL('../client/JobsView.jsx', import.meta.url), 'utf8')
+  const jobCardSrc = await readFile(new URL('../client/JobCard.jsx', import.meta.url), 'utf8')
   const panelSrc = await readFile(new URL('../client/TriageRubricPanel.jsx', import.meta.url), 'utf8')
-  const uiSrc = `${indexSrc}\n${jobsViewSrc}\n${panelSrc}`
-  const composerSrc = await readFile(new URL('../client/Composer.jsx', import.meta.url), 'utf8')
+  const uiSrc = `${indexSrc}\n${jobsViewSrc}\n${jobCardSrc}\n${panelSrc}`
   const { readClientCss } = await import('../build.mjs')
   const cssSrc = await readClientCss()
   const zhMessages = JSON.parse(await readFile(new URL('../locale/messages/zh.json', import.meta.url), 'utf8'))
@@ -3605,7 +3591,6 @@ test('PR2 UI wiring: removes /100 scores & meters across index & Composer, simpl
 
   assert.doesNotMatch(uiSrc, /<span>\/ 100<\/span>|<strong>\{match\.score\}<\/strong>/)
   assert.doesNotMatch(uiSrc, /ca-score-meter|ca-score-bars|ca-score-num|ca-score-row-bar|llmCalibration|tierLegendTop/)
-  assert.doesNotMatch(composerSrc, /composer\.scoreUnit/)
   assert.match(panelSrc, /export function cleanTriageDisplayText/)
   assert.doesNotMatch(panelSrc, /TriageConfirmDialog/)
   assert.match(panelSrc, /export function TriageReceiptBanner/)
@@ -3617,12 +3602,12 @@ test('PR2 UI wiring: removes /100 scores & meters across index & Composer, simpl
   assert.doesNotMatch(panelSrc, /jobs\.legacyAiBadge/)
   assert.doesNotMatch(panelSrc, /jobs\.matchBasisUnknown/)
   assert.doesNotMatch(uiSrc, /TriageConfirmDialog/)
-  assert.match(jobsViewSrc, /cleanTriageDisplayText/)
+  assert.match(jobCardSrc, /cleanTriageDisplayText/)
   assert.match(jobsViewSrc, /act\.background\('triage-preview'/)
   assert.match(jobsViewSrc, /confirmed:\s*true,\s*confirmToken:/)
-  assert.match(jobsViewSrc, /isFresh && isEvaluated && match\?\.tier === 'skip'/)
-  assert.match(jobsViewSrc, /data-fit-tier=\{isEvaluated \? \(match\?\.tier \|\| ''\) : ''\}/)
-  assert.match(jobsViewSrc, /data-match-zone=\{matchZone\}/)
+  assert.match(jobCardSrc, /isDiscoveryStage && !item\.closedAt && isEvaluated && match\?\.tier === 'skip'/)
+  assert.match(jobCardSrc, /data-fit-tier=\{isEvaluated \? \(match\?\.tier \|\| ''\) : ''\}/)
+  assert.match(jobCardSrc, /data-match-zone=\{matchZone\}/)
   assert.doesNotMatch(cssSrc, /\.ca-triage-confirm-dialog/)
   assert.ok(zhMessages.jobs.fitRoleLabel && zhMessages.jobs.evidenceToggleLabel)
   assert.ok(enMessages.jobs.fitRoleLabel && enMessages.jobs.evidenceToggleLabel)
@@ -3724,15 +3709,12 @@ test('PR2 hardening: triage-preview/confirm parity (hydration before disclosure,
   })
 
   // Inject 1 concise complete job (51 chars) + 2 hydratable preview jobs + 1 legacy quoted without jobFingerprint + 1 context degraded record
-  const fs = await import('node:fs/promises')
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
   await dispose()
   const st0Profile = buildPatrolSearchProfile({
     resumeText: `# Candidate\n\n${head1200}${mid1400}${tailRest}`.slice(0, 4000),
     goal: '上海 AI Infra',
     searchTerms: ['AI Infra'],
   })
-  const ctrl = JSON.parse(await fs.readFile(controlPath, 'utf8'))
   const complete51 = {
     id: 'oneoff:c51', provider: 'greenhouse', sourceId: 'greenhouse:acme', company: 'MockAcme',
     title: 'AI Infra 研发', location: '上海', jd: '负责分布式大模型推理服务架构设计与核心引擎性能优化，支撑千卡高可用在线部署。', oneOff: true, verifiedAt: '2026-11-24T05:00:00.000Z',
@@ -3753,20 +3735,21 @@ test('PR2 hardening: triage-preview/confirm parity (hydration before disclosure,
     id: 'oneoff:ctx-deg', provider: 'greenhouse', sourceId: 'greenhouse:acme', company: 'TinyCo',
     title: '超长岗位研发', location: '上海', jd: '负责超大规模计算平台、异构集群运维与内核调度架构设计研发。', oneOff: true, verifiedAt: '2026-11-24T01:00:00.000Z',
   }
-  ctrl.opportunities.push(complete51, prev801, prev802, legacyNoFp, ctxDeg)
-  ctrl.jobMatches = {
-    [legacyNoFp.id]: {
-      opportunityId: legacyNoFp.id, mode: 'llm', tier: 'top', score: 89,
-      roleQuote: '主导高性能推理框架与 GPU 资源编排系统核心研发工作', reason: '历史引文可核验',
-      fingerprint: st0Profile.fingerprint, updatedAt: '2026-11-20T00:00:00.000Z',
-    },
-    [ctxDeg.id]: {
-      opportunityId: ctxDeg.id, mode: 'heuristic', uncertaintyCode: 'context_window_exceeded',
-      uncertain: true, degradedModel: 'mock:fast',
-      fingerprint: st0Profile.fingerprint, jobFingerprint: jobContentFingerprint(ctxDeg), updatedAt: '2026-11-20T00:00:00.000Z',
-    },
-  }
-  await fs.writeFile(controlPath, JSON.stringify(ctrl, null, 2))
+  const ctrl = await mutateProfileDiskState(join(dir, 'career-broker'), disk => {
+    disk.opportunities.push(complete51, prev801, prev802, legacyNoFp, ctxDeg)
+    disk.jobMatches = {
+      [legacyNoFp.id]: {
+        opportunityId: legacyNoFp.id, mode: 'llm', tier: 'top', score: 89,
+        roleQuote: '主导高性能推理框架与 GPU 资源编排系统核心研发工作', reason: '历史引文可核验',
+        fingerprint: st0Profile.fingerprint, updatedAt: '2026-11-20T00:00:00.000Z',
+      },
+      [ctxDeg.id]: {
+        opportunityId: ctxDeg.id, mode: 'heuristic', uncertaintyCode: 'context_window_exceeded',
+        uncertain: true, degradedModel: 'mock:fast',
+        fingerprint: st0Profile.fingerprint, jobFingerprint: jobContentFingerprint(ctxDeg), updatedAt: '2026-11-20T00:00:00.000Z',
+      },
+    }
+  })
   await apply(ctx)
 
   // Read/queue parity check: legacyNoFp is valid legacy_v1 AND NOT re-queued; ctxDeg keeps uncertaintyCode across locales AND NOT re-queued
@@ -3860,9 +3843,9 @@ test('PR2 hardening: triage-preview/confirm parity (hydration before disclosure,
     title: 'AI Infra Extra B', location: '上海', jd: '负责多机多卡分布式推理调度平台研发。', oneOff: false, verifiedAt: '2026-11-24T06:00:00.000Z',
   }
   await dispose()
-  const ctrlExtra = JSON.parse(await fs.readFile(controlPath, 'utf8'))
-  ctrlExtra.opportunities.push(extraBoardJob)
-  await fs.writeFile(controlPath, JSON.stringify(ctrlExtra, null, 2))
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrlExtra => {
+    ctrlExtra.opportunities.push(extraBoardJob)
+  })
   await apply(ctx)
   const crossTabPreview = await action({ action: 'triage-preview', targetJobIds: [prev801.id] })
   assert.equal(crossTabPreview.count, 1)

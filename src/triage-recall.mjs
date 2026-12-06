@@ -647,7 +647,7 @@ export function rankOpportunitiesBm25f(jobs = [], profile = {}, opts = {}) {
     const targetCities = profile?.targetCities || []
     const countryHit = statedMarkets.some(m => m.locations?.test(location))
     const cityHit = typeof matchesCity === 'function'
-      ? targetCities.find(c => matchesCity(locLower, c) || matchesCity(titleLower, c))
+      ? targetCities.find(c => matchesCity(locLower, c))
       : targetCities.find(c => locLower.includes(c.toLowerCase()))
     const worldwide = /\b(?:worldwide|anywhere in the world|global remote)\b|全球远程/iu.test(location)
     const elsewhere = statedMarkets.length > 0 && !countryHit && !(cityHit && !['remote', '远程', '居家办公'].includes(cityHit))

@@ -185,222 +185,6 @@ export function invalidateDraftsBySource(sourceId = '') {
   return cleared
 }
 
-// ---------- Scoped Composer Store (survives tab switches + drawer close/reopen) ----------
-
-const composerMap = new Map()
-const composerListeners = new Map()
-const composerRunningListeners = new Set()
-const composerInFlight = new Set()
-const composerControllers = new Map()
-
-export function stopComposerTask(scopeKey) {
-  const key = scopeKey || 'jobs'
-  const controller = composerControllers.get(key)
-  if (!controller) return false
-  try { controller.abort() } catch {}
-  return true
-}
-
-function createComposerEntry(scopeKey) {
-  const savedText = scopeKey ? getDraft(`composer:${scopeKey}:text`, '') : ''
-  const savedJobs = scopeKey ? getDraft(`composer:${scopeKey}:jobs`, []) : []
-  return {
-    text: typeof savedText === 'string' ? savedText : '',
-    selectedJobIds: Array.isArray(savedJobs) ? savedJobs : [],
-    assistantReply: null,
-    inquiryOpen: false,
-    matrixOpen: false,
-    history: [],
-    priorId: '',
-    activeId: '',
-    submitting: false,
-    submitStartedAt: 0,
-    submitLabel: '',
-    sendError: '',
-    seedNote: '',
-    pendingFilter: null,
-  }
-}
-
-export function getComposerState(scopeKey) {
-  const key = scopeKey || 'jobs'
-  let entry = composerMap.get(key)
-  if (!entry) {
-    entry = createComposerEntry(key)
-    composerMap.set(key, entry)
-  }
-  return entry
-}
-
-export function subscribeComposer(scopeKey, fn) {
-  const key = scopeKey || 'jobs'
-  let set = composerListeners.get(key)
-  if (!set) {
-    set = new Set()
-    composerListeners.set(key, set)
-  }
-  set.add(fn)
-  return () => {
-    set.delete(fn)
-    if (set.size === 0) composerListeners.delete(key)
-  }
-}
-
-export function subscribeRunningComposers(fn) {
-  composerRunningListeners.add(fn)
-  return () => { composerRunningListeners.delete(fn) }
-}
-
-export function hasRunningComposer(scopeKey = '') {
-  if (!scopeKey) {
-    for (const entry of composerMap.values()) {
-      if (entry?.submitting) return true
-    }
-    return false
-  }
-  if (scopeKey === 'jobs') {
-    for (const [k, entry] of composerMap.entries()) {
-      if (entry?.submitting && (k === 'jobs' || k.startsWith('job:'))) return true
-    }
-    return false
-  }
-  return Boolean(composerMap.get(scopeKey)?.submitting)
-}
-
-export function updateComposerStore(scopeKey, patchOrFn) {
-  const key = scopeKey || 'jobs'
-  const prev = getComposerState(key)
-  const patch = typeof patchOrFn === 'function' ? patchOrFn(prev) : (patchOrFn ?? {})
-  if (!patch || typeof patch !== 'object') return prev
-  const next = { ...prev, ...patch }
-  composerMap.set(key, next)
-  if (next.text !== prev.text) setDraft(`composer:${key}:text`, next.text)
-  if (next.selectedJobIds !== prev.selectedJobIds) setDraft(`composer:${key}:jobs`, next.selectedJobIds)
-  const listeners = composerListeners.get(key)
-  if (listeners) {
-    for (const fn of listeners) {
-      try { fn() } catch {}
-    }
-  }
-  if (next.submitting !== prev.submitting) {
-    for (const fn of composerRunningListeners) {
-      try { fn() } catch {}
-    }
-  }
-  return next
-}
-
-export function consumeComposerPendingFilter(scopeKey) {
-  const key = scopeKey || 'jobs'
-  const cur = getComposerState(key)
-  if (!cur.pendingFilter) return null
-  const pending = cur.pendingFilter
-  updateComposerStore(key, { pendingFilter: null })
-  return pending
-}
-
-export async function runComposerTask(scopeKey, {
-  label = '',
-  nextText = '',
-  overrideText,
-  fallbackError = '',
-  compareTitleFallback = '',
-  aiFilterFallback = '',
-  runnerFn,
-}) {
-  const key = scopeKey || 'jobs'
-  if (composerInFlight.has(key) || getComposerState(key).submitting) return null
-  const ctxSnap = captureProfileContext()
-  const controller = new AbortController()
-  composerInFlight.add(key)
-  composerControllers.set(key, controller)
-  updateComposerStore(key, {
-    inquiryOpen: false,
-    submitStartedAt: Date.now(),
-    submitLabel: label,
-    submitting: true,
-    sendError: '',
-    seedNote: '',
-  })
-  try {
-    let reply
-    let aborted = false
-    try {
-      reply = await runnerFn(controller.signal)
-    } catch (err) {
-      if (err?.name === 'AbortError' || controller.signal.aborted) {
-        aborted = true
-        reply = null
-      } else {
-        reply = { ok: false, error: err?.message || '' }
-      }
-    }
-    if (!isProfileContextCurrent(ctxSnap)) return reply
-    if (aborted || controller.signal.aborted) {
-      if (typeof overrideText !== 'string' && nextText && !getComposerState(key).text) {
-        updateComposerStore(key, { text: nextText })
-      }
-      return { ok: false, aborted: true }
-    }
-    if (!reply?.ok) {
-      updateComposerStore(key, {
-        sendError: reply?.error || fallbackError,
-      })
-      return reply
-    }
-    const res = reply.result
-    const patch = {
-      ...(typeof overrideText !== 'string' ? { text: '' } : {}),
-      priorId: '',
-    }
-    if (res?.ephemeral && ['filter', 'compare', 'answer'].includes(res.kind)) {
-      patch.assistantReply = res
-      if (Array.isArray(res.data?.followUp?.fields) && res.data.followUp.fields.length > 0) {
-        patch.inquiryOpen = true
-      }
-      const assistantDigest = res.kind === 'answer'
-        ? (res.data?.answer || res.summary || '')
-        : res.kind === 'compare'
-          ? `${res.data?.title || compareTitleFallback}: ${res.data?.recommendation || res.summary || ''}`
-          : (res.summary || res.data?.label || '')
-      updateComposerStore(key, cur => ({
-        ...patch,
-        history: [
-          ...cur.history.slice(-6),
-          { role: 'user', text: String(nextText || '').slice(0, 750) },
-          { role: 'assistant', text: String(assistantDigest || '').slice(0, 750) },
-        ],
-        ...(res.kind === 'filter' ? {
-          pendingFilter: res.data?.clear
-            ? { clear: true, value: null, nonce: Date.now() }
-            : {
-                clear: false,
-                value: {
-                  label: res.data?.label || aiFilterFallback,
-                  ids: Array.isArray(res.data?.opportunityIds) ? res.data.opportunityIds : [],
-                  reasons: res.data?.reasons || {},
-                  stage: res.data?.stage || undefined,
-                },
-                nonce: Date.now(),
-              },
-        } : {}),
-      }))
-    } else {
-      updateComposerStore(key, {
-        ...patch,
-        activeId: res?.id ?? '',
-      })
-    }
-    return reply
-  } finally {
-    if (composerControllers.get(key) === controller) composerControllers.delete(key)
-    if (isProfileContextCurrent(ctxSnap)) {
-      composerInFlight.delete(key)
-      updateComposerStore(key, { submitting: false })
-    }
-  }
-}
-
 // ---------- Resume Chat Scoped Stream Store (isolated per resumeId + version + requestId) ----------
 
 function normalizeScopeId(scopeId) {
@@ -1327,20 +1111,13 @@ function clearVolatileDraftStoreState() {
       binding.markForgotten?.()
     }
   }
-  for (const controller of composerControllers.values()) {
-    try { controller?.abort() } catch {}
-  }
   for (const controller of activeChatControllers.values()) {
     try { controller?.abort() } catch {}
   }
   const staleDraftKeys = [...draftMemory.keys()]
-  const staleComposerKeys = [...composerMap.keys()]
   const staleChatScopes = new Set([DEFAULT_CHAT_SCOPE, ...resumeChatMap.keys(), ...resumeChatListeners.keys()])
   draftMemory.clear()
   draftSourcesMemory.clear()
-  composerMap.clear()
-  composerInFlight.clear()
-  composerControllers.clear()
   activeChatControllers.clear()
   activeResumeCallbacks.clear()
   activeStreamBindings.clear()
@@ -1349,13 +1126,6 @@ function clearVolatileDraftStoreState() {
   for (const k of staleDraftKeys) notifyDraft(k)
   for (const k of draftListeners.keys()) {
     if (!staleDraftKeys.includes(k)) notifyDraft(k)
-  }
-  for (const k of new Set([...staleComposerKeys, ...composerListeners.keys()])) {
-    const set = composerListeners.get(k)
-    if (set) for (const fn of set) { try { fn() } catch {} }
-  }
-  for (const fn of composerRunningListeners) {
-    try { fn() } catch {}
   }
   for (const k of staleChatScopes) {
     notifyResumeChatScope(k, true)
@@ -1372,8 +1142,6 @@ subscribeProfileChange(() => {
 
 export function resetDraftStoreForTests() {
   draftListeners.clear()
-  composerListeners.clear()
-  composerRunningListeners.clear()
   resumeChatListeners.clear()
   resumeChatStreamingListeners.clear()
   clearVolatileDraftStoreState()

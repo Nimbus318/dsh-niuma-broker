@@ -17,7 +17,8 @@ test('AI prompt contracts enforce anti-repetition, silent omission, and no scrip
   assert.doesNotMatch(marketZh, /诚实说明并给出通用起点建议/)
   const marketJsonMatch = marketZh.match(/输出紧凑 JSON：\s*(\{[\s\S]*\})\s*$/u)
   assert.ok(marketJsonMatch, 'market prompt should contain a valid JSON schema example')
-  assert.doesNotThrow(() => JSON.parse(marketJsonMatch[1]))
+  const parsedMarketSchema = JSON.parse(marketJsonMatch[1])
+  assert.equal(Object.hasOwn(parsedMarketSchema, 'actionPlan'), false)
 
   const rubricZh = buildRubricSystemPrompt('zh')
   assert.match(rubricZh, /≤45字/)
@@ -50,12 +51,6 @@ test('normalizeMarketInsightReport clamps oversized sections tightly without dro
         howInCurrentJob: longText,
       })),
     },
-    actionPlan: Array.from({ length: 6 }, (_, i) => ({
-      title: `动作${i}-${longText}`,
-      horizon: 'this_week',
-      kind: 'work',
-      detail: longText,
-    })),
   }, 'zh')
 
   assert.ok(report.headline.length <= 100)
@@ -67,7 +62,7 @@ test('normalizeMarketInsightReport clamps oversized sections tightly without dro
   assert.equal(report.personalAlignment.strengths.length, 3)
   assert.equal(report.personalAlignment.hiddenGems.length, 3)
   assert.equal(report.personalAlignment.gaps.length, 3)
-  assert.equal(report.actionPlan.length, 4)
+  assert.equal(Object.hasOwn(report, 'actionPlan'), false)
 })
 
 test('job-intel and jd-probe capture crisp system prompts, allow empty highlights on weak matches, and clamp output ceilings', async t => {

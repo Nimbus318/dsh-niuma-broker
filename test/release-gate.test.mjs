@@ -7,6 +7,7 @@ import { createFetchHarness } from './_fetch-harness.mjs'
 
 import { CareerStore } from '../src/career.mjs'
 import { apply, hasCompensationSignal, personalScheduleItems } from '../src/host.mjs'
+import { mutateProfileDiskState } from '../src/profile-store.mjs'
 import { buildPatrolSearchProfile, triageBatchWithLlm } from '../src/job-triage.mjs'
 import { renderLocalResumePdf } from '../src/local-pdf.mjs'
 import { localResumeTemplates, renderLocalResume } from '../src/local-templates.mjs'
@@ -122,17 +123,7 @@ test('Release Gate 1: zero unauthorized LLM calls when sendToModel=false across 
   assert.ok(jobEn?.match?.reason, 'opportunity has match reason')
   assert.equal(/[\u4e00-\u9fff]/.test(jobEn.match.reason), false, `expected English match reason, got: ${jobEn.match.reason}`)
 
-  // 3. Parse resume file without sendToModel
-  const parseRes = await host.request('POST', '/api/career-agent/parse-resume-file', {
-    filename: 'plain.txt',
-    mimeType: 'text/plain',
-    dataBase64: Buffer.from('Alex Synthetic\nProfessional Experience\nAcme Corp - Staff Engineer\nBuilt GPU inference pipelines.').toString('base64'),
-  }, { 'x-career-locale': 'en' })
-  assert.equal(parseRes.status, 200)
-  assert.equal(parseRes.json.result.structuredByAi, false)
-  assert.equal(llmCalls, 0, 'parse-resume-file must not call LLM when sendToModel=false')
-
-  // 4. Autocomplete /suggest: empty input triggers zero LLM calls even with default tabAutocomplete=true,
+  // 3. Autocomplete /suggest: empty input triggers zero LLM calls even with default tabAutocomplete=true,
   // and typed input triggers zero LLM calls once tabAutocomplete=false.
   const blankSugRes = await host.request('POST', '/api/career-agent/suggest', {
     surface: 'resume',
@@ -156,7 +147,7 @@ test('Release Gate 1: zero unauthorized LLM calls when sendToModel=false across 
   assert.equal(sugRes.json.suggestion, '')
   assert.equal(llmCalls, 0, '/suggest must not call LLM when tabAutocomplete=false')
 
-  // 5. Discovery directions
+  // 4. Discovery directions
   const dirRes = await host.request('POST', '/api/career-agent/suggest-directions', { goal: 'AI Infra' })
   assert.equal(dirRes.status, 200)
   assert.equal(llmCalls, 0, '/suggest-directions must not call LLM when sendToModel=false')
@@ -265,32 +256,30 @@ test('Release Gate 1b: unquoted legacy cache downgrades safely to localized pend
   await host1.close()
 
   // Inject one unquoted legacy entry and one verified quoted legacy_v1 entry
-  const controlPath = join(dir, 'career-broker', 'watchdog.json')
-  const { readFile } = await import('node:fs/promises')
-  const ctrl = JSON.parse(await readFile(controlPath, 'utf8'))
-  ctrl.jobMatches = {
-    [unquotedId]: {
-      opportunityId: unquotedId,
-      score: 91,
-      tier: 'top',
-      reason: '和你千卡 GPU 推理集群经验高度匹配',
-      caution: '需确认团队规模',
-      mode: 'llm',
-      fingerprint: fp,
-      updatedAt: '2026-11-20T00:00:00.000Z',
-    },
-    [quotedId]: {
-      opportunityId: quotedId,
-      score: 91,
-      tier: 'top',
-      roleQuote: 'Lead disaggregated GPU inference clusters and scheduling runtime',
-      reason: 'Direct GPU inference systems ownership',
-      mode: 'llm',
-      fingerprint: fp,
-      updatedAt: '2026-11-20T00:00:00.000Z',
-    },
-  }
-  await writeFile(controlPath, JSON.stringify(ctrl, null, 2))
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.jobMatches = {
+      [unquotedId]: {
+        opportunityId: unquotedId,
+        score: 91,
+        tier: 'top',
+        reason: '和你千卡 GPU 推理集群经验高度匹配',
+        caution: '需确认团队规模',
+        mode: 'llm',
+        fingerprint: fp,
+        updatedAt: '2026-11-20T00:00:00.000Z',
+      },
+      [quotedId]: {
+        opportunityId: quotedId,
+        score: 91,
+        tier: 'top',
+        roleQuote: 'Lead disaggregated GPU inference clusters and scheduling runtime',
+        reason: 'Direct GPU inference systems ownership',
+        mode: 'llm',
+        fingerprint: fp,
+        updatedAt: '2026-11-20T00:00:00.000Z',
+      },
+    }
+  })
 
   // Reboot host in English: unquoted legacy downgrades to localized pending_local (no Chinese leak); quoted legacy_v1 stays valid
   const host2 = await createMockHost({ dir, llm })

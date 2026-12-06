@@ -289,28 +289,6 @@ function FlowConnector({ traversed = false, lit = false }) {
   )
 }
 
-export function StageSteps({ stage, label }) {
-  const { t } = useI18n()
-  const resolvedLabel = label || t('bucket.saved')
-  const activeIdx = bucketIndexOf(stage)
-  const closed = CLOSED_STAGES.has(stage)
-  const tone = bucketToneOf(stage)
-  return (
-    <div
-      className={`ca-stage-steps is-tone-${tone}${closed ? ' is-closed' : ''}`}
-      aria-label={t('bucket.currentStageAria', { label: resolvedLabel })}
-    >
-      {ACTIVE_PIPELINE_BUCKETS.map((bucket, idx) => (
-        <span
-          key={bucket.id}
-          className={`ca-stage-pip${idx <= activeIdx && !closed ? ' is-done' : ''}${idx === activeIdx && !closed ? ' is-current' : ''}`}
-          title={t(bucket.labelKey)}
-        />
-      ))}
-    </div>
-  )
-}
-
 export default function LifecycleStateMachine({ counts, activeStage, onSelect }) {
   const { t } = useI18n()
   const [hoveredId, setHoveredId] = React.useState('')

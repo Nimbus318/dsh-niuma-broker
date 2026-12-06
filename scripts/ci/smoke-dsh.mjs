@@ -64,38 +64,7 @@ const mock = createServer(async (request, response) => {
   response.end(`data: ${JSON.stringify({ ...reply, choices: [delta] })}\n\ndata: ${JSON.stringify({ ...reply, choices: [done] })}\n\ndata: [DONE]\n\n`)
 })
 
-const docx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-const cjkDocx = { name: 'resume-default.docx', mime: docx, visible: ['测试候选人', 'candidate@example.com', 'GPU 调度'] }
-const cjkTwoPages = {
-  ...cjkDocx, name: 'resume-two-pages.docx', visible: [...cjkDocx.visible, '第二页项目经历'],
-}
-const revisedDocx = {
-  ...cjkDocx, name: 'resume-with-revisions.docx',
-  visible: [...cjkDocx.visible, 'CURRENT_RESUME_TEXT'], hidden: ['OUTDATED_RESUME_TEXT'],
-}
-const pagedDocx = {
-  name: 'two-explicit-pages.docx', mime: docx,
-  visible: ['FIRST_HEADER', 'EVEN_HEADER', 'FIRST_PAGE_BODY', 'SECOND_PAGE_BODY'], hidden: ['DEFAULT_HEADER'],
-}
-const pagedDocxFallback = {
-  ...pagedDocx, visible: ['FIRST_HEADER', 'FIRST_PAGE_BODY', 'SECOND_PAGE_BODY'], hidden: ['EVEN_HEADER', 'DEFAULT_HEADER'],
-}
-const conditionalDocx = {
-  name: 'word-conditional-row-control.docx', mime: docx,
-  visible: ['VISIBLE_BODY', 'ROW_TWO_PUBLIC'],
-}
-const pdf = { name: 'mixed-gb-resume.pdf', mime: 'application/pdf', visible: ['Experience', '张三', '后端工程师', '项目经历'] }
-const txt = { name: 'resume-plain.txt', mime: 'text/plain', visible: ['测试候选人', 'GPU 调度'] }
-const legacyRtf = {
-  name: 'legacy-hidden.rtf', mime: 'text/rtf', method: 'textutil',
-  visible: ['QA_PUBLIC_LINE', 'QA_PUBLIC_NEXT'],
-}
-const hiddenHtml = {
-  name: 'resume-hidden.html', mime: 'text/html', method: 'html', visible: ['Visible Candidate'],
-}
-const hiddenOdt = {
-  name: 'resume-hidden.odt', mime: 'application/vnd.oasis.opendocument.text', method: 'odt', visible: ['Visible Candidate'],
-}
+const txt = { name: 'resume-plain.txt', visible: ['测试候选人', 'GPU 调度'] }
 
 const cleanLog = (value) => value.replace(/\u001b\[[0-9;]*m/g, '')
 const redact = (value) => cleanLog(value).replace(/(\?token=)[^\s]+/g, '$1[redacted]')
@@ -184,14 +153,6 @@ async function checked(session, route, data) {
   return JSON.parse(body)
 }
 
-async function upload(session, fixture, useAi = false) {
-  const bytes = await readFile(new URL(`./fixtures/${fixture.name}`, import.meta.url))
-  return (await checked(session, 'parse-resume-file', {
-    filename: fixture.name, mimeType: fixture.mime, dataBase64: bytes.toString('base64'),
-    useAi, explicitUseAi: useAi, model,
-  })).result
-}
-
 function assertVisible(text, fixture) {
   for (const marker of fixture.visible) assert(text.includes(marker), `${fixture.name} lost ${marker}`)
   for (const marker of fixture.hidden || []) assert(!text.includes(marker), `${fixture.name} exposed ${marker}`)
@@ -212,21 +173,6 @@ async function saveAndPreview(session, title, text, fixture) {
   saved.set(id, fixture)
 }
 
-async function exercise(session, stage, fixture, methods, { localOnly = false, requestAi = localOnly } = {}) {
-  const callsBefore = requestedModelBodies.length
-  const parsed = await upload(session, fixture, requestAi)
-  assert(methods.includes(parsed.method), `${stage} ${fixture.name} returned ${parsed.method}, expected ${methods.join(' or ')}`)
-  assertVisible(parsed.text, fixture)
-  assert.equal(parsed.structuredByAi, false, `${stage} ${fixture.name} was structured by AI`)
-  assert.equal(requestedModelBodies.length, callsBefore, `${stage} ${fixture.name} called the model`)
-  if (localOnly) {
-    assert.equal(parsed.visibilityUncertain, true, `${fixture.name} did not report visibility limits`)
-    assert(parsed.warning, `${fixture.name} did not warn users before saving local text`)
-  }
-  await saveAndPreview(session, `QA ${stage} ${parsed.title}`, parsed.text, fixture)
-  console.log(`${stage}: ${fixture.name}, ${parsed.method}, saved and previewed`)
-}
-
 try {
   await Promise.all([workspace, env.TMPDIR, home, env.APPDATA, env.LOCALAPPDATA].filter(Boolean).map((dir) => mkdir(dir, { recursive: true })))
   const version = runCli(['--version'])
@@ -242,7 +188,6 @@ try {
   mock.listen(0, '127.0.0.1')
   await once(mock, 'listening')
   const enabled = join(scratch, 'mock.yml')
-  const disabled = join(scratch, 'without-office-kit.yml')
   const patch = `- id: llm-pi-ai
   config:
     providers:
@@ -256,10 +201,7 @@ try {
             contextWindow: 40000
             maxTokens: 4096
 `
-  await Promise.all([
-    writeFile(enabled, patch),
-    writeFile(disabled, patch + '- id: office-kit\n  disabled: true\n'),
-  ])
+  await writeFile(enabled, patch)
 
   let session = await startHost(enabled)
   const unauthenticated = await request({ origin: session.origin }, 'state')
@@ -267,47 +209,8 @@ try {
   await unauthenticated.body?.cancel()
   const models = await checked(session, 'models')
   assert(models.some((item) => item.provider === 'qa-local' && item.id === 'qa-stream'), 'Mock model is unavailable')
-  const pdfMethods = process.platform === 'darwin' ? ['pdfkit', 'pdf-ocr', 'pdf-mixed', 'unpdf'] : ['unpdf']
-  await exercise(session, 'Office Kit enabled', pagedDocx, ['office-kit'])
-  // The Windows runner can lack CJK fonts. The English fixture above still requires native Office Kit.
-  const cjkMethods = isWindows ? ['office-kit', 'docx'] : ['office-kit']
-  await exercise(session, 'Office Kit enabled', cjkDocx, cjkMethods)
-  await exercise(session, 'Office Kit enabled', cjkTwoPages, cjkMethods)
-  await exercise(session, 'Office Kit enabled', revisedDocx, ['docx'], { localOnly: true })
-  await exercise(session, 'Office Kit enabled', pdf, pdfMethods)
-  await exercise(session, 'Office Kit enabled', txt, ['text'])
-  const aiFixture = isWindows ? pagedDocx : cjkTwoPages
-  const aiResult = await upload(session, aiFixture, true)
-  assert.equal(aiResult.method, 'office-kit')
-  assert.equal(aiResult.structuredByAi, true)
-  assert.equal(requestedModelBodies.length, 1, 'Explicit Office Kit AI should call the loopback model once')
-  assertVisible(requestedModelBodies[0], aiFixture)
-  await saveAndPreview(session, aiResult.title, aiResult.text, {
-    name: aiFixture.name, visible: ['QA mock accepted', 'Synthesized from the intentionally synthetic local fixture'],
-  })
-  requestedModelBodies.length = 0
-  console.log('Native DOCX called the loopback model once with visible text only')
-
-  await stopHost()
-  session = await startHost(disabled)
-  await exercise(session, 'Office Kit disabled', cjkDocx, ['docx'], { localOnly: true })
-  await exercise(session, 'Office Kit disabled', cjkTwoPages, ['docx'], { localOnly: true })
-  await exercise(session, 'Office Kit disabled', pagedDocxFallback, ['docx'], { localOnly: true })
-  await exercise(session, 'Office Kit disabled', conditionalDocx, ['docx'], { localOnly: true })
-  await exercise(session, 'Office Kit disabled', pdf, pdfMethods)
-  await exercise(session, 'Office Kit disabled', txt, ['text'])
-  const localReview = [hiddenHtml, hiddenOdt]
-  if (process.platform === 'darwin') localReview.push(legacyRtf)
-  for (const fixture of localReview) {
-    const parsed = await upload(session, fixture, true)
-    assert.equal(parsed.method, fixture.method)
-    assert.equal(parsed.visibilityUncertain, true, `${fixture.name} must flag the limits of local extraction`)
-    assert.equal(parsed.structuredByAi, false, `${fixture.name} was structured by AI`)
-    assert(parsed.warning, `${fixture.name} must ask the user to review the local text`)
-    assertVisible(parsed.text, fixture)
-    console.log(`${fixture.name} stayed in local review after an explicit AI request`)
-  }
-  assert.equal(requestedModelBodies.length, 0, 'Local previews called the loopback model')
+  await saveAndPreview(session, 'QA Markdown Resume', '# 测试候选人\n\n- candidate@example.com\n- GPU 调度', txt)
+  assert.equal(requestedModelBodies.length, 0, 'Markdown import called the loopback model')
 
   await stopHost()
   session = await startHost(enabled)
@@ -327,7 +230,7 @@ try {
   const beforeUpgradePkg = JSON.parse(await readFile(upgradePkgPath, 'utf8'))
   assert.equal(beforeUpgradePkg.version, '0.1.3')
 
-  session = await startHost(disabled, upgradeProfileArgs)
+  session = await startHost(enabled, upgradeProfileArgs)
   const upgradeGoal = 'Synthetic QA upgrade verification goal'
   assert((await checked(session, 'action', { action: 'configure', config: { goal: upgradeGoal } })).ok)
   const upImport = await checked(session, 'action', {
@@ -349,7 +252,7 @@ try {
   assert.equal(upgradedState.config.goal, upgradeGoal, 'Goal lost during 0.1.3 -> candidate upgrade')
   assert(upgradedState.resumes.some((resume) => resume.id === upResumeId), 'Approved resume lost during 0.1.3 -> candidate upgrade')
   await preview(session, upResumeId, txt)
-  await exercise(session, 'Post-upgrade', txt, ['text'])
+  await saveAndPreview(session, 'Post-upgrade Markdown', '# 测试候选人\n\n- GPU 调度', txt)
   console.log(`In-place upgrade 0.1.3 -> ${installed.version} preserved resume, goal, preview, and fresh import`)
 } finally {
   try {

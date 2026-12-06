@@ -1,11 +1,11 @@
 import React from 'react'
 import { Button, Checkbox, SegmentedControl, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AiTraceCard, useTrackedOperation } from './AiActivity.jsx'
-import Composer, { resolveDefaultModelRoute, useModels } from './Composer.jsx'
+import { resolveDefaultModelRoute, useModels } from './model-route.js'
 import { CopyButton, SideSheet } from './Motion.jsx'
 import { bucketIdOf, StageLogo } from './LifecycleMachine.jsx'
 import CompanyAvatar from './CompanyAvatar.jsx'
-import { PinStarButton } from './JobsSpotlightDeck.jsx'
+import { PinStarButton } from './JobCard.jsx'
 import { boardForSourceId, contextualBoardChannelLabel, extractCustomReceiptEvidence, localizeChangeLabel, opportunityOriginLabel, readableDate, receiptLabel, stageLabel } from './shared.js'
 import { resolveDefaultHiringScope } from '../src/job-view-scope.mjs'
 import { useI18n } from './i18n.jsx'
@@ -15,7 +15,9 @@ import { canonicalInterviewRoundKey, interviewGroupKey } from '../src/interview-
 import { usePersistedDraft } from './draft-hooks.jsx'
 import { readProfileLocal } from './profile-storage.js'
 import { AnnotatedJd } from './JobJdWorkbench.jsx'
+import JobNotesSection from './JobNotesSection.jsx'
 import { ResumeMiniPaper, ResumeQuickLookModal, ResumeSelectMenu } from './ResumePreviewCards.jsx'
+import { triggerWorkbenchJobQuote } from './dsh-native-bridge.jsx'
 
 const ROUND_PRESET_KEYS = ['jobDetail.round1', 'jobDetail.round2', 'jobDetail.round3', 'jobDetail.roundFinal', 'jobDetail.roundHr']
 const DURATION_OPTIONS = [
@@ -712,7 +714,7 @@ function JobLinkedRecordings({ recordings, job, config, defaultRound, busy, act 
 }
 
 export default function JobDetailSheet({
-  job, initialSection = '', state, busy, act, onClose, onResume, onTailorJob, onResumeWithPrompt, onSources, onStartSession,
+  job, initialSection = '', focusNotes = false, inSidebar = false, state, busy, act, onClose, onResume, onTailorJob, onResumeWithPrompt, onSources, onStartSession,
 }) {
   const { t, locale } = useI18n()
   const [section, setSection] = React.useState(() => resolveInitialSection(job, initialSection))
@@ -1041,7 +1043,11 @@ export default function JobDetailSheet({
         </div>
       </div>
 
-      <SegmentedControl id={`${uid}-sec`} label={t('jobDetail.workspaceTabsAria')} value={section} options={sectionOptions} onChange={setSection} />
+      <JobNotesSection job={job} busy={busy} focusNotes={focusNotes} />
+
+      <div className="ca-detail-tabs-sticky">
+        <SegmentedControl id={`${uid}-sec`} label={t('jobDetail.workspaceTabsAria')} value={section} options={sectionOptions} onChange={setSection} />
+      </div>
 
       {section === 'progress' && <div className="ca-detail-section" ref={progressRef}>
         {/* Calm, focused stage action card (unified Apply Prep Studio at Step 0) */}
@@ -1412,16 +1418,31 @@ export default function JobDetailSheet({
           }}
         />}
 
-        {/* Compact natural-language / email paste quick recorder */}
-        <Composer
-          compact
-          config={config}
-          act={act}
-          busy={busy}
-          placeholderOverride={t('jobDetail.pasteEmailPlaceholder')}
-          intakes={(state.intakes ?? []).filter(entry => entry.data?.opportunityId === job.id || entry.opportunityId === job.id)}
-          opportunity={job}
-        />
+        {/* Native DSH triggers */}
+        {onStartSession && (
+          <div className="ca-sb-native-actions">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onStartSession?.({
+                prompt: t('workbench.researchJobPrompt'),
+                job,
+              })}
+            >
+              {t('workbench.researchJobBtn')}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => onStartSession?.({
+                prompt: t('workbench.nativeRecordProgressPrompt'),
+                job,
+              })}
+            >
+              {t('workbench.nativeRecordProgressBtn')}
+            </Button>
+          </div>
+        )}
 
         {/* Native Calendar / Things / Reminders sync status — real per-item status & failure retry */}
         {(syncItems.length > 0 || (connectedApps.length > 0 && activeStep >= 2)) && <div className="ca-sync-strip">
@@ -1615,7 +1636,28 @@ export default function JobDetailSheet({
           {!jdHydrating && <Button variant="outline" size="sm" onClick={() => void hydrateJobJd(true)}>{t('jobDetail.retryFetchJd')}</Button>}
         </div>}
         {job.jdPreview && job.jd ? <p style={{ whiteSpace: 'pre-line' }}>{job.jd}</p> : job.jd
-          ? <AnnotatedJd job={job} state={state} tailoredResumes={tailoredResumes} busy={busy} act={act} dismiss={dismiss} onStartSession={onStartSession} />
+          ? <AnnotatedJd
+              job={job}
+              state={state}
+              tailoredResumes={tailoredResumes}
+              busy={busy}
+              act={act}
+              dismiss={dismiss}
+              inSidebar={inSidebar}
+              onStartSession={onStartSession}
+              onQuoteJd={quoteText => {
+                const title = [job.company, job.title].filter(Boolean).join(' · ') || job.title || job.id
+                const quote = { label: t('jobDetail.jdQuoteLabel'), title, text: quoteText }
+                if (inSidebar && typeof onStartSession === 'function') {
+                  onStartSession({ job, quote })
+                  return
+                }
+                if (!triggerWorkbenchJobQuote(job, quoteText)) {
+                  onStartSession?.({ job, quote })
+                }
+              }}
+              onSources={onSources}
+            />
           : jdHydrating
             ? <div className="ca-jd-hydrating-box" role="status" aria-live="polite">
                 <StateDot state="ongoing" size={10} />

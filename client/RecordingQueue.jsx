@@ -1,6 +1,6 @@
 import React from 'react'
 import { Button, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import { resolveDefaultModelRoute, useModels } from './Composer.jsx'
+import { resolveDefaultModelRoute, useModels } from './model-route.js'
 import { useI18n } from './i18n.jsx'
 
 const jobLabel = (job) => [job?.company, job?.title].filter(Boolean).join(' · ')

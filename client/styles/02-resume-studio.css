@@ -3,14 +3,152 @@
    ========================================================================== */
 
 .ca-resume-onboarding {
-  max-width: 620px;
-  margin-inline: auto;
+  max-width: 440px;
+  margin: 0 auto;
+  padding: clamp(44px, 11vh, 96px) 8px 28px;
   display: grid;
-  gap: 0;
+  gap: 28px;
+  justify-items: center;
+  text-align: center;
 }
-.ca-resume-onboarding-head { display: grid; gap: 8px; }
-.ca-resume-onboarding-head h2 { font-size: 21px; font-weight: 600; letter-spacing: -.02em; }
-.ca-resume-onboarding-head p { font-size: 13.5px; color: var(--ca-muted); }
+.ca-resume-onboarding-hero {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+}
+.ca-resume-onboarding-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: var(--ca-layer);
+  border: 0.5px solid var(--ca-line-subtle);
+}
+.ca-resume-onboarding-hero h2 {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -.02em;
+  color: var(--ca-ink);
+}
+.ca-resume-onboarding-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 2px;
+}
+.ca-onboarding-chat-btn,
+.ca-onboarding-import-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+.ca-resume-onboarding-hint {
+  max-width: 320px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ca-subtle);
+}
+.ca-resume-onboarding-foot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.ca-resume-onboarding-sep {
+  font-size: 12px;
+  color: var(--ca-line);
+  user-select: none;
+}
+.ca-add-to-chat-btn {
+  white-space: nowrap;
+  color: var(--ca-ink-2);
+}
+.ca-add-to-chat-btn:hover:not(:disabled) {
+  color: var(--ca-ink);
+}
+.ca-add-to-chat-btn.is-done,
+.ca-add-to-chat-btn.is-done:hover:not(:disabled) {
+  color: var(--ca-success);
+}
+.ca-studio-icon-btn {
+  appearance: none;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ca-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.ca-studio-icon-btn:hover:not(:disabled),
+.ca-studio-icon-btn.is-open {
+  background: var(--ca-hover);
+  color: var(--ca-ink);
+}
+.ca-studio-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ca-studio-more-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.ca-studio-more-menu {
+  min-width: 180px;
+  padding: 5px;
+}
+.ca-studio-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ca-ink);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.ca-studio-menu-item:hover {
+  background: var(--ca-hover);
+}
+.ca-studio-menu-sep {
+  height: 1px;
+  background: var(--ca-line-subtle);
+  margin: 4px 6px;
+}
+.ca-paper-quote-pill {
+  position: absolute;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ca-ink, #17191c);
+  color: var(--ca-bg, #ffffff);
+  font-size: 12px;
+  font-weight: 560;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.22), 0 2px 6px rgba(15, 23, 42, 0.12);
+}
 
 .ca-resume-canvas {
   position: relative;
@@ -45,6 +183,14 @@
   gap: 6px;
   min-width: 0;
   flex-wrap: wrap;
+}
+.ca-studio-bar-right {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+.ca-studio-bar-left button, .ca-studio-bar-right button {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .ca-studio-work-pill {
   display: inline-flex;
@@ -118,14 +264,18 @@
   background: var(--ca-bg);
 }
 .ca-narrow-switcher button {
-  flex: 1;
+  min-width: 0;
   height: 30px;
+  padding: 0 10px;
   border: 0;
   border-radius: var(--dsw-radius-sm, 8px);
   background: transparent;
   color: var(--ca-muted);
   font-size: 13px;
   font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ca-narrow-switcher button[aria-selected='true'] {
   background: var(--ca-hover);

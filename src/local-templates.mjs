@@ -45,6 +45,11 @@ const EDITORIAL_POLISH_CSS = `
 .rr { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility; }
 .rr h1, .rr h2, .rr h3 { letter-spacing: -0.014em; }
 .rr a { color: inherit; text-decoration: none; }
+.rr a[href] { text-decoration: underline; text-decoration-thickness: 0.75px; text-underline-offset: 2px; text-decoration-color: color-mix(in srgb, currentColor 48%, transparent); }
+.rr [data-region="header"] a[href] { color: inherit; }
+.rr .rr-contact-pair { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: 0; text-decoration: none; min-width: 0; max-width: 100%; overflow-wrap: break-word; }
+.rr .rr-contact-affix { white-space: pre-wrap; text-decoration: none; }
+.rr .rr-contact-link { color: inherit; display: inline; min-width: 0; }
 .rr p { margin: 0 0 0.35em; }
 .rr p:last-child { margin-bottom: 0; }
 .rr ul, .rr ol { margin: 0.25em 0 0.55em; padding-inline-start: 1.3em; }
@@ -58,7 +63,6 @@ const PRINT_PAPER_CSS = `
   html,body{margin:0;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .rr{margin:0 auto}
   .rr-page{max-width:100%}
-  .rr a{pointer-events:none}
   @page{size:A4;margin:0}
   @media print{
     html,body{background:#fff}
@@ -82,10 +86,20 @@ const sidebarHeading = /^(?:核心技能|技能清单|专业技能|技能|语言
 const otherHeading = /^(?:个人简介|个人概述|自我评价|核心优势|工作经历|工作经验|职业经历|项目经历|项目经验|教育经历|教育背景|联系方式|联系信息|开源项目|学术成果|发表论文|(?:Executive |Professional )?Summary|Objective|Profile|About(?: Me)?|(?:Work |Professional |Relevant |Industry )?Experience|Employment(?: History)?|Work History|Career(?: History| Summary)?|(?:Selected |Key |Personal |Open Source )?Projects|Education(?: & Training)?|Academic Background|Contact(?: Information| Details)?|Key Achievements|Achievements|Highlights|Publications|Open Source|Leadership|Volunteer(?:ing| Experience)?)[：:]?$/iu;
 const contactField = /^(?:电子邮箱|邮箱|邮件|电子邮件|电话|手机|联系方式|地址|位置|微信|个人网站|网站|主页|Email|Phone|Mobile|Location|Address|Website|GitHub|LinkedIn)\s*[：:]/iu;
 const bareContactLine = /(?:[\w.%+-]+@[\w.-]+\.[a-z]{2,}|(?:^|[\s|·•,])\+?\d[\d\s().-]{6,}\d(?:$|[\s|·•,])|\b(?:github\.com|linkedin\.com)\/\S+)/iu;
+const dateRangeLine = /^(?:19|20)\d{2}[./-]\d{1,2}\s*[-–—~至]\s*(?:(?:19|20)\d{2}[./-]\d{1,2}|至今|present)$/iu;
 const bullet = /^\s*(?:[-*+]\s+|[•▪●○]\s*)(\S.*)$/u;
 const numberedBullet = /^\s*([1-9]\d{0,2})(?:[.)]\s+|、\s*)(\S.*)$/u;
 const namedEntities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escapeHtml = value => value.replace(/[&<>"']/gu, character => namedEntities[character]);
+
+function isDateRangeLine(line) {
+  return dateRangeLine.test(String(line ?? '').trim());
+}
+
+function isContactLine(line) {
+  const clean = String(line ?? '').trim();
+  return Boolean(clean) && !isDateRangeLine(clean) && (contactField.test(clean) || bareContactLine.test(clean));
+}
 
 export function extractPlainTextHeaderName(lines) {
   if (!Array.isArray(lines) || lines.length < 2) return '';
@@ -93,7 +107,7 @@ export function extractPlainTextHeaderName(lines) {
   if (!first || first.length < 2 || first.length > 64) return '';
   if (/^(?:#|[-*+•▪●○><`~[!]|\d+[.)、])/u.test(first)) return '';
   if (sectionHeading.test(first) || sidebarHeading.test(first) || otherHeading.test(first)) return '';
-  if (contactField.test(first) || bareContactLine.test(first)) return '';
+  if (isContactLine(first)) return '';
   if (/(?:https?:\/\/|www\.|[<>={}]|@\S)/iu.test(first)) return '';
   // Reject prose sentences (ending in punctuation) while allowing middle initials like "Alex M. Synthetic"
   if (/[.。!！?？;；:：]$/u.test(first)) return '';
@@ -107,21 +121,20 @@ function isPlainTextHeadline(line, followingLines) {
   if (!clean || clean.length < 2 || clean.length > 90) return false;
   if (/^(?:#|[-*+•▪●○><`~[!]|\d+[.)、])/u.test(clean)) return false;
   if (sectionHeading.test(clean) || sidebarHeading.test(clean) || otherHeading.test(clean)) return false;
-  if (contactField.test(clean) || bareContactLine.test(clean)) return false;
+  if (isContactLine(clean)) return false;
   if (/[.。!！?？;；]$/u.test(clean)) return false;
   // Treat as plain-text headline only if followed by a contact line, blank line, or section heading (i.e. not body prose)
   const next = followingLines.find(row => row.trim().length > 0);
   if (!next) return true;
   const nextTrim = next.trim();
   return !followingLines[0]?.trim()
-    || contactField.test(nextTrim)
-    || bareContactLine.test(nextTrim)
+    || isContactLine(nextTrim)
     || sectionHeading.test(nextTrim)
     || sidebarHeading.test(nextTrim)
     || otherHeading.test(nextTrim);
 }
 
-function safeLinkHref(raw) {
+function safeLinkHref(raw, { allowBare = false } = {}) {
   const value = String(raw ?? '').trim();
   if (!value) return '';
   if (/^mailto:[^\s<>()[\]"']+$/iu.test(value)) return value;
@@ -133,44 +146,146 @@ function safeLinkHref(raw) {
       }
     } catch {}
   }
+  if (allowBare) {
+    if (/^[^\s<>()[\]"'@]+@[^\s<>()[\]"'@]+\.[a-z]{2,}$/iu.test(value)) {
+      return `mailto:${value}`;
+    }
+    if (/^(?:www\.|github\.com\/|linkedin\.com\/)[^\s<>()[\]"']+$/iu.test(value)) {
+      return safeLinkHref(`https://${value}`);
+    }
+  }
   return '';
 }
 
+const LABELED_CONTACT_SPLIT_RE = /\s+(?=(?:电子邮箱|邮箱|邮件|电子邮件|电话|手机|联系方式|地址|位置|微信|个人网站|网站|主页|Email|Phone|Mobile|Location|Address|Website|GitHub|LinkedIn)\s*[：:])/iu;
+
+function splitContactLine(contact) {
+  const raw = String(contact ?? '').trim();
+  if (!raw) return [];
+  const masked = [];
+  const protectedRaw = raw
+    .replace(/(?<!!)\[[^\]\r\n]+\]\([^)\s\r\n]+\)/gu, match => {
+      const token = `\uE000${masked.length}\uE001`;
+      masked.push(match);
+      return token;
+    })
+    .replace(/<(?:mailto:|https?:\/\/)?[^\s<>]+>/giu, match => {
+      const token = `\uE000${masked.length}\uE001`;
+      masked.push(match);
+      return token;
+    });
+  const restore = s => s.replace(/\uE000(\d+)\uE001/gu, (_m, idx) => masked[Number(idx)] ?? '');
+
+  const primaryParts = protectedRaw
+    .split(/\s*(?:[|｜•▪;；\t]+|\s\/(?=\s)|\/(?=\s)|\s{2,})\s*/u)
+    .flatMap(chunk => chunk.split(LABELED_CONTACT_SPLIT_RE))
+    .map(part => part.trim())
+    .filter(Boolean);
+
+  if (primaryParts.length === 1 && !contactField.test(restore(primaryParts[0]))) {
+    const dotParts = primaryParts[0].split(/\s*[·•]\s*/u).map(p => p.trim()).filter(Boolean);
+    if (dotParts.length >= 2) return dotParts.map(restore);
+  }
+  return primaryParts.map(restore);
+}
+
 function parseContactField(raw) {
+  const input = String(raw ?? '').trim();
+  if (!input) return { text: '', link: '', prefix: '', linkText: '', suffix: '' };
   let link = '';
   let linkCount = 0;
-  const text = String(raw ?? '')
-    .replace(/(?<!!)\[([^\]\r\n]+)\]\(([^)\s\r\n]+)\)/gu, (_match, label, href) => {
-      const safe = safeLinkHref(href);
+  const parts = [];
+  const tokenRe = /(?<!!)\[([^\]\r\n]+)\]\(([^)\s\r\n]+)\)|<(mailto:[^\s<>]+|https?:\/\/[^\s<>]+|[^\s<>@]+@[^\s<>@]+\.[a-z]{2,})>/giu;
+  let lastIndex = 0;
+  for (const m of input.matchAll(tokenRe)) {
+    const before = input.slice(lastIndex, m.index);
+    if (m[1] !== undefined && m[2] !== undefined) {
+      const safe = safeLinkHref(m[2], { allowBare: true });
       if (safe) {
         linkCount += 1;
         if (linkCount === 1) link = safe;
+        parts.push({ before, display: m[1], isLink: true });
+      } else {
+        parts.push({ before, display: m[1], isLink: false });
       }
-      return label;
-    })
-    .replace(/<(mailto:[^\s<>]+|https?:\/\/[^\s<>]+)>/giu, (_match, href) => {
-      const safe = safeLinkHref(href);
+    } else if (m[3] !== undefined) {
+      const safe = safeLinkHref(m[3], { allowBare: true });
+      const label = m[3].replace(/^mailto:/iu, '');
       if (safe) {
         linkCount += 1;
         if (linkCount === 1) link = safe;
+        parts.push({ before, display: label, isLink: true });
+      } else {
+        parts.push({ before, display: label, isLink: false });
       }
-      return href.replace(/^mailto:/iu, '');
-    })
-    .trim();
-  return { text, link: linkCount === 1 ? link : '' };
+    }
+    lastIndex = m.index + m[0].length;
+  }
+  const tail = input.slice(lastIndex);
+  const text = (parts.map(p => p.before + p.display).join('') + tail).trim();
+  if (linkCount === 1) {
+    let prefix = '';
+    let linkText = '';
+    let suffix = '';
+    let seen = false;
+    for (const p of parts) {
+      if (p.isLink && !seen) {
+        prefix += p.before;
+        linkText = p.display;
+        seen = true;
+      } else if (!seen) {
+        prefix += p.before + p.display;
+      } else {
+        suffix += p.before + p.display;
+      }
+    }
+    suffix += tail;
+    return { text, link, prefix: prefix.trimStart(), linkText, suffix: suffix.trimEnd() };
+  }
+  if (linkCount === 0 && text) {
+    const bareMatch = text.match(/(https?:\/\/[^\s<>()[\]"'，。；、）】》]+|(?<![\w.%+-])[\w.%+-]+@[\w.-]+\.[a-z]{2,}(?![\w.-])|\b(?:github\.com|linkedin\.com|www\.)[^\s<>()[\]"'，。；、）】》]+)/iu);
+    if (bareMatch) {
+      const cleanToken = bareMatch[1].replace(/[.,;:!?，。；、！？)>\]]+$/u, '');
+      const safe = safeLinkHref(cleanToken, { allowBare: true });
+      if (safe) {
+        const idx = bareMatch.index;
+        return {
+          text,
+          link: safe,
+          prefix: text.slice(0, idx).trimStart(),
+          linkText: cleanToken,
+          suffix: text.slice(idx + cleanToken.length).trimEnd(),
+        };
+      }
+    }
+  }
+  return { text, link: '', prefix: '', linkText: '', suffix: '' };
 }
 
 // Render common résumé formatting without reading Markdown HTML, images, or remote resources.
 function inlineMarkup(text) {
-  const marks = /`([^`]+)`|(?<!!)\[([^\]\r\n]+)\]\(([^)\s\r\n]+)\)|\*\*([^*\r\n]+)\*\*|(?<![\p{L}\p{N}])__([^_\r\n]+)__(?![\p{L}\p{N}])|\*([^*\r\n]+)\*|(?<![\p{L}\p{N}])_([^_\r\n]+)_(?![\p{L}\p{N}])/gu;
+  const marks = /`([^`]+)`|!\[[^\]\r\n]*\]\([^)\r\n]*\)|(?<!!)\[([^\]\r\n]+)\]\(([^)\s\r\n]+)\)|\*\*([^*\r\n]+)\*\*|(?<![\p{L}\p{N}])__([^_\r\n]+)__(?![\p{L}\p{N}])|\*([^*\r\n]+)\*|(?<![\p{L}\p{N}])_([^_\r\n]+)_(?![\p{L}\p{N}])|<(mailto:[^\s<>]+|https?:\/\/[^\s<>]+|[^\s<>@]+@[^\s<>@]+\.[a-z]{2,})>|((?:https?:\/\/|www\.|github\.com\/|linkedin\.com\/(?:in|company)\/)[^\s<>()[\]"'，。；、）】》]+|(?<![\w.%+-])[\w.%+-]+@[\w.-]+\.[a-z]{2,}(?![\w.-]))/giu;
   let out = '';
   let position = 0;
   for (const mark of text.matchAll(marks)) {
     out += escapeHtml(text.slice(position, mark.index));
-    if (mark[2] !== undefined && mark[3] !== undefined) {
-      const href = safeLinkHref(mark[3]);
+    if (mark[0].startsWith('![')) {
+      out += escapeHtml(mark[0]);
+    } else if (mark[2] !== undefined && mark[3] !== undefined) {
+      const href = safeLinkHref(mark[3], { allowBare: true });
       const labelHtml = escapeHtml(mark[2]);
       out += href ? `<a href="${escapeAttr(href)}">${labelHtml}</a>` : labelHtml;
+    } else if (mark[8] !== undefined) {
+      const rawAuto = mark[8];
+      const href = safeLinkHref(rawAuto, { allowBare: true });
+      const labelHtml = escapeHtml(rawAuto.replace(/^mailto:/iu, ''));
+      out += href ? `<a href="${escapeAttr(href)}">${labelHtml}</a>` : labelHtml;
+    } else if (mark[9] !== undefined) {
+      const rawBare = mark[9];
+      const cleanBare = rawBare.replace(/[.,;:!?，。；、！？)>\]]+$/u, '');
+      const trailing = rawBare.slice(cleanBare.length);
+      const href = safeLinkHref(cleanBare, { allowBare: true });
+      out += (href ? `<a href="${escapeAttr(href)}">${escapeHtml(cleanBare)}</a>` : escapeHtml(cleanBare)) + escapeHtml(trailing);
     } else {
       const tag = mark[1] ? 'code' : mark[4] || mark[5] ? 'strong' : 'em';
       out += '<' + tag + '>' + escapeHtml(mark[1] ?? mark[4] ?? mark[5] ?? mark[6] ?? mark[7]) + '</' + tag + '>';
@@ -249,6 +364,7 @@ function resumeData({ text, title, template, style, locale = 'zh' }, { defaultRe
       ? 'en-US'
       : (isEn ? 'en-US' : 'zh-CN');
   data.metadata.page.hideIcons = true;
+  data.metadata.page.hideLinkUnderline = false;
   const layout = data.metadata.layout.pages[0];
   layout.fullWidth = templateLayouts[resolvedTemplate].columns === 1;
   layout.main = [];
@@ -280,13 +396,19 @@ function resumeData({ text, title, template, style, locale = 'zh' }, { defaultRe
   } else if (plainName && intro.length && isPlainTextHeadline(intro[0], intro.slice(1))) {
     data.basics.headline = intro.shift().trim();
   }
-  while (intro.length && (!intro[0].trim() || contactField.test(intro[0].trim()) || bareContactLine.test(intro[0].trim()))) {
+  const contactMeta = [];
+  while (intro.length && (!intro[0].trim() || isContactLine(intro[0]))) {
     const contact = intro.shift().trim();
     if (contact) {
-      const parsed = parseContactField(contact);
-      if (parsed.text) data.basics.customFields.push({
-        id: 'contact-' + data.basics.customFields.length, icon: '', text: parsed.text, link: parsed.link,
-      });
+      for (const segment of splitContactLine(contact)) {
+        const parsed = parseContactField(segment);
+        if (parsed.text) {
+          data.basics.customFields.push({
+            id: 'contact-' + data.basics.customFields.length, icon: '', text: parsed.text, link: parsed.link,
+          });
+          contactMeta.push(parsed);
+        }
+      }
     }
   }
 
@@ -301,13 +423,104 @@ function resumeData({ text, title, template, style, locale = 'zh' }, { defaultRe
     const column = !layout.fullWidth && sidebarHeading.test(heading) ? 'sidebar' : 'main';
     layout[column].push(id);
   }
-  return { data, resolvedStyle };
+  if (!layout.fullWidth && layout.sidebar.length === 0) {
+    layout.fullWidth = true;
+  }
+  return { data, resolvedStyle, contactMeta };
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
+function splitContactLinkTitles(html, contactMeta) {
+  if (!Array.isArray(contactMeta) || contactMeta.length === 0) return html;
+  let out = html;
+  for (const entry of contactMeta) {
+    if (!entry?.link || (!entry.prefix && !entry.suffix) || !entry.linkText) continue;
+    const escapedFull = escapeHtml(entry.text);
+    const re = new RegExp(
+      `<a\\s+class="t\\s+(c\\d+)"([^>]*)><span\\s+class="(c\\d+)">${escapeRegExp(escapedFull)}<\\/span><\\/a>`,
+      'u',
+    );
+    out = out.replace(re, (_match, outerCls, attrs, textCls) => {
+      const prefixHtml = entry.prefix
+        ? `<span class="${textCls} rr-contact-affix">${escapeHtml(entry.prefix)}</span>`
+        : '';
+      const suffixHtml = entry.suffix
+        ? `<span class="${textCls} rr-contact-affix">${escapeHtml(entry.suffix)}</span>`
+        : '';
+      return `<div class="v ${outerCls} rr-contact-pair">${prefixHtml}<a class="rr-contact-link"${attrs}><span class="${textCls}">${escapeHtml(entry.linkText)}</span></a>${suffixHtml}</div>`;
+    });
+  }
+  return out;
+}
+
+function buildContactSpacingCss(html, css, customFields) {
+  if (!Array.isArray(customFields) || customFields.length === 0) return '';
+  const firstText = escapeHtml(String(customFields[0]?.text || ''));
+  if (!firstText) return '';
+  const hdrIdx = html.indexOf('data-region="header"');
+  const headerSlice = hdrIdx >= 0 ? html.slice(hdrIdx, hdrIdx + 2400) : html.slice(0, 2600);
+  const textPos = headerSlice.indexOf(firstText);
+  if (textPos < 0) return '';
+
+  // Walk backward through ancestor <div class="v cN"> tags around the first contact item.
+  const before = headerSlice.slice(0, textPos);
+  const classMatches = [...before.matchAll(/<div\s+class="v\s+(c\d+)"[^>]*>/gu)].map(m => m[1]);
+  if (classMatches.length === 0) return '';
+
+  const ruleFor = cls => css.match(new RegExp(`\\.rr \\.${cls}\\{([^}]*)\\}`, 'u'))?.[1] || '';
+  const lastCls = classMatches.at(-1);
+  const lastRule = ruleFor(lastCls);
+
+  // Linked contact items sit directly inside the contact list container; unlinked items are wrapped inside <div class="v itemCls"><div class="t ...">.
+  // For rhyhorn, each contact item (linked or unlinked) has an extra bordered wrapper with border-right-width:1pt.
+  let containerCls = '';
+  let itemBorderCls = '';
+  const isLinkedFirst = Boolean(customFields[0]?.link) && /<a\b[^>]*>\s*(?:<span[^>]*>)?[^<]*$/u.test(before);
+  if (isLinkedFirst) {
+    if (/border-right-width\s*:/u.test(lastRule)) {
+      itemBorderCls = lastCls;
+      containerCls = classMatches.at(-2) || '';
+    } else {
+      containerCls = lastCls;
+    }
+  } else {
+    // Unlinked item wraps text in a single <div class="v itemInnerCls"> (or two if rhyhorn-bordered).
+    const parentCls = classMatches.at(-2) || '';
+    const parentRule = ruleFor(parentCls);
+    if (/border-right-width\s*:/u.test(parentRule)) {
+      itemBorderCls = parentCls;
+      containerCls = classMatches.at(-3) || '';
+    } else {
+      containerCls = parentCls;
+    }
+  }
+  if (!containerCls) return '';
+  const containerRule = ruleFor(containerCls);
+  if (/flex-basis\s*:\s*50%/u.test(ruleFor(lastCls))) return '';
+  if (itemBorderCls) {
+    return `.rr .${containerCls}{row-gap:4pt;margin-top:2.5pt}\n.rr .${itemBorderCls}{padding-right:7pt;margin-right:7pt}\n`;
+  }
+  if (/flex-direction\s*:\s*row/u.test(containerRule) && /flex-wrap\s*:\s*wrap/u.test(containerRule) && !/border-top-width/u.test(ruleFor(lastCls))) {
+    // Exclude grid-cell templates like porygon whose children use flex-basis:50%
+    if (/flex-basis\s*:\s*50%/u.test(css)) {
+      const childTagMatch = headerSlice.slice(textPos - 120, textPos).match(/class="(?:t\s+)?(c\d+)"/u);
+      if (childTagMatch && /flex-basis\s*:\s*50%/u.test(ruleFor(childTagMatch[1]))) return '';
+    }
+    return `.rr .${containerCls}{column-gap:13pt;row-gap:4pt;margin-top:2.5pt}\n`;
+  }
+  if (containerRule && !/flex-direction\s*:\s*row/u.test(containerRule)) {
+    return `.rr .${containerCls}{row-gap:3.5pt;margin-top:2pt}\n`;
+  }
+  return '';
 }
 
 /** Returns a local Reactive Resume sheet for a container with class "rr". */
 export async function renderLocalResume({ text, title, template = defaultLocalResumeTemplate, style, locale = 'zh' } = {}) {
   const { defaultResumeData, renderResumeWebPage, sectionDefaults } = await loadResumeRenderer();
-  const { data, resolvedStyle } = resumeData({ text, title, template, style, locale }, { defaultResumeData, sectionDefaults });
+  const { data, resolvedStyle, contactMeta } = resumeData({ text, title, template, style, locale }, { defaultResumeData, sectionDefaults });
   const preview = await renderResumeWebPage({ data, imageUrl: () => undefined });
   const isZh = preview.lang === 'zh-CN';
   const fontStack = resolvedStyle.font === 'serif'
@@ -318,8 +531,10 @@ export async function renderLocalResume({ text, title, template = defaultLocalRe
       ? '"PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif'
       : '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif');
 
-  const css = preview.css.replace(/^@font-face\{[^\r\n]*\}\r?\n?/gmu, '')
-    .replace(/font-family:[^;{}]+(?=[;}])/gu, 'font-family:' + fontStack)
-    + EDITORIAL_POLISH_CSS;
-  return { ...preview, css, style: resolvedStyle };
+  const baseCss = preview.css.replace(/^@font-face\{[^\r\n]*\}\r?\n?/gmu, '')
+    .replace(/font-family:[^;{}]+(?=[;}])/gu, 'font-family:' + fontStack);
+  const contactSpacingCss = buildContactSpacingCss(preview.html, baseCss, data.basics.customFields);
+  const html = splitContactLinkTitles(preview.html, contactMeta);
+  const css = baseCss + EDITORIAL_POLISH_CSS + contactSpacingCss;
+  return { ...preview, html, css, style: resolvedStyle };
 }

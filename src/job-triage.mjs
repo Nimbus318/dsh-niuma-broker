@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto'
+import { PLACE_RULES, resolveCityTokenToId, PLACE_RULE_BY_ID } from './location-normalize.mjs'
+import { CITY_ALIAS_GROUPS, canonicalCityToken, containsCityToken, intentTargetCitiesForConfig, normalizeSearchIntent, stripCityTokensFromRoleGoal } from './search-intent.mjs'
+export { CITY_ALIAS_GROUPS }
 import { modelJson } from './watch.mjs'
 import { uiLanguageDirective } from './i18n/prompt.mjs'
 import { CURATED_COMPANIES } from './company-boards.mjs'
@@ -67,6 +70,18 @@ function isOutsourceAvoidHint(avoid = '') {
 export function jobContentFingerprint(job = {}) {
   const parts = [
     String(job?.title || ''),
+    String(job?.jd || '').slice(0, 12_000),
+  ]
+  if (job?.jdPreview === true) parts.push('preview')
+  return createHash('sha256')
+    .update(JSON.stringify(parts))
+    .digest('hex')
+    .slice(0, 12)
+}
+
+export function legacyJobContentFingerprint(job = {}) {
+  const parts = [
+    String(job?.title || ''),
     String(job?.location || ''),
     String(job?.jd || '').slice(0, 12_000),
   ]
@@ -75,6 +90,31 @@ export function jobContentFingerprint(job = {}) {
     .update(JSON.stringify(parts))
     .digest('hex')
     .slice(0, 12)
+}
+
+/**
+ * Rekeys pre-v0.2.1 jobMatches fingerprints (which included raw location) onto location-free
+ * jobContentFingerprint when upgrading, after verifying against each original posting.
+ */
+export function migrateLegacyJobMatchHashes(opportunities = [], jobMatches = {}) {
+  if (!Array.isArray(opportunities) || !jobMatches || typeof jobMatches !== 'object') return 0
+  let rekeyed = 0
+  for (const job of opportunities) {
+    if (!job?.id) continue
+    const match = jobMatches[job.id]
+    if (!match || typeof match !== 'object' || !match.jobFingerprint) continue
+    const currentFp = jobContentFingerprint(job)
+    if (match.jobFingerprint === currentFp) continue
+    const legacyFp = legacyJobContentFingerprint(job)
+    const rawLegacyFp = job.rawLocation && job.rawLocation !== job.location
+      ? legacyJobContentFingerprint({ ...job, location: job.rawLocation })
+      : ''
+    if (match.jobFingerprint === legacyFp || (rawLegacyFp && match.jobFingerprint === rawLegacyFp)) {
+      jobMatches[job.id] = { ...match, jobFingerprint: currentFp }
+      rekeyed += 1
+    }
+  }
+  return rekeyed
 }
 
 /**
@@ -551,7 +591,6 @@ export function planTriageBatches({
       id: job.id,
       company: cleanStr(job.company || '', 60),
       title: cleanStr(job.title || '', 120),
-      location: cleanStr(job.location || '', 60),
       jdSegments: jobSegments.numberedText,
       ...(truncated
         ? {
@@ -874,7 +913,12 @@ export function localizeCachedMatch(cached, job, profile, locale = 'zh') {
   const hiddenCompany = !explicitExcludeFactor ? (localized.breakdown.find(f => f.hiddenCompany === true) || null) : null
   const hiddenCaution = hiddenCompany ? cleanTriageNarrative(hiddenCompany.detail || '', 110) : ''
   const cachedCaution = cleanTriageNarrative(cached.caution || '', 110)
-  const bakedHiddenCaution = /^(?:你曾标记暂不看该公司|Company previously hidden)$/i.test(cachedCaution)
+  const cachedReason = cleanTriageNarrative(cached.reason || '', 160)
+  const hadHiddenMark = Boolean(cachedCaution && /^(?:你曾标记暂不看该公司|Company previously hidden)$/i.test(cachedCaution))
+  const hadCountryMark = Boolean(
+    (cachedCaution && /^(?:官网所列地点在目标国家以外|Listed location is outside your target country)$/i.test(cachedCaution))
+    || (cachedReason && /^(?:官网所列地点在目标国家以外|Listed location is outside your target country)$/i.test(cachedReason)),
+  )
 
   let resolvedCaution = cachedCaution
   let resolvedTier = cached.tier
@@ -882,16 +926,16 @@ export function localizeCachedMatch(cached, job, profile, locale = 'zh') {
     resolvedTier = 'skip'
     resolvedCaution = cleanTriageNarrative(explicitExcludeFactor.detail || '', 110) || resolvedCaution
   } else {
-    if (!hiddenCompany && bakedHiddenCaution) {
-      resolvedCaution = ''
-      if (isRubricV2Record && cached.rubric) {
-        resolvedTier = classifyRubricTierOptionA({
-          D: normalizeRubricDimension(cached.rubric.D),
-          E: normalizeRubricDimension(cached.rubric.E, { allowUnknown: true }),
-          L: normalizeRubricDimension(cached.rubric.L, { allowNull: true, allowUnknown: true }),
-          incomplete: cached.rubric.incomplete === true,
-        }) || cached.tier
-      }
+    if (!mismatchFactor && hadCountryMark) resolvedCaution = ''
+    if (!hiddenCompany && hadHiddenMark) resolvedCaution = ''
+    // Restore cached Rubric v2 downgrade cleanly from dimensions when constraint lifts.
+    if (isRubricV2Record && cached.rubric && (cached.tier === 'stretch' || (!hiddenCompany && hadHiddenMark) || (!mismatchFactor && (hadCountryMark)))) {
+      resolvedTier = classifyRubricTierOptionA({
+        D: normalizeRubricDimension(cached.rubric.D),
+        E: normalizeRubricDimension(cached.rubric.E, { allowUnknown: true }),
+        L: normalizeRubricDimension(cached.rubric.L, { allowNull: true, allowUnknown: true }),
+        incomplete: cached.rubric.incomplete === true,
+      }) || cached.tier
     }
     if (mismatchFactor && (resolvedTier === 'top' || resolvedTier === 'good')) {
       resolvedTier = 'stretch'
@@ -905,10 +949,13 @@ export function localizeCachedMatch(cached, job, profile, locale = 'zh') {
   }
   const finalReason = explicitExcludeFactor
     ? cleanTriageNarrative(localized.reason || explicitExcludeFactor.detail || cached.reason || '', 160)
-    : cleanTriageNarrative(cached.reason || '', 160)
+    : ((!mismatchFactor && hadCountryMark) ? cleanTriageNarrative(localized.reason || '', 160) : cachedReason)
+  const mismatchCaution = (!explicitExcludeFactor && mismatchFactor && (!resolvedCaution || hadHiddenMark))
+    ? cleanTriageNarrative(mismatchFactor.detail || '', 110)
+    : ''
   const finalCaution = (hiddenCompany && hiddenCaution && !resolvedCaution.includes(hiddenCaution))
     ? hiddenCaution
-    : (resolvedCaution || (uncertain ? cleanTriageNarrative(uncertaintyReason, 110) : ''))
+    : (mismatchCaution || resolvedCaution || (uncertain ? cleanTriageNarrative(uncertaintyReason, 110) : ''))
   return {
     opportunityId: cached.opportunityId || job?.id,
     reason: finalReason,
@@ -1028,29 +1075,7 @@ export function resolveCachedJobMatch(cached, job, profile, locale = 'zh', { cur
   }
 }
 
-const CITY_ALIAS_GROUPS = [
-  ['上海', 'shanghai'],
-  ['北京', 'beijing'],
-  ['深圳', 'shenzhen'],
-  ['杭州', 'hangzhou'],
-  ['广州', 'guangzhou'],
-  ['成都', 'chengdu'],
-  ['南京', 'nanjing'],
-  ['苏州', 'suzhou'],
-  ['武汉', 'wuhan'],
-  ['西安', 'xian', "xi'an"],
-  ['厦门', 'xiamen'],
-  ['重庆', 'chongqing'],
-  ['珠海', 'zhuhai'],
-  ['香港', 'hong kong'],
-  ['新加坡', 'singapore'],
-  ['远程', 'remote', '居家办公'],
-]
-
-export const CITY_TOKENS = [
-  '上海', '北京', '深圳', '杭州', '广州', '成都', '南京', '苏州', '武汉', '西安', '厦门', '重庆', '珠海', '香港', '新加坡',
-  'shanghai', 'beijing', 'shenzhen', 'hangzhou', 'guangzhou', 'chengdu', 'singapore', 'remote', '远程', '居家办公',
-]
+export const CITY_TOKENS = [...new Set(CITY_ALIAS_GROUPS.flat())]
 
 function cityVariants(city) {
   const low = String(city || '').trim().toLowerCase()
@@ -1059,7 +1084,7 @@ function cityVariants(city) {
 }
 
 function matchesCity(haystackLower, city) {
-  return cityVariants(city).some(alias => hasTerm(haystackLower, alias))
+  return cityVariants(city).some(alias => containsCityToken(haystackLower, alias))
 }
 
 // Employers often publish city-only locations for jobs with country restrictions.
@@ -1223,11 +1248,21 @@ function parseAvoidHints(goal = '') {
   return [...new Set(hints)].slice(0, 10)
 }
 
-function extractTargetCities(goal = '', searchTerms = [], resumeHead = '') {
-  const explicitText = `${goal} ${(searchTerms || []).join(' ')}`.toLowerCase()
-  const explicit = CITY_TOKENS.filter(city => hasTerm(explicitText, city))
-  if (explicit.length) return [...new Set(explicit)]
-  const fromResume = CITY_TOKENS.filter(city => hasTerm(String(resumeHead || '').toLowerCase(), city))
+export function extractTargetCities(goal = '', searchTerms = [], resumeHead = '', extraTargetCities = [], intent = null) {
+  const normIntent = normalizeSearchIntent(intent, {
+    goal,
+    searchTerms,
+    targetCities: Array.isArray(extraTargetCities) ? extraTargetCities : [],
+  })
+  const structured = intentTargetCitiesForConfig(normIntent)
+  if (structured.length) return [...new Set(structured)]
+  const hasExplicitNegation = normIntent.excludeCities.length > 0
+    || (normIntent.migrationNotes || []).some(note => note?.kind === 'negated_city')
+  if (hasExplicitNegation || !resumeHead) return []
+  const fromResume = CITY_TOKENS
+    .filter(city => containsCityToken(String(resumeHead || '').toLowerCase(), city))
+    .map(city => canonicalCityToken(city))
+    .filter(Boolean)
   return [...new Set(fromResume)].slice(0, 3)
 }
 
@@ -1548,6 +1583,8 @@ export function buildPatrolSearchProfile({
   resumeText = '',
   goal = '',
   searchTerms = [],
+  targetCities: extraTargetCities = [],
+  intent = null,
   evidence = [],
   feedback = {},
 } = {}) {
@@ -1556,18 +1593,25 @@ export function buildPatrolSearchProfile({
   const termsArr = Array.isArray(searchTerms)
     ? [...new Set(searchTerms.map(t => cleanStr(t, 48)).filter(Boolean))]
     : []
+  const extraCitiesArr = Array.isArray(extraTargetCities)
+    ? [...new Set(extraTargetCities.map(c => cleanStr(c, 48)).filter(Boolean))]
+    : []
   const evText = (Array.isArray(evidence) ? evidence : [])
     .filter(e => e?.status === 'approved' && e?.shareable === true)
     .slice(-12)
     .map(e => `${e.title || ''} ${e.text || ''}`)
     .join(' ')
 
-  // 1. Target cities & domestic/global affinity
-  const geoQuery = [goalStr, ...termsArr].join(' ').replace(/\bU\.?S(?:\.?A)?\b/g, 'United States')
+  // 1. Target cities & domestic/global affinity (respecting clause-safe SearchIntent negations)
+  const normIntent = normalizeSearchIntent(intent, { goal: goalStr, searchTerms: termsArr, targetCities: extraCitiesArr })
+  const targetCities = extractTargetCities(goalStr, termsArr, '', extraCitiesArr, normIntent)
+  const geoQuery = [normIntent.roleSummary, ...termsArr, ...targetCities].join(' ').replace(/\bU\.?S(?:\.?A)?\b/g, 'United States')
   const targetMarkets = LOCATION_MARKETS.filter(market => market.country.test(geoQuery))
-  const targetCities = extractTargetCities(goalStr, termsArr, targetMarkets.length ? '' : resumeStr.slice(0, 600))
-  const wantsDomestic = /[\u4e00-\u9fff]|china|shanghai|beijing|shenzhen|hangzhou|guangzhou|chengdu/i.test(`${goalStr} ${termsArr.join(' ')} ${resumeStr.slice(0, 600)}`)
-  const wantsGlobal = /海外|国外|北美|美国|硅谷|欧洲|英国|新加坡|global|overseas|remote|usa|europe|singapore/i.test(`${goalStr} ${termsArr.join(' ')}`)
+  if (targetCities.length === 0 && !targetMarkets.length && resumeStr) {
+    targetCities.push(...extractTargetCities(goalStr, termsArr, resumeStr.slice(0, 600), extraCitiesArr, normIntent))
+  }
+  const wantsDomestic = /[\u4e00-\u9fff]|china|shanghai|beijing|shenzhen|hangzhou|guangzhou|chengdu/i.test(`${goalStr} ${termsArr.join(' ')} ${extraCitiesArr.join(' ')} ${resumeStr.slice(0, 600)}`)
+  const wantsGlobal = /海外|国外|北美|美国|硅谷|欧洲|英国|新加坡|global|overseas|remote|usa|europe|singapore/i.test(`${goalStr} ${termsArr.join(' ')} ${extraCitiesArr.join(' ')}`)
 
   // 2. Avoid hints + experience years + implicit feedback penalties
   const avoidHints = parseAvoidHints(goalStr)
@@ -1754,6 +1798,17 @@ export function rankPendingOpportunitiesBm25f(jobs = [], profile = {}, opts = {}
  * Zero hardcoded industry buckets or asymmetric caps: weights user searchTerms + explicit goal targets
  * + dynamic resume overlap + location/avoid/feedback constraints.
  */
+function localizeCityName(city = '', locale = 'zh') {
+  const isEn = locale === 'en'
+  const clean = String(city || '').trim()
+  if (!clean) return ''
+  const id = resolveCityTokenToId(clean)
+  if (id === 'remote') return isEn ? 'Remote' : '远程'
+  const rule = PLACE_RULE_BY_ID.get(id)
+  if (rule) return isEn ? rule.en : rule.zh
+  return clean
+}
+
 export function scoreOpportunityHeuristic(job, profile, locale = 'zh') {
   return scoreOpportunityHeuristicWithDeps(job, profile, locale, {
     maxJdChars: MAX_TRIAGE_JD_CHARS,
@@ -1761,6 +1816,7 @@ export function scoreOpportunityHeuristic(job, profile, locale = 'zh') {
     isPeripheralRoleMention,
     locationMarkets: LOCATION_MARKETS,
     matchesCity,
+    localizeCity: localizeCityName,
     cleanStr,
     isStage0HardExcluded,
     extractFactSignals,
@@ -2041,10 +2097,11 @@ export function buildTriageResumeSnapshot(resumeText = '') {
 
 export function buildTriageSharedPayload(profile = {}, resumeText = '') {
   const { resumeSegments } = buildTriageResumeSnapshot(resumeText)
+  // Keep location preferences strictly outside LLM role/JD evaluation so changing targetCities never invalidates role fit.
+  const roleOnlyGoal = cleanStr(stripCityTokensFromRoleGoal(profile.goal || ''), 600)
   return {
-    candidateGoal: cleanStr(profile.goal || '', 600),
+    candidateGoal: roleOnlyGoal,
     candidateKeywords: (profile.searchTerms || []).slice(0, 16),
-    targetCities: profile.targetCities || [],
     avoidHints: profile.avoidHints || [],
     ...(resumeSegments.numberedText ? { candidateResumeSegments: resumeSegments.numberedText } : {}),
     negativeFeedback: profile.feedbackSummary || [],

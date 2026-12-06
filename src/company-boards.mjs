@@ -364,7 +364,10 @@ export function parseBoardInput(raw) {
     return sourceFor('feishu', site ? tenant + '__' + site : tenant)
   }
   // Host-only portals have a fixed company; many use deep SPA job paths.
-  if (host === 'talent.alibaba.com') return sourceFor('alibaba', 'group')
+  if (host === 'talent.alibaba.com') {
+    const cc = url.searchParams.get('circleCodes') || url.searchParams.get('circleCode') || '';
+    return sourceFor('alibaba', cc.split(',').includes('60002') ? 'aliyun' : 'group');
+  }
   // Official company and careers sites can link out to an ATS on a separate domain.
   const root = host.replace(/^(?:www|careers|jobs|talent)\./, '')
   const official = CURATED_BOARDS.find(b => root === b.domain || b.otherDomains?.includes(root))

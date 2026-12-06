@@ -6,7 +6,10 @@
   gap: 16px;
   align-items: stretch;
 }
-@media (max-width: 680px) {
+.ca-handoff-split:not(:has(.ca-mini-paper-col)) {
+  grid-template-columns: 1fr;
+}
+@container ca-sheet (max-width: 580px) {
   .ca-handoff-split {
     grid-template-columns: 1fr;
   }
@@ -606,97 +609,11 @@
   color: var(--ca-ink-2);
 }
 
-/* ── v0.12.14: Universal Resume File Dropzone, 3-Tab Board Sheet & 1-Row Personalized Discovery ── */
+/* ── v0.12.14: 3-Tab Board Sheet & 1-Row Personalized Discovery ── */
 .ca-notice.warning {
   background: color-mix(in srgb, #d97706 10%, var(--ca-bg));
   border-color: color-mix(in srgb, #d97706 34%, transparent);
   color: var(--ca-ink);
-}
-
-.ca-file-dropzone {
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  padding: 18px 16px;
-  border-radius: 13px;
-  border: 1.25px dashed var(--ca-line);
-  background: var(--ca-layer);
-  text-align: center;
-  cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease, transform 120ms var(--ca-out);
-}
-@media (hover: hover) {
-  .ca-file-dropzone:hover:not(.is-busy) {
-    background: color-mix(in srgb, var(--ca-blue) 5%, var(--ca-layer));
-    border-color: color-mix(in srgb, var(--ca-blue) 45%, var(--ca-line));
-  }
-}
-.ca-file-dropzone.is-dragging {
-  background: color-mix(in srgb, var(--ca-blue) 9%, var(--ca-bg));
-  border-color: var(--ca-blue);
-  transform: scale(0.995);
-}
-.ca-file-dropzone.is-busy {
-  opacity: 0.72;
-  cursor: progress;
-}
-.ca-file-dropzone-icon {
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
-  display: grid;
-  place-items: center;
-  background: var(--ca-bg);
-  box-shadow: inset 0 0 0 0.5px var(--ca-line), 0 2px 6px rgba(15, 23, 42, 0.05);
-  color: var(--ca-blue);
-}
-.ca-file-dropzone-copy {
-  display: grid;
-  gap: 2px;
-}
-.ca-file-dropzone-copy strong {
-  font-size: 13.4px;
-  font-weight: 580;
-  color: var(--ca-ink);
-}
-.ca-file-dropzone-copy small {
-  font-size: 11.6px;
-  color: var(--ca-muted);
-}
-.ca-file-format-tags {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 2px;
-}
-.ca-file-format-tags span {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: var(--ca-bg);
-  box-shadow: inset 0 0 0 0.5px var(--ca-line);
-  font-size: 10.8px;
-  font-weight: 520;
-  color: var(--ca-muted);
-}
-.ca-file-parse-ok {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 11px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--ca-success) 9%, var(--ca-bg));
-  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--ca-success) 32%, transparent);
-  color: var(--ca-success);
-  font-size: 12px;
-  line-height: 1.45;
-}
-.ca-file-parse-ok span {
-  color: var(--ca-ink-2);
 }
 
 .ca-sheet-group-fill {
@@ -906,19 +823,33 @@
   justify-content: flex-end;
 }
 
-/* Crisp hairline focus spotlight when deep-linking into a Sources section */
+/* Crisp hairline focus spotlight when deep-linking into a Sources section (zero layout shift) */
 .ca-spotlight-target {
+  position: relative;
   border-radius: 14px;
   transition: box-shadow 260ms var(--ca-out), background-color 260ms ease;
 }
 .ca-spotlight-target.is-spotlight {
-  padding: 10px 12px;
-  margin: -10px -12px;
+  background: color-mix(in srgb, var(--ca-blue) 4%, var(--ca-layer));
+  box-shadow: 0 0 0 1.5px var(--ca-blue), 0 0 0 5px color-mix(in srgb, var(--ca-blue) 12%, transparent);
+  animation: ca-target-spotlight-pulse 1.4s ease-in-out 2;
+}
+.ca-sheet-group.ca-spotlight-target.is-spotlight {
+  background: transparent;
+  box-shadow: none;
+  animation: none;
+}
+.ca-sheet-group.ca-spotlight-target.is-spotlight::after {
+  content: '';
+  position: absolute;
+  inset: -6px -8px;
+  border-radius: 14px;
+  pointer-events: none;
   background: color-mix(in srgb, var(--ca-blue) 4%, transparent);
   box-shadow: 0 0 0 1.5px var(--ca-blue), 0 0 0 5px color-mix(in srgb, var(--ca-blue) 12%, transparent);
-  animation: ca-spotlight-pulse 1.4s ease-in-out 2;
+  animation: ca-target-spotlight-pulse 1.4s ease-in-out 2;
 }
-@keyframes ca-spotlight-pulse {
+@keyframes ca-target-spotlight-pulse {
   0%, 100% { box-shadow: 0 0 0 1.5px var(--ca-blue), 0 0 0 4px color-mix(in srgb, var(--ca-blue) 11%, transparent); }
   50% { box-shadow: 0 0 0 1.5px var(--ca-blue), 0 0 0 7px color-mix(in srgb, var(--ca-blue) 18%, transparent); }
 }
@@ -942,8 +873,8 @@
   font-variant-numeric: tabular-nums;
 }
 .ca-ver-menu-list.is-structured {
-  width: 388px !important;
-  max-width: min(388px, 90vw) !important;
+  width: min(388px, calc(100cqi - 24px)) !important;
+  max-width: calc(100cqi - 24px) !important;
   max-height: min(540px, 74vh);
   padding: 0 !important;
   overflow: hidden !important;
@@ -1622,170 +1553,6 @@
   color: var(--ca-blue);
 }
 
-/* Natural-Language Jobs Copilot Reply Cards inside Composer */
-.ca-copilot-card {
-  display: grid;
-  gap: 8px;
-  padding: 11px 13px;
-  border-radius: 13px;
-  background: var(--ca-bg);
-  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--ca-blue) 28%, var(--ca-line)), 0 4px 16px rgba(15, 23, 42, 0.04);
-  animation: ca-rise 150ms var(--ca-out) both;
-}
-.ca-copilot-head {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
-.ca-copilot-kind {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  height: 19px;
-  padding: 0 6px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--ca-blue) 11%, transparent);
-  color: var(--ca-blue);
-  font-size: 10.8px;
-  font-weight: 580;
-}
-.ca-copilot-title {
-  flex: 1;
-  min-width: 0;
-  font-size: 12.6px;
-  font-weight: 580;
-  color: var(--ca-ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ca-copilot-close {
-  appearance: none;
-  flex: none;
-  width: 22px;
-  height: 22px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ca-muted);
-  font-size: 14px;
-  line-height: 1;
-  cursor: pointer;
-}
-@media (hover: hover) {
-  .ca-copilot-close:hover {
-    background: var(--ca-hover);
-    color: var(--ca-ink);
-  }
-}
-.ca-copilot-text,
-.ca-copilot-rec {
-  margin: 0;
-  font-size: 12.4px;
-  line-height: 1.55;
-  color: var(--ca-ink-2);
-}
-.ca-copilot-rec {
-  padding: 7px 9px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--ca-blue) 6%, var(--ca-layer));
-  color: var(--ca-ink);
-}
-
-.ca-compare-job-link {
-  appearance: none;
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--ca-ink);
-  font-size: 12.4px;
-  text-align: left;
-  cursor: pointer;
-}
-.ca-compare-job-link strong {
-  flex: none;
-  font-weight: 600;
-  color: var(--ca-blue);
-}
-.ca-compare-job-link span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ca-compare-score {
-  flex: none;
-  font-size: 11.4px;
-  font-weight: 620;
-  color: var(--ca-success);
-  font-variant-numeric: tabular-nums;
-}
-
-.ca-compare-pc {
-  display: grid;
-  gap: 3px;
-  font-size: 11.4px;
-  line-height: 1.45;
-  color: var(--ca-muted);
-}
-.ca-compare-pro b {
-  color: var(--ca-success);
-  margin-right: 5px;
-  font-weight: 580;
-}
-.ca-compare-con b {
-  color: var(--ca-warning, #b45309);
-  margin-right: 5px;
-  font-weight: 580;
-}
-
-.ca-copilot-refs {
-  display: grid;
-  gap: 5px;
-}
-.ca-copilot-ref-chip {
-  appearance: none;
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 5px;
-  padding: 6px 9px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--ca-layer);
-  box-shadow: inset 0 0 0 0.5px var(--ca-line-subtle);
-  color: var(--ca-ink);
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 120ms ease;
-}
-@media (hover: hover) {
-  .ca-copilot-ref-chip:hover {
-    background: var(--ca-hover);
-  }
-}
-.ca-copilot-ref-chip strong {
-  color: var(--ca-blue);
-  font-weight: 600;
-}
-.ca-copilot-ref-chip small {
-  color: var(--ca-muted);
-  font-size: 11.2px;
-}
-.ca-copilot-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 2px;
-}
-
 /* Balanced, centered empty state card for 岗位与申请 */
 .ca-jobs-empty {
   display: flex;
@@ -1974,25 +1741,128 @@
   color: var(--ca-ink);
   transition: color 160ms ease;
 }
-@container (max-width: 720px) {
+@container (max-width: 760px) {
+  .ca-sm-dock {
+    padding: 4px;
+    gap: 0;
+    flex-wrap: nowrap;
+  }
+  .ca-sm-flow {
+    flex: 4 1 0;
+    min-width: 0;
+    display: flex;
+    align-items: stretch;
+  }
+  .ca-sm-archive {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+  }
   .ca-sm-node {
-    gap: 7px;
-    padding: 8px 9px;
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 3px;
+    padding: 7px 3px 6px;
+    border-radius: 9px;
   }
-  .ca-sm-emblem-wrap {
-    width: 24px;
-    height: 24px;
-  }
+  .ca-sm-emblem-wrap,
   .ca-sm-emblem-wrap svg {
     width: 24px;
     height: 24px;
   }
-  .ca-sm-connector {
-    display: none;
+  .ca-sm-stack {
+    flex: none;
+    width: 100%;
+    justify-items: center;
+    gap: 1px;
+  }
+  .ca-sm-label {
+    font-size: 11px;
+    line-height: 1.2;
+    max-width: 100%;
   }
   .ca-sm-count {
-    font-size: 17px;
-    line-height: 20px;
+    font-size: 15px;
+    line-height: 18px;
+  }
+  .ca-sm-connector {
+    display: flex;
+    width: 12px;
+  }
+  .ca-sm-connector svg {
+    width: 12px;
+    height: 12px;
+  }
+  .ca-sm-fork {
+    display: flex;
+    width: 9px;
+    padding: 8px 0;
+  }
+  .ca-sm-bar {
+    left: 8px;
+    right: 8px;
+  }
+}
+@container (max-width: 400px) {
+  .ca-sm-node {
+    padding: 6px 2px 5px;
+    gap: 2px;
+  }
+  .ca-sm-emblem-wrap,
+  .ca-sm-emblem-wrap svg {
+    width: 20px;
+    height: 20px;
+  }
+  .ca-sm-label {
+    font-size: 10px;
+  }
+  .ca-sm-count {
+    font-size: 13.5px;
+    line-height: 16px;
+  }
+  .ca-sm-connector {
+    width: 10px;
+  }
+  .ca-sm-connector svg {
+    width: 10px;
+    height: 10px;
+  }
+  .ca-sm-fork {
+    width: 7px;
+  }
+}
+@container (max-width: 330px) {
+  .ca-sm-dock {
+    padding: 3px;
+  }
+  .ca-sm-node {
+    padding: 5px 1px 4px;
+  }
+  .ca-sm-emblem-wrap,
+  .ca-sm-emblem-wrap svg {
+    width: 18px;
+    height: 18px;
+  }
+  .ca-sm-label {
+    font-size: 9.5px;
+    letter-spacing: -0.02em;
+  }
+  .ca-sm-count {
+    font-size: 12.5px;
+    line-height: 15px;
+  }
+  .ca-sm-connector {
+    width: 8px;
+  }
+  .ca-sm-connector svg {
+    width: 8px;
+    height: 8px;
+  }
+  .ca-sm-fork {
+    width: 5px;
   }
 }
 .ca-sm-node.is-tone-emerald.has-items:not(.is-active) .ca-sm-count {
@@ -2182,17 +2052,6 @@
   transform: translateY(-3.2px);
 }
 
-/* Harmonized JobCard mini stage pips matching the v0.17.0 mineral architectural palette */
-.ca-stage-steps.is-tone-indigo .ca-stage-pip.is-done { background: color-mix(in srgb, #253e59 54%, transparent); }
-.ca-stage-steps.is-tone-indigo .ca-stage-pip.is-current { background: #253e59; }
-.ca-stage-steps.is-tone-blue .ca-stage-pip.is-done { background: color-mix(in srgb, #2c6088 56%, transparent); }
-.ca-stage-steps.is-tone-blue .ca-stage-pip.is-current { background: #2c6088; }
-.ca-stage-steps.is-tone-violet .ca-stage-pip.is-done { background: color-mix(in srgb, #b95228 56%, transparent); }
-.ca-stage-steps.is-tone-violet .ca-stage-pip.is-current { background: #b95228; }
-.ca-stage-steps.is-tone-emerald .ca-stage-pip.is-done { background: color-mix(in srgb, #1c6e51 60%, transparent); }
-.ca-stage-steps.is-tone-emerald .ca-stage-pip.is-current { background: #1c6e51; }
-.ca-stage-steps.is-closed .ca-stage-pip { background: var(--ca-line-subtle); }
-
 @keyframes ca-sm-flow-dash {
   from { stroke-dashoffset: 16; }
   to { stroke-dashoffset: 0; }
@@ -2228,26 +2087,6 @@
 @keyframes ca-sm-spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
-}
-
-@container (max-width: 840px) {
-  .ca-sm-dock {
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .ca-sm-flow {
-    flex: 1 1 100%;
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
-  }
-  .ca-sm-connector,
-  .ca-sm-fork {
-    display: none;
-  }
-  .ca-sm-archive {
-    flex: 1 1 100%;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2430,142 +2269,27 @@
   }
 }
 
-/* ==========================================================================
-   v0.15.11 LINEAR FULL-WIDTH JOB LIST (HOVER-REVEAL ACTIONS) + DETAIL RAIL
-   ========================================================================== */
-.ca-job-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  border-radius: 14px;
-  border: 1px solid var(--ca-line);
-  background: var(--ca-bg);
-  overflow: hidden;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
-}
-.ca-job-card {
-  --row-accent: #253e59;
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  padding: 13px 16px;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  cursor: pointer;
-  transition: background-color 150ms ease;
-}
-.ca-job-card[data-tone="indigo"] { --row-accent: #253e59; }
-.ca-job-card[data-tone="blue"] { --row-accent: #2c6088; }
-.ca-job-card[data-tone="violet"] { --row-accent: #b95228; }
-.ca-job-card[data-tone="emerald"] { --row-accent: #1c6e51; }
-.ca-job-card[data-tone="slate"] { --row-accent: #6c6861; }
-
-/* Crisp macOS / Linear inset hairline divider aligned with title column */
-.ca-job-card + .ca-job-card::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 65px;
-  right: 16px;
-  height: 0.5px;
-  background: var(--ca-line-subtle);
-  pointer-events: none;
-  transition: opacity 150ms ease;
-}
-/* Subtle stage-colored left tick gliding in on hover */
-.ca-job-card::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 10px;
-  bottom: 10px;
-  width: 2.5px;
-  border-radius: 0 3px 3px 0;
-  background: var(--row-accent);
-  transform: scaleY(0);
-  opacity: 0;
-  pointer-events: none;
-  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
-}
-.ca-job-card:active {
-  transform: none;
-  background: color-mix(in srgb, var(--ca-layer) 95%, var(--ca-bg));
-}
-.ca-job-monogram {
-  margin-top: 0;
-  flex: none;
-}
-.ca-job-card-main {
-  gap: 3px;
-}
-.ca-job-card-side {
-  position: relative;
-  flex: none;
-  align-self: center;
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-end;
-  min-width: 0;
-  min-height: 36px;
-  gap: 10px;
-}
-.ca-job-card-stage {
-  flex: none;
-  margin: 0 -4px 0 0;
-  transition: background-color 140ms ease;
-}
-.ca-job-card-actions {
-  position: static;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 4px;
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 150ms ease;
-}
-.ca-job-card-actions button {
-  flex: none;
-  white-space: nowrap;
-}
-
-@media (hover: hover) {
-  .ca-job-card:hover,
-  .ca-job-card:focus-within {
-    background: color-mix(in srgb, var(--ca-layer) 68%, var(--ca-bg));
-    box-shadow: none;
-    transform: none;
+@container ca-page (min-width: 780px) {
+  .ca-jobs-cockpit.is-single-col .ca-job-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 12px;
+    row-gap: 10px;
   }
-  .ca-job-card:hover::after,
-  .ca-job-card:focus-within::after {
-    transform: scaleY(1);
-    opacity: 0.9;
-  }
-  .ca-job-card:hover .ca-job-card-actions,
-  .ca-job-card:focus-within .ca-job-card-actions {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-
-@media (hover: none), (max-width: 680px) {
-  .ca-job-card {
-    align-items: flex-start;
-  }
-  .ca-job-card-side {
-    min-height: 0;
-    gap: 8px;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-  }
-  .ca-job-card-actions {
-    opacity: 1;
-    pointer-events: auto;
+  @supports (grid-template-rows: subgrid) {
+    .ca-jobs-cockpit.is-single-col .ca-job-list > .ca-job-card {
+      display: grid;
+      grid-row: span 5;
+      grid-template-rows: subgrid;
+      row-gap: 8px;
+      align-items: start;
+    }
+    .ca-jobs-cockpit.is-single-col .ca-job-list > .ca-job-card > .ca-jc-facts.is-empty {
+      min-height: 24px;
+    }
+    .ca-jobs-cockpit.is-single-col .ca-job-list > .ca-job-card > .ca-jc-footer {
+      align-self: end;
+      margin-top: 0;
+    }
   }
 }
 
@@ -2747,7 +2471,7 @@
 .ca-detail-journey.is-closed .ca-detail-journey-stop {
   opacity: 0.72;
 }
-@media (max-width: 440px) {
+@container ca-sheet (max-width: 460px) {
   .ca-detail-journey-rail {
     display: none;
   }

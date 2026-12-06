@@ -3,43 +3,6 @@
 
 import { uiLanguageDirective } from './i18n/prompt.mjs'
 
-const CURATED_TERMS = [
-  // AI / LLM / Agent / ML Systems
-  'AI Infra', 'AI Infrastructure', 'AI 基础设施', '大模型', '大语言模型', '多模态', '智能体',
-  'Agent', 'Agent 平台', 'Agentic', 'LLM', 'VLM', 'RAG', 'MCP', 'Function Calling', 'Tool Use',
-  'RLHF', 'GRPO', 'PPO', 'DPO', 'SFT', 'Pretrain', 'Post-train', 'Fine-tuning', '微调', '强化学习',
-  'Prefill/Decode', 'Prefill', 'Decode', 'KV-Cache', 'KV Cache', 'Speculative Decoding', 'MoE',
-  'FP8', 'INT8', 'INT4', 'Quantization', '量化', '推理引擎', '推理网关', '推理优化', '推理服务',
-  '推理平台', '模型推理', '推理', '训练框架', '训练平台', '模型训练', '训练集群', '分布式训练',
-  'CUDA', 'PyTorch', 'TensorRT', 'TensorRT-LLM', 'vLLM', 'SGLang', 'Megatron', 'DeepSpeed',
-  'Triton', 'FlashAttention', 'ONNX', 'JAX', 'Transformers', 'HuggingFace', 'LangGraph', 'LangChain',
-  'GPU', 'NPU', 'TPU', 'H800', 'H100', 'A100', 'A800', 'B200', 'Ascend', '昇腾',
-  'RDMA', 'InfiniBand', 'RoCE', 'NCCL', 'NVLink', '算力调度', '算力集群', '算力平台', '算力',
-  '异构算力', '异构计算', '异构', '千卡', '万卡', '混部', '弹性算力', '在离线混部',
-  // Cloud Native / Systems / Infra / Reliability
-  'Kubernetes', 'K8s', 'Docker', 'Containerd', 'MicroVM', 'Firecracker', 'gVisor', 'Kata',
-  'Sandbox', '沙箱', '弹性沙箱', '云原生', '容器编排', '容器', '集群调度', '调度系统', '调度',
-  'Ray', 'Slurm', 'Volcano', 'Kueue', 'YARN', 'Nomad', 'Service Mesh', 'Istio', 'Envoy',
-  'OpenTelemetry', 'Prometheus', 'VictoriaMetrics', 'Grafana', 'Datadog', 'Jaeger', 'eBPF',
-  '可观测性', '可观测', '监控告警', '监控', '告警', '链路追踪', '稳定性', '高可用', '高并发',
-  '低延迟', '多租户', '租户隔离', '配额治理', '配额', '资源池', '容量规划', '弹性伸缩', '扩缩容',
-  '分布式系统', '分布式存储', '分布式', '微服务', '服务网格', '消息队列', '缓存', '网关',
-  'CI/CD', 'DevOps', 'GitOps', 'Terraform', 'Helm', 'SRE', 'FinOps', 'SLA', 'SLO',
-  'TTFT', 'TPOT', 'P99', 'QPS', 'TPS', 'MTTR', '灰度发布', '容灾', '多活', '异地双活',
-  '成本治理', '降本增效', '成本优化', '性能优化', '吞吐优化', '负载均衡', '内核', 'Linux',
-  // Languages / Frameworks / Data
-  'Golang', 'Go', 'Rust', 'Python', 'C++', 'TypeScript', 'JavaScript', 'Java', 'Scala', 'SQL',
-  'React', 'Next.js', 'Vue', 'Node.js', 'GraphQL', 'gRPC', 'Protobuf', 'REST', 'WebSocket',
-  'PostgreSQL', 'MySQL', 'Redis', 'Kafka', 'Pulsar', 'ClickHouse', 'Elasticsearch', 'Milvus',
-  'etcd', 'TiDB', 'Spark', 'Flink', 'Airflow', 'Snowflake', 'BigQuery', 'DuckDB', 'S3', 'Ceph',
-  // Engineering Leadership / Product / Architecture
-  'Tech Lead', 'Staff', 'Principal', 'Infrastructure', 'Platform', 'Architecture', 'Full-stack',
-  'Applied AI', 'Developer Tools', 'DevTools', 'Observability', 'Inference', 'Serving', 'Scheduler',
-  'Multi-tenant', 'Distributed', 'Data Pipeline', 'Evaluation', 'Eval', 'Benchmark', 'Prompt',
-  '架构设计', '核心架构', '系统架构', '技术规划', '跨团队', '工程效率', '研发效能', '带教',
-  '产品经理', 'AI 产品', '前端', '后端', '全栈', '客户端', '算法工程师', '基础设施', '平台工程',
-]
-
 const BONUS_HEADING_RE = /(?:加分项|优先条件|加分条件|优先考虑|nice to have|preferred|bonus|plus)/iu
 
 const LOCATION_TERMS = [
@@ -53,22 +16,90 @@ const ASCII_STOPWORDS = new Set([
   'into', 'over', 'after', 'before', 'between', 'under', 'above', 'more', 'most', 'some',
   'such', 'than', 'then', 'when', 'where', 'which', 'while', 'what', 'who', 'how', 'why',
   'work', 'working', 'team', 'teams', 'role', 'roles', 'build', 'building', 'built', 'make',
-  'making', 'using', 'used', 'use', 'help', 'high', 'strong', 'experience', 'years', 'year',
+  'making', 'using', 'used', 'use', 'help', 'high', 'strong', 'experience', 'experienced', 'years', 'year',
   'skills', 'skill', 'ability', 'good', 'great', 'best', 'new', 'well', 'also', 'other',
   'both', 'each', 'many', 'much', 'very', 'just', 'like', 'including', 'across', 'within',
-  'through', 'based', 'related', 'support', 'ensure', 'design', 'develop', 'developing',
+  'through', 'based', 'related', 'support', 'ensure', 'design', 'designed', 'develop', 'developed', 'developing',
   'development', 'engineering', 'engineer', 'engineers', 'software', 'system', 'systems',
   'product', 'products', 'service', 'services', 'company', 'companies', 'business', 'customer',
   'customers', 'user', 'users', 'data', 'code', 'time', 'world', 'global', 'local', 'core',
-  'key', 'main', 'part', 'level', 'senior', 'lead', 'manager', 'management', 'technical',
-  'technology', 'technologies', 'solution', 'solutions', 'problem', 'problems', 'complex',
-  'scale', 'large', 'fast', 'real', 'modern', 'quality', 'reliability', 'security', 'access',
-  'open', 'full', 'end', 'own', 'drive', 'driving', 'deliver', 'delivery', 'impact', 'growth',
-  'opportunity', 'opportunities', 'collaborate', 'collaboration', 'communication', 'written',
-  'verbal', 'degree', 'computer', 'science', 'equivalent', 'preferred', 'required', 'plus',
-  'bonus', 'location', 'office', 'benefits', 'salary', 'equity', 'health', 'apply', 'join',
-  'http', 'https', 'www', 'com', 'org', 'net', 'email', 'example', 'github', 'linkedin',
+  'key', 'main', 'part', 'level', 'senior', 'junior', 'staff', 'lead', 'led', 'manager', 'managed', 'management',
+  'director', 'analyst', 'designer', 'specialist', 'technical', 'technology', 'technologies',
+  'solution', 'solutions', 'problem', 'problems', 'complex', 'scale', 'large', 'fast', 'real', 'modern',
+  'quality', 'reliability', 'security', 'access', 'open', 'full', 'end', 'own', 'owned', 'drive', 'driving',
+  'deliver', 'delivered', 'delivery', 'impact', 'growth', 'opportunity', 'opportunities', 'collaborate', 'collaborated',
+  'collaboration', 'communication', 'written', 'verbal', 'degree', 'bachelor', 'master', 'phd',
+  'computer', 'science', 'equivalent', 'preferred', 'required', 'minimum', 'plus', 'proficient', 'familiar',
+  'familiarity', 'responsible', 'advise', 'oversee', 'coordinate', 'maintain', 'maintained', 'prepare', 'review',
+  'track', 'analyze', 'conduct', 'implement', 'implemented', 'operated', 'created', 'certified', 'skilled',
+  'assist', 'handle', 'provide', 'resolve', 'write', 'draft', 'report', 'bonus', 'location', 'office',
+  'remote', 'hybrid', 'onsite', 'english', 'chinese', 'operations', 'marketing', 'sales', 'finance', 'legal',
+  'china', 'usa', 'uk', 'eu', 'benefits', 'salary', 'equity', 'health', 'apply', 'join', 'jd', 'hr',
+  'ok', 'id', 'no', 'vs', 'am', 'pm', 'pc', 'pdf', 'ppt', 'doc', 'etc', 'http', 'https', 'www', 'com',
+  'org', 'net', 'email', 'example', 'github', 'linkedin',
+  'looking', 'seeking', 'closing', 'cross-functional', 'go-to-market', 'real-time', 'long-term', 'short-term',
+  'day-to-day', 'hands-on', 'end-to-end', 'fast-paced', 'passion', 'passionate',
+  'in', 'at', 'as', 'on', 'to', 'of', 'by', 'or', 'if', 'is', 'it', 'an', 'be', 'do', 'we', 'my', 'so', 'up', 'he', 'me', 'us', 'hi', 'oh',
+  'able', 'actually', 'although', 'always', 'among', 'another', 'any', 'anyone', 'anything', 'around', 'away',
+  'back', 'became', 'become', 'becomes', 'began', 'begin', 'behind', 'below', 'besides', 'better', 'beyond',
+  'bring', 'brought', 'came', 'come', 'comes', 'concerning', 'could', 'current', 'currently', 'daily', 'day',
+  'days', 'despite', 'did', 'different', 'does', 'doing', 'done', 'down', 'due', 'during', 'early', 'easily',
+  'easy', 'either', 'else', 'enough', 'even', 'ever', 'every', 'everyone', 'everything', 'except', 'few',
+  'first', 'five', 'following', 'four', 'frequently', 'further', 'gave', 'general', 'generally', 'get',
+  'gets', 'getting', 'give', 'given', 'gives', 'going', 'gone', 'got', 'here', 'higher', 'highest', 'hour',
+  'hours', 'however', 'important', 'instead', 'keep', 'kept', 'know', 'known', 'knows', 'last', 'late',
+  'later', 'least', 'left', 'less', 'let', 'little', 'long', 'longer', 'look', 'looks', 'made', 'makes',
+  'may', 'might', 'month', 'monthly', 'months', 'much', 'must', 'near', 'need', 'needed', 'needs', 'never',
+  'next', 'nine', 'nobody', 'none', 'nothing', 'now', 'often', 'once', 'one', 'only', 'others', 'otherwise',
+  'out', 'outside', 'perhaps', 'please', 'put', 'quite', 'rather', 'really', 'recent', 'recently',
+  'regarding', 'right', 'said', 'same', 'saw', 'say', 'says', 'see', 'seem', 'seems', 'seen', 'several',
+  'should', 'show', 'shown', 'shows', 'since', 'six', 'small', 'smaller', 'someone', 'something',
+  'somewhere', 'still', 'sure', 'take', 'taken', 'takes', 'taking', 'tell', 'ten', 'thank', 'their',
+  'theirs', 'them', 'there', 'these', 'they', 'thing', 'things', 'think', 'three', 'throughout', 'thus',
+  'today', 'together', 'too', 'took', 'toward', 'towards', 'tried', 'tries', 'try', 'trying', 'turn',
+  'turned', 'two', 'unless', 'until', 'upon', 'useful', 'usually', 'various', 'want', 'wanted', 'wants',
+  'way', 'ways', 'week', 'weekly', 'weeks', 'went', 'whatever', 'whether', 'whom', 'whose', 'without',
+  'would', 'yearly', 'yet',
 ])
+
+const ZH_PREFIXES = [
+  '熟练掌握', '熟练使用', '熟练运用', '深入理解', '深刻理解', '独立完成', '独立负责', '全面负责', '优先考虑',
+  '要求具备', '要求熟悉', '要求掌握', '要求精通', '熟悉的', '良好的', '优秀的', '较强的', '丰富的', '扎实的', '多区域',
+  '要求', '需要', '熟悉', '掌握', '精通', '具备', '拥有', '具有', '持有', '通过', '了解', '擅长', '负责', '主导', '参与', '协助', '能够',
+  '使用', '运用', '采用', '进行', '开展', '推进', '良好', '优秀', '较强', '丰富', '扎实', '相关', '核心', '主要', '独立',
+  '跨部门', '大型', '复杂', '日常', '专业', '资深', '高级',
+]
+const ZH_SUFFIXES = [
+  '相关工作经验', '工作经验', '从业经验', '项目经验', '实战经验', '实践经验', '相关经验',
+  '经验者优先', '经验优先', '能力优先', '优先', '流程', '编制', '规范', '认证', '证书',
+  '能力', '经验', '经历', '背景', '知识', '意识', '素质', '技巧', '技能', '工具', '软件', '方法',
+  '工作', '职责', '要求', '标准', '水平', '以上', '相关', '方向',
+]
+const ZH_STOPWORDS = new Set([
+  '沟通', '协作', '团队', '抗压', '学习', '责任心', '自驱', '执行', '表达', '本科', '硕士', '博士', '学历', '专业',
+  '行业', '公司', '部门', '岗位', '职位', '业务', '客户', '用户', '产品', '项目', '方案', '流程', '体系', '平台',
+  '系统', '服务', '数据', '分析', '管理', '运营', '研发', '开发', '设计', '技术', '工程', '人员', '跨部门',
+  '推动', '落地', '优化', '提升', '保障', '支持', '维护', '建设', '搭建', '实现', '规划', '制定',
+  '使用', '采用', '通过', '进行', '具备', '拥有', '具有', '持有', '提供', '确保', '保证',
+  '相关', '工作', '经验', '能力', '良好', '优秀', '较强', '熟悉', '精通', '掌握', '了解', '负责', '主导',
+  '参与', '协助', '网络', '互联网', '计算机', '软件工程', '信息技术',
+])
+
+function stripZhEdges(str, list, atEnd) {
+  let out = str
+  for (let pass = 0; pass < 3; pass += 1) {
+    let hit = false
+    for (const tok of list) {
+      if (atEnd ? out.endsWith(tok) : out.startsWith(tok)) {
+        out = atEnd ? out.slice(0, out.length - tok.length) : out.slice(tok.length)
+        hit = true
+        break
+      }
+    }
+    if (!hit) break
+  }
+  return out
+}
 
 const isAsciiTerm = term => /^[\x20-\x7e]+$/u.test(term)
 const escapeRegExp = str => str.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
@@ -129,17 +160,66 @@ function isNearDuplicateCopy(a, b) {
   return overlap / (ba.size + bb.size - overlap) >= 0.72
 }
 
-function extractAsciiTokens(text) {
+function stripGapNegativeClauses(text) {
+  if (!text) return ''
+  return String(text || '')
+    .replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}/giu, ' ')
+    .replace(/(?:缺少|缺乏|暂缺|暂无|尚缺|尚未取得|暂未取得|未取得|未获得|未持有|未掌握|未接触|不具备|没有|无相关|不考虑|不要)[^。；;！!？?\r\n，,但]*/gu, ' ')
+    .replace(/\b(?:no\s+experience(?:\s+(?:with|in))?|without|lacks?|missing|not?\s+(?:interested|looking|open)|no\s+(?!\d))[\s\S]*?(?=\.(?:\s|$)|[;!?\r\n]|\b(?:but|however|though|yet)\b|$)/giu, ' ')
+}
+
+function extractDynamicAsciiTerms(text, { allowLowercase = false } = {}) {
   if (!text) return []
-  const matches = text.match(/\b[A-Za-z][A-Za-z0-9+.#/-]{2,26}\b/gu) || []
+  const cleaned = String(text || '').replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}/giu, ' ')
+  const matches = cleaned.match(/(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9+#&._-]{1,24}(?![A-Za-z0-9_])/gu) || []
   const out = new Set()
   for (const raw of matches) {
-    const clean = raw.replace(/^[./-]+|[./-]+$/gu, '')
-    if (clean.length < 3 || clean.length > 24) continue
-    if (/^\d+$/u.test(clean) || /^https?/iu.test(clean)) continue
+    const clean = raw.replace(/^[._-]+|[._-]+$/gu, '')
+    if (clean.length < 2 || clean.length > 24) continue
+    if (/^\d+$|^(?:[jrp]|jr)\d{4,}$/iu.test(clean)) continue
     if (ASCII_STOPWORDS.has(clean.toLowerCase())) continue
-    const looksTechnical = /[A-Z].*[A-Z]|[0-9]|[+#.-]/u.test(clean)
-    if (looksTechnical) out.add(clean)
+    const isAllCaps = /^[A-Z][A-Z0-9+#&.-]{1,16}$/u.test(clean)
+    const hasDigitOrSym = /[0-9+#&.]/u.test(clean)
+    const isCamelOrMixed = /[a-z][A-Z]|[A-Z][a-z]+[^a-z\s]*[A-Z]|[A-Z]{2,}-[A-Z]/u.test(clean)
+    const isTitleTool = /^[A-Z][a-z]{1,17}$/u.test(clean)
+    if (isAllCaps || hasDigitOrSym || isCamelOrMixed || isTitleTool || (allowLowercase && clean.length >= 3)) {
+      out.add(clean)
+    }
+  }
+  return [...out]
+}
+
+function extractDynamicZhTerms(text) {
+  if (!text) return []
+  const out = new Set()
+  const segments = String(text || '').slice(0, 6000)
+    .split(/[、，,。；;：:|/（）()【】\[\]「」《》\r\n\s]+/u)
+    .map(s => s.trim())
+    .filter(Boolean)
+  for (const seg of segments) {
+    const subs = seg.split(/(?<=[\u4e00-\u9fff]{2})[与和及](?=[\u4e00-\u9fff]{2})/u).map(s => s.trim()).filter(Boolean)
+    for (const sub of subs) {
+      for (const zm of sub.matchAll(/[\u4e00-\u9fff]{2,24}/gu)) {
+        const raw = zm[0].slice(0, 28)
+        if (/(?:学历|学位|年龄|性别|统招|全日制|大专|本科|硕士|博士)/u.test(raw)) continue
+        let s = raw.replace(/^[的与和及并或在于将把由从到以对为给向]+|[的与和及并或等]+$/gu, '')
+        const isCredential = /(?:执业资格|从业资格|职业资格|资格证书|上岗证)/u.test(s)
+        if (isCredential) {
+          s = stripZhEdges(s.replace(/(?:证书|书)$/u, '').trim(), ZH_PREFIXES, false)
+        } else {
+          for (let i = 0; i < 3; i += 1) {
+            const prev = s
+            s = stripZhEdges(s, ZH_PREFIXES, false)
+            s = stripZhEdges(s, ZH_SUFFIXES, true)
+            s = s.replace(/^[的与和及并或]+|[的与和及并或等]+$/gu, '').trim()
+            if (s === prev) break
+          }
+        }
+        if (/^[\u4e00-\u9fff]{2,24}$/u.test(s) && !ZH_STOPWORDS.has(s)) {
+          out.add(s)
+        }
+      }
+    }
   }
   return [...out]
 }
@@ -151,12 +231,8 @@ function extractGapPhrases(gapsText) {
     const phrase = m[1].trim()
     if (phrase.length >= 2) found.add(phrase)
   }
-  for (const term of CURATED_TERMS) {
-    if (containsTerm(gapsText, term)) found.add(term)
-  }
-  for (const tok of extractAsciiTokens(gapsText)) {
-    found.add(tok)
-  }
+  for (const tok of extractDynamicAsciiTerms(gapsText)) found.add(tok)
+  for (const tok of extractDynamicZhTerms(gapsText)) found.add(tok)
   return [...found]
 }
 
@@ -199,7 +275,7 @@ export function buildUserJdSignals({
   const put = (term, kind, reason, priority, meta = {}) => {
     const clean = String(term || '').trim()
     if (!clean || clean.length < 2 || clean.length > 40) return
-    if (kind !== 'risk' && isAsciiTerm(clean) && ASCII_STOPWORDS.has(clean.toLowerCase())) return
+    if (!meta.explicit && kind !== 'risk' && isAsciiTerm(clean) && ASCII_STOPWORDS.has(clean.toLowerCase())) return
     const key = clean.toLowerCase()
     const prev = map.get(key)
     if (!prev || priority > prev.priority) {
@@ -210,42 +286,54 @@ export function buildUserJdSignals({
   }
 
   // 1. User's explicit search terms & goal direction (focus)
+  const safeGoalText = stripGapNegativeClauses(goalText)
   for (const term of searchTerms) {
-    put(term, 'focus', isEn ? 'From your search keywords' : '来自你的寻岗关键词', 2)
+    put(term, 'focus', isEn ? 'From your search keywords' : '来自你的寻岗关键词', 2, { explicit: true })
   }
   for (const loc of LOCATION_TERMS) {
-    if (containsTerm(goalText, loc)) put(loc, 'focus', isEn ? 'Matches your target location' : '符合你的目标工作地点', 2)
+    if (containsTerm(safeGoalText, loc)) put(loc, 'focus', isEn ? 'Matches your target location' : '符合你的目标工作地点', 2, { explicit: true })
   }
-  for (const term of CURATED_TERMS) {
-    if (containsTerm(goalText, term)) put(term, 'focus', isEn ? 'Matches your target direction' : '来自你的求职方向目标', 2)
-    if (containsTerm(reflectionText, term)) put(term, 'focus', isEn ? 'From your career notes' : '来自你的职业思考记忆', 2)
+  const safeReflectionText = stripGapNegativeClauses(reflectionText)
+  const safeResumeText = stripGapNegativeClauses(resumeText)
+  const safeEvidenceText = stripGapNegativeClauses(evidenceText)
+
+  const allowLower = Boolean(jdText)
+  const jdTerms = jdText
+    ? [
+        ...extractDynamicAsciiTerms(jdText, { allowLowercase: true }),
+        ...extractDynamicZhTerms(jdText).filter(t => t.length >= 3),
+      ]
+    : []
+
+  for (const term of new Set([...extractDynamicAsciiTerms(safeGoalText, { allowLowercase: allowLower }), ...extractDynamicZhTerms(safeGoalText), ...jdTerms])) {
+    if (containsTerm(safeGoalText, term) && (!jdText || containsTerm(jdText, term))) {
+      put(term, 'focus', isEn ? 'Matches your target direction' : '来自你的求职方向目标', 2)
+    }
+  }
+  for (const term of new Set([...extractDynamicAsciiTerms(safeReflectionText, { allowLowercase: allowLower }), ...extractDynamicZhTerms(safeReflectionText), ...jdTerms])) {
+    if (containsTerm(safeReflectionText, term) && (!jdText || containsTerm(jdText, term))) {
+      put(term, 'focus', isEn ? 'From your career notes' : '来自你的职业思考记忆', 2)
+    }
   }
 
-  // 2. User's verified resume + work achievements (from DSH conversations / recordings / manual)
-  for (const term of CURATED_TERMS) {
-    const inResume = containsTerm(resumeText, term)
-    const inEvidence = containsTerm(evidenceText, term)
+  // 2. User's verified resume + work achievements (industry-agnostic dynamic intersection)
+  const candidateTerms = new Set([
+    ...extractDynamicAsciiTerms(safeResumeText, { allowLowercase: allowLower }),
+    ...extractDynamicZhTerms(safeResumeText),
+    ...extractDynamicAsciiTerms(safeEvidenceText, { allowLowercase: allowLower }),
+    ...extractDynamicZhTerms(safeEvidenceText),
+    ...jdTerms,
+  ])
+  for (const term of candidateTerms) {
+    if (jdText && !containsTerm(jdText, term)) continue
+    const inResume = containsTerm(safeResumeText, term)
+    const inEvidence = containsTerm(safeEvidenceText, term)
     if (inResume && inEvidence) {
       put(term, 'match', isEn ? 'Matched in resume & distilled achievements' : '命中简历与对话工作成果', 3)
     } else if (inEvidence) {
       put(term, 'match', isEn ? 'Matched in career library achievements' : '命中履历库工作成果记忆', 3)
     } else if (inResume) {
       put(term, 'match', isEn ? 'Matched in your resume skills & experience' : '命中你的简历经历与技能', 3)
-    }
-  }
-
-  if (jdText) {
-    const userTechTokens = new Set([
-      ...extractAsciiTokens(resumeText),
-      ...extractAsciiTokens(evidenceText),
-    ])
-    for (const tok of userTechTokens) {
-      if (containsTerm(jdText, tok)) {
-        const inEv = containsTerm(evidenceText, tok)
-        put(tok, 'match', inEv
-          ? (isEn ? 'Matched in career library achievements' : '命中履历库工作成果记忆')
-          : (isEn ? 'Matched in your resume skills & experience' : '命中你的简历经历与技能'), 3)
-      }
     }
   }
 
@@ -278,7 +366,7 @@ export function buildUserJdSignals({
         'learn',
         isBonus
           ? (isEn ? 'Nice-to-have domain term not covered on resume (click to inspect)' : 'JD 加分项 · 简历未体现（点此速查）')
-          : (isEn ? 'Specialized JD term not covered on resume (click to inspect)' : '专业技术词 · 简历未体现（点此速查）'),
+          : (isEn ? 'Specialized JD term not covered on resume (click to inspect)' : '专业领域词 · 简历未体现（点此速查）'),
         3.5,
         { isBonus },
       )
@@ -471,19 +559,19 @@ export function buildStudyPrompt({ job, term, isBonus = false, matched = [], loc
   const known = matched.slice(0, 5).map(m => m.term).join(isEn ? ', ' : '、')
   if (isEn) {
     return [
-      `I am preparing to apply for "${company} · ${title}". The job description highlights "${term}" (${isBonus ? 'preferred / bonus skill' : 'core technical requirement'}), which is not yet covered on my resume.`,
-      'Please start a structured technical study & interview-prep session:',
-      `1) From a senior engineer's perspective, explain the core architecture, trade-offs, and production use cases of "${term}", and why a team like ${company} cares about it;`,
+      `I am preparing to apply for "${company} · ${title}". The job description highlights "${term}" (${isBonus ? 'preferred / bonus skill' : 'core requirement'}), which is not yet covered on my resume.`,
+      'Please start a structured study & interview-prep session:',
+      `1) From a senior practitioner's perspective, explain the core principles, trade-offs, and real-world use cases of "${term}", and why a team like ${company} cares about it;`,
       known ? `2) Bridge "${term}" to what I already know (${known}) so I can speak honestly and thoughtfully about transferable experience in interviews;` : '2) Map out the essential concepts from fundamentals to interview-ready depth;',
-      `3) Give me 3 realistic interview deep-dive questions on "${term}" with strong answer frameworks, plus a 3-day hands-on mini-lab / reading list.`,
+      `3) Give me 3 realistic interview deep-dive questions on "${term}" with strong answer frameworks, plus a 3-day practical exercise / reading list.`,
     ].join('\n')
   }
   return [
-    `我正在准备投递「${company} · ${title}」，岗位 JD 中提到了「${term}」${isBonus ? '（加分项）' : '（核心技术要求）'}，但我目前简历中还没有覆盖这块内容。`,
-    '请帮我开一个系统的技术调研与学习对话：',
-    `1) 用资深工程师视角，通俗讲清楚「${term}」的核心原理、典型生产架构以及为什么 ${company} 这类团队会重点看重它；`,
+    `我正在准备投递「${company} · ${title}」，岗位 JD 中提到了「${term}」${isBonus ? '（加分项）' : '（核心要求）'}，但我目前简历中还没有覆盖这块内容。`,
+    '请帮我开一个系统的业务调研与学习对话：',
+    `1) 用资深同行视角，通俗讲清楚「${term}」的核心原理、典型实战场景以及为什么 ${company} 这类团队会重点看重它；`,
     known ? `2) 结合我已经熟悉的 ${known}，帮我建立知识迁移类比，说明面试中如何诚实且有深度地聊迁移能力；` : '2) 帮我梳理从入门到面试能讲透的核心概念图谱；',
-    `3) 给我 3 个面试官最爱追问的「${term}」实战题 + 参考答题思路，以及一份 3 天可上手的最小动手实验/资料清单。`,
+    `3) 给我 3 个面试官最爱追问的「${term}」实战题 + 参考答题思路，以及一份 3 天可上手的最小实战练习/资料清单。`,
   ].join('\n')
 }
 
@@ -503,7 +591,7 @@ export function buildDiligencePrompt({ job, risks = [], matched = [], diligence 
     return [
       `Please run live web research and give me a concise pre-application due-diligence brief for "${roleRef}":`,
       `1) Company fundamentals & stability: business model, recent revenue/funding updates, org changes, hiring pace, or layoff signals;`,
-      `2) Specific team & role reputation: engineering culture, WLB/on-call intensity, management style, and real candidate/employee feedback;`,
+      `2) Specific team & role reputation: team culture, workload / overtime intensity, management style, and real candidate/employee feedback;`,
       ...(checks.length
         ? [`3) Cross-check these role-specific diligence items: ${checks.map((c, i) => `(${i + 1}) ${c}`).join('; ')};`]
         : []),
@@ -519,13 +607,13 @@ export function buildDiligencePrompt({ job, risks = [], matched = [], diligence 
   return [
     `请帮我直接联网调研「${roleRef}」，给一份投递/面试前背调简报（附上关键信息来源与不确定项）：`,
     `1) 公司基本面与稳定性：当前业务重心、营收或最新融资/股东变化、近期组织调整或裁员动态；`,
-    `2) 对应部门与岗位口碑：工程文化、加班与 On-Call 强度、绩效/晋升口碑及近期面试体验反馈；`,
+    `2) 对应部门与岗位口碑：团队文化、加班与值班强度、绩效/晋升口碑及近期面试体验反馈；`,
     ...(checks.length
       ? [`3) 重点核实以下岗位待查项：${checks.map((c, i) => `(${i + 1}) ${c}`).join('；')}；`]
       : []),
     riskWords
       ? `${checks.length ? '4' : '3'}) 岗位描述中出现了 ${riskWords} 等信号，帮我交叉核实真实工作边界，并给 3 个不冒犯但能问出真相的反问问题；`
-      : `${checks.length ? '4' : '3'}) 结合这个岗位帮我准备 3 个在技术终面/HR 面最值得反问的核实问题；`,
+      : `${checks.length ? '4' : '3'}) 结合这个岗位帮我准备 3 个在业务终面/HR 面最值得反问的核实问题；`,
     matchWords
       ? `${checks.length ? '5' : '4'}) 我目前匹配的核心方向是 ${matchWords}，综合评估这个岗位的长期履历价值与议价空间。`
       : `${checks.length ? '5' : '4'}) 汇总目前公开信息里的主要风险点、仍待核实的盲区，以及值不值得投入面试精力。`,
@@ -597,7 +685,7 @@ export function buildJobIntelSystemPrompt(locale = 'zh') {
 5. riskNotes 基于整份 JD 语境独立识别真结构风险；「自我驱动」「沟通协作」「热爱技术」等常规客套除非语境明显高压混乱，否则忽略，表述正常直接返回 []。
 输出紧凑 JSON：
 {
-  "roleRealism": "1句（≤55字）：剥开title和套话，指出这岗实际80%时间在干嘛、团队偏核心基建还是业务支撑、隐含资历水准",
+  "roleRealism": "1句（≤55字）：剥开title和套话，指出这岗实际80%时间在干嘛、团队偏核心主线还是外围支持、隐含资历水准",
   "verdict": "仅当 alreadyShownOnCard 为空，或整份JD精读后出现明显反转时写1句（≤55字）；否则直接返回空字符串 \\"\\"",
   "insights": [
     {
@@ -608,7 +696,7 @@ export function buildJobIntelSystemPrompt(locale = 'zh') {
     }
   ],
   "riskNotes": [{"term":"JD中真正值得警惕的原词或短语（尽量摘自原文，方便定位）","meaning":"≤45字大白话排雷（隐性加班/兼多岗/边界不清/历史债/指标画饼）","question":"≤40字面试自然反问"}],
-  "lookupTerms": ["0-5个本JD中真实出现的专有技术或领域术语（必须是JD原文子串）：严格对照候选人简历与成果语义判断，凡简历中已有或已用其他说法体现的能力一律排除，也排除通用基础常识词与泛泛概念；全部覆盖或无生僻专业词直接返回 []"],
+  "lookupTerms": ["0-5个本JD中真实出现的专业或领域术语（必须是JD原文子串）：严格对照候选人简历与成果语义判断，凡简历中已有或已用其他说法体现的能力一律排除，也排除通用基础常识词与泛泛概念；全部覆盖或无生僻专业词直接返回 []"],
   "diligence": ["1-2条会真正影响投递/面试决定的核心未知项（每条≤42字，单句只问一件事，禁止套娃长问）"]
 }
 

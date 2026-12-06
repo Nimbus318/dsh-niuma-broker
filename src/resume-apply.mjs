@@ -3,6 +3,16 @@ const sectionHeading = /^(?:#{1,6}\s+|(?:个人简介|个人概述|工作经历|
 const protectedLine = /(?:https?:\/\/|[\w.%+-]+@[\w.-]+\.[a-z]{2,}|(?:^|[\s:：])\+?\d[\d\s().-]{6,}\d(?:$|\s))|^(?:邮件|邮箱|电话|地址|微信|LinkedIn|Email|Phone)\s*[:：]/iu
 const structuralLine = /^(?:#{1,6}\s|\s*(?:[-*_]\s*){3,}$|[|<>]|\[!|!\[|\x60{3,}|~{3,}|\uFEFF)/u
 
+const metadataLine = /(?:https?:\/\/|www\.[a-z0-9-]+\.[a-z]{2,}|(?:[a-z0-9-]+\.)+(?:com|cn|io|me|dev|net|org)\/[\w~@.-]+|[\w.%+-]+@[\w.-]+\.[a-z]{2,}|(?:^|[\s:：])\+?\d[\d\s().-]{6,}\d(?:$|\s))|^(?:邮件|邮箱|电话|手机|地址|微信|WeChat|LinkedIn|GitHub|Blog|Portfolio|Email|Phone)\s*[:：]/iu
+
+export function isNonExperienceResumeLine(raw = '') {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) return true
+  if (sectionHeading.test(trimmed) || structuralLine.test(trimmed)) return true
+  const body = (resumeBullet.exec(raw)?.[2] ?? trimmed).trim()
+  return sectionHeading.test(body) || protectedLine.test(body) || metadataLine.test(body)
+}
+
 export function candidateLines(lines) {
   const first = lines.findIndex(line => line.trim())
   const records = []

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { deletePersonalSchedule, listPersonalTargets, validateScheduleItem, writePersonalSchedule } from '../src/personal-schedule.mjs';
+import { createHostReceipts } from '../src/host-receipts.mjs';
 
 const base = { id: 'job-42:first-round', title: '虚构面试', notes: '样例备注' };
 const calendarInput = { ...base, destination: 'calendar', target: 'Test', startsAt: '2030-01-02T09:00:00+08:00', endsAt: '2030-01-02T10:00:00+08:00' };
@@ -144,4 +145,57 @@ test('deletePersonalSchedule treats already-missing native reminder as alreadyGo
   assert.equal(out.alreadyGone, true);
   assert.equal(out.verified, true);
   assert.equal(out.deleted, false);
+});
+
+test('synchronize backs off 10 minutes when pruneOrphanedPersonalSync leaves pendingDelete items', async () => {
+  let deleteCalls = 0;
+  let nextSyncAt = 0;
+  let scheduleRun = null;
+  const control = {
+    config: { personalSchedule: { calendar: 'Work', reminders: '', things: '' } },
+    opportunities: [],
+    receipts: [],
+    personalSync: {
+      items: {
+        'orphan-1': {
+          opportunityId: 'job-1',
+          destination: 'reminders',
+          target: 'Inbox',
+          verified: true,
+          kind: 'deadline',
+        },
+      },
+      lastRun: null,
+      lastError: null,
+    },
+  };
+  const helpers = createHostReceipts({
+    store: { summary: async () => ({ resumes: [] }) },
+    getControl: () => control,
+    isClosed: () => false,
+    getRevision: () => 1,
+    getScheduleRun: () => scheduleRun,
+    setScheduleRun: v => { scheduleRun = v; },
+    getNextSyncAt: () => nextSyncAt,
+    setNextSyncAt: v => { nextSyncAt = v; },
+    activeLocale: () => 'zh',
+    exclusive: fn => fn(),
+    commit: async mutator => { mutator(control); },
+    publish: () => {},
+    picked: () => null,
+    string: v => String(v),
+    deleteSchedule: async () => {
+      deleteCalls += 1;
+      throw new Error('Reminders permission denied');
+    },
+  });
+
+  await helpers.synchronize(false, 'zh');
+  assert.equal(deleteCalls, 1);
+  assert.equal(control.personalSync.items['orphan-1'].pendingDelete, true);
+  assert.ok(nextSyncAt > Date.now() + 9 * 60_000, 'failed delete must trigger 10-minute backoff');
+
+  // Calling synchronize() again immediately before backoff expires must not retry deletion
+  await helpers.synchronize(false, 'zh');
+  assert.equal(deleteCalls, 1);
 });

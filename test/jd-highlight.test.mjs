@@ -225,3 +225,196 @@ test('normalizeJobIntelOutput preserves >=33-char exact JD spans and downgrades 
   assert.equal(res.insights[1].basis, 'inferred', 'unverified quote must downgrade stated to inferred')
   assert.deepEqual(res.lookupTerms, [exactLong])
 })
+
+test('JD highlighter works dynamically across Finance, Legal, Medical & Supply Chain without CURATED_TERMS', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const jdHighlightSrc = await readFile(new URL('../src/jd-highlight.mjs', import.meta.url), 'utf8')
+  assert.doesNotMatch(jdHighlightSrc, /CURATED_TERMS/)
+
+  const nonTechJd = [
+    '任职要求：',
+    '1. 持有 CPA 证书，精通 IFRS 国际准则、合并报表与税务筹划，熟练使用 SAP 系统；',
+    '2. 熟悉合同审核、知识产权合规及制造行业 IATF16949、S&OP 流程；',
+    '3. 有医疗院感防控或护士执业资格背景者加分。',
+  ].join('\n')
+
+  const signals = buildUserJdSignals({
+    resumes: [{ status: 'approved', text: '# 李四\n8年财务主管，持有 CPA，精通 IFRS、合并报表与 SAP。' }],
+    evidence: [{ status: 'approved', title: '跨国税务筹划', text: '主导海外子公司税务筹划与合同审核。' }],
+    config: { goal: '上海 合规财务与知识产权', searchTerms: ['S&OP'] },
+    job: { company: 'MedGroup', title: '合规财务专家', jd: nonTechJd },
+    tailoredGaps: '简历暂缺「IATF16949」与 院感防控 经验。',
+  })
+
+  const annotated = annotateJd(nonTechJd, signals)
+  const matched = annotated.summary.matched.map(m => m.term)
+  const focused = annotated.summary.focused.map(m => m.term)
+  const gaps = annotated.summary.gaps.map(m => m.term)
+
+  for (const term of ['CPA', 'IFRS', 'SAP', '合并报表', '税务筹划', '合同审核']) {
+    assert.ok(matched.includes(term), `expected matched "${term}", got ${matched}`)
+  }
+  for (const term of ['S&OP', '知识产权']) {
+    assert.ok(focused.includes(term), `expected focused "${term}", got ${focused}`)
+  }
+  for (const term of ['IATF16949', '院感防控']) {
+    assert.ok(gaps.includes(term), `expected gap "${term}", got ${gaps}`)
+  }
+
+  // Codex R1 P1 regressions:
+  // 1) Explicit gap statements & mismatched license types never turn into false-positive matched skills
+  const negRes = annotateJd('任职要求：\n1. 精通合同审核，持有医师执业资格证书。', buildUserJdSignals({
+    resumes: [{ status: 'approved', text: '# 候选人\n缺少合同审核经验。持有护士执业资格证书。' }],
+    job: { company: 'Clinic', title: '法务/合规', jd: '任职要求：\n1. 精通合同审核，持有医师执业资格证书。' },
+  }))
+  assert.deepEqual(negRes.summary.matched, [], 'negated experience & mismatched license must produce 0 matches')
+
+  // 2) Lowercase English domain terms match while sentence-initial In/At/As stay out
+  const lcSignals = buildUserJdSignals({
+    resumes: [{ status: 'approved', text: 'Performed phlebotomy, venipuncture and triage daily. Used python, kubernetes, rust and docker.\nIn closing, At times, As needed.' }],
+    job: { company: 'Lab', title: 'Clinical Ops', jd: 'Requirements:\n- Phlebotomy, Venipuncture, and Triage required.\n- Python, Kubernetes, Rust and Docker helpful.\n- In addition, At scale, As required.' },
+  })
+  const lcMatched = annotateJd('Requirements:\n- Phlebotomy, Venipuncture, and Triage required.\n- Python, Kubernetes, Rust and Docker helpful.\n- In addition, At scale, As required.', lcSignals).summary.matched.map(m => m.term.toLowerCase())
+  for (const t of ['phlebotomy', 'venipuncture', 'triage', 'python', 'kubernetes', 'rust', 'docker']) {
+    assert.ok(lcMatched.includes(t), `lowercase term "${t}" should match`)
+  }
+  for (const sw of ['in', 'at', 'as']) {
+    assert.equal(lcMatched.includes(sw), false, `preposition "${sw}" must never match`)
+  }
+
+  // 3) Explicit user searchTerms / location preferences are never filtered by ASCII_STOPWORDS
+  const prefJd = 'Location: Remote or Hybrid. Teams: Sales, English, Finance.'
+  const prefFocused = annotateJd(prefJd, buildUserJdSignals({
+    config: { goal: 'Remote or Hybrid', searchTerms: ['Sales', 'English', 'Finance'] },
+    job: { company: 'Global', title: 'Sales Ops', jd: prefJd },
+  })).summary.focused.map(f => f.term)
+  for (const pref of ['Remote', 'Hybrid', 'Sales', 'English', 'Finance']) {
+    assert.ok(prefFocused.includes(pref), `explicit user preference "${pref}" must highlight`)
+  }
+
+  // 4) Long Chinese compound clauses split on 的 and extract inner exact skills cleanly
+  const compoundJd = '要求具备分布式系统、容量规划和可观测性经验。'
+  const compoundMatched = annotateJd(compoundJd, buildUserJdSignals({
+    resumes: [{ status: 'approved', text: '负责分布式系统的容量规划与生产环境可观测性建设。' }],
+    job: { company: 'Cloud', title: 'SRE', jd: compoundJd },
+  })).summary.matched.map(m => m.term)
+  for (const c of ['分布式系统', '容量规划', '可观测性']) {
+    assert.ok(compoundMatched.includes(c), `compound clause term "${c}" should match`)
+  }
+
+  // Grok R1 P1 regressions:
+  // 1) Hyphenated cliché words & sentence-initial filler words never match; genuine acronyms (IFRS, SAP) still match
+  const clicheJd = 'Cross-functional, Go-to-market, Real-time, Looking, We, IFRS, SAP'
+  const clicheMatched = annotateJd(clicheJd, buildUserJdSignals({
+    resumes: [{ status: 'approved', text: clicheJd }],
+    job: { company: 'FinCorp', title: 'Finance Lead', jd: clicheJd },
+  })).summary.matched.map(m => m.term)
+  assert.deepEqual(clicheMatched.sort(), ['IFRS', 'SAP'], 'hyphenated cliches & Looking/We must not match')
+
+  // 2) No arbitrary 4-char head/tail slicing (e.g. "国际财务报告准则" must not match "国际财务团队")
+  const sliceJd = '要求加入国际财务团队，参与筹划方案评审。'
+  const sliceRes = annotateJd(sliceJd, buildUserJdSignals({
+    resumes: [{ status: 'approved', text: '熟悉国际财务报告准则、税务筹划方案。' }],
+    job: { company: 'FinCorp', title: 'Accounting', jd: sliceJd },
+  }))
+  assert.deepEqual(sliceRes.summary.matched, [], 'no 4-char substring false matches on distinct multi-char terms')
+
+  // 3) Role/system nouns like 经理/系统 stay attached so "财务经理/财务系统/报销系统" never degrade into generic "财务/报销"
+  const roleJd = '公司财务状况稳定，财务报销及时。'
+  const roleRes = annotateJd(roleJd, buildUserJdSignals({
+    resumes: [{ status: 'approved', text: '曾任财务经理，主导财务系统与报销系统建设。' }],
+    job: { company: 'RetailCo', title: 'Ops', jd: roleJd },
+  }))
+  assert.deepEqual(roleRes.summary.matched, [], 'stripped role/system suffixes must not cause false 2-char matches')
+
+  // Round 2 P1 regressions (Codex + Grok):
+  // A) Unacquired license ("尚未取得...") & email address ("julia@acme.com") never turn into false resume matches
+  const credRes = annotateJd('持有医师执业资格证书。要求熟悉 Julia。', buildUserJdSignals({
+    resumes: [{ status: 'approved', text: '联系人：julia@acme.com\n尚未取得医师执业资格证书。' }],
+    job: { company: 'Clinic', title: 'Doctor', jd: '持有医师执业资格证书。要求熟悉 Julia。' },
+    tailoredGaps: '尚未取得「医师执业资格」。',
+  }))
+  assert.deepEqual(credRes.summary.matched, [], '尚未取得 credential & email prefix must not match')
+  assert.ok(credRes.summary.gaps.some(g => g.term === '医师执业资格'), '医师执业资格 remains in gaps')
+
+  // B) Comma-joined negative list vs sentence period / "without" / "lack ... but ..." contrast
+  assert.deepEqual(
+    annotateJd('Python, Phlebotomy and Triage required.', buildUserJdSignals({
+      resumes: [{ status: 'approved', text: 'No experience with python, phlebotomy or triage.' }],
+      job: { jd: 'Python, Phlebotomy and Triage required.' },
+    })).summary.matched,
+    [],
+    'comma-separated negative list must suppress all listed items',
+  )
+  assert.deepEqual(
+    annotateJd('Python and Rust required.', buildUserJdSignals({
+      resumes: [{ status: 'approved', text: 'I use Python daily. No experience with Rust.' }],
+      job: { jd: 'Python and Rust required.' },
+    })).summary.matched.map(m => m.term),
+    ['Python'],
+    'period cleanly terminates prior positive clause before No experience with ...',
+  )
+  assert.deepEqual(
+    annotateJd('Kubernetes and Docker required.', buildUserJdSignals({
+      resumes: [{ status: 'approved', text: 'Kubernetes without prior Docker experience in production.' }],
+      job: { jd: 'Kubernetes and Docker required.' },
+    })).summary.matched.map(m => m.term),
+    ['Kubernetes'],
+    'Kubernetes before without stays matched while Docker after without is suppressed',
+  )
+  assert.deepEqual(
+    annotateJd('Python required for this role.', buildUserJdSignals({
+      resumes: [{ status: 'approved', text: 'Python skills lack documentation but are strong.' }],
+      job: { jd: 'Python required for this role.' },
+    })).summary.matched.map(m => m.term),
+    ['Python'],
+    'clause before lack stays matched',
+  )
+
+  // C) Rejected location in goal ("Hybrid only, no Remote work.") never highlights Remote
+  const locFocused = annotateJd('Location: Remote or Hybrid.', buildUserJdSignals({
+    config: { goal: 'Hybrid only, no Remote work.' },
+    job: { jd: 'Location: Remote or Hybrid.' },
+  })).summary.focused.map(f => f.term)
+  assert.deepEqual(locFocused, ['Hybrid'], 'negated Remote must not focus')
+
+  // D) 2-letter TitleCase tools (Qt, Rx, Go) match cleanly
+  const twoCharMatched = annotateJd('Experience with Qt and Go required.', buildUserJdSignals({
+    resumes: [{ status: 'approved', text: 'Built desktop tools in Qt and services in Go.' }],
+    job: { jd: 'Experience with Qt and Go required.' },
+  })).summary.matched.map(m => m.term).sort()
+  assert.deepEqual(twoCharMatched, ['Go', 'Qt'], '2-char TitleCase tools Qt and Go must match')
+
+  // E) CJK word integrity & length >= 13 & no prefix/suffix over-stripping
+  assert.deepEqual(
+    annotateJd('负责地营销推广。', buildUserJdSignals({
+      resumes: [{ status: 'approved', text: '擅长旅游目的地营销。' }],
+      job: { jd: '负责地营销推广。' },
+    })).summary.matched,
+    [],
+    '旅游目的地营销 must not split on 的 to match 地营销',
+  )
+  assert.deepEqual(
+    annotateJd('要求精通大规模分布式数据库性能调优。', buildUserJdSignals({
+      resumes: [{ status: 'approved', text: '擅长大规模分布式数据库性能调优。' }],
+      job: { jd: '要求精通大规模分布式数据库性能调优。' },
+    })).summary.matched.map(m => m.term),
+    ['大规模分布式数据库性能调优'],
+    '13-char exact CJK skill must match intact',
+  )
+  for (const [resumeLine, jdLine] of [
+    ['熟悉财务的系统建设。', '公司财务状况稳定。'],
+    ['推进报销的流程优化。', '财务报销及时。'],
+    ['负责供应链管理工作。', '熟悉供应链上下游协同。'],
+    ['主导客户关系管理。', '客户关系维护。'],
+    ['负责生产环境安全。', '重视安全保障与合规。'],
+    ['负责线上环境监控。', '需要监控告警能力。'],
+    ['生产环境合规整改。', '熟悉合规要求。'],
+  ]) {
+    assert.deepEqual(
+      annotateJd(jdLine, buildUserJdSignals({ resumes: [{ status: 'approved', text: resumeLine }], job: { jd: jdLine } })).summary.matched,
+      [],
+      `"${resumeLine}" must not falsely match "${jdLine}"`,
+    )
+  }
+})

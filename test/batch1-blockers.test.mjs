@@ -288,11 +288,13 @@ test('Batch 1.2: tailor-resume rejects fabricated numbers & unsolicited translat
 
   // End-to-end HTTP route test on `action: 'tailor-resume'`
   const trustedMaster = '# Alex Synthetic\n\n## Experience\n- Maintained an internal job scheduler and improved availability.\n- Wrote operational documentation.'
+  let lastTailorPayload = null
   const model = {
     output: '',
     listProviders: () => [{ id: 'fixture' }],
     async *stream({ messages }) {
       const payload = JSON.parse(messages.at(-1).content[0].text)
+      lastTailorPayload = payload
       const original = payload.bullets.find(b => b.original.includes('Maintained an internal job scheduler'))
       const text = JSON.stringify({
         lines: [{ index: original.index, text: this.output, reason: 'Emphasizes reliability.' }],
@@ -331,6 +333,7 @@ test('Batch 1.2: tailor-resume rejects fabricated numbers & unsolicited translat
   const okRes = await host.action('tailor-resume', { id: jobId, resumeId: parentId, model: 'fixture:testing' }, { 'x-career-locale': 'en' })
   assert.equal(okRes.status, 200)
   assert.ok(okRes.json.result.text.includes(model.output))
+  assert.equal(lastTailorPayload?.resumeContext, trustedMaster, 'tailor-resume must supply full resumeContext for non-bullet experience/date verification')
 })
 
 test('Batch 1.3 & 1.4: DST gap/ambiguous detection, FollowUps bilingual/distinct rounds & DST tomorrow, ICS stable UID, and receipt materialId binding + amendment', async t => {

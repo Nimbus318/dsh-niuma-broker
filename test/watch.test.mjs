@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createFetchHarness } from './_fetch-harness.mjs'
+import { readProfileDiskState } from '../src/profile-store.mjs'
 import {
   EVIDENCE_SYSTEM,
   buildEvidenceSystem,
@@ -297,7 +298,7 @@ test('kind="reflection" stays out of work-evidence resume suggestions and is era
   const afterForget = await state()
   assert.equal(afterForget.evidence.length, 0)
   assert.equal(afterForget.reflections.length, 0)
-  const persisted = await readFile(join(dir, 'career-broker', 'career.json'), 'utf8')
+  const persisted = JSON.stringify(await readProfileDiskState(join(dir, 'career-broker')))
   assert.doesNotMatch(persisted, /搜索索引重建工具|高频救火加班|插件化未来 Agent/)
 })
 

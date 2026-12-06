@@ -1,6 +1,5 @@
 import React from 'react'
 import { Button, SegmentedControl, useDismissOnOutsidePointer, useModalLayer } from '@deepseek-ai/dsh-client-ui-primitives'
-import templatePreviews from './template-gallery-previews.json'
 import {
   accentToThumbFilter, normalizeResumeStyle, RESUME_ACCENT_SWATCHES, templateDisplayName,
 } from '../src/resume-style.mjs'
@@ -22,7 +21,6 @@ const paperCss = `
   html,body{margin:0;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .rr{margin:0 auto;width:${A4_WIDTH}px}
   .rr-page{width:${A4_WIDTH}px;max-width:${A4_WIDTH}px}
-  .rr a{pointer-events:none}
   @page{size:A4;margin:0}
   @media print{
     html,body{background:#fff}
@@ -51,6 +49,71 @@ function triggerDownload(blob, filename) {
 function layoutTag(item, t) {
   if (!item) return ''
   return item.columns === 2 ? t('template.double') : t('template.single')
+}
+
+export async function exportResumeArtifact({
+  kind = 'pdf',
+  targetId,
+  title = '',
+  template = 'onyx',
+  style = {},
+  text = '',
+  cachedHtml = '',
+  needsFreshRender = true,
+  beforeExport,
+  t,
+}) {
+  if (!targetId) return false
+  const reqCtx = captureProfileContext()
+  const exportResult = beforeExport ? await beforeExport(targetId) : true
+  if (!exportResult || !isProfileContextCurrent(reqCtx)) return false
+  const resolvedId = (exportResult && typeof exportResult === 'object' && exportResult.targetId)
+    ? exportResult.targetId
+    : targetId
+  const persistedText = typeof exportResult === 'string'
+    ? exportResult
+    : (exportResult && typeof exportResult === 'object' && typeof exportResult.text === 'string'
+        ? exportResult.text
+        : text)
+  const safeName = String(title || '').replace(/[\\/:*?"<>|\u0000-\u001f]/gu, '').trim() || t('nav.resume')
+
+  if (kind === 'pdf') {
+    const response = await fetch('api/career-agent/export-pdf', {
+      method: 'POST', credentials: 'same-origin',
+      headers: profileRequestHeaders({ 'content-type': 'application/json', 'x-career-locale': getActiveLocale() }, reqCtx),
+      body: JSON.stringify({ id: resolvedId, template, style }),
+    })
+    if (!response.ok) {
+      const failed = await response.json().catch(() => null)
+      checkProfileMismatch(response, failed)
+      if (!isProfileContextCurrent(reqCtx)) return false
+      throw new Error(failed?.error || t('template.pdfFailed'))
+    }
+    if (!isProfileContextCurrent(reqCtx)) return false
+    const blob = await response.blob()
+    if (!isProfileContextCurrent(reqCtx)) return false
+    triggerDownload(blob, `${safeName}-${template}.pdf`)
+    return true
+  }
+
+  let html = cachedHtml || ''
+  if ((!html || needsFreshRender || resolvedId !== targetId || (persistedText && persistedText !== text)) && persistedText) {
+    const response = await fetch('api/career-agent/local-preview', {
+      method: 'POST', credentials: 'same-origin',
+      headers: profileRequestHeaders({ 'content-type': 'application/json', 'x-career-locale': getActiveLocale() }, reqCtx),
+      body: JSON.stringify({ text: persistedText, title, template, style }),
+    })
+    const data = await response.json().catch(() => null)
+    checkProfileMismatch(response, data)
+    if (!isProfileContextCurrent(reqCtx)) return false
+    if (!response.ok || !data?.ok || !data.result) {
+      throw new Error(data?.error || t('template.previewFailed'))
+    }
+    html = paper(data.result, title)
+  }
+  if (!html || !isProfileContextCurrent(reqCtx)) return false
+  triggerDownload(new Blob([html], { type: 'text/html;charset=utf-8' }), `${safeName}-${template}.html`)
+  return true
 }
 
 function AppearancePopover({ anchorRef, effectiveStyle, hasCustomStyle, onStyleChange, onStyleReset, onClose }) {
@@ -116,9 +179,24 @@ function AppearancePopover({ anchorRef, effectiveStyle, hasCustomStyle, onStyleC
       <SegmentedControl id={`${uid}-density`} label={t('template.density')} value={effectiveStyle.density}
         options={densityOptions} onChange={density => onStyleChange({ density })} />
     </div>
-
-    <p className="ca-pop-tip">{t('template.appearanceTip')}</p>
   </div>
+}
+
+let cachedTemplatePreviewsPromise = null
+function loadTemplatePreviewsChunk() {
+  if (typeof __dshAsyncRequire === 'function') {
+    if (!cachedTemplatePreviewsPromise) {
+      cachedTemplatePreviewsPromise = __dshAsyncRequire('./client.template-previews.js').catch(err => {
+        cachedTemplatePreviewsPromise = null
+        throw err
+      })
+    }
+    return cachedTemplatePreviewsPromise
+  }
+  if (typeof globalThis !== 'undefined' && typeof globalThis.__NIUMA_LOAD_TEMPLATE_PREVIEWS__ === 'function') {
+    return globalThis.__NIUMA_LOAD_TEMPLATE_PREVIEWS__()
+  }
+  return Promise.resolve(null)
 }
 
 export default function LocalTemplatePaper({
@@ -127,6 +205,7 @@ export default function LocalTemplatePaper({
   template: controlledTemplate, onSelectTemplate,
   styleOverrides, onStyleChange, onStyleReset,
   externalExportRef, onExportState,
+  onQuoteSelection = null,
 }) {
   const { t, locale, bcp47 } = useI18n()
   const layoutOptions = React.useMemo(() => [
@@ -140,7 +219,19 @@ export default function LocalTemplatePaper({
   React.useEffect(() => subscribeProfileChange(() => {
     setStripOpen(readProfileLocal('templateStripOpen') === '1')
   }), [])
+  const [templatePreviews, setTemplatePreviews] = React.useState(null)
+  React.useEffect(() => {
+    if (!stripOpen || templatePreviews) return undefined
+    let cancelled = false
+    void loadTemplatePreviewsChunk().then(mod => {
+      if (cancelled) return
+      const map = mod?.default && typeof mod.default === 'object' ? mod.default : mod
+      if (map && typeof map === 'object') setTemplatePreviews(map)
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [stripOpen, templatePreviews])
   const [fitPage, setFitPage] = React.useState(true)
+  const [zoomed, setZoomed] = React.useState(false)
   const [styleOpen, setStyleOpen] = React.useState(false)
   const [buffers, setBuffers] = React.useState(() => [
     retainedHtml ? { key: '__retained__', html: retainedHtml } : null,
@@ -153,12 +244,18 @@ export default function LocalTemplatePaper({
   const [stageWidth, setStageWidth] = React.useState(520)
   const [stageHeight, setStageHeight] = React.useState(740)
   const [exporting, setExporting] = React.useState('')
+  const [selectionQuote, setSelectionQuote] = React.useState(null)
   const frameRefs = React.useRef([null, null])
   const scrollRef = React.useRef(null)
   const stageRef = React.useRef(null)
   const stripRef = React.useRef(null)
   const appearanceAnchorRef = React.useRef(null)
   const closeStyle = React.useCallback(() => setStyleOpen(false), [])
+  const onQuoteRef = React.useRef(onQuoteSelection)
+  onQuoteRef.current = onQuoteSelection
+  const selectionCleanupRef = React.useRef([null, null])
+  const scaleRef = React.useRef(1)
+  const scaledWidthRef = React.useRef(A4_WIDTH)
 
   const toggleStrip = React.useCallback(() => {
     setStripOpen(prev => {
@@ -276,6 +373,73 @@ export default function LocalTemplatePaper({
     return () => { window.clearTimeout(timer); controller.abort() }
   }, [key, text, title, template, effectiveStyle, playing, onRenderHtml])
 
+  React.useEffect(() => {
+    setSelectionQuote(null)
+  }, [key, activeSlot])
+
+  React.useEffect(() => () => {
+    for (let i = 0; i < 2; i += 1) {
+      try { selectionCleanupRef.current[i]?.() } catch {}
+      selectionCleanupRef.current[i] = null
+    }
+  }, [])
+
+  function bindFrameSelection(slot, iframe) {
+    try { selectionCleanupRef.current[slot]?.() } catch {}
+    selectionCleanupRef.current[slot] = null
+    const doc = iframe?.contentDocument
+    const win = iframe?.contentWindow
+    if (!doc || !win) return
+    const syncSelection = () => {
+      if (typeof onQuoteRef.current !== 'function') {
+        setSelectionQuote(null)
+        return
+      }
+      const sel = win.getSelection?.()
+      if (!sel || sel.isCollapsed) {
+        setSelectionQuote(null)
+        return
+      }
+      const raw = String(sel.toString() || '').replace(/\s+/gu, ' ').trim()
+      if (raw.length < 2) {
+        setSelectionQuote(null)
+        return
+      }
+      const range = sel.rangeCount > 0 ? sel.getRangeAt(0) : null
+      if (!range) {
+        setSelectionQuote(null)
+        return
+      }
+      const r = range.getBoundingClientRect()
+      if (!r || (!r.width && !r.height)) {
+        setSelectionQuote(null)
+        return
+      }
+      const s = scaleRef.current
+      const sw = scaledWidthRef.current
+      const left = Math.max(8, Math.min(Math.max(8, sw - 120), (r.left + r.width / 2) * s - 56))
+      const top = Math.max(8, r.top * s - 38)
+      setSelectionQuote({ text: raw.slice(0, 600), left, top })
+    }
+    const dismissSelection = () => setSelectionQuote(null)
+    const preventLinkNav = event => {
+      if (event?.target?.closest?.('a[href]')) event.preventDefault()
+    }
+    const scroller = scrollRef.current
+    doc.addEventListener('mouseup', syncSelection)
+    doc.addEventListener('keyup', syncSelection)
+    doc.addEventListener('mousedown', dismissSelection)
+    doc.addEventListener('click', preventLinkNav)
+    scroller?.addEventListener('scroll', dismissSelection, { passive: true })
+    selectionCleanupRef.current[slot] = () => {
+      doc.removeEventListener('mouseup', syncSelection)
+      doc.removeEventListener('keyup', syncSelection)
+      doc.removeEventListener('mousedown', dismissSelection)
+      doc.removeEventListener('click', preventLinkNav)
+      scroller?.removeEventListener('scroll', dismissSelection)
+    }
+  }
+
   function handleFrameLoad(slot) {
     const iframe = frameRefs.current[slot]
     const entry = buffersRef.current[slot]
@@ -285,6 +449,7 @@ export default function LocalTemplatePaper({
       const measured = Math.ceil(sheet.getBoundingClientRect().height || A4_HEIGHT)
       setRawHeight(Math.max(A4_HEIGHT, Math.min(A4_HEIGHT * 6, measured)))
     }
+    bindFrameSelection(slot, iframe)
     if (slot !== activeSlotRef.current && entry.key === key) setActiveSlot(slot)
     if (entry.key === key) setRefreshing(false)
   }
@@ -301,32 +466,21 @@ export default function LocalTemplatePaper({
     setExporting('html')
     try {
       const targetId = overrideId || resumeId
-      const exportResult = await beforeExport(targetId)
-      if (!exportResult || !isProfileContextCurrent(reqCtx)) return
-      const persistedText = typeof exportResult === 'string' ? exportResult : null
-      let html = buffersRef.current[activeSlotRef.current]?.html || ''
-      const needsFreshRender = Boolean(
-        !html
-        || previewingUnapplied
-        || (persistedText !== null && (persistedText !== text || buffersRef.current[activeSlotRef.current]?.key !== key)),
-      )
-      if (needsFreshRender && persistedText) {
-        const response = await fetch('api/career-agent/local-preview', {
-          method: 'POST', credentials: 'same-origin',
-          headers: profileRequestHeaders({ 'content-type': 'application/json', 'x-career-locale': getActiveLocale() }, reqCtx),
-          body: JSON.stringify({ text: persistedText, title, template, style: effectiveStyle }),
-        })
-        const data = await response.json().catch(() => null)
-        checkProfileMismatch(response, data)
-        if (!isProfileContextCurrent(reqCtx)) return
-        if (!response.ok || !data?.ok || !data.result) {
-          throw new Error(data?.error || t('template.previewFailed'))
-        }
-        html = paper(data.result, title)
-      }
-      if (!html || !isProfileContextCurrent(reqCtx)) return
-      const name = title.replace(/[\\/:*?"<>|\u0000-\u001f]/gu, '').trim() || t('nav.resume')
-      triggerDownload(new Blob([html], { type: 'text/html;charset=utf-8' }), `${name}-${template}.html`)
+      const slot = buffersRef.current[activeSlotRef.current]
+      const html = slot?.html || ''
+      const needsFreshRender = Boolean(!html || previewingUnapplied || slot?.key !== key)
+      await exportResumeArtifact({
+        kind: 'html',
+        targetId,
+        title,
+        template,
+        style: effectiveStyle,
+        text,
+        cachedHtml: needsFreshRender ? '' : html,
+        needsFreshRender,
+        beforeExport,
+        t,
+      })
     } catch (reason) {
       if (isProfileContextCurrent(reqCtx)) setError(reason.message || t('template.previewFailed'))
     } finally { setExporting('') }
@@ -339,27 +493,20 @@ export default function LocalTemplatePaper({
     setExporting('pdf')
     setError('')
     try {
-      if (!await beforeExport(targetId) || !isProfileContextCurrent(reqCtx)) return
-      const response = await fetch('api/career-agent/export-pdf', {
-        method: 'POST', credentials: 'same-origin',
-        headers: profileRequestHeaders({ 'content-type': 'application/json', 'x-career-locale': getActiveLocale() }, reqCtx),
-        body: JSON.stringify({ id: targetId, template, style: effectiveStyle }),
+      await exportResumeArtifact({
+        kind: 'pdf',
+        targetId,
+        title,
+        template,
+        style: effectiveStyle,
+        text,
+        beforeExport,
+        t,
       })
-      if (!response.ok) {
-        const failed = await response.json().catch(() => null)
-        checkProfileMismatch(response, failed)
-        if (!isProfileContextCurrent(reqCtx)) return
-        throw new Error(failed?.error || t('template.pdfFailed'))
-      }
-      if (!isProfileContextCurrent(reqCtx)) return
-      const blob = await response.blob()
-      if (!isProfileContextCurrent(reqCtx)) return
-      const name = title.replace(/[\\/:*?"<>|\u0000-\u001f]/gu, '').trim() || t('nav.resume')
-      triggerDownload(blob, `${name}-${template}.pdf`)
     } catch (reason) {
       if (isProfileContextCurrent(reqCtx)) setError(reason.message || t('template.pdfFailed'))
     } finally { setExporting('') }
-  }, [beforeExport, effectiveStyle, exporting, pdfSupported, resumeId, template, title, t])
+  }, [beforeExport, effectiveStyle, exporting, pdfSupported, resumeId, template, text, title, t])
 
   React.useImperativeHandle(externalExportRef, () => ({
     downloadPdf,
@@ -370,12 +517,21 @@ export default function LocalTemplatePaper({
   const pageBreaks = Array.from({ length: Math.max(0, pageCount - 1) }, (_, index) => index + 1)
   const fitWidthScale = Math.min(1, Math.max(0.32, (stageWidth - 2) / A4_WIDTH))
   const fitPageScale = Math.min(1, Math.max(0.32, Math.max(260, stageHeight - 36) / rawHeight))
-  const canToggleFit = !stripOpen && pageCount === 1 && fitPageScale < fitWidthScale - 0.02
-  const scale = (!stripOpen && pageCount === 1 && fitPage)
-    ? Math.min(fitWidthScale, fitPageScale)
-    : fitWidthScale
+  const narrowZoomMode = !stripOpen && fitWidthScale < 0.68
+  const canToggleFit = narrowZoomMode || (!stripOpen && pageCount === 1 && fitPageScale < fitWidthScale - 0.02)
+  const isZoomedReading = narrowZoomMode ? zoomed : (!stripOpen && pageCount === 1 && !fitPage)
+  React.useEffect(() => {
+    if (fitWidthScale >= 0.72 && zoomed) setZoomed(false)
+  }, [fitWidthScale, zoomed])
+  const scale = narrowZoomMode
+    ? (zoomed ? Math.min(1, Math.max(fitWidthScale * 1.45, 0.72)) : (pageCount === 1 && fitPage ? Math.min(fitWidthScale, fitPageScale) : fitWidthScale))
+    : ((!stripOpen && pageCount === 1 && fitPage)
+        ? Math.min(fitWidthScale, fitPageScale)
+        : fitWidthScale)
   const scaledWidth = Math.round(A4_WIDTH * scale)
   const scaledHeight = Math.round(rawHeight * scale)
+  scaleRef.current = scale
+  scaledWidthRef.current = scaledWidth
 
   function onGalleryKeyDown(event) {
     const tiles = [...(gallery.current?.querySelectorAll('button[data-template]') ?? [])]
@@ -430,9 +586,10 @@ export default function LocalTemplatePaper({
           />}
         </div>
 
-        {canToggleFit && <Button variant="ghost" size="sm" onClick={() => setFitPage(v => !v)}
-          title={fitPage ? t('template.zoomInTitle') : t('template.fitPageTitle')}>
-          {fitPage ? t('template.zoomIn') : t('template.fitPage')}
+        {canToggleFit && <Button variant="ghost" size="sm"
+          onClick={() => (narrowZoomMode ? setZoomed(v => !v) : setFitPage(v => !v))}
+          title={isZoomedReading ? t('template.fitPageTitle') : t('template.zoomInTitle')}>
+          {isZoomedReading ? t('template.fitPage') : t('template.zoomIn')}
         </Button>}
       </div>
     </div>
@@ -443,9 +600,11 @@ export default function LocalTemplatePaper({
           <div className="ca-template-inline-gallery-head">
             <SegmentedControl id={filterId} label={t('template.filterColumnsAria')} className="ca-compact-seg"
               value={layoutFilter} options={layoutOptions} onChange={setLayoutFilter} />
-            <button type="button" className="ca-text-button" tabIndex={stripOpen ? 0 : -1} onClick={toggleStrip}>
-              {t('common.collapse')}
-            </button>
+            <div className="ca-inline">
+              <button type="button" className="ca-text-button" tabIndex={stripOpen ? 0 : -1} onClick={toggleStrip}>
+                {t('common.collapse')}
+              </button>
+            </div>
           </div>
           <div className="ca-template-gallery-grid" role="region" aria-label={t('template.galleryAria')} onKeyDown={onGalleryKeyDown}>
             {visibleTemplates.map(item => {
@@ -456,10 +615,26 @@ export default function LocalTemplatePaper({
                 aria-label={t('template.applyTemplateAria', { label: templateDisplayName(item, locale), layout: layoutTag(item, t) })}
                 tabIndex={stripOpen ? 0 : -1}
                 disabled={playing}
-                onClick={() => onSelectTemplate(item.id)}>
+                onClick={() => {
+                  onSelectTemplate(item.id)
+                  if (stageWidth < 560) {
+                    setStripOpen(false)
+                    writeProfileLocal('templateStripOpen', '0')
+                  }
+                }}>
                 <span className="ca-strip-thumb">
-                  <img src={templatePreviews[item.id]} alt="" width="240" height="339" loading="lazy" draggable="false"
-                    style={{ filter: accentToThumbFilter(thumbHex) }} />
+                  {templatePreviews?.[item.id]
+                    ? <img src={templatePreviews[item.id]} alt="" width="240" height="339" loading="lazy" draggable="false"
+                        style={{ filter: accentToThumbFilter(thumbHex) }} />
+                    : <span className="ca-mini-paper-placeholder" aria-hidden="true">
+                        <span className="ca-mini-paper-skeleton">
+                          <span className="is-head" />
+                          <span className="is-sub" />
+                          <span />
+                          <span className="is-med" />
+                          <span className="is-short" />
+                        </span>
+                      </span>}
                   {active && <span className="ca-strip-check" aria-hidden="true">✓</span>}
                 </span>
                 <span className="ca-strip-label">
@@ -475,7 +650,12 @@ export default function LocalTemplatePaper({
 
     {error && <p className="ca-form-error ca-paper-error" role="alert">{error}</p>}
 
-    <div className="ca-paper-stage-scroll" ref={scrollRef} data-fit-page={!stripOpen && pageCount === 1 && fitPage ? 'true' : undefined}>
+    <div
+      className="ca-paper-stage-scroll"
+      ref={scrollRef}
+      data-fit-page={!stripOpen && pageCount === 1 && fitPage && !zoomed ? 'true' : undefined}
+      data-zoomed={isZoomedReading && scaledWidth > stageWidth ? 'true' : undefined}
+    >
       <div className="ca-paper-stage" ref={stageRef}>
         {!activeBuffer && !error && <div className="ca-paper-skeleton" role="status" style={{ width: scaledWidth, height: Math.round(A4_HEIGHT * scale) }}>
           <span>{t('template.rendering', { label: templateDisplayName(selected, locale) })}</span>
@@ -510,6 +690,25 @@ export default function LocalTemplatePaper({
               <span>{t('common.pageN', { page: pageNumber + 1 })}</span>
             </div>
           ))}
+          {selectionQuote && onQuoteSelection && (
+            <button
+              type="button"
+              className="ca-paper-quote-pill"
+              style={{ left: selectionQuote.left, top: selectionQuote.top }}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => {
+                const quoteText = selectionQuote.text
+                setSelectionQuote(null)
+                try { frameRefs.current[activeSlot]?.contentWindow?.getSelection?.()?.removeAllRanges?.() } catch {}
+                onQuoteSelection(quoteText)
+              }}
+            >
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M3.5 6.5h3.2v3.2H4.2c-.4 0-.7-.3-.7-.7V6.5Zm0 0c0-1.9 1-3.1 2.8-3.6M9.3 6.5h3.2v3.2H10c-.4 0-.7-.3-.7-.7V6.5Zm0 0c0-1.9 1-3.1 2.8-3.6" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <span>{t('workbench.quoteSelectionBtn')}</span>
+            </button>
+          )}
         </div>}
       </div>
     </div>
