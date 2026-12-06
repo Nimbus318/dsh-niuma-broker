@@ -266,7 +266,7 @@ test('checked-in release notes, agent pointer, and packaged metadata contain no 
 
 test('PR title workflow is SHA-pinned, read-only, and enforces hygiene patterns', () => {
   const workflow = readFileSync(join(ROOT, '.github', 'workflows', 'pr-title.yml'), 'utf8')
-  assert.match(workflow, /on:\s*\n\s*pull_request_target:\s*\n\s*types:\s*\n(?:\s*-\s*(?:opened|reopened|edited|synchronize)\s*\n){4}/)
+  assert.match(workflow, /on:\s*\n\s*pull_request:\s*\n\s*types:\s*\n(?:\s*-\s*(?:opened|reopened|edited|synchronize)\s*\n){4}/)
   assert.match(workflow, /permissions:\s*\n\s*pull-requests:\s*read/)
   assert.doesNotMatch(workflow, /actions\/checkout/)
   assert.match(workflow, /amannn\/action-semantic-pull-request@[0-9a-f]{40}\b/)
