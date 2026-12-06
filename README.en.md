@@ -251,7 +251,7 @@ Use **Market Insights' market observation and priority breakthroughs** to steer 
 
 Requires [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) `>=0.2.2-rc.5 <0.3.0` and Node.js `>=22` (configure at least one model in DSH Settings before using AI features).
 
-- **UI install (recommended)**: Open DeepSeek Harness → **Plugins** in the sidebar → **Add plugin** → enter `dsh-niuma-broker` (or the local path to `dsh-niuma-broker-0.2.0.tgz` from [Releases](https://github.com/Nimbus318/dsh-niuma-broker/releases/latest)) → **Install** and **Enable**.
+- **UI install (recommended)**: Open DeepSeek Harness → **Plugins** in the sidebar → **Add plugin** → enter `dsh-niuma-broker` (or the local path to `dsh-niuma-broker-0.2.1.tgz` from [Releases](https://github.com/Nimbus318/dsh-niuma-broker/releases/latest)) → **Install** and **Enable**.
 - **CLI install** (quit Desktop first; replace `desktop` with `web` for Web profile):
 
 ```bash
