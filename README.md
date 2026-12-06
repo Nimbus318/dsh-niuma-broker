@@ -251,7 +251,7 @@
 
 需要 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) `>=0.2.2-rc.5 <0.3.0` 与 Node.js `>=22`（使用 AI 能力前需在 DSH 中配置至少一个模型）。
 
-- **界面安装（推荐）**：打开 DeepSeek Harness → 左侧栏 **插件** → **添加插件** → 填入 `dsh-niuma-broker`（或 [Releases](https://github.com/Nimbus318/dsh-niuma-broker/releases/latest) 下载的 `dsh-niuma-broker-0.2.0.tgz` 本地路径）→ **安装并启用**。
+- **界面安装（推荐）**：打开 DeepSeek Harness → 左侧栏 **插件** → **添加插件** → 填入 `dsh-niuma-broker`（或 [Releases](https://github.com/Nimbus318/dsh-niuma-broker/releases/latest) 下载的 `dsh-niuma-broker-0.2.1.tgz` 本地路径）→ **安装并启用**。
 - **CLI 安装**（桌面端需先完全退出；Web 端将 `desktop` 改为 `web`）：
 
 ```bash
