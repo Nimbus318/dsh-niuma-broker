@@ -23,7 +23,7 @@ import { ProfileStore } from './profile-store.mjs'
 import { applyIntentPatch, intentTargetCitiesForConfig } from './search-intent.mjs'
 import { organizeResumeVersions } from './resume-versions.mjs'
 import {
-  boardSourceId, canFetchOpportunityDetail, createInterviewIcs, fetchOpportunityDetail,
+  boardSourceId, canFetchOpportunityDetail, createInterviewIcs, extractSalaryHint, fetchOpportunityDetail,
   interviewGroupKey, MAX_SOURCES, mergeListedSalary, projectOpportunityStage,
   resolveOpportunityDetailTarget, validateBoardSource, validateReceipt,
 } from './opportunities.mjs'
@@ -854,8 +854,12 @@ export async function apply(ctx) {
         const matchWithZone = { ...resolved.match, zone: resolved.zone }
         const feedback = feedbackMap[job.id] ?? null
         const oppReceipts = receiptsByOpp.get(job.id) ?? []
+        const jdSalaryHint = job.listedSalary ? '' : extractSalaryHint(job.jd)
         return {
           ...job,
+          ...(job.listedSalary
+            ? { salaryHint: job.listedSalary, salarySource: 'listed' }
+            : (jdSalaryHint ? { salaryHint: jdSalaryHint, salarySource: 'jd' } : {})),
           ...projectOpportunityStage(oppReceipts, job.id),
           matches: matches(job),
           match: matchWithZone,
@@ -1528,17 +1532,25 @@ export async function apply(ctx) {
     return { operationId, update, startedAt }
   }
 
+  const SALARY_DETAIL_PROVIDERS = new Set(['greenhouse', 'ashby', 'lever'])
   const inFlightJdFetch = new Map()
+  const salaryHydratedIds = new Set()
   async function ensureOpportunityJd(id, { strict = false, signal = null } = {}) {
     const existing = picked(control, id)
-    if (existing.jd && String(existing.jd).trim() && !existing.jdPreview) {
+    const hasFullJd = Boolean(existing.jd && String(existing.jd).trim() && !existing.jdPreview)
+    const target = resolveOpportunityDetailTarget(existing)
+    const needsSalaryOnly = hasFullJd
+      && !existing.listedSalary
+      && !salaryHydratedIds.has(id)
+      && Boolean(target && SALARY_DETAIL_PROVIDERS.has(target.provider))
+    if (hasFullJd && !needsSalaryOnly) {
       return { opportunity: existing, jd: existing.jd, fetched: false, cached: true }
     }
-    if (!canFetchOpportunityDetail(existing)) {
+    if (!target) {
       return { opportunity: existing, jd: existing.jd || '', fetched: false, cached: true }
     }
     if (closed || signal?.aborted) {
-      return { opportunity: existing, jd: '', fetched: false, cached: false, aborted: true }
+      return { opportunity: existing, jd: hasFullJd ? existing.jd : '', fetched: false, cached: hasFullJd, aborted: true }
     }
     let entry = inFlightJdFetch.get(id)
     if (!entry) {
@@ -1548,18 +1560,23 @@ export async function apply(ctx) {
           const hasActiveCaller = () => !closed && [...callers].some(caller => !caller.aborted)
           const detail = await fetchOpportunityDetail(existing)
           if (!hasActiveCaller()) {
-            return { opportunity: existing, jd: '', fetched: true, cached: false, aborted: true }
+            return { opportunity: existing, jd: hasFullJd ? existing.jd : '', fetched: true, cached: hasFullJd, aborted: true }
           }
+          if (SALARY_DETAIL_PROVIDERS.has(target.provider)) salaryHydratedIds.add(id)
           const jd = typeof detail?.jd === 'string' ? detail.jd.trim() : ''
-          if (!jd) return { opportunity: existing, jd: '', fetched: true, cached: false }
+          const detailSalary = mergeListedSalary('', detail?.listedSalary)
+          if (!hasFullJd && !jd && !detailSalary) return { opportunity: existing, jd: '', fetched: true, cached: false }
+          if (hasFullJd && !detailSalary) return { opportunity: existing, jd: existing.jd, fetched: true, cached: true }
           let updated = existing
           let changed = false
+          let jdChanged = false
           let committed = false
           await exclusive(async () => {
             if (!hasActiveCaller()) return
             await commit(next => {
               const row = next.opportunities.find(item => item.id === id)
-              if (row && (row.jdPreview || !row.jd || !String(row.jd).trim())) {
+              if (!row) return
+              if (jd && (row.jdPreview || !row.jd || !String(row.jd).trim())) {
                 const prevJd = row.jd || ''
                 const prevPreview = Boolean(row.jdPreview)
                 const nextPreview = detail?.jdPreview === true
@@ -1570,29 +1587,33 @@ export async function apply(ctx) {
                   row.jdPreviewHash = createHash('sha256').update(prevJd).digest('hex')
                   delete row.jdPreview
                   changed = true
+                  jdChanged = true
                 }
                 row.jd = jd
                 if (prevJd !== jd || prevPreview !== nextPreview) {
                   changed = true
+                  jdChanged = true
                   if (next.jobMatches?.[id]) {
                     delete next.jobMatches[id]
                     triage.resetCooldown()
                   }
                 }
-                updated = { ...row }
-              } else if (row) {
-                updated = { ...row }
               }
+              if (!row.listedSalary && detailSalary) {
+                row.listedSalary = detailSalary
+                changed = true
+              }
+              updated = { ...row }
             })
             committed = true
           })
           if (!committed) {
-            return { opportunity: existing, jd: '', fetched: true, cached: false, aborted: true }
+            return { opportunity: existing, jd: hasFullJd ? existing.jd : '', fetched: true, cached: hasFullJd, aborted: true }
           }
-          return { opportunity: updated, jd: updated.jd || jd, fetched: true, cached: false, changed }
+          return { opportunity: updated, jd: updated.jd || jd || existing.jd || '', fetched: true, cached: false, changed, jdChanged }
         } catch (err) {
-          if (strict) throw err
-          return { opportunity: existing, jd: '', fetched: true, cached: false, error: err?.message || 'Fetch failed' }
+          if (strict && !hasFullJd) throw err
+          return { opportunity: existing, jd: hasFullJd ? existing.jd : '', fetched: true, cached: hasFullJd, error: err?.message || 'Fetch failed' }
         } finally {
           inFlightJdFetch.delete(id)
         }
@@ -2054,7 +2075,7 @@ export async function apply(ctx) {
     if (body?.action === 'job-intel') return aiActions.analyzeJobIntel(body.id, body.model, body.operationId, loc, { auto: body.auto === true })
     if (body?.action === 'fetch-job-jd') {
       const res = await ensureOpportunityJd(body.id, { strict: false })
-      if (res.changed && res.jd && !isOpportunityJdIncomplete(res.opportunity) && control.config.sendToModel === true && ctx.llm) {
+      if (res.jdChanged && res.jd && !isOpportunityJdIncomplete(res.opportunity) && control.config.sendToModel === true && ctx.llm) {
         void triage.runJobTriage({ force: false, limit: 1, bypassCooldown: true, targetJobIds: [body.id], locale: loc }).catch(() => {})
       }
       return { id: body.id, jd: res.jd, fetched: res.fetched, cached: res.cached, ...(res.error ? { fetchError: res.error } : {}) }

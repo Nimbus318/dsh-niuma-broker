@@ -72,7 +72,7 @@ test('dotted public Ashby tenant survives listing, on-demand JD, and user handof
       assert.doesNotMatch(request.query, /descriptionPlain/)
       return Response.json({ data: { jobPosting: { descriptionHtml: '<p>Multi-GPU inference.</p>' } } })
     }
-    assert.equal(url, 'https://api.ashbyhq.com/posting-api/job-board/mistral.ai')
+    assert.equal(url, 'https://api.ashbyhq.com/posting-api/job-board/mistral.ai?includeCompensation=true')
     return Response.json({ jobs: [{ jobUrl, title: 'Inference engineer', isListed: true, descriptionPlain: 'GPU serving' }] })
   }
   const { opportunities } = await collectOpportunities([source], { fetchImpl })

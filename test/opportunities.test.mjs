@@ -35,8 +35,8 @@ test('reads only documented board endpoints, normalizes JD text and removes dupl
     return json([{ id: 'xyz-123', text: '顾问', descriptionPlain: '岗位描述', lists: [{ text: '要求', content: '<li>GPU</li>' }] }]);
   } });
   assert.deepEqual(endpoints, [
-    'https://boards-api.greenhouse.io/v1/boards/example/jobs?content=true',
-    'https://api.ashbyhq.com/posting-api/job-board/Example',
+    'https://boards-api.greenhouse.io/v1/boards/example/jobs?content=true&pay_transparency=true',
+    'https://api.ashbyhq.com/posting-api/job-board/Example?includeCompensation=true',
     'https://api.lever.co/v0/postings/example?mode=json',
   ]);
   assert.deepEqual(result.results.map(({ status, count, rejected }) => [status, count, rejected]), [

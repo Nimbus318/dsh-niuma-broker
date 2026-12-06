@@ -16,7 +16,7 @@ const render = (jobs, anchorSlugs) => {
 };
 const read = (rows, page) => collectOpportunities([{ provider: 'ashby', slug: 'cursor', company: 'Cursor' }], {
   fetchImpl: async endpoint => {
-    if (endpoint === 'https://api.ashbyhq.com/posting-api/job-board/cursor') return Response.json({ jobs: rows });
+    if (endpoint === 'https://api.ashbyhq.com/posting-api/job-board/cursor?includeCompensation=true') return Response.json({ jobs: rows });
     assert.equal(endpoint, 'https://cursor.com/careers');
     return new Response(page, { headers: { 'Content-Type': 'text/html; charset=UTF-8' } });
   },
