@@ -6,16 +6,23 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build as esbuild } from 'esbuild'
 
+import { createFetchHarness } from './_fetch-harness.mjs'
 import { buildCuaCollectPrompt } from '../src/cua-prompt.mjs'
 import { registerBrokerDshTools } from '../src/dsh-tools.mjs'
+import { apply } from '../src/host.mjs'
+import { applyChatJobFacts, buildCompView, computeAskableForJobs, normalizeJobNotesMap, updateManualJobNote } from '../src/job-notes.mjs'
+import { registerWorkbenchDshTools } from '../src/dsh-workbench-tools.mjs'
+import { readProfileDiskState } from '../src/profile-store.mjs'
 import {
   collectOpportunities,
+  extractSalaryHint,
+  fetchOpportunityDetail,
   mergeListedSalary,
   normalizeOpportunity,
   sanitizeListedSalary,
   upsertOpportunity,
 } from '../src/opportunities.mjs'
-import { createHostInspector, extractSalaryHint } from '../src/host-inspector.mjs'
+import { createHostInspector } from '../src/host-inspector.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
@@ -388,10 +395,12 @@ test('client JobCard, JobNotesSection, and SidebarWorkbench display listedSalary
   const entrySrc = `
     import { JobCard } from ${JSON.stringify(join(ROOT, 'client', 'JobCard.jsx'))};
     import JobNotesSection from ${JSON.stringify(join(ROOT, 'client', 'JobNotesSection.jsx'))};
+    import { PendingImportsDrawer } from ${JSON.stringify(join(ROOT, 'client', 'PendingImportsDrawer.jsx'))};
+    import BoardSubscribeSheet from ${JSON.stringify(join(ROOT, 'client', 'BoardSubscribeSheet.jsx'))};
     import { InspectorBridgeStrip, SidebarWorkbench } from ${JSON.stringify(join(ROOT, 'client', 'SidebarWorkbench.jsx'))};
     import { I18nProvider, setActiveLocalePreference } from ${JSON.stringify(join(ROOT, 'client', 'i18n.jsx'))};
     import * as ReactShim from 'react';
-    export { JobCard, JobNotesSection, InspectorBridgeStrip, SidebarWorkbench, I18nProvider, setActiveLocalePreference, ReactShim };
+    export { JobCard, JobNotesSection, PendingImportsDrawer, BoardSubscribeSheet, InspectorBridgeStrip, SidebarWorkbench, I18nProvider, setActiveLocalePreference, ReactShim };
   `
 
   await esbuild({
@@ -483,6 +492,17 @@ test('client JobCard, JobNotesSection, and SidebarWorkbench display listedSalary
           comp: { jd: '25-40K', jdCash: '', mine: '', mineSource: '', mineCash: '', status: 'jd' },
           noteSlots: [],
         },
+        {
+          id: 'sb-unknown-rumor',
+          company: '小红书',
+          title: 'MaaS 调度',
+          location: '上海',
+          listedSalary: '30-50K·15薪',
+          salaryHint: '30-50K·15薪',
+          salarySource: 'listed',
+          comp: { jd: '30-50K·15薪', jdCash: '45–75 万/年现金', mine: '', unknownNote: '尚未谈薪；听说：同级约42k', mineSource: 'chat', mineCash: '', status: 'unknown', rumor: true },
+          noteSlots: [],
+        },
       ],
     },
     resume: null,
@@ -495,7 +515,7 @@ test('client JobCard, JobNotesSection, and SidebarWorkbench display listedSalary
   }
 
   try {
-    const { JobCard, JobNotesSection, InspectorBridgeStrip, SidebarWorkbench, I18nProvider, setActiveLocalePreference, ReactShim } = await import(outfile)
+    const { JobCard, JobNotesSection, PendingImportsDrawer, BoardSubscribeSheet, InspectorBridgeStrip, SidebarWorkbench, I18nProvider, setActiveLocalePreference, ReactShim } = await import(outfile)
 
     const renderTree = (el, keyPath = '0') => {
       if (!el || typeof el !== 'object') return el
@@ -649,6 +669,11 @@ test('client JobCard, JobNotesSection, and SidebarWorkbench display listedSalary
     assert.equal(stripJson.includes('（手填）'), true)
     assert.equal(stripJson.includes('平台标示：35-55K·15薪'), true)
     assert.equal(stripJson.includes('JD：25-40K'), true)
+    // Unknown status with rumor note displays rumor muted on row 1 and listedSalary ONCE (not duplicated!) on row 2
+    assert.equal(stripJson.includes('尚未谈薪；听说：同级约42k'), true)
+    const xhsItem = findAll(stripTree, n => n.props?.className === 'ca-sb-cmp-item').find(n => JSON.stringify(n).includes('小红书'))
+    const xhsJson = JSON.stringify(xhsItem)
+    assert.equal((xhsJson.match(/平台标示：30-50K·15薪/g) || []).length, 1, 'unknown status + listedSalary must render listedSalary exactly once')
 
     // Clicking a listed-only salary button opens edit with empty draft (never copying listedSalary into personal comp)
     const listedBtn = findAll(stripTree, n => n.type === 'button' && n.props?.['data-public-salary-source'] === 'listed')[0]
@@ -658,6 +683,101 @@ test('client JobCard, JobNotesSection, and SidebarWorkbench display listedSalary
     const salaryInput = findAll(stripEditing, n => n.type === 'input' && String(n.props?.className || '').includes('ca-sb-cmp-salary-input'))[0]
     assert.equal(salaryInput?.props?.value, '', 'Editing personal comp must start empty rather than pre-filling listedSalary')
 
+    // 5. PendingImportsDrawer displays listedSalary on staged row and exposes listedSalary in edit form
+    ReactShim.__reset()
+    const renderPending = () => renderTree({
+      type: I18nProvider,
+      props: {
+        configLocale: 'zh',
+        children: {
+          type: PendingImportsDrawer,
+          props: {
+            items: [{ id: 'p1', company: 'MiniMax', title: 'Infra', location: '上海', listedSalary: '35-55K·15薪', sourceSite: 'BOSS直聘', jd: '负责推理引擎' }],
+            act: async () => ({}),
+            busy: false,
+            onClose: () => {},
+          },
+        },
+      },
+    })
+    const pendingTree = renderPending()
+    assert.equal(JSON.stringify(pendingTree).includes('平台标示：35-55K·15薪'), true)
+    const editBtn = findAll(pendingTree, n => n.props?.className === 'ca-pending-act-edit')[0]
+    editBtn.props.onClick()
+    const pendingEditing = renderPending()
+    const salInputs = findAll(pendingEditing, n => n.type === 'input' && n.props?.value === '35-55K·15薪')
+    assert.equal(salInputs.length, 1, 'PendingImportsDrawer edit form must expose prefilled listedSalary input')
+
+    // 6. BoardSubscribeSheet company-preview import forwards row.listedSalary in job-add payload
+    ReactShim.__reset()
+    const boardActions = []
+    const previewState = {
+      config: { boards: [], searchTerms: ['infra'], goal: 'AI Infra' },
+      watch: { results: [] },
+      opportunities: [],
+      discoveredCompanies: {
+        query: 'AI Infra',
+        items: [{ company: 'OpenAI', domain: 'openai.com', provider: 'ashby', slug: 'openai', careersUrl: 'https://jobs.ashbyhq.com/openai' }],
+      },
+      marketProfile: { region: 'global' },
+    }
+    const boardAct = async (actionName, payload) => {
+      boardActions.push({ actionName, payload })
+      if (actionName === 'company-search-jobs') {
+        return {
+          ok: true,
+          result: {
+            previewOnly: true,
+            totalFound: 1,
+            candidates: [{
+              company: 'OpenAI',
+              title: 'Research Engineer',
+              location: 'San Francisco',
+              url: 'https://jobs.ashbyhq.com/openai/12345678-1234-1234-1234-123456789abc',
+              jd: 'Complete job description without salary prose.',
+              jdPreview: false,
+              listedSalary: '$250K–$445K',
+              provider: 'ashby',
+              sourceId: 'ashby:openai',
+              externalId: '12345678-1234-1234-1234-123456789abc',
+            }],
+          },
+        }
+      }
+      if (actionName === 'job-add') return { ok: true, result: { committedCount: 1 } }
+      return { ok: true }
+    }
+    const renderBoardSheet = () => renderTree({
+      type: I18nProvider,
+      props: {
+        configLocale: 'en',
+        children: {
+          type: BoardSubscribeSheet,
+          props: {
+            open: true,
+            initialTab: 'discover',
+            state: previewState,
+            busy: false,
+            act: boardAct,
+            onClose: () => {},
+          },
+        },
+      },
+    })
+    const sheetTree1 = renderBoardSheet()
+    const fetchJobsBtn = findAll(sheetTree1, n => n.type === 'button' && String(n.props?.className || '').includes('ca-jd-research-link') && typeof n.props?.onClick === 'function')[0]
+    assert.ok(fetchJobsBtn, 'BoardSubscribeSheet discover card must expose preview fetch button')
+    fetchJobsBtn.props.onClick()
+    await new Promise(r => setTimeout(r, 0))
+    const sheetTree2 = renderBoardSheet()
+    const importBtn = findAll(sheetTree2, n => n.type === 'Button' && typeof n.props?.onClick === 'function' && /Import selected|导入所选/i.test(JSON.stringify(n.props?.children || '')))[0]
+    assert.ok(importBtn, 'Company preview panel must expose import button')
+    importBtn.props.onClick()
+    await new Promise(r => setTimeout(r, 0))
+    const jobAddCall = boardActions.find(a => a.actionName === 'job-add')
+    assert.equal(jobAddCall?.payload?.captureMode, 'company-preview')
+    assert.equal(jobAddCall?.payload?.jobs?.[0]?.listedSalary, '$250K–$445K')
+
     assert.ok(SidebarWorkbench)
   } finally {
     globalThis.window = savedWindow
@@ -665,4 +785,579 @@ test('client JobCard, JobNotesSection, and SidebarWorkbench display listedSalary
     globalThis.fetch = savedFetch
     globalThis.localStorage = savedStorage
   }
+})
+
+test('ATS board collection, detail hydration, unknown-note grounding, and extractSalaryHint handle real-world edge cases accurately', async t => {
+  // False positive guards (ZERO blacklist: bare numbers, QPS, Chinese counts, budgets, contracts, Series C)
+  assert.equal(extractSalaryHint('工作地点 Base：上海 / 北京，负责分布式系统'), '')
+  assert.equal(extractSalaryHint('Built based on PyTorch and CUDA kernels.'), '')
+  assert.equal(extractSalaryHint('Base: 5+ years of experience in distributed systems'), '')
+  assert.equal(extractSalaryHint('Base: 3 days/week in the office, remote otherwise.'), '')
+  assert.equal(extractSalaryHint('工作地点 Base：3 天到岗（北京）'), '')
+  assert.equal(extractSalaryHint('负责 10-20k QPS 的在线推理'), '')
+  assert.equal(extractSalaryHint('峰值 QPS：10–20K'), '')
+  assert.equal(extractSalaryHint('支撑 10-20万用户，管理 50-100万台服务器'), '')
+  assert.equal(extractSalaryHint('支持 32-128K 上下文窗口'), '')
+  assert.equal(extractSalaryHint('薪资面议，负责管理 10–20 万元广告预算'), '')
+  assert.equal(extractSalaryHint('Manage annual contracts from $150,000–$250,000.'), '')
+  assert.equal(extractSalaryHint('具备薪酬体系设计经验，3年以上'), '')
+  assert.equal(extractSalaryHint('We raised from $10,000,000 to $20,000,000 in the Series C.'), '')
+  assert.equal(extractSalaryHint('We raised $100,000 to $200,000 in seed grants.'), '')
+  // Whitelist-only precision: sentence-order independent, fixed single salary, cadence preservation, annual non-multiplication
+  assert.equal(extractSalaryHint('Support 8–20 workers. Base: $250K – $445K'), '$250K – $445K')
+  assert.equal(extractSalaryHint('Base salary: $90,000 to $110,000. Manage annual contracts from $150,000–$250,000.'), '$90,000 to $110,000')
+  assert.equal(extractSalaryHint('Manage annual contracts from $150,000–$250,000. Base salary: $90,000 to $110,000.'), '$90,000 to $110,000')
+  assert.equal(extractSalaryHint('Base salary is $300,000.'), '$300,000')
+  assert.equal(extractSalaryHint('The base salary for this role is $180,000 to $220,000 USD.'), '$180,000 to $220,000 USD')
+  assert.equal(extractSalaryHint('Annual Salary: $190,000 — $230,000 USD plus equity.'), '$190,000 — $230,000 USD')
+  assert.equal(extractSalaryHint('Annual salary is $180,000 to $220,000 USD.'), '$180,000 to $220,000 USD')
+  assert.equal(extractSalaryHint('OTE: $180,000–$210,000 USD'), 'OTE $180,000–$210,000 USD')
+  assert.equal(extractSalaryHint('Hourly rate: $85–$110'), '$85–$110/hr')
+  assert.equal(extractSalaryHint('Monthly salary: $10,000–$12,000'), '$10,000–$12,000/mo')
+  assert.equal(extractSalaryHint('Base: $250K – $445K'), '$250K – $445K')
+  assert.equal(extractSalaryHint('月薪：20k-30k·14薪'), '20k-30k·14薪')
+  assert.equal(extractSalaryHint('月薪：15000–25000元'), '月薪：15000–25000元')
+  assert.equal(extractSalaryHint('月薪：15000元至25000元'), '月薪：15000元至25000元')
+  assert.equal(extractSalaryHint('月薪：3万元-5万元'), '月薪：3万元-5万元')
+  assert.equal(extractSalaryHint('月薪15K至25K'), '月薪15K至25K')
+  assert.equal(extractSalaryHint('年薪：30–50万·14薪'), '年薪：30–50万·14薪')
+  assert.equal(buildCompView(null, extractSalaryHint('年薪：30–50万·14薪'), 'zh').jdCash, '', 'Annual salary label must never be multiplied by 14 months')
+  assert.equal(buildCompView(null, '30-50万·14薪', 'zh').jdCash, '', 'Annual wan figure must never be multiplied by 14 months')
+  const bonusPctNote = updateManualJobNote({}, 'j-bonus', { slot: 'comp', text: '$180,000 15% bonus' }).note
+  assert.equal(buildCompView(bonusPctNote, '', 'en').mineCash, '', 'Bonus percentage after space must never be parsed as 15 months')
+  const bonusDecNote = updateManualJobNote({}, 'j-bonus-dec', { slot: 'comp', text: '$180,000 × 15.5% bonus' }).note
+  assert.equal(buildCompView(bonusDecNote, '', 'en').mineCash, '', 'Decimal bonus percentage after × must never be parsed as 15 months')
+  const reloadedBadManual = normalizeJobNotesMap({
+    'j-legacy': { slots: { comp: { text: '$180,000 15% bonus', source: 'manual', parsed: { currency: 'USD', monthlyMin: 180000, monthlyMax: 180000, months: 15 } } } },
+  })
+  assert.equal(buildCompView(reloadedBadManual['j-legacy'], '', 'en').mineCash, '', 'Reloaded manual note must re-derive parsed comp via parseManualCompText')
+  assert.equal(buildCompView(updateManualJobNote({}, 'j-sp1', { slot: 'comp', text: '35k 15薪' }).note, '', 'zh').mineCash, '52.5 万/年现金')
+  assert.equal(buildCompView(updateManualJobNote({}, 'j-sp2', { slot: 'comp', text: '35k 15个月' }).note, '', 'zh').mineCash, '52.5 万/年现金')
+
+  // Budget prose must NOT suppress interview-stage salary follow-up, and workbench tools expose salarySource
+  const budgetHint = extractSalaryHint('薪资面议，负责管理 10–20 万元广告预算')
+  assert.equal(budgetHint, '')
+  const askableBudget = computeAskableForJobs(
+    [{ id: 'job-budget', stage: 'interview_confirmed', location: '上海', jd: '薪资面议，负责管理 10–20 万元广告预算', salaryHint: budgetHint }],
+    {},
+  )
+  assert.equal(askableBudget.askableByJobId['job-budget']?.includes('comp'), true, 'Negotiable budget JD must still ask comp at interview stage')
+
+  const wbTools = new Map()
+  registerWorkbenchDshTools({
+    optionalService: k => (k === 'tools' ? { register: def => { wbTools.set(def.name, def); return () => {} } } : undefined),
+    inspector: {
+      getUiContext: () => ({ tab: 'jobs' }),
+      buildPickerData: async () => ({
+        jobs: [
+          { id: 'j-listed', company: 'OpenAI', title: 'RE', location: 'SF', stageLabel: '在看', pinned: false, closed: false, salarySource: 'listed', comp: { jd: '$250K–$445K' } },
+          { id: 'j-jd', company: '美团', title: 'Agent', location: '上海', stageLabel: '在看', pinned: false, closed: false, salarySource: 'jd', comp: { jd: '32-48K·15薪' } },
+        ],
+      }),
+      setJobsComparison: ({ jobIds }) => ({ version: 1, jobIds, askableByJobId: {} }),
+      buildJobsSnapshot: () => ({
+        items: [
+          { id: 'j-listed', company: 'OpenAI', title: 'RE', location: 'SF', stageLabel: '在看', salaryHint: '$250K–$445K', salarySource: 'listed', comp: { jd: '$250K–$445K' }, noteSlots: [], askable: [], missingFlags: [], quotes: [] },
+          { id: 'j-jd', company: '美团', title: 'Agent', location: '上海', stageLabel: '在看', salaryHint: '32-48K·15薪', salarySource: 'jd', comp: { jd: '32-48K·15薪' }, noteSlots: [], askable: [], missingFlags: [], quotes: [] },
+        ],
+      }),
+    },
+    getControl: () => ({ config: { sendToModel: true } }),
+    getLocale: () => 'zh',
+  })
+  const listOut = JSON.parse(await wbTools.get('career_broker_list_focus_jobs').execute({}))
+  assert.equal(listOut.jobs.find(j => j.id === 'j-listed')?.salarySource, 'listed')
+  assert.equal(listOut.jobs.find(j => j.id === 'j-jd')?.salarySource, 'jd')
+  const cmpOut = JSON.parse(await wbTools.get('career_broker_compare_jobs').execute({ jobIds: ['j-listed', 'j-jd'] }))
+  assert.equal(cmpOut.summary.find(j => j.id === 'j-listed')?.salarySource, 'listed')
+  assert.equal(cmpOut.summary.find(j => j.id === 'j-jd')?.salarySource, 'jd')
+
+  // Ashby: prefer scrapeableCompensationSalarySummary, strip trailing "• Offers ..." from tier summaries, skip equity-only
+  const ashby = await collectOpportunities([{ provider: 'ashby', slug: 'openai', company: 'OpenAI' }], {
+    now: () => '2026-12-06T00:00:00Z',
+    fetchImpl: async url => {
+      assert.match(String(url), /includeCompensation=true/)
+      return Response.json({
+        jobs: [
+          {
+            isListed: true,
+            jobUrl: 'https://jobs.ashbyhq.com/openai/12345678-1234-1234-1234-123456789abc',
+            title: 'Research Engineer',
+            location: 'San Francisco',
+            descriptionPlain: 'Work on LLM inference.',
+            compensation: {
+              compensationTierSummary: '$207K – $285K • Offers Equity',
+              scrapeableCompensationSalarySummary: '$207K - $285K',
+            },
+          },
+          {
+            isListed: true,
+            jobUrl: 'https://jobs.ashbyhq.com/openai/22345678-1234-1234-1234-123456789abc',
+            title: 'Account Executive',
+            location: 'New York',
+            descriptionPlain: 'Enterprise sales.',
+            compensation: { compensationTierSummary: '$200K • Offers Equity • Offers Commission' },
+          },
+          {
+            isListed: true,
+            jobUrl: 'https://jobs.ashbyhq.com/openai/32345678-1234-1234-1234-123456789abc',
+            title: 'Founder Fellow',
+            location: 'San Francisco',
+            descriptionPlain: 'Fellowship.',
+            compensation: { compensationTierSummary: 'Offers Equity' },
+          },
+          {
+            isListed: true,
+            jobUrl: 'https://jobs.ashbyhq.com/openai/42345678-1234-1234-1234-123456789abc',
+            title: 'Founding Engineer',
+            location: 'San Francisco',
+            descriptionPlain: 'Early equity role.',
+            compensation: { compensationTierSummary: '0.5% – 1.75%' },
+          },
+          {
+            isListed: true,
+            jobUrl: 'https://jobs.ashbyhq.com/openai/52345678-1234-1234-1234-123456789abc',
+            title: 'Bengaluru Engineer',
+            location: 'Bengaluru',
+            descriptionPlain: 'India engineering role.',
+            compensation: { scrapeableCompensationSalarySummary: '₹2,000,000 – ₹3,000,000' },
+          },
+        ],
+      })
+    },
+  })
+  assert.equal(ashby.opportunities[0]?.listedSalary, '$207K - $285K')
+  assert.equal(ashby.opportunities[1]?.listedSalary, '$200K')
+  assert.equal(ashby.opportunities[2]?.listedSalary, undefined)
+  assert.equal(ashby.opportunities[3]?.listedSalary, undefined)
+  assert.equal(ashby.opportunities[4]?.listedSalary, '₹2,000,000 – ₹3,000,000')
+
+  // Greenhouse bonus/commission/RSU-only pay_input_ranges must not shadow JD base salary
+  const ghBonusOnly = await collectOpportunities([{ provider: 'greenhouse', slug: 'acme', company: 'Acme' }], {
+    now: () => '2026-12-06T00:00:00Z',
+    fetchImpl: async () => Response.json({
+      jobs: [
+        {
+          id: 7777,
+          title: 'Senior Engineer',
+          location: { name: 'Remote' },
+          content: '<div>Base salary: $150,000.</div>',
+          pay_input_ranges: [{ min_cents: 1500000, max_cents: 2000000, currency_type: 'USD', title: 'Annual Bonus Pay' }],
+        },
+        {
+          id: 7778,
+          title: 'Sales Rep',
+          location: { name: 'Remote' },
+          content: '<div>Base salary: $150,000.</div>',
+          pay_input_ranges: [{ min_cents: 1500000, max_cents: 2000000, currency_type: 'USD', title: 'Commissions' }],
+        },
+        {
+          id: 7779,
+          title: 'Staff Engineer',
+          location: { name: 'Remote' },
+          content: '<div>Base salary: $150,000.</div>',
+          pay_input_ranges: [{ min_cents: 1500000, max_cents: 2000000, currency_type: 'USD', title: 'RSUs' }],
+        },
+      ],
+    }),
+  })
+  for (const opp of ghBonusOnly.opportunities) {
+    assert.equal(opp.listedSalary, undefined)
+    assert.equal(extractSalaryHint(opp.jd, opp.listedSalary), '$150,000')
+  }
+
+  // Lever: exact interval mapping (semi-month-salary !== per-month-salary)
+  const lever = await collectOpportunities([{ provider: 'lever', slug: 'acme', company: 'Acme' }], {
+    now: () => '2026-12-06T00:00:00Z',
+    fetchImpl: async () => Response.json([
+      {
+        id: 'abc-123',
+        text: 'Staff Infra',
+        categories: { location: 'Remote' },
+        descriptionPlain: 'Build infra.',
+        salaryRange: { currency: 'USD', interval: 'per-year-salary', min: 200000, max: 260000 },
+      },
+      {
+        id: 'abc-124',
+        text: 'Ops Monthly',
+        categories: { location: 'Remote' },
+        descriptionPlain: 'Monthly role.',
+        salaryRange: { currency: 'USD', interval: 'per-month-salary', min: 3000, max: 4000 },
+      },
+      {
+        id: 'abc-125',
+        text: 'Ops Semi-Monthly',
+        categories: { location: 'Remote' },
+        descriptionPlain: 'Semi-monthly role.',
+        salaryRange: { currency: 'USD', interval: 'semi-month-salary', min: 3000, max: 4000 },
+      },
+    ]),
+  })
+  assert.equal(lever.opportunities[0]?.listedSalary, '$200K–$260K')
+  assert.equal(lever.opportunities[1]?.listedSalary, '$3K–$4K/mo')
+  assert.equal(lever.opportunities[2]?.listedSalary, '$3K–$4K/semi-mo')
+
+  // Greenhouse: pay_transparency=true on detail + multi-zone + monthly MXN (no 147K) + HTML monthly/multi-zone fallback
+  let detailSeenUrl = ''
+  const ghDetail = await fetchOpportunityDetail({
+    id: 'greenhouse:smithrx:8967498002',
+    provider: 'greenhouse',
+    sourceId: 'greenhouse:smithrx',
+    externalId: '8967498002',
+    url: 'https://job-boards.greenhouse.io/smithrx/jobs/8967498002',
+  }, {
+    fetchImpl: async url => {
+      detailSeenUrl = String(url)
+      return Response.json({
+        content: '<div>Remote Director</div>',
+        pay_input_ranges: [
+          { min_cents: 19890000, max_cents: 23400000, currency_type: 'USD', title: 'Zone A Pay Range' },
+          { min_cents: 18230000, max_cents: 21450000, currency_type: 'USD', title: 'Zone B Pay Range' },
+          { min_cents: 16580000, max_cents: 19500000, currency_type: 'USD', title: 'Zone C Pay Range' },
+        ],
+      })
+    },
+  })
+  assert.match(detailSeenUrl, /pay_transparency=true/)
+  assert.equal(ghDetail.listedSalary, '$165,800–$234,000 (varies by location)')
+
+  const ghTwoRegion = await fetchOpportunityDetail({
+    id: 'greenhouse:acme:101',
+    provider: 'greenhouse',
+    sourceId: 'greenhouse:acme',
+    externalId: '101',
+    url: 'https://job-boards.greenhouse.io/acme/jobs/101',
+  }, {
+    fetchImpl: async () => Response.json({
+      content: '<div>Global role</div>',
+      pay_input_ranges: [
+        { min_cents: 27000000, max_cents: 34500000, currency_type: 'USD', title: 'US Annual Salary' },
+        { min_cents: 22500000, max_cents: 25500000, currency_type: 'GBP', title: 'UK Annual Salary' },
+      ],
+    }),
+  })
+  assert.equal(ghTwoRegion.listedSalary, 'US: $270K–$345K · UK: £225K–£255K')
+
+  const ghMonthlyMxn = await fetchOpportunityDetail({
+    id: 'greenhouse:airbnb:202',
+    provider: 'greenhouse',
+    sourceId: 'greenhouse:airbnb',
+    externalId: '202',
+    url: 'https://job-boards.greenhouse.io/airbnb/jobs/202',
+  }, {
+    fetchImpl: async () => Response.json({
+      content: '<div>Mexico role</div>',
+      pay_input_ranges: [
+        { min_cents: 14700000, max_cents: 18300000, currency_type: 'MXN', title: 'Mexico Monthly Pay Range' },
+      ],
+    }),
+  })
+  assert.equal(ghMonthlyMxn.listedSalary, 'MXN 147,000–183,000/mo')
+
+  const ghMonthlyHtml = await fetchOpportunityDetail({
+    id: 'greenhouse:airbnb:203',
+    provider: 'greenhouse',
+    sourceId: 'greenhouse:airbnb',
+    externalId: '203',
+    url: 'https://job-boards.greenhouse.io/airbnb/jobs/203',
+  }, {
+    fetchImpl: async () => Response.json({
+      content: '&lt;div class=&quot;title&quot;&gt;Mexico Monthly Pay Range&lt;/div&gt;&lt;div class=&quot;pay-range&quot;&gt;&lt;span&gt;$147,000&lt;/span&gt;&lt;span class=&quot;divider&quot;&gt;&amp;mdash;&lt;/span&gt;&lt;span&gt;$183,000 MXN&lt;/span&gt;&lt;/div&gt;',
+    }),
+  })
+  assert.equal(ghMonthlyHtml.listedSalary, '$147,000—$183,000 MXN/mo')
+
+  const ghMultiHtml = await fetchOpportunityDetail({
+    id: 'greenhouse:smithrx:204',
+    provider: 'greenhouse',
+    sourceId: 'greenhouse:smithrx',
+    externalId: '204',
+    url: 'https://job-boards.greenhouse.io/smithrx/jobs/204',
+  }, {
+    fetchImpl: async () => Response.json({
+      content: '&lt;div class=&quot;pay-range&quot;&gt;$198,900—$234,000 USD&lt;/div&gt;&lt;div class=&quot;pay-range&quot;&gt;$165,800—$195,000 USD&lt;/div&gt;',
+    }),
+  })
+  assert.equal(ghMultiHtml.listedSalary, 'Varies by location')
+
+  // Annual paid monthly must stay annual (never /mo), HTML title without period falls back to adjacent description,
+  // and Base + OTE for the same city never merge into a fake "(varies by location)" span
+  const ghAnnualPaidMonthly = await fetchOpportunityDetail({
+    id: 'greenhouse:acme:205',
+    provider: 'greenhouse',
+    sourceId: 'greenhouse:acme',
+    externalId: '205',
+    url: 'https://job-boards.greenhouse.io/acme/jobs/205',
+  }, {
+    fetchImpl: async () => Response.json({
+      content: '<div>Role</div>',
+      pay_input_ranges: [
+        { min_cents: 12000000, max_cents: 15000000, currency_type: 'USD', title: 'Annual Base Salary (Paid Monthly)' },
+      ],
+    }),
+  })
+  assert.equal(ghAnnualPaidMonthly.listedSalary, '$120K–$150K')
+
+  const ghHtmlTitleFallbackDesc = await fetchOpportunityDetail({
+    id: 'greenhouse:airbnb:206',
+    provider: 'greenhouse',
+    sourceId: 'greenhouse:airbnb',
+    externalId: '206',
+    url: 'https://job-boards.greenhouse.io/airbnb/jobs/206',
+  }, {
+    fetchImpl: async () => Response.json({
+      content: '&lt;div class=&quot;description&quot;&gt;This is the monthly base salary.&lt;/div&gt;&lt;div class=&quot;title&quot;&gt;Mexico Pay Range&lt;/div&gt;&lt;div class=&quot;pay-range&quot;&gt;$147,000—$183,000 MXN&lt;/div&gt;',
+    }),
+  })
+  assert.equal(ghHtmlTitleFallbackDesc.listedSalary, '$147,000—$183,000 MXN/mo')
+
+  const ghBaseAndOte = await fetchOpportunityDetail({
+    id: 'greenhouse:acme:207',
+    provider: 'greenhouse',
+    sourceId: 'greenhouse:acme',
+    externalId: '207',
+    url: 'https://job-boards.greenhouse.io/acme/jobs/207',
+  }, {
+    fetchImpl: async () => Response.json({
+      content: '<div>Sales role</div>',
+      pay_input_ranges: [
+        { min_cents: 10000000, max_cents: 12000000, currency_type: 'USD', title: 'New York Base Salary' },
+        { min_cents: 18000000, max_cents: 21000000, currency_type: 'USD', title: 'New York On-Target Earnings' },
+      ],
+    }),
+  })
+  assert.equal(ghBaseAndOte.listedSalary, 'New York Base: $100K–$120K · New York OTE: $180K–$210K')
+
+  // Oversized Greenhouse board fallback requests pay_transparency=true and keeps structured listedSalary
+  const huge = 'x'.repeat(8 * 1024 * 1024 + 64)
+  const ghOversized = await collectOpportunities([{ provider: 'greenhouse', slug: 'anthropic', company: 'Anthropic' }], {
+    now: () => '2026-12-06T00:00:00Z',
+    fetchImpl: async url => {
+      if (String(url).includes('content=true')) return new Response(huge, { headers: { 'content-type': 'application/json' } })
+      assert.match(String(url), /pay_transparency=true/)
+      return Response.json({
+        jobs: [{
+          id: 5050,
+          title: 'Research Engineer',
+          location: { name: 'San Francisco' },
+          pay_input_ranges: [{ min_cents: 19000000, max_cents: 23000000, currency_type: 'USD', title: 'Annual Salary:' }],
+        }],
+      })
+    },
+  })
+  assert.equal(ghOversized.opportunities[0]?.listedSalary, '$190K–$230K')
+
+  // Host fetch-job-jd hydrates missing listedSalary without calling LLM (verified with sendToModel=true + positive control),
+  // does not overwrite concurrent user-saved listedSalary, and company-preview job-add persists listedSalary
+  const hostDir = await mkdtemp(join(tmpdir(), 'niuma-salary-hydrate-'))
+  t.after(() => rm(hostDir, { recursive: true, force: true }))
+  let releaseDelayedFetch
+  const delayedFetchReady = new Promise(resolve => { releaseDelayedFetch = resolve })
+  let releaseDelayedResponse
+  const delayedResponseGate = new Promise(resolve => { releaseDelayedResponse = resolve })
+  const origGlobalFetch = globalThis.fetch
+  globalThis.fetch = async (url, init) => {
+    const href = String(url)
+    if (href === 'https://boards-api.greenhouse.io/v1/boards/anthropic/jobs?content=true&pay_transparency=true') {
+      return Response.json({
+        jobs: [
+          {
+            id: 5050,
+            title: 'Research Engineer',
+            location: { name: 'San Francisco' },
+            content: '<div>Already cached complete job description without salary prose: build distributed inference engines and cluster schedulers.</div>',
+          },
+          {
+            id: 5051,
+            title: 'AI Infra Engineer',
+            location: { name: 'San Francisco' },
+            content: '',
+          },
+          {
+            id: 5052,
+            title: 'Race Test Engineer',
+            location: { name: 'San Francisco' },
+            content: '<div>Already cached complete job description for race verification.</div>',
+          },
+        ],
+      })
+    }
+    if (href === 'https://boards-api.greenhouse.io/v1/boards/anthropic/jobs/5050?pay_transparency=true') {
+      return Response.json({
+        content: '<div>Already cached complete job description without salary prose: build distributed inference engines and cluster schedulers.</div>',
+        pay_input_ranges: [{ min_cents: 19000000, max_cents: 23000000, currency_type: 'USD', title: 'Annual Salary:' }],
+      })
+    }
+    if (href === 'https://boards-api.greenhouse.io/v1/boards/anthropic/jobs/5051?pay_transparency=true') {
+      return Response.json({
+        content: '<div>Full hydrated JD for AI Infra Engineer: design and operate distributed GPU training and vLLM serving clusters at 1000+ GPU scale with Kubernetes schedulers and telemetry pipelines.</div>',
+        pay_input_ranges: [{ min_cents: 21000000, max_cents: 26000000, currency_type: 'USD', title: 'Annual Salary:' }],
+      })
+    }
+    if (href === 'https://boards-api.greenhouse.io/v1/boards/anthropic/jobs/5052?pay_transparency=true') {
+      releaseDelayedFetch()
+      await delayedResponseGate
+      return Response.json({
+        content: '<div>Already cached complete job description for race verification.</div>',
+        pay_input_ranges: [{ min_cents: 10000000, max_cents: 15000000, currency_type: 'USD', title: 'Annual Salary:' }],
+      })
+    }
+    return origGlobalFetch(url, init)
+  }
+  t.after(() => { globalThis.fetch = origGlobalFetch })
+  const harness = createFetchHarness()
+  let dispose
+  let llmPrepareCalls = 0
+  await apply({
+    profileContext: { dir: hostDir },
+    connection: harness.connection,
+    sessionQuery: { listSessions: async () => [], readSession: async () => ({ session: { id: 'x' }, events: [] }) },
+    llm: {
+      listProviders: () => [{ id: 'mock', name: 'Mock', models: [{ id: 'fast', name: 'Fast' }] }],
+      resolveModelInfo: async () => ({ context: { contextWindow: 64_000 }, defaultMaxTokens: 4096 }),
+      prepareCall: async () => {
+        llmPrepareCalls += 1
+        return {
+          model: { provider: 'mock', id: 'fast' },
+          async *stream() {
+            yield { type: 'text-delta', text: JSON.stringify({ items: [] }) }
+          },
+        }
+      },
+    },
+    get: () => undefined,
+    on() {},
+    emit() {},
+    provide() {},
+    effect(fn) { dispose = fn() },
+  })
+  t.after(async () => { await dispose?.() })
+  await harness.call('GET', '/api/career-agent/state')
+  const initCfgRes = await harness.call('POST', '/api/career-agent/action', {
+    action: 'configure',
+    config: {
+      mode: 'search',
+      sendToModel: false,
+      model: 'mock:fast',
+      goal: 'AI Infra Engineer',
+      boards: [{ provider: 'greenhouse', slug: 'anthropic', company: 'Anthropic', label: 'Anthropic' }],
+    },
+  })
+  assert.equal(initCfgRes.status, 200)
+  const impRes = await harness.call('POST', '/api/career-agent/action', {
+    action: 'resume-import',
+    title: 'Master',
+    text: '# Candidate\n\n## Experience\n- Built distributed GPU training and vLLM serving clusters at 1000+ GPU scale on Kubernetes.\n- Designed CUDA inference scheduling and telemetry pipelines.',
+  })
+  assert.equal(impRes.status, 200)
+  const revRes = await harness.call('POST', '/api/career-agent/action', {
+    action: 'resume-review',
+    id: impRes.data.result.id,
+    decision: 'approve',
+  })
+  assert.equal(revRes.status, 200)
+  const scanRes = await harness.call('POST', '/api/career-agent/action', { action: 'run', scope: 'boards' })
+  assert.equal(scanRes.status, 200)
+  const cfgRes = await harness.call('POST', '/api/career-agent/action', {
+    action: 'configure',
+    config: { sendToModel: true },
+  })
+  assert.equal(cfgRes.status, 200, 'configure action must succeed so sendToModel=true is truly active')
+  const cfgState = (await harness.call('GET', '/api/career-agent/state')).data
+  assert.equal(cfgState.config.sendToModel, true)
+  const previewAddRes = await harness.call('POST', '/api/career-agent/action', {
+    action: 'job-add',
+    captureMode: 'company-preview',
+    jobs: [{
+      company: 'OpenAI',
+      title: 'Research Engineer',
+      location: 'San Francisco',
+      url: 'https://jobs.ashbyhq.com/openai/12345678-1234-1234-1234-123456789abc',
+      jd: 'Complete JD without salary prose.',
+      jdPreview: false,
+      listedSalary: '$250K–$445K',
+      detailProvider: 'ashby',
+      detailSourceId: 'ashby:openai',
+      externalId: '12345678-1234-1234-1234-123456789abc',
+    }],
+  })
+  assert.equal(previewAddRes.status, 200)
+  const stateBeforeHydrate = (await harness.call('GET', '/api/career-agent/state')).data
+  const cachedGhJob = stateBeforeHydrate.opportunities.find(o => o.id === 'greenhouse:anthropic:5050')
+  const previewGhJob = stateBeforeHydrate.opportunities.find(o => o.id === 'greenhouse:anthropic:5051')
+  const raceGhJob = stateBeforeHydrate.opportunities.find(o => o.id === 'greenhouse:anthropic:5052')
+  assert.ok(cachedGhJob && !cachedGhJob.listedSalary)
+  const hydRes = await harness.call('POST', '/api/career-agent/action', { action: 'fetch-job-jd', id: cachedGhJob.id })
+  assert.equal(hydRes.status, 200)
+  await new Promise(r => setTimeout(r, 40))
+  assert.equal(llmPrepareCalls, 0, 'Salary-only hydration on complete JD must not trigger AI triage even with sendToModel=true')
+
+  // Positive control: completing an incomplete board JD DOES trigger AI triage
+  const previewHydRes = await harness.call('POST', '/api/career-agent/action', { action: 'fetch-job-jd', id: previewGhJob.id })
+  assert.equal(previewHydRes.status, 200)
+  for (let i = 0; i < 20 && llmPrepareCalls === 0; i += 1) await new Promise(r => setTimeout(r, 20))
+  assert.equal(llmPrepareCalls >= 1, true, 'Positive control: JD completion with sendToModel=true must trigger AI triage')
+
+  // Concurrent race: delayed ATS salary backfill must NOT overwrite listedSalary saved via job-add in the meantime
+  const delayedHydPromise = harness.call('POST', '/api/career-agent/action', { action: 'fetch-job-jd', id: raceGhJob.id })
+  await delayedFetchReady
+  const concurrentSaveRes = await harness.call('POST', '/api/career-agent/action', {
+    action: 'job-add',
+    jobs: [{
+      company: 'Anthropic',
+      title: 'Race Test Engineer',
+      location: 'San Francisco',
+      url: 'https://job-boards.greenhouse.io/anthropic/jobs/5052',
+      jd: 'Already cached complete job description for race verification.',
+      listedSalary: '$180K–$230K',
+    }],
+  })
+  assert.equal(concurrentSaveRes.status, 200)
+  releaseDelayedResponse()
+  const delayedHydRes = await delayedHydPromise
+  assert.equal(delayedHydRes.status, 200)
+
+  const diskAfter = await readProfileDiskState(join(hostDir, 'career-broker'))
+  const previewSaved = diskAfter.opportunities.find(o => o.url === 'https://jobs.ashbyhq.com/openai/12345678-1234-1234-1234-123456789abc')
+  assert.equal(previewSaved?.listedSalary, '$250K–$445K')
+  const hydratedJob = diskAfter.opportunities.find(o => o.id === cachedGhJob.id)
+  assert.equal(hydratedJob?.listedSalary, '$190K–$230K')
+  const raceSavedJob = diskAfter.opportunities.find(o => o.id === raceGhJob.id)
+  assert.equal(raceSavedJob?.listedSalary, '$180K–$230K', 'In-flight ATS backfill must not overwrite user-saved listedSalary')
+
+  // Unknown-status comp notes enforce numeric grounding (including comma-grouped numbers like $150,000 vs $150)
+  const writeUnknownBad = applyChatJobFacts(
+    {},
+    'job-1',
+    [{ slot: 'comp', status: 'unknown', text: 'Offer: $150K', said: "We haven't discussed pay." }],
+    { userTexts: ["We haven't discussed pay."] },
+  )
+  assert.equal(writeUnknownBad.applied.length, 0)
+  assert.equal(writeUnknownBad.rejected[0]?.reason, 'ungrounded_number')
+
+  const writeCommaInflated = applyChatJobFacts(
+    {},
+    'job-1',
+    [{ slot: 'comp', status: 'unknown', text: 'Offer: $150,000', said: 'They only mentioned a $150 travel allowance.' }],
+    { userTexts: ['They only mentioned a $150 travel allowance.'] },
+  )
+  assert.equal(writeCommaInflated.applied.length, 0)
+  assert.equal(writeCommaInflated.rejected[0]?.reason, 'ungrounded_number')
+
+  const legacyCommaBad = buildCompView({
+    slots: { comp: { status: 'unknown', text: 'Offer: $150,000', source: 'chat', said: 'They only mentioned a $150 travel allowance.' } },
+  }, '$200K–$250K', 'en')
+  assert.equal(legacyCommaBad.unknownNote, '', '1000x comma-inflated persisted unknown note must not render')
+
+  const legacyBadComp = buildCompView({
+    slots: { comp: { status: 'unknown', text: 'Offer: $150K', source: 'chat', said: "We haven't discussed pay." } },
+  }, '$200K–$250K', 'en')
+  assert.equal(legacyBadComp.unknownNote, '', 'Ungrounded persisted unknown note must fall back to localized unknown status')
+  assert.equal(legacyBadComp.status, 'unknown')
+
+  const groundedRumor = buildCompView({
+    slots: { comp: { status: 'unknown', text: '尚未谈薪；听说：同级约42k', source: 'chat', said: '小红书还没谈薪，听说同级约42k' } },
+  }, '30-50K·15薪', 'zh')
+  assert.equal(groundedRumor.unknownNote, '尚未谈薪；听说：同级约42k')
+  assert.equal(groundedRumor.rumor, true)
 })

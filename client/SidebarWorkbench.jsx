@@ -349,7 +349,16 @@ export function InspectorBridgeStrip({
                                     {comp.mineSource === 'manual' ? t('jobNotes.sourceManualTag') : t('jobNotes.sourceChatTag')}
                                   </span>
                                 </button>
-                              ) : publicSalary ? (
+                              ) : comp.status === 'unknown' ? (
+                                <button
+                                  type="button"
+                                  className={`ca-sb-cmp-salary-btn is-muted${comp.rumor ? ' is-rumor' : ''}`}
+                                  title={t('jobNotes.clickToEdit')}
+                                  onClick={() => openSalaryEdit(job.id, '')}
+                                >
+                                  <span>{comp.unknownNote || t('jobNotes.unknownStatus')}</span>
+                                </button>
+                              ) : (
                                 <button
                                   type="button"
                                   className="ca-sb-cmp-salary-btn is-muted"
@@ -358,15 +367,6 @@ export function InspectorBridgeStrip({
                                   onClick={() => openSalaryEdit(job.id, '')}
                                 >
                                   <span>{`${publicSalary.prefix}${publicSalary.text}`}</span>
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className="ca-sb-cmp-salary-btn is-muted"
-                                  title={t('jobNotes.clickToEdit')}
-                                  onClick={() => openSalaryEdit(job.id, '')}
-                                >
-                                  <span>{t('jobNotes.unknownStatus')}</span>
                                 </button>
                               )}
                               <button

@@ -765,13 +765,16 @@ export default function JobDetailSheet({
 
   React.useEffect(() => {
     if (!job?.id || job.closedAt || !canHydrateJobJd(job)) return
-    if (job.jd && String(job.jd).trim() && !job.jdPreview) {
+    const hasFullJd = Boolean(job.jd && String(job.jd).trim() && !job.jdPreview)
+    const provider = String(job.detailProvider || job.provider || '').trim().toLowerCase()
+    const needsSalary = hasFullJd && !job.listedSalary && (provider === 'greenhouse' || provider === 'ashby' || provider === 'lever')
+    if (hasFullJd && !needsSalary) {
       JD_HYDRATE_ATTEMPTED.delete(job.id)
       return
     }
     if (JD_HYDRATE_ATTEMPTED.has(job.id)) return
     void hydrateJobJd(false)
-  }, [job?.id, job?.jd, job?.jdPreview, job?.provider, job?.detailProvider, job?.closedAt, hydrateJobJd])
+  }, [job?.id, job?.jd, job?.jdPreview, job?.listedSalary, job?.provider, job?.detailProvider, job?.closedAt, hydrateJobJd])
 
   if (!job) return null
   const { config, personalSync } = state

@@ -177,7 +177,7 @@ export function PendingImportsDrawer({ items, act, busy, onClose }) {
   const [expandedIds, setExpandedIds] = React.useState(() => new Set())
   const seedCheckedRef = React.useRef(new Map(items.map(i => [seedOf(i), true])))
   const [editingId, setEditingId] = React.useState('')
-  const [draft, setDraft] = React.useState({ company: '', title: '', location: '', url: '', jd: '' })
+  const [draft, setDraft] = React.useState({ company: '', title: '', location: '', listedSalary: '', url: '', jd: '' })
 
   const toggleExpand = id => {
     setExpandedIds(prev => {
@@ -222,6 +222,7 @@ export function PendingImportsDrawer({ items, act, busy, onClose }) {
       company: item.company ?? '',
       title: item.title ?? '',
       location: item.location ?? '',
+      listedSalary: item.listedSalary ?? '',
       url: item.url ?? '',
       jd: item.jd ?? '',
     })
@@ -284,8 +285,9 @@ export function PendingImportsDrawer({ items, act, busy, onClose }) {
                   </div>
                   <div className="ca-fields">
                     <label>{t('common.location')}<input maxLength={300} value={draft.location} onChange={e => setDraft(d => ({ ...d, location: e.target.value }))} /></label>
-                    <label>{t('common.link')}<input type="url" pattern="https://.*" value={draft.url} onChange={e => setDraft(d => ({ ...d, url: e.target.value }))} placeholder="https://..." /></label>
+                    <label>{t('jobs.listedSalaryLabel')}<input maxLength={80} value={draft.listedSalary} onChange={e => setDraft(d => ({ ...d, listedSalary: e.target.value }))} placeholder={t('jobs.listedSalaryPlaceholder')} /></label>
                   </div>
+                  <label>{t('common.link')}<input type="url" pattern="https://.*" value={draft.url} onChange={e => setDraft(d => ({ ...d, url: e.target.value }))} placeholder="https://..." /></label>
                   <label>JD<textarea className="ca-pending-edit-jd" rows="10" value={draft.jd} onChange={e => setDraft(d => ({ ...d, jd: e.target.value }))} /></label>
                   <div className="ca-form-actions">
                     <Button variant="ghost" size="sm" onClick={() => setEditingId('')}>{t('common.cancel')}</Button>
@@ -319,6 +321,7 @@ export function PendingImportsDrawer({ items, act, busy, onClose }) {
                         <div className="ca-pending-row-title">
                           <strong>{item.company} · {item.title}</strong>
                           {item.location && <span className="ca-meta">{item.location}</span>}
+                          {item.listedSalary && <Tag tone="neutral">{`${t('jobNotes.listedPrefix')}${item.listedSalary}`}</Tag>}
                           {item.sourceSite && <Tag tone="neutral">{item.sourceSite}</Tag>}
                           {item.duplicateOpportunityId && <Tag tone="warning">{t('jobs.pendingDuplicateBadge')}</Tag>}
                         </div>
