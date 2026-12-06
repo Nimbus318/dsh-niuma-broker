@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { translate } from './i18n/index.mjs'
 import { isShareableEvidence } from './host-provenance.mjs'
+import { isItemSourceAuthorized } from './dsh-workbench-tools.mjs'
 import { annotateJd } from './jd-highlight.mjs'
 import { localResumeTemplates } from './local-templates.mjs'
 import { projectOpportunityStage, sanitizeListedSalary } from './opportunities.mjs'
@@ -697,6 +698,7 @@ export function createHostInspector({
       throw conflictError('简历在提案期间已被修改（版本基线不一致），请重新读取最新简历后重试。')
     }
 
+    const rawSources = Array.isArray(core?.sources) ? core.sources : null
     const evidenceById = new Map((core.evidence ?? []).map(ev => [ev.id, ev]))
     const rawLines = currentText.split(/\r?\n/u)
     const items = []
@@ -753,7 +755,7 @@ export function createHostInspector({
       let resolvedEvidence = null
       if (evidenceId) {
         const ev = evidenceById.get(evidenceId)
-        if (!ev || !isShareableEvidence(ev)) {
+        if (!ev || !isShareableEvidence(ev) || (rawSources && !isItemSourceAuthorized(ev, rawSources))) {
           rejected.push({ originalLine: matchedLine, proposedLine: nextInputRaw, reason: '引用的成果证据未批准或未授权对外使用。' })
           continue
         }
@@ -839,11 +841,21 @@ export function createHostInspector({
       const nextText = lines.join('\n')
       const evidenceIds = [...new Set(chosen.map(i => i.evidenceId).filter(Boolean))]
       const currentMeta = (await store.summary()).resumes.find(r => r.id === proposal.resumeId)
-      const revised = await store.reviseResume(proposal.resumeId, {
-        text: nextText,
-        inPlace: currentMeta?.status === 'pending' && currentMeta?.autoSaved === true,
-        ...(evidenceIds.length ? { evidenceIds } : {}),
-      })
+      let revised
+      try {
+        revised = await store.reviseResume(proposal.resumeId, {
+          text: nextText,
+          inPlace: currentMeta?.status === 'pending' && currentMeta?.autoSaved === true,
+          expectedBaseText: currentText,
+          ...(evidenceIds.length ? { evidenceIds } : {}),
+        })
+      } catch (err) {
+        if (err?.status === 409 || err?.code === 'REVISION_CHANGED') {
+          state.resume.pendingProposal = null
+          bump('resume')
+        }
+        throw err
+      }
       const nextHash = hashResumeText(revised.text ?? nextText)
       state.resume.lastUndo = {
         resumeId: revised.id,
@@ -887,6 +899,7 @@ export function createHostInspector({
       const revised = await store.reviseResume(target.id, {
         text: nextText,
         inPlace: target.status === 'pending' && target.autoSaved === true,
+        ...(!forceOverwrite ? { expectedBaseText: currentText } : {}),
       })
       const nextHash = hashResumeText(revised.text ?? nextText)
       state.resume.lastUndo = {
@@ -936,6 +949,7 @@ export function createHostInspector({
       const revised = await store.reviseResume(target.id, {
         text: undo.previousText,
         inPlace: target.status === 'pending' && target.autoSaved === true,
+        ...(!forceOverwrite ? { expectedBaseText: currentText } : {}),
       })
       state.resume.resumeId = revised.id
       state.resume.lastUndo = null

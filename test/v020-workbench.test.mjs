@@ -2486,3 +2486,157 @@ test('evidence-source falls back cleanly to sourceRef when dsh-session evidence 
   assert.equal(r2.status, 200)
   assert.equal(r2.data?.result?.text, 'Firecracker 快照预热池灰度完成，P99 降到 220ms。')
 })
+
+test('inspectResumeTool omits deselected-workspace evidence and proposeResumeEdits rejects citing it', async t => {
+  const { registeredTools, callPost } = await mountHostFixture(t, { sendToModel: true })
+
+  await callPost('action', {
+    action: 'configure',
+    config: { mode: 'observe', sources: [{ id: 'github', projects: ['proj-keep', 'proj-drop'] }] },
+  })
+  const keepIng = await callPost('action', {
+    action: 'ingest',
+    event: {
+      id: 'ev-keep-1',
+      sourceId: 'github',
+      projectId: 'proj-keep',
+      kind: 'commit',
+      occurredAt: '2026-12-01T10:00:00.000Z',
+      evidence: [{ title: 'KEEP_WORKSPACE_EV_TITLE', text: 'Optimized scheduler queue latency' }],
+    },
+  })
+  const dropIng = await callPost('action', {
+    action: 'ingest',
+    event: {
+      id: 'ev-drop-1',
+      sourceId: 'github',
+      projectId: 'proj-drop',
+      kind: 'commit',
+      occurredAt: '2026-12-01T11:00:00.000Z',
+      evidence: [{ title: 'DROPPED_WORKSPACE_EV_TITLE', text: 'Built internal profiler in dropped project' }],
+    },
+  })
+  const keepEvId = keepIng.data.result?.evidence?.[0]?.id
+  const dropEvId = dropIng.data.result?.evidence?.[0]?.id
+  assert.ok(keepEvId && dropEvId)
+  await callPost('action', { action: 'review', id: keepEvId, decision: 'approve', shareable: true })
+  await callPost('action', { action: 'review', id: dropEvId, decision: 'approve', shareable: true })
+
+  const imp = await callPost('action', {
+    action: 'resume-import',
+    title: '主简历',
+    text: '# 林予安\n\n## 工作经历\n- 负责分布式训练调度模块研发与优化。\n',
+  })
+  assert.equal(imp.status, 200)
+  const resumeId = imp.data.result?.id
+  assert.ok(resumeId)
+
+  const inspectBefore = JSON.parse(await registeredTools.get('career_broker_inspect_resume').execute({ resumeId }))
+  assert.ok(inspectBefore.shareableEvidence.some(e => e.id === keepEvId))
+  assert.ok(inspectBefore.shareableEvidence.some(e => e.id === dropEvId))
+
+  // Deselect proj-drop from github source
+  await callPost('action', {
+    action: 'configure',
+    config: { sources: [{ id: 'github', projects: ['proj-keep'] }] },
+  })
+
+  const inspectAfter = JSON.parse(await registeredTools.get('career_broker_inspect_resume').execute({ resumeId }))
+  assert.ok(inspectAfter.shareableEvidence.some(e => e.id === keepEvId), 'kept project evidence remains visible')
+  assert.ok(!inspectAfter.shareableEvidence.some(e => e.id === dropEvId), 'deselected project evidence must be omitted')
+  assert.doesNotMatch(JSON.stringify(inspectAfter), /DROPPED_WORKSPACE_EV_TITLE/)
+
+  const proposeDrop = JSON.parse(await registeredTools.get('career_broker_propose_resume_edits').execute({
+    resumeId: inspectAfter.resumeId,
+    baseHash: inspectAfter.baseHash,
+    edits: [{
+      originalLine: '- 负责分布式训练调度模块研发与优化。',
+      proposedLine: '负责分布式训练调度模块研发与架构优化。',
+      evidenceId: dropEvId,
+    }],
+  }))
+  assert.equal(proposeDrop.acceptedCount, 0)
+  assert.equal(proposeDrop.rejectedCount, 1)
+  assert.match(String(proposeDrop.rejectedReasons?.[0] || ''), /未批准|未授权/)
+
+  const proposeKeep = JSON.parse(await registeredTools.get('career_broker_propose_resume_edits').execute({
+    resumeId: inspectAfter.resumeId,
+    baseHash: inspectAfter.baseHash,
+    edits: [{
+      originalLine: '- 负责分布式训练调度模块研发与优化。',
+      proposedLine: '负责分布式训练调度模块研发与架构优化。',
+      evidenceId: keepEvId,
+    }],
+  }))
+  assert.equal(proposeKeep.acceptedCount, 1)
+  assert.equal(proposeKeep.rejectedCount, 0)
+})
+
+test('concurrent applyResumeProposal from two host inspectors on an autosaved draft yields one 409 REVISION_CHANGED without lost update', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-concurrent-apply-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const { CareerStore } = await import('../src/career.mjs')
+  const { createHostInspector } = await import('../src/host-inspector.mjs')
+
+  const store = new CareerStore({ file: join(dir, 'career.json') })
+  const base = await store.importResume({
+    title: '主简历',
+    text: '# 林予安\n\n## 工作经历\n- 负责分布式训练调度模块研发。\n- 负责推理服务弹性扩缩容模块。\n',
+  })
+  const draft = await store.reviseResume(base.id, {
+    text: '# 林予安\n\n## 工作经历\n- 负责分布式训练调度模块研发。\n- 负责推理服务弹性扩缩容模块。\n',
+    autoSaved: true,
+  })
+  assert.equal(draft.status, 'pending')
+  assert.equal(draft.autoSaved, true)
+
+  const makeInspector = () => createHostInspector({
+    store,
+    getControl: () => ({ opportunities: [], receipts: [], jobFeedback: {}, jobNotes: {} }),
+    exclusive: fn => fn(),
+  })
+  const inspectorA = makeInspector()
+  const inspectorB = makeInspector()
+
+  const snapA = await inspectorA.buildResumeSnapshot(draft.id)
+  const snapB = await inspectorB.buildResumeSnapshot(draft.id)
+  assert.equal(snapA.resume.baseHash, snapB.resume.baseHash)
+
+  const stagedA = await inspectorA.stageResumeProposal({
+    resumeId: draft.id,
+    baseHash: snapA.resume.baseHash,
+    edits: [{ originalLine: '- 负责分布式训练调度模块研发。', proposedLine: '主导分布式训练调度模块研发与落地。', reason: 'A' }],
+  })
+  const stagedB = await inspectorB.stageResumeProposal({
+    resumeId: draft.id,
+    baseHash: snapB.resume.baseHash,
+    edits: [{ originalLine: '- 负责推理服务弹性扩缩容模块。', proposedLine: '主导推理服务弹性扩缩容模块设计与交付。', reason: 'B' }],
+  })
+  assert.equal(stagedA.acceptedCount, 1)
+  assert.equal(stagedB.acceptedCount, 1)
+
+  const settled = await Promise.allSettled([
+    inspectorA.applyResumeProposal({ proposalId: stagedA.proposal.id, baseHash: snapA.resume.baseHash }),
+    inspectorB.applyResumeProposal({ proposalId: stagedB.proposal.id, baseHash: snapB.resume.baseHash }),
+  ])
+  const fulfilled = settled.filter(r => r.status === 'fulfilled')
+  const rejected = settled.filter(r => r.status === 'rejected')
+  assert.equal(fulfilled.length, 1)
+  assert.equal(rejected.length, 1)
+  assert.equal(rejected[0].reason?.status, 409)
+  assert.equal(rejected[0].reason?.code, 'REVISION_CHANGED')
+
+  const finalText = await store.previewResume(draft.id)
+  const winnerIsA = settled[0].status === 'fulfilled'
+  if (winnerIsA) {
+    assert.match(finalText, /主导分布式训练调度模块研发与落地。/)
+    assert.match(finalText, /- 负责推理服务弹性扩缩容模块。/)
+    assert.doesNotMatch(finalText, /主导推理服务弹性扩缩容模块设计与交付。/)
+    assert.equal((await inspectorB.buildResumeSnapshot(draft.id)).pendingProposal, null)
+  } else {
+    assert.match(finalText, /- 负责分布式训练调度模块研发。/)
+    assert.match(finalText, /主导推理服务弹性扩缩容模块设计与交付。/)
+    assert.doesNotMatch(finalText, /主导分布式训练调度模块研发与落地。/)
+    assert.equal((await inspectorA.buildResumeSnapshot(draft.id)).pendingProposal, null)
+  }
+})

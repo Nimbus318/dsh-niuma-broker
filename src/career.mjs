@@ -1419,6 +1419,12 @@ export class CareerStore {
           : version.title;
         let previousText = '';
         try { previousText = resumeMarkdown(state, version); } catch { previousText = String(version.text || ''); }
+        if (input.expectedBaseText !== undefined && previousText !== input.expectedBaseText) {
+          const err = new Error('简历内容在写入前已被其他编辑修改，已取消覆盖，请重新读取最新简历后重试。');
+          err.status = 409;
+          err.code = 'REVISION_CHANGED';
+          throw err;
+        }
         const explicitEvidenceIds = Array.isArray(input.evidenceIds)
           ? [...new Set(input.evidenceIds.filter(eid => typeof eid === 'string' && eid.trim()).map(eid => eid.trim()))]
           : [];

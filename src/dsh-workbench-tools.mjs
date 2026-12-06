@@ -9,7 +9,7 @@ function matchesInsightsTopic(text, topicLower) {
   return String(text || '').toLowerCase().includes(topicLower)
 }
 
-function isItemSourceAuthorized(item, sources, canIngest = null, core = null) {
+export function isItemSourceAuthorized(item, sources, canIngest = null, core = null) {
   if (!item) return false
   if (!item.sourceId) return true
   if (typeof canIngest === 'function' && core) {
@@ -752,8 +752,9 @@ export function registerWorkbenchDshTools({
       if (requestedId) inspector.selectResumeInView(snap.resume.id)
       const core = await store.summary()
       assertGateUnchanged(gateEpoch)
+      const rawSources = Array.isArray(core?.sources) ? core.sources : null
       const shareableEvidence = (core.evidence ?? [])
-        .filter(isShareableEvidence)
+        .filter(e => isShareableEvidence(e) && (!rawSources || isItemSourceAuthorized(e, rawSources)))
         .slice(-24)
         .map(ev => ({
           id: ev.id,
