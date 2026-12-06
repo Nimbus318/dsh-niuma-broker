@@ -2194,17 +2194,28 @@ export async function apply(ctx) {
           const core = await store.summary()
           const row = core.evidence.find(item => item.id === body.id)
           if (!row || !canIngest(core, row.sourceId, row.projectId)) throw new Error('此来源目前不可读取。')
-          if (row.sourceId !== SESSION_SOURCE || String(row.eventId || '').startsWith('rollup:')) return { text: row.sourceRef }
-          const seq = Number(row.eventId.slice(row.eventId.lastIndexOf(':') + 1))
-          const snapshot = await ctx.sessionQuery.readSession(row.projectId)
+          const rawEventId = typeof row.eventId === 'string' ? row.eventId.trim() : ''
+          if (row.sourceId !== SESSION_SOURCE || !rawEventId || rawEventId.startsWith('rollup:')) {
+            return { text: row.sourceRef || '' }
+          }
+          const colonIdx = rawEventId.lastIndexOf(':')
+          const seq = colonIdx >= 0 ? Number(rawEventId.slice(colonIdx + 1)) : Number.NaN
+          if (!Number.isInteger(seq) || !row.projectId) return { text: row.sourceRef || '' }
+          const snapshot = await ctx.sessionQuery?.readSession?.(row.projectId)
           if (!canIngest(core, SESSION_SOURCE, row.projectId)) throw new Error('此会话已移出当前授权范围。')
-          const event = snapshot.events.find(item => item.type === 'user/message' && item.seq === seq)
-          if (!event) throw new Error('原会话中已找不到这条消息。')
-          const episodes = Number.isInteger(seq) ? observedInputs(snapshot, seq - 1, 0, 4).result : []
+          const event = Array.isArray(snapshot?.events)
+            ? snapshot.events.find(item => item.type === 'user/message' && item.seq === seq)
+            : null
+          if (!event) {
+            if (row.sourceRef) return { text: row.sourceRef }
+            throw new Error('原会话中已找不到这条消息。')
+          }
+          const episodes = observedInputs(snapshot, seq - 1, 0, 4).result
           const ep = episodes.find(candidate => candidate.key === `${row.projectId}:${seq}`)
-          const rawText = event.data.content.filter(part => part.type === 'text').map(part => part.text).join('\n').slice(0, 5000)
+          const parts = Array.isArray(event.data?.content) ? event.data.content : []
+          const rawText = parts.filter(part => part?.type === 'text').map(part => part.text).join('\n').slice(0, 5000)
           return {
-            text: rawText,
+            text: rawText || row.sourceRef || '',
             ...(ep?.deliverySummary ? { deliverySummary: ep.deliverySummary } : {}),
           }
         }

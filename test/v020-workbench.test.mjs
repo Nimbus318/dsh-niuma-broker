@@ -2439,3 +2439,50 @@ test('resolveV020UpgradeNotice, per-profile dismissal isolation, and UpgradeNoti
   assert.match(indexSrc, /UpgradeNoticeCard/)
   assert.match(indexSrc, /inlineUpgradeActive/)
 })
+
+test('evidence-source falls back cleanly to sourceRef when dsh-session evidence omits eventId or session event is gone', async t => {
+  const { callPost, dir } = await mountHostFixture(t)
+  const { ProfileStore } = await import('../src/profile-store.mjs')
+  const store = new ProfileStore({ dir: join(dir, 'career-broker') })
+  await store.init()
+  await store.transact(st => {
+    st.career.mode = 'observe'
+    st.career.sources = [
+      { id: 'dsh-session', kind: 'chat', name: 'DSH 会话', enabled: true, projects: ['workspace:work'] },
+    ]
+    st.career.evidence = [
+      {
+        id: 'ev-no-event-id',
+        sourceId: 'dsh-session',
+        projectId: 'workspace:work',
+        title: 'Volcano 碎片回收上线',
+        summary: '晚高峰碎片率 19% -> 7.5%',
+        sourceRef: '昨晚压测通过：Volcano 队列权重抢占落地，碎片率从 19% 降到 7.5%。',
+        status: 'pending',
+        shareable: false,
+        createdAt: '2026-12-05T10:00:00.000Z',
+      },
+      {
+        id: 'ev-stale-event-id',
+        sourceId: 'dsh-session',
+        projectId: 'workspace:work',
+        eventId: 'session-gone:42',
+        title: 'Firecracker 预热池',
+        summary: '冷启动 P99 1.4s -> 220ms',
+        sourceRef: 'Firecracker 快照预热池灰度完成，P99 降到 220ms。',
+        status: 'pending',
+        shareable: false,
+        createdAt: '2026-12-05T11:00:00.000Z',
+      },
+    ]
+    return st
+  })
+
+  const r1 = await callPost('action', { action: 'evidence-source', id: 'ev-no-event-id' })
+  assert.equal(r1.status, 200)
+  assert.equal(r1.data?.result?.text, '昨晚压测通过：Volcano 队列权重抢占落地，碎片率从 19% 降到 7.5%。')
+
+  const r2 = await callPost('action', { action: 'evidence-source', id: 'ev-stale-event-id' })
+  assert.equal(r2.status, 200)
+  assert.equal(r2.data?.result?.text, 'Firecracker 快照预热池灰度完成，P99 降到 220ms。')
+})

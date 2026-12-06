@@ -126,7 +126,9 @@ export function Evidence({ item, config, busy, act, onResume }) {
         {(item.sourceRef || item.eventId || (item.sourceId === 'dsh-session' && !item.revokedAt)) && (
           <details className="ca-details" onToggle={event => { if (event.currentTarget.open) void loadOriginal() }}>
             <summary>{t('evidence.viewSource')}</summary>
-            {(item.sourceRef || item.eventId) && <p className="ca-meta">{t('evidence.sourceRef', { ref: item.sourceRef || item.eventId })}</p>}
+            {(item.sourceRef || item.eventId) && sourceText !== (item.sourceRef || item.eventId) && (
+              <p className="ca-meta">{t('evidence.sourceRef', { ref: item.sourceRef || item.eventId })}</p>
+            )}
             {sourceLoading && <p className="ca-meta">{t('evidence.loadingSource')}</p>}
             {sourceErr && <p className="ca-form-error">{sourceErr}</p>}
             {sourceText && <blockquote className="ca-quote">{sourceText}</blockquote>}
