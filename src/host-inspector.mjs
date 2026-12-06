@@ -4,7 +4,7 @@ import { isShareableEvidence } from './host-provenance.mjs'
 import { isItemSourceAuthorized } from './dsh-workbench-tools.mjs'
 import { annotateJd } from './jd-highlight.mjs'
 import { localResumeTemplates } from './local-templates.mjs'
-import { projectOpportunityStage, sanitizeListedSalary } from './opportunities.mjs'
+import { extractSalaryHint, projectOpportunityStage, sanitizeListedSalary } from './opportunities.mjs'
 import { validateResumeEditLine } from './resume-fact-guard.mjs'
 import {
   applyChatJobFacts,
@@ -40,21 +40,7 @@ function splitLeadingBullet(line) {
   return { prefix: match[1], body: match[2].trim() }
 }
 
-export function extractSalaryHint(jd, listedSalary = '') {
-  const explicit = sanitizeListedSalary(listedSalary)
-  if (explicit) return explicit
-  const text = String(jd || '')
-  const patterns = [
-    /(?:\d{1,3}\s*[-~～]\s*\d{1,3}\s*[kKwW万](?:\s*[×*·]\s*\d{1,2}\s*薪)?)/u,
-    /(?:\$\s*\d{2,3}[kK]?\s*[-~–]\s*\$?\s*\d{2,3}[kK])/u,
-    /(?:年薪|月薪|薪资|Base)\s*[:：]?\s*[^\n。；;]{3,28}/iu,
-  ]
-  for (const re of patterns) {
-    const m = re.exec(text)
-    if (m?.[0]) return m[0].trim().slice(0, 40)
-  }
-  return ''
-}
+export { extractSalaryHint }
 
 function resolveJobSalary(job) {
   const listedSalary = sanitizeListedSalary(job?.listedSalary)

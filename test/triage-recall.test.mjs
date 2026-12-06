@@ -404,7 +404,7 @@ test('host pending_local display order equals selectTriageCandidates order and p
   // Post-hydration Stage 0 guard: preview & batch run block freshly hydrated outsource JDs before LLM calls
   const origFetch = globalThis.fetch
   globalThis.fetch = async (url, init) => {
-    if (String(url) === 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/901') {
+    if (String(url) === 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/901?pay_transparency=true') {
       return new Response(JSON.stringify({
         content: '岗位职责：负责 B2B CRM 需求设计。\n用工性质：外包驻场',
       }), { status: 200, headers: { 'content-type': 'application/json' } })

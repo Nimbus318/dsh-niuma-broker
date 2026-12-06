@@ -524,7 +524,7 @@ export function JobCard({
           ) : (
             <span
               key={chip.key}
-              className={`ca-jc-fact-chip is-${chip.tone}`}
+              className={`ca-jc-fact-chip is-${chip.tone}${chip.key === 'listed-salary' ? ' is-salary' : ''}`}
               title={chip.title || undefined}
             >
               {chip.text}

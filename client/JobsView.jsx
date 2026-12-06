@@ -27,7 +27,7 @@ import { useRiseList } from './Motion.jsx'
 
 function AddJob({ act, busy, onDone }) {
   const { t } = useI18n()
-  const [job, setJob, clearJob] = usePersistedDraft('add-job', { company: '', title: '', location: '', url: '', jd: '' })
+  const [job, setJob, clearJob] = usePersistedDraft('add-job', { company: '', title: '', location: '', listedSalary: '', url: '', jd: '' })
   const change = (key) => (event) => setJob(cur => ({ ...cur, [key]: event.target.value }))
   return <form className="ca-form ca-formbox" data-surface="add-job" onSubmit={async event => {
     event.preventDefault()
@@ -42,8 +42,9 @@ function AddJob({ act, busy, onDone }) {
     </div>
     <div className="ca-fields">
       <label>{t('common.location')}<input value={job.location} onChange={change('location')} placeholder={t('jobs.locationPlaceholder')} /></label>
-      <label>{t('common.link')}<input type="url" pattern="https://.*" value={job.url} onChange={change('url')} placeholder="https://..." /></label>
+      <label>{t('jobs.listedSalaryLabel')}<input maxLength="80" value={job.listedSalary || ''} onChange={change('listedSalary')} placeholder={t('jobs.listedSalaryPlaceholder')} /></label>
     </div>
+    <label>{t('common.link')}<input type="url" pattern="https://.*" value={job.url} onChange={change('url')} placeholder="https://..." /></label>
     <label>JD<textarea rows="3" value={job.jd} onChange={change('jd')} placeholder={t('jobs.jdPlaceholder')} /></label>
     <div className="ca-form-actions">
       <Button variant="ghost" size="sm" onClick={onDone}>{t('common.cancel')}</Button>

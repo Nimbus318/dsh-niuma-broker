@@ -24,9 +24,9 @@ export const ASKED_COOLDOWN_MS = 7 * 86_400_000
 const FULLWIDTH_DIGITS_RE = /[０-９]/gu
 const TOKEN_NUM_RE = /(\d+(?:\.\d+)?)\s*(万|[wWkK千])?/gu
 const RANGE_SCALED_RE = /(\d+(?:\.\d+)?)\s*(?:[-~～至到—–]|and|to)\s*(\d+(?:\.\d+)?)\s*(万|[wWkK千])/giu
-const MANUAL_COMP_RE = /^(?:(HK\$|S\$|US\$|RMB|CNY|USD|HKD|SGD|EUR|GBP|[$¥€£])\s*)?(\d+(?:\.\d+)?)(?:\s*[-~～到至—–]\s*(\d+(?:\.\d+)?))?\s*(万|[wWkK千])?\s*(?:[×xX*·]\s*|\s+)(\d{1,2})\s*(?:薪|个月|mo|months?)?/iu
+const MANUAL_COMP_RE = /^(?:(HK\$|S\$|US\$|RMB|CNY|USD|HKD|SGD|EUR|GBP|[$¥€£])\s*)?(\d+(?:\.\d+)?)(?:\s*[-~～到至—–]\s*(\d+(?:\.\d+)?))?\s*(万|[wWkK千])?\s*(?:[×xX*·]\s*(\d{1,2})(?!\.\d)(?:\s*(?:薪|个月|mo|months?))?(?!\s*%)|\s+(\d{1,2})(?!\.\d)\s*(?:薪|个月|mo|months?)(?![A-Za-z%]))/iu
 
-const RUMOR_PREFIX_RE = /^(?:听说|heard)\s*[:：]/iu
+const RUMOR_PREFIX_RE = /(?:^|[;；,，\s（(])(?:听说|heard)\s*[:：]/iu
 const MULTI_CITY_SEP_RE = /[/、,，·|]+/u
 
 const PLACE_KW_RE = /地点|城市|通勤|办公|远程|混合|location|city|commute|remote|hybrid|onsite/iu
@@ -36,6 +36,10 @@ const LEVEL_KW_RE = /职级|定级|level|grade|band/iu
 
 function toAsciiDigits(raw) {
   return String(raw || '').replace(FULLWIDTH_DIGITS_RE, ch => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+}
+
+function normalizeNumericText(raw) {
+  return toAsciiDigits(raw).replace(/(?<=\d),(?=\d{3}(?!\d))/gu, '')
 }
 
 function unitScale(unit) {
@@ -86,7 +90,7 @@ export function isRumorText(text) {
  * units as well as range shorthand like "35 到 40k".
  */
 export function extractGroundedNumbers(said) {
-  const text = toAsciiDigits(said)
+  const text = normalizeNumericText(said)
   const nums = new Set()
   if (!text.trim()) return nums
 
@@ -118,10 +122,10 @@ function numberMatchesGrounded(n, grounded) {
  * Verify every numeric literal in formatted slot `text` is grounded in `said`.
  */
 export function verifyTextNumbersInSaid(text, said) {
-  const normSaid = toAsciiDigits(said)
+  const normSaid = normalizeNumericText(said)
   if (!normSaid.trim()) return false
   const grounded = extractGroundedNumbers(normSaid)
-  const normText = toAsciiDigits(text)
+  const normText = normalizeNumericText(text)
 
   const candidates = []
   const remainder = normText.replace(RANGE_SCALED_RE, (_full, a, b, unit) => {
@@ -171,22 +175,26 @@ export function validateParsedComp(parsed, said) {
   return clean
 }
 
+const ANNUAL_COMP_LABEL_RE = /年薪|年包|总包|annual|yearly|\/\s*(?:yr|year)\b/iu
+
 /**
  * Deterministic parser for manual comp strings (e.g. "35-40k×15", "42k*15薪", "30-50K·15薪").
- * Requires explicit monthly number AND explicit month count (12..24); never guesses months.
+ * Requires explicit monthly number AND explicit month count (12..24); never guesses months
+ * and never multiplies annual-labeled figures by a month count.
  */
 export function parseManualCompText(text) {
-  const norm = toAsciiDigits(String(text || '').trim())
-  if (!norm) return null
+  const norm = normalizeNumericText(String(text || '').trim())
+  if (!norm || ANNUAL_COMP_LABEL_RE.test(norm)) return null
   const m = MANUAL_COMP_RE.exec(norm)
   if (!m) return null
   const currency = normalizeCurrency(m[1] || 'CNY')
   const rawMin = Number(m[2])
   const rawMax = m[3] ? Number(m[3]) : rawMin
   const unit = m[4] || ''
-  const months = Number(m[5])
+  const months = Number(m[5] || m[6])
   if (!Number.isFinite(rawMin) || !Number.isFinite(rawMax) || !Number.isInteger(months)) return null
   if (months < 12 || months > 24 || rawMax < rawMin) return null
+  if ((unit === '万' || unit.toLowerCase() === 'w') && rawMin >= 15) return null
   let scale = unitScale(unit)
   if (scale === 1 && rawMin < 200) {
     // Require explicit k/w/万 unit for ambiguous small numbers unless raw salary >= 200
@@ -254,7 +262,7 @@ function normalizeSlotEntry(raw) {
   const said = cleanText(raw.said, MAX_SAID_TEXT)
   const at = typeof raw.at === 'string' && raw.at.trim() ? raw.at.trim() : ''
   const parsed = source === 'manual'
-    ? (validateParsedComp(raw.parsed, text) || parseManualCompText(text))
+    ? parseManualCompText(text)
     : (said ? validateParsedComp(raw.parsed, said) : null)
   return {
     text,
@@ -440,7 +448,7 @@ export function applyChatJobFacts(
       rejected.push({ slot, reason: 'empty_text' })
       continue
     }
-    if (!isUnknown && !verifyTextNumbersInSaid(text, said)) {
+    if (!verifyTextNumbersInSaid(text, said)) {
       rejected.push({ slot, reason: 'ungrounded_number' })
       continue
     }
@@ -826,6 +834,11 @@ export function buildCompView(noteEntry, jdSalaryHint = '', locale = 'zh') {
   const compSlot = noteEntry?.slots?.comp || null
   const pendingSuggestion = noteEntry?.pendingSuggestions?.comp || null
   const mine = compSlot && compSlot.status !== 'unknown' ? compSlot.text : ''
+  const rawUnknown = compSlot?.status === 'unknown' ? (compSlot.text || '') : ''
+  const unknownNote = rawUnknown
+    && (compSlot.source === 'manual' || !/\d/.test(toAsciiDigits(rawUnknown)) || verifyTextNumbersInSaid(rawUnknown, compSlot.said || ''))
+    ? rawUnknown
+    : ''
   const mineCash = compSlot && compSlot.status !== 'unknown' && compSlot.parsed
     ? estimateAnnualCash(compSlot.parsed, locale)
     : ''
@@ -835,11 +848,12 @@ export function buildCompView(noteEntry, jdSalaryHint = '', locale = 'zh') {
     jd,
     jdCash,
     mine,
+    unknownNote,
     mineSource: compSlot?.source || '',
     mineAt: compSlot?.at || '',
     mineCash,
     status: compSlot?.status || (mine ? 'known' : jd ? 'jd' : ''),
-    rumor: Boolean(mine && isRumorText(mine)),
+    rumor: Boolean((mine && isRumorText(mine)) || (unknownNote && isRumorText(unknownNote))),
     pendingSuggestion,
   }
 }

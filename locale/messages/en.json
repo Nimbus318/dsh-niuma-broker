@@ -1269,6 +1269,8 @@
     "companyPlaceholder": "Company name",
     "rolePlaceholder": "Job title",
     "locationPlaceholder": "City or Remote",
+    "listedSalaryLabel": "Listed salary (optional)",
+    "listedSalaryPlaceholder": "e.g. $180k–$220k or 30-50K·15mo (optional)",
     "jdPlaceholder": "Paste job description…",
     "watchAria": "Board patrol status",
     "watchScanning": "Scanning ({count})",

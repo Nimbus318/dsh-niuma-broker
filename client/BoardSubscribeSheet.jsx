@@ -304,6 +304,7 @@ function DrawerBody({ state, busy, act, dismiss, onStartSession, initialTab = 'c
           url: row.url || item.careersUrl || '',
           jd: row.jd || '',
           jdPreview: Boolean(row.jdPreview),
+          ...(row.listedSalary ? { listedSalary: row.listedSalary } : {}),
           detailProvider: row.provider || '',
           detailSourceId: row.sourceId || '',
           externalId: row.externalId || '',

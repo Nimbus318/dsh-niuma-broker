@@ -427,7 +427,7 @@ export function registerWorkbenchDshTools({
         stage: j.stageLabel,
         pinned: j.pinned,
         closed: j.closed,
-        ...(j.comp?.jd ? { salaryHint: j.comp.jd } : {}),
+        ...(j.comp?.jd ? { salaryHint: j.comp.jd, ...(j.salarySource ? { salarySource: j.salarySource } : {}) } : {}),
       }))
       const activeJob = uiCtx.jobId ? picked.find(j => j.id === uiCtx.jobId) || jobs.find(j => j.id === uiCtx.jobId) || null : null
       return JSON.stringify({
@@ -546,6 +546,7 @@ export function registerWorkbenchDshTools({
           location: item.location,
           stage: item.stageLabel,
           salaryHint: item.salaryHint,
+          ...(item.salarySource ? { salarySource: item.salarySource } : {}),
           comp: {
             jd: item.comp?.jd || '',
             mine: item.comp?.mine || '',

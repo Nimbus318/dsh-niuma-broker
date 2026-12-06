@@ -116,9 +116,9 @@ export function boardSourceId(source) {
 function boardEndpoint({ provider, slug }) {
   switch (provider) {
     case 'greenhouse':
-      return `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs?content=true`;
+      return `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs?content=true&pay_transparency=true`;
     case 'ashby':
-      return `https://api.ashbyhq.com/posting-api/job-board/${slug}`;
+      return `https://api.ashbyhq.com/posting-api/job-board/${slug}?includeCompensation=true`;
     case 'lever':
       return `https://api.lever.co/v0/postings/${slug}?mode=json`;
   }
@@ -165,6 +165,245 @@ export function mergeListedSalary(existingListedSalary, incomingListedSalary) {
   const incoming = sanitizeListedSalary(incomingListedSalary);
   if (incoming) return incoming;
   return sanitizeListedSalary(existingListedSalary);
+}
+
+const EN_SALARY_INTRO_RE = /(?:\b((?:annual\s+base|annual|base|monthly|starting|target|expected)\s+(?:salary|pay|compensation|wage)|(?:salary|compensation|pay)\s+(?:range|band)|on[- ]target\s+earnings|ote)\s*(?:(?:for\s+this\s+(?:role|position)\s+)?(?:is|of|ranges?\s+from|starts?\s+at|from)\s+|[:：]\s*)|\b(Base)\s*[:：]\s*)((?:[$€£¥]\s*\d{2,3},\d{3}(?!,\d)(?:\.\d{2})?(?:\s*(?:[-~–—]|\bto\b)\s*[$€£¥]?\s*\d{2,3},\d{3}(?!,\d)(?:\.\d{2})?)?|[$€£¥]\s*\d{2,3}(?:\.\d)?[kK]?(?![A-Za-z])\s*(?:[-~–—]|\bto\b)\s*[$€£¥]?\s*\d{2,3}(?:\.\d)?[kK](?![A-Za-z])|[$€£¥]\s*\d{2,3}(?:\.\d)?[kK](?![A-Za-z])|\d{1,3}(?:\.\d)?\s*[kKwW万]?(?:\s*[-~～–—]\s*\d{1,3}(?:\.\d)?\s*)?(?:[kKwW](?![A-Za-z])|万)(?:\s*[×*·]\s*\d{1,2}\s*薪)?)(?:\s*(?:USD|EUR|GBP|CAD|AUD|CNY|RMB))?(?:\s*\/\s*(?:yr|year|mo|month|hr|hour)\b)?)/iu;
+const EN_HOURLY_INTRO_RE = /\bhourly\s+(?:rate|pay|wage)\s*(?:(?:for\s+this\s+(?:role|position)\s+)?(?:is|of|ranges?\s+from|starts?\s+at|from)\s+|[:：]\s*)([$€£¥]\s*\d{2,3}(?:\.\d{2})?(?:\s*(?:[-~–—]|\bto\b)\s*[$€£¥]?\s*\d{2,3}(?:\.\d{2})?)?(?:\s*(?:USD|EUR|GBP|CAD|AUD|CNY|RMB))?(?:\s*\/\s*(?:hr|hour)\b)?)/iu;
+const ZH_LABELED_SALARY_RE = /(年薪|年包|总包|月薪|底薪|薪资|薪酬|待遇)(?:范围|区间)?\s*(?:[:：]|为|约)?\s*((?:[$€£¥]\s*\d{1,3}(?:,\d{3})+(?!,\d)(?:\.\d{2})?(?:\s*[-~～–—至到]\s*[$€£¥]?\s*\d{1,3}(?:,\d{3})+(?!,\d)(?:\.\d{2})?)?|\d{4,6}\s*元?(?:\s*[-~～–—至到]\s*\d{4,6}\s*)?元(?:\s*[×*·]\s*\d{1,2}\s*薪)?|\d{1,3}(?:\.\d)?\s*(?:万元|[kKwW万元])?(?:\s*[-~～–—至到]\s*\d{1,3}(?:\.\d)?\s*)?(?:万元|[kKwW](?![A-Za-z])|万|元)(?:\s*[×*·]\s*\d{1,2}\s*薪)?))/iu;
+const ZH_MONTHS_SCHEDULE_RE = /(?<![A-Za-z0-9.])\d{1,3}(?:\.\d)?\s*(?:万元|[kKwW万元])?(?:\s*[-~～–—至到]\s*\d{1,3}(?:\.\d)?\s*)?(?:万元|[kKwW](?![A-Za-z])|万)\s*[×*·]\s*(?:1[2-9]|2[0-4])\s*薪/u;
+
+export function extractSalaryHint(jd, listedSalary = '') {
+  const explicit = sanitizeListedSalary(listedSalary);
+  if (explicit) return explicit;
+  const text = String(jd || '');
+  if (!text) return '';
+
+  const en = EN_SALARY_INTRO_RE.exec(text);
+  if (en?.[3]) {
+    const label = String(en[1] || en[2] || '').toLowerCase();
+    let amount = sanitizeListedSalary(en[3]);
+    if (/\bmonthly\b/.test(label) && !/\/\s*(?:mo|month)\b/iu.test(amount)) amount = `${amount}/mo`;
+    else if (/\b(?:ote|on[- ]target\s+earnings)\b/.test(label) && !/\bote\b/iu.test(amount)) amount = `OTE ${amount}`;
+    return sanitizeListedSalary(amount).slice(0, 48);
+  }
+
+  const hr = EN_HOURLY_INTRO_RE.exec(text);
+  if (hr?.[1]) {
+    let amount = sanitizeListedSalary(hr[1]);
+    if (!/\/\s*(?:hr|hour)\b/iu.test(amount)) amount = `${amount}/hr`;
+    return sanitizeListedSalary(amount).slice(0, 48);
+  }
+
+  const zh = ZH_LABELED_SALARY_RE.exec(text);
+  if (zh?.[0] && zh[2]) {
+    const label = zh[1];
+    const isAnnual = label === '年薪' || label === '年包' || label === '总包';
+    const isGeneric = label === '薪资' || label === '薪酬' || label === '待遇';
+    if (isGeneric || (!isAnnual && /[×*·]\s*(?:1[2-9]|2[0-4])\s*薪$/u.test(zh[2]))) {
+      return sanitizeListedSalary(zh[2]).slice(0, 48);
+    }
+    return sanitizeListedSalary(zh[0]).slice(0, 48);
+  }
+
+  const sched = ZH_MONTHS_SCHEDULE_RE.exec(text);
+  if (sched?.[0]) return sanitizeListedSalary(sched[0]).slice(0, 48);
+
+  return '';
+}
+
+const EXACT_INTERVAL_SUFFIX = new Map([
+  ['per-year-salary', ''],
+  ['per-year-wage', ''],
+  ['annual', ''],
+  ['yearly', ''],
+  ['per-month-salary', '/mo'],
+  ['per-month-wage', '/mo'],
+  ['monthly', '/mo'],
+  ['semi-month-salary', '/semi-mo'],
+  ['semi-monthly', '/semi-mo'],
+  ['bi-weekly-salary', '/2wk'],
+  ['bi-weekly-wage', '/2wk'],
+  ['biweekly', '/2wk'],
+  ['per-week-salary', '/wk'],
+  ['per-week-wage', '/wk'],
+  ['weekly', '/wk'],
+  ['per-day-wage', '/day'],
+  ['per-day-salary', '/day'],
+  ['daily', '/day'],
+  ['per-hour-wage', '/hr'],
+  ['per-hour-salary', '/hr'],
+  ['hourly', '/hr'],
+  ['one-time', ' (one-time)'],
+]);
+
+const K_FORMAT_CURRENCIES = new Set(['USD', 'EUR', 'GBP', 'CAD', 'AUD']);
+
+function detectPayPeriodInterval(title = '', blurb = '') {
+  const detect = text => {
+    const cleaned = String(text || '').replace(/\bpaid\s+(?:semi[- ]?monthly|bi[- ]?weekly|monthly|weekly)\b/giu, ' ');
+    if (!cleaned.trim()) return '';
+    if (/\bannual(?:ly)?\b|\byearly\b|\bper\s+year\b/iu.test(cleaned)) return 'annual';
+    if (/\bsemi[- ]?month(?:ly)?\b/iu.test(cleaned)) return 'semi-monthly';
+    if (/\bbi[- ]?week(?:ly)?\b/iu.test(cleaned)) return 'biweekly';
+    if (/\bmonth(?:ly)?\b|\/\s*mo\b|\bper\s+month\b/iu.test(cleaned)) return 'monthly';
+    if (/\bhour(?:ly)?\b|\/\s*hr\b|\bper\s+hour\b/iu.test(cleaned)) return 'hourly';
+    if (/\bweek(?:ly)?\b|\/\s*wk\b|\bper\s+week\b/iu.test(cleaned)) return 'weekly';
+    if (/\bdaily\b|\bper\s+day\b/iu.test(cleaned)) return 'daily';
+    return '';
+  };
+  return detect(title) || detect(blurb);
+}
+
+function detectGreenhousePayKind(title = '') {
+  if (/\b(?:on[- ]?target\s+earnings|ote|total\s+cash|commission|incentive|bonus)\b/iu.test(title)) return 'ote';
+  return 'base';
+}
+
+function extractGreenhouseRegionLabel(title = '') {
+  return sanitizeListedSalary(
+    String(title || '')
+      .replace(/\bon[- ]?target\s+earnings\b/giu, 'OTE')
+      .replace(/\b(?:annual|yearly|monthly|semi[- ]?monthly|bi[- ]?weekly|weekly|daily|hourly|pay|salary|compensation|range|band|rate)\b/giu, ' ')
+      .replace(/[:：\-–—]+$/gu, ' ')
+      .replace(/^[:：\-–—]+/gu, ' '),
+  );
+}
+
+function formatStructuredSalaryRange(minRaw, maxRaw, currency = 'USD', interval = '') {
+  const min = Number(minRaw);
+  const max = Number(maxRaw);
+  if (!Number.isFinite(min) || min <= 0) return '';
+  const cur = String(currency || 'USD').trim().toUpperCase() || 'USD';
+  const sym = cur === 'USD' ? '$' : cur === 'EUR' ? '€' : cur === 'GBP' ? '£' : cur === 'CNY' ? '¥' : `${cur} `;
+  const hasMax = Number.isFinite(max) && max > min;
+  const useK = K_FORMAT_CURRENCIES.has(cur) && min >= 1000 && min % 1000 === 0 && (!hasMax || max % 1000 === 0);
+  const fmt = n => (useK ? `${Math.round(n / 1000)}K` : n.toLocaleString('en-US'));
+  const rightPrefix = sym.endsWith(' ') ? '' : sym;
+  const span = hasMax ? `${sym}${fmt(min)}–${rightPrefix}${fmt(max)}` : `${sym}${fmt(min)}`;
+  const suffix = EXACT_INTERVAL_SUFFIX.get(String(interval || '').trim().toLowerCase()) ?? '';
+  return sanitizeListedSalary(`${span}${suffix}`);
+}
+
+function formatGreenhouseBands(bands) {
+  const seen = new Set();
+  const unique = [];
+  for (const band of bands) {
+    if (!band?.text) continue;
+    const sig = `${band.label || ''}|${band.text}`;
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    unique.push(band);
+  }
+  if (unique.length === 0) return '';
+  if (unique.length === 1) return sanitizeListedSalary(unique[0].text);
+  const labels = unique.map(b => b.label).filter(Boolean);
+  if (labels.length === unique.length && new Set(labels).size === unique.length) {
+    const joined = unique.map(b => `${b.label}: ${b.text}`).join(' · ');
+    if (joined.length <= MAX_LISTED_SALARY) return sanitizeListedSalary(joined);
+  }
+  const firstKind = unique[0].payKind || 'base';
+  const samePayKind = unique.every(b => (b.payKind || 'base') === firstKind);
+  if (samePayKind && unique.every(b => Number.isFinite(b.min) && b.min > 0 && b.currency)) {
+    const firstCur = unique[0].currency;
+    const firstInterval = unique[0].interval || '';
+    if (unique.every(b => b.currency === firstCur && (b.interval || '') === firstInterval)) {
+      const lo = Math.min(...unique.map(b => b.min));
+      const hi = Math.max(...unique.map(b => (Number.isFinite(b.max) && b.max > b.min ? b.max : b.min)));
+      const overall = formatStructuredSalaryRange(lo, hi, firstCur, firstInterval);
+      if (overall) return sanitizeListedSalary(`${overall} (varies by location)`);
+    }
+  }
+  if (!samePayKind) {
+    const baseOnly = unique.filter(b => (b.payKind || 'base') === 'base');
+    if (baseOnly.length > 0 && baseOnly.length < unique.length) {
+      return formatGreenhouseBands(baseOnly);
+    }
+  }
+  return 'Varies by location';
+}
+
+function isNonSalaryComponentTitle(title = '') {
+  return /\b(?:bonus(?:es)?|commissions?|equity|rsus?|stocks?|sign[- ]?on|stipends?|relocation)\b/iu.test(title)
+    && !/\b(?:base|salary|wage|ote|on[- ]?target\s+earnings|total\s+cash)\b/iu.test(title);
+}
+
+function isMonetarySummary(text = '') {
+  if (!/\d/.test(text)) return false;
+  if (/^\s*\d+(?:\.\d+)?%\s*(?:[-~–—]\s*\d+(?:\.\d+)?%\s*)?$/u.test(text)) return false;
+  return /(?:\p{Sc}|\b[A-Z]{3}\b|\d[kK]\b)/u.test(text);
+}
+
+function extractBoardListedSalary(provider, posting) {
+  const direct = sanitizeListedSalary(posting?.listedSalary) || sanitizeListedSalary(posting?.salary);
+  if (direct) return direct;
+  if (provider === 'ashby') {
+    const clean = sanitizeListedSalary(
+      posting?.compensation?.scrapeableCompensationSalarySummary
+      || posting?.scrapeableCompensationSalarySummary
+      || '',
+    );
+    if (isMonetarySummary(clean)) return clean;
+    const tier = sanitizeListedSalary(
+      String(posting?.compensation?.compensationTierSummary || posting?.compensationTierSummary || '')
+        .replace(/\s*[•·]\s*Offers\b.*$/iu, ''),
+    );
+    if (isMonetarySummary(tier)) return tier;
+  } else if (provider === 'lever' && posting?.salaryRange && typeof posting.salaryRange === 'object') {
+    const { min, max, currency, interval } = posting.salaryRange;
+    const formatted = formatStructuredSalaryRange(min, max, String(currency || 'USD').toUpperCase(), String(interval || ''));
+    if (formatted) return formatted;
+  } else if (provider === 'greenhouse') {
+    const ranges = Array.isArray(posting?.pay_input_ranges) ? posting.pay_input_ranges : [];
+    const structuredBands = [];
+    for (const r of ranges) {
+      const min = Math.round(Number(r?.min_cents) / 100);
+      if (!Number.isFinite(min) || min <= 0) continue;
+      const max = Math.round(Number(r?.max_cents || r?.min_cents) / 100);
+      const currency = String(r?.currency_type || 'USD').trim().toUpperCase() || 'USD';
+      const title = sanitizeListedSalary(plainText(String(r?.title || ''), 120, true));
+      if (isNonSalaryComponentTitle(title)) continue;
+      const blurb = sanitizeListedSalary(plainText(String(r?.blurb || ''), 300, true));
+      const interval = detectPayPeriodInterval(title, blurb);
+      const text = formatStructuredSalaryRange(min, max, currency, interval);
+      if (text) {
+        structuredBands.push({
+          label: extractGreenhouseRegionLabel(title),
+          payKind: detectGreenhousePayKind(title),
+          text,
+          min,
+          max,
+          currency,
+          interval,
+        });
+      }
+    }
+    const structuredFormatted = formatGreenhouseBands(structuredBands);
+    if (structuredFormatted) return structuredFormatted;
+    if (typeof posting?.content === 'string' && posting.content.includes('pay-range')) {
+      const decoded = decodeEntities(posting.content);
+      const bands = [];
+      let lastEnd = 0;
+      for (const m of decoded.matchAll(/<div\b[^>]*class=["'][^"']*pay-range[^"']*["'][^>]*>([\s\S]{1,400}?)<\/div>/giu)) {
+        const idx = m.index ?? 0;
+        const cleaned = sanitizeListedSalary(plainText(m[1], 120, true));
+        const prefixSlice = decoded.slice(Math.max(lastEnd, idx - 800), idx);
+        lastEnd = idx + m[0].length;
+        if (!cleaned || !/\d/.test(cleaned)) continue;
+        const titles = [...prefixSlice.matchAll(/<div\b[^>]*class=["'][^"']*title[^"']*["'][^>]*>([\s\S]{1,200}?)<\/div>/giu)];
+        const titleText = titles.length ? sanitizeListedSalary(plainText(titles[titles.length - 1][1], 120, true)) : '';
+        if (isNonSalaryComponentTitle(titleText)) continue;
+        const descText = sanitizeListedSalary(plainText(prefixSlice.slice(-400), 200, true));
+        const interval = detectPayPeriodInterval(titleText, descText);
+        const suffix = EXACT_INTERVAL_SUFFIX.get(interval) ?? '';
+        const hasPeriodAlready = /\/\s*(?:mo|hr|wk|day|semi-mo|2wk)\b|\b(?:month(?:ly)?|hour(?:ly)?|week(?:ly)?)\b/iu.test(cleaned);
+        const text = suffix && !hasPeriodAlready ? `${cleaned}${suffix}` : cleaned;
+        bands.push({ label: extractGreenhouseRegionLabel(titleText), payKind: detectGreenhousePayKind(titleText), text });
+      }
+      const htmlFormatted = formatGreenhouseBands(bands);
+      if (htmlFormatted) return htmlFormatted;
+    }
+  }
+  return '';
 }
 
 export function normalizeOpportunity(raw, prior = null) {
@@ -402,7 +641,7 @@ function normalizePosting(source, posting, checkedAt) {
   title = plainText(title, 300, true).replace(/\s+/g, ' ');
   if (!title) return null;
   const cleanOrgUnit = plainText(orgUnit, 200, true).replace(/\s+/g, ' ');
-  const listedSalary = sanitizeListedSalary(posting.listedSalary) || sanitizeListedSalary(posting.salary);
+  const listedSalary = extractBoardListedSalary(provider, posting);
   const sourceId = boardSourceId(source);
   return {
     id: `${sourceId}:${externalId}`, sourceId, provider, externalId, company, title,
@@ -1053,8 +1292,9 @@ export async function fetchOpportunityDetail(opportunity, { fetchImpl = fetch, m
       : { jd: formatted.jd };
   }
   if (provider === 'greenhouse' && isValidBoardSlug(provider, slug)) {
-    const body = await fetchJsonBody(`https://boards-api.greenhouse.io/v1/boards/${slug}/jobs/${encodeURIComponent(externalId)}`, fetchImpl);
-    return { jd: plainText(body?.content, MAX_DESCRIPTION, true) };
+    const body = await fetchJsonBody(`https://boards-api.greenhouse.io/v1/boards/${slug}/jobs/${encodeURIComponent(externalId)}?pay_transparency=true`, fetchImpl);
+    const listedSalary = extractBoardListedSalary('greenhouse', body);
+    return { jd: plainText(body?.content, MAX_DESCRIPTION, true), ...(listedSalary ? { listedSalary } : {}) };
   }
   if (provider === 'ashby' && isValidBoardSlug(provider, slug)) {
     const gql = await fetchJsonBody('https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobPosting', fetchImpl, {
@@ -1063,11 +1303,12 @@ export async function fetchOpportunityDetail(opportunity, { fetchImpl = fetch, m
       body: JSON.stringify({
         operationName: 'ApiJobPosting',
         variables: { organizationHostedJobsPageName: slug, jobPostingId: externalId },
-        query: 'query ApiJobPosting($organizationHostedJobsPageName: String!, $jobPostingId: String!) { jobPosting(organizationHostedJobsPageName: $organizationHostedJobsPageName, jobPostingId: $jobPostingId) { descriptionHtml } }',
+        query: 'query ApiJobPosting($organizationHostedJobsPageName: String!, $jobPostingId: String!) { jobPosting(organizationHostedJobsPageName: $organizationHostedJobsPageName, jobPostingId: $jobPostingId) { descriptionHtml compensationTierSummary } }',
       }),
     });
     const posting = gql?.data?.jobPosting;
-    return { jd: plainText(posting?.descriptionHtml, MAX_DESCRIPTION, true) };
+    const listedSalary = extractBoardListedSalary('ashby', posting);
+    return { jd: plainText(posting?.descriptionHtml, MAX_DESCRIPTION, true), ...(listedSalary ? { listedSalary } : {}) };
   }
   if (provider === 'lever' && isValidBoardSlug(provider, slug)) {
     const body = await fetchJsonBody(`https://api.lever.co/v0/postings/${slug}/${encodeURIComponent(externalId)}`, fetchImpl);
@@ -1079,7 +1320,8 @@ export async function fetchOpportunityDetail(opportunity, { fetchImpl = fetch, m
       listText,
       plainText(body?.additionalPlain || body?.additional, MAX_DESCRIPTION),
     ].filter(Boolean).join('\n\n').slice(0, MAX_DESCRIPTION);
-    return { jd };
+    const listedSalary = extractBoardListedSalary('lever', body);
+    return { jd, ...(listedSalary ? { listedSalary } : {}) };
   }
   if (provider === 'tencent' && slug === 'campus') {
     const body = await fetchJsonBody(`https://join.qq.com/api/v1/jobDetails/getJobDetailsByPostId?postId=${externalId}`, fetchImpl);
@@ -1227,7 +1469,7 @@ async function readPublicFeed(source, fetchImpl) {
     // Fall back to lightweight listing endpoints while preserving the strict 8 MB limit.
     if (source.provider === 'greenhouse' && firstError instanceof BoardError && firstError.message === 'Response exceeded the byte limit') {
       partial = true;
-      body = await fetchBoard(`https://boards-api.greenhouse.io/v1/boards/${source.slug}/jobs`, fetchImpl);
+      body = await fetchBoard(`https://boards-api.greenhouse.io/v1/boards/${source.slug}/jobs?pay_transparency=true`, fetchImpl);
     } else if (source.provider === 'ashby' && firstError instanceof BoardError && firstError.message === 'Response exceeded the byte limit') {
       partial = true;
       const gql = await fetchJsonBody('https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobBoardWithTeams', fetchImpl, {
@@ -1236,7 +1478,7 @@ async function readPublicFeed(source, fetchImpl) {
         body: JSON.stringify({
           operationName: 'ApiJobBoardWithTeams',
           variables: { organizationHostedJobsPageName: source.slug },
-          query: 'query ApiJobBoardWithTeams($organizationHostedJobsPageName: String!) { jobBoard: jobBoardWithTeams(organizationHostedJobsPageName: $organizationHostedJobsPageName) { jobPostings { id title locationName } } }',
+          query: 'query ApiJobBoardWithTeams($organizationHostedJobsPageName: String!) { jobBoard: jobBoardWithTeams(organizationHostedJobsPageName: $organizationHostedJobsPageName) { jobPostings { id title locationName compensationTierSummary } } }',
         }),
       });
       const rows = Array.isArray(gql?.data?.jobBoard?.jobPostings) ? gql.data.jobBoard.jobPostings : null;
@@ -1247,6 +1489,7 @@ async function readPublicFeed(source, fetchImpl) {
           title: row?.title ?? '',
           location: row?.locationName ?? '',
           descriptionPlain: '',
+          ...(row?.compensationTierSummary ? { compensationTierSummary: row.compensationTierSummary } : {}),
         })),
       } : null;
     } else {
@@ -1274,7 +1517,7 @@ async function completeStudentCandidates(rows, source, fetchImpl, checkedAt) {
       const job = normalizePosting(source, row, checkedAt);
       if (!job) return;
       const detail = await fetchOpportunityDetail(job, { fetchImpl }).catch(() => null);
-      if (detail?.jd) details.set(row, { ...row, descriptionPlain: detail.jd, content: detail.jd });
+      if (detail?.jd) details.set(row, { ...row, descriptionPlain: detail.jd, content: detail.jd, ...(detail.listedSalary ? { listedSalary: detail.listedSalary } : {}) });
     }));
   }
   return rows.map(row => details.get(row) || row);

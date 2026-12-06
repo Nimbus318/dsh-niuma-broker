@@ -1269,6 +1269,8 @@
     "companyPlaceholder": "公司名称",
     "rolePlaceholder": "岗位名称",
     "locationPlaceholder": "城市或远程",
+    "listedSalaryLabel": "公开薪资（选填）",
+    "listedSalaryPlaceholder": "如 30-50K·15薪（未标可留空）",
     "jdPlaceholder": "粘贴岗位描述…",
     "watchAria": "官网巡检状态",
     "watchScanning": "拉取中 ({count})",

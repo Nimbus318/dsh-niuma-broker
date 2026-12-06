@@ -164,6 +164,7 @@ function serializePreviewCandidate(job, entry, company, inferSite = '') {
     location: job.location || '',
     url: job.url || '',
     jd: job.jd || '',
+    ...(job.listedSalary ? { listedSalary: job.listedSalary } : {}),
     jdPreview: Boolean(job.jdPreview || isOpportunityJdIncomplete(job)),
     provider: job.provider || '',
     sourceId: job.sourceId || '',
@@ -188,7 +189,12 @@ async function hydrateAndSerializeCandidates(kept, byId, company, inferSite = ''
   return kept.map(job => {
     const detail = hydratedMap.get(job.id)
     const merged = detail?.jd
-      ? { ...job, jd: detail.jd, jdPreview: Boolean(detail.jdPreview) }
+      ? {
+          ...job,
+          jd: detail.jd,
+          jdPreview: Boolean(detail.jdPreview),
+          ...(detail.listedSalary ? { listedSalary: detail.listedSalary } : {}),
+        }
       : job
     return serializePreviewCandidate(merged, byId.get(job.id), company, inferSite)
   })
@@ -1143,6 +1149,7 @@ ${uiLanguageDirective(loc)}`, {
           location: row.location || '',
           url: row.url || cleanUrl,
           jd: row.jd || '',
+          ...(row.listedSalary ? { listedSalary: row.listedSalary } : {}),
           jdPreview: Boolean(row.jdPreview),
           detailProvider: row.provider || '',
           detailSourceId: row.sourceId || '',
@@ -1151,6 +1158,13 @@ ${uiLanguageDirective(loc)}`, {
         })), { captureMode: 'ats-handover' })
         stagedCount = Number(res?.count || 0)
       }
+      const capturedSalaries = hydrated.map(row => row.listedSalary).filter(Boolean)
+      const salarySummaryEn = capturedSalaries.length > 0
+        ? `; captured public listed salaries: ${capturedSalaries.slice(0, 3).join(', ')}${capturedSalaries.length > 3 ? ', …' : ''}`
+        : ''
+      const salarySummaryZh = capturedSalaries.length > 0
+        ? `（含平台公开薪资：${capturedSalaries.slice(0, 3).join('、')}${capturedSalaries.length > 3 ? ' 等' : ''}）`
+        : ''
 
       await exclusive(async () => {
         await commit(next => {
@@ -1182,8 +1196,8 @@ ${uiLanguageDirective(loc)}`, {
         nextAction: 'stop',
         message: stagedCount > 0
           ? (isEn
-              ? `Switched to native ${parsed.provider} sync (${collected.opportunities.length} found, ${filteredOut} off-target filtered) and staged ${stagedCount} roles into Pending Import${partialCount > 0 ? ` (${partialCount} preview summary/incomplete JDs will load full details on open)` : ' with full JDs'}. Stop CUA browsing now.`
-              : `已成功切换为 ${parsed.provider} 原生高速直连（共 ${collected.opportunities.length} 岗，过滤 ${filteredOut} 个不对口岗位），已将 ${stagedCount} 个岗位写入「待确认」抽屉${partialCount > 0 ? `（其中 ${partialCount} 个暂存为摘要预览，点击查看详情时会自动补全完整 JD）` : '（均已补全完整 JD）'}。nextAction=stop，请立即结束桌面浏览并向用户汇报。`)
+              ? `Switched to native ${parsed.provider} sync (${collected.opportunities.length} found, ${filteredOut} off-target filtered) and staged ${stagedCount} roles into Pending Import${partialCount > 0 ? ` (${partialCount} preview summary/incomplete JDs will load full details on open)` : ' with full JDs'}${salarySummaryEn}. Stop CUA browsing now.`
+              : `已成功切换为 ${parsed.provider} 原生高速直连（共 ${collected.opportunities.length} 岗，过滤 ${filteredOut} 个不对口岗位），已将 ${stagedCount} 个岗位写入「待确认」抽屉${partialCount > 0 ? `（其中 ${partialCount} 个暂存为摘要预览，点击查看详情时会自动补全完整 JD）` : '（均已补全完整 JD）'}${salarySummaryZh}。nextAction=stop，请立即结束桌面浏览并向用户汇报。`)
           : (isEn
               ? `Connected to ${parsed.provider} (${collected.opportunities.length} roles), but all were filtered out as off-target for your criteria. Stop CUA browsing now.`
               : `已直连核验 ${parsed.provider} 招聘板（共 ${collected.opportunities.length} 岗），但与本次筛选方向均不对口，已过滤未写入。nextAction=stop，请结束桌面浏览并告知用户。`),

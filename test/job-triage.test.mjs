@@ -1513,7 +1513,7 @@ test('GET /state never triggers background triage, while board patrol & manual t
   let detailFetchCalls = 0
   const origFetch = globalThis.fetch
   globalThis.fetch = async (url, init) => {
-    if (String(url) === 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/901') {
+    if (String(url) === 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/901?pay_transparency=true') {
       detailFetchCalls += 1
       return new Response(JSON.stringify({ content: returnRevised901 ? revisedFullJd : fullJd }), { status: 200, headers: { 'content-type': 'application/json' } })
     }
@@ -2127,13 +2127,13 @@ test('A1 e2e: 4 sample types hydrate before scoring, withhold confident AI score
   const origFetch = globalThis.fetch
   globalThis.fetch = async (url, init) => {
     const href = String(url)
-    if (href === 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/902') {
+    if (href === 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/902?pay_transparency=true') {
       detailCalls902 += 1
       return new Response(JSON.stringify({
         content: '完整职责：负责多卡 GPU 调度平台、vLLM 推理内核优化与 Kubernetes 集群稳定性保障。',
       }), { status: 200, headers: { 'content-type': 'application/json' } })
     }
-    if (href === 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/904') {
+    if (href === 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/904?pay_transparency=true') {
       detailCalls904 += 1
       if (failHydrate904) {
         return new Response('upstream unavailable', { status: 503 })
@@ -2381,7 +2381,7 @@ test('legacy profile upgrade replaces stale LLM scores on incomplete JDs and re-
 
   const origFetch = globalThis.fetch
   globalThis.fetch = async (url, init) => {
-    if (String(url) === 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/701') {
+    if (String(url) === 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/701?pay_transparency=true') {
       detailCalls += 1
       return new Response(JSON.stringify({
         content: '完整职责：主导大规模 GPU 算力调度、vLLM 推理优化与集群平台研发。',
@@ -3626,7 +3626,7 @@ test('PR2 hardening: triage-preview/confirm parity (hydration before disclosure,
   const origFetch = globalThis.fetch
   globalThis.fetch = async (url, init) => {
     const href = String(url)
-    if (href === 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/801' || href === 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/802') {
+    if (href === 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/801?pay_transparency=true' || href === 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/802?pay_transparency=true') {
       return new Response(JSON.stringify({
         content: `完整补全详情：负责大规模分布式模型推理系统开发与性能优化，包含服务调度、缓存管理与可观测性建设。${'x'.repeat(1450)}`,
       }), { status: 200, headers: { 'content-type': 'application/json' } })

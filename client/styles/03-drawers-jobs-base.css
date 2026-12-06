@@ -971,6 +971,10 @@ button.ca-jc-fact-chip.is-warn:hover {
   border-color: color-mix(in srgb, var(--ca-blue) 22%, transparent);
   color: var(--ca-blue);
 }
+.ca-jc-fact-chip.is-salary {
+  flex: 0 0 auto;
+  max-width: 210px;
+}
 [data-ds-dark-theme] .ca-jc-fact-chip.is-warn {
   background: rgba(251, 191, 36, 0.1);
   border-color: rgba(251, 191, 36, 0.26);
@@ -2177,7 +2181,7 @@ button.ca-jc-fact-chip.is-warn:hover {
 
 .ca-jc-comp-pill {
   flex: none;
-  max-width: 116px;
+  max-width: 156px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

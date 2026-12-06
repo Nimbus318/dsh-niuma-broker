@@ -457,8 +457,8 @@ test('collectOpportunities falls back to lightweight Greenhouse listing when ?co
     },
   )
   assert.deepEqual(seen, [
-    'https://boards-api.greenhouse.io/v1/boards/anthropic/jobs?content=true',
-    'https://boards-api.greenhouse.io/v1/boards/anthropic/jobs',
+    'https://boards-api.greenhouse.io/v1/boards/anthropic/jobs?content=true&pay_transparency=true',
+    'https://boards-api.greenhouse.io/v1/boards/anthropic/jobs?pay_transparency=true',
   ])
   assert.equal(result.results[0].status, 'ok')
   assert.equal(result.opportunities.length, 1)
