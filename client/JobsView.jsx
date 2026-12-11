@@ -1,5 +1,5 @@
 import React from 'react'
-import { DEFAULT_TRIAGE_BATCH_LIMIT, matchesJobFilter, reconcileJobSources, resolveDefaultHiringScope, TRIAGE_PROGRESS_CELLS } from '../src/job-view-scope.mjs'
+import { DEFAULT_TRIAGE_BATCH_LIMIT, matchesJobFilter, reconcileJobSources, resolveDefaultHiringScope, selectGoalLocationJobs, TRIAGE_PROGRESS_CELLS } from '../src/job-view-scope.mjs'
 import { SAVED_STAGE_SET, exposureBucketOf, isSpotlightEligibleJob, localDayKey, recordBatchSkipExposure, selectSpotlightBatch } from '../src/jobs-deck.mjs'
 import { stripCityTokensFromRoleGoal } from '../src/search-intent.mjs'
 import { buildBoardsTogglePatch, formatBoardScanToast } from '../src/automation-toggles.mjs'
@@ -551,6 +551,16 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const listRef = React.useRef(null)
   const topRef = React.useRef(null)
   const opportunities = list(state.opportunities)
+  // Match discovery against saved city intent, but retain the full pool for saved and dismissed history.
+  const goalLocation = React.useMemo(
+    () => selectGoalLocationJobs(opportunities, { intent: state.intent, config, locale }),
+    [opportunities, state.intent, config, locale],
+  )
+  const goalMatchedOpportunities = goalLocation.jobs
+  const goalMatchedIds = React.useMemo(
+    () => new Set(goalMatchedOpportunities.map(item => item.id)),
+    [goalMatchedOpportunities],
+  )
   const pendingIntakes = React.useMemo(
     () => list(state.intakes).filter(item => item && item.status === 'pending'),
     [state.intakes],
@@ -575,8 +585,8 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const activeJob = opportunities.find(item => item.id === focusedJobId) ?? null
 
   const spotlightPoolInfo = React.useMemo(
-    () => selectSpotlightBatch(opportunities, exposureMap),
-    [opportunities, exposureMap],
+    () => selectSpotlightBatch(goalMatchedOpportunities, exposureMap),
+    [goalMatchedOpportunities, exposureMap],
   )
   const hasSpotlightCandidates = spotlightPoolInfo.totalEligibleCount > 0
   React.useEffect(() => {
@@ -606,8 +616,8 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const resolvedSpotlightBatch = React.useMemo(
     () => spotlightBatchIds
       .map(id => oppById.get(id))
-      .filter(item => item && !item.closedAt && item.match?.zone === 'rubric_v2' && item.match?.tier !== 'skip'),
-    [spotlightBatchIds, oppById],
+      .filter(item => item && goalMatchedIds.has(item.id) && !item.closedAt && item.match?.zone === 'rubric_v2' && item.match?.tier !== 'skip'),
+    [spotlightBatchIds, oppById, goalMatchedIds],
   )
   const displayedSpotlightItems = spotlightExhausted
     ? []
@@ -617,12 +627,12 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     [displayedSpotlightItems],
   )
   const hasAlternativeSpotlight = React.useMemo(
-    () => opportunities.some(item => (
+    () => goalMatchedOpportunities.some(item => (
       isSpotlightEligibleJob(item)
       && exposureBucketOf(item.id, exposureMap) < 2
       && !displayedIdSet.has(item.id)
     )),
-    [opportunities, exposureMap, displayedIdSet],
+    [goalMatchedOpportunities, exposureMap, displayedIdSet],
   )
 
   React.useEffect(() => {
@@ -758,8 +768,18 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     [aiFilter],
   )
   const activeOpportunities = React.useMemo(
-    () => opportunities.filter(item => item.feedback?.status !== 'dismissed'),
-    [opportunities],
+    () => opportunities.filter(item => {
+      if (item.feedback?.status === 'dismissed') return false
+      if (goalMatchedIds.has(item.id)) return true
+      // Explicitly saved, manually added, or progressed roles remain accessible after a goal change.
+      return item.feedback?.status === 'pinned'
+        || item.provider === 'manual'
+        || Number(item.receiptCount || 0) > 0
+        || list(item.receipts).length > 0
+        || list(item.interviewNotes).length > 0
+        || !SAVED_STAGE_SET.has(item.stage ?? item.status ?? 'discovered')
+    }),
+    [opportunities, goalMatchedIds],
   )
   const pinnedOpportunities = React.useMemo(
     () => opportunities.filter(item => item.feedback?.status === 'pinned'),
@@ -825,7 +845,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
 
   const activeStageBucket = (viewMode === 'all' && !inDismissedMode) ? PIPELINE_BUCKETS.find(b => b.id === stageFilter) : null
   const externalFilterCount = (companyFilter ? 1 : 0) + (keywordFilter ? 1 : 0) + (aiFilter ? 1 : 0)
-  const isNarrowed = viewMode === 'pinned' || (viewMode === 'all' && (
+  const isNarrowed = goalLocation.hasLocationFilter || viewMode === 'pinned' || (viewMode === 'all' && (
     inDismissedMode
     || excludePinnedInAll
     || stageFilter !== 'all'
@@ -850,7 +870,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     const nextExposures = recordBatchSkipExposure(exposureMap, unactedIds, localDayKey(new Date(), config.timezone))
     setExposureMap(nextExposures)
     writeProfileLocal(SPOTLIGHT_EXPOSURE_KEY, JSON.stringify(nextExposures))
-    const nextBatch = selectSpotlightBatch(opportunities, nextExposures, {
+    const nextBatch = selectSpotlightBatch(goalMatchedOpportunities, nextExposures, {
       excludeIds: new Set(displayedSpotlightItems.map(item => item.id)),
     })
     const nextIds = nextBatch.items.map(item => item.id)
@@ -863,18 +883,18 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
       setSpotlightBatchIds(nextIds)
       writeProfileLocal(SPOTLIGHT_BATCH_KEY, JSON.stringify(nextIds))
     }
-  }, [displayedSpotlightItems, exposureMap, opportunities, config.timezone])
+  }, [displayedSpotlightItems, exposureMap, goalMatchedOpportunities, config.timezone])
 
   const handleResetSpotlightExposures = React.useCallback(() => {
     setExposureMap({})
     writeProfileLocal(SPOTLIGHT_EXPOSURE_KEY, '{}')
     setSpotlightExhausted(false)
-    const fresh = selectSpotlightBatch(opportunities, {})
+    const fresh = selectSpotlightBatch(goalMatchedOpportunities, {})
     const nextIds = fresh.items.map(item => item.id)
     setSpotlightBatchIds(nextIds)
     writeProfileLocal(SPOTLIGHT_BATCH_KEY, JSON.stringify(nextIds))
     act.notify?.(t('jobs.spotlightResetToast'))
-  }, [opportunities, act, t])
+  }, [goalMatchedOpportunities, act, t])
 
   const handlePurgeLegacy = React.useCallback(async () => {
     if (purgingLegacy || busy) return
@@ -930,7 +950,8 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const isFilteredMissingJd = j => j?.match?.zone === 'missing_jd'
     || (j?.match?.mode !== 'llm' && (j?.match?.missingJd || j?.match?.uncertaintyCode === 'missing_jd'))
   const eligibleFiltered = isNarrowed
-    ? filtered.filter(j => !j.closedAt && j.feedback?.status !== 'dismissed' && !isCompleteRubricCard(j))
+    // A saved off-goal role may stay visible, but must not consume a goal-filtered evaluation slot.
+    ? filtered.filter(j => goalMatchedIds.has(j.id) && !j.closedAt && j.feedback?.status !== 'dismissed' && !isCompleteRubricCard(j))
     : []
   const filteredPendingIds = isNarrowed
     ? [

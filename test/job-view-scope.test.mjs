@@ -10,6 +10,7 @@ import {
   planJobSources,
   reconcileJobSources,
   resolveDefaultHiringScope,
+  selectGoalLocationJobs,
 } from '../src/job-view-scope.mjs';
 import { proposeIntake } from '../src/intake.mjs';
 
@@ -18,6 +19,29 @@ const social = findCompanyBoard('tencent','social');
 const other = findCompanyBoard('baidu','social');
 const [c,s,b] = [campus,social,other].map(x => x.provider + ':' + x.slug);
 const jobs = [{ id:'old-applied', sourceId:s, company:'腾讯', receiptCount:1 }, {id:'new-grad', sourceId:c, company:'腾讯'}, {id:'other',sourceId:b,company:'百度'},{id:'manual',company:'腾讯'}];
+
+test('Jobs location scope excludes unwanted cities and retains a valid option in multi-city roles', () => {
+  // These locations mirror the goal editor and cards in the reported regression.
+  const pool = [
+    { id: 'sh', location: '上海' },
+    { id: 'sz', location: '深圳' },
+    { id: 'bj', location: '北京' },
+    { id: 'hz', location: '杭州' },
+    { id: 'bj-hz', location: '北京 / 杭州' },
+    { id: 'sh-bj', location: '上海 / 北京' },
+    { id: 'remote', location: '远程' },
+    { id: 'unknown', location: '' },
+  ];
+  const intent = { includeCities: ['上海'], excludeCities: ['杭州', '北京', '深圳'], remotePolicy: 'allowed' };
+  const result = selectGoalLocationJobs(pool, { intent });
+  assert.equal(result.hasLocationFilter, true);
+  assert.deepEqual(result.jobs.map(job => job.id), ['sh', 'sh-bj', 'remote']);
+  assert.deepEqual(selectGoalLocationJobs(pool, {}).jobs, pool);
+  assert.deepEqual(
+    selectGoalLocationJobs(pool, { intent: { excludeCities: ['北京'] } }).jobs.map(job => job.id),
+    ['sh', 'sz', 'hz', 'bj-hz', 'sh-bj', 'remote', 'unknown'],
+  );
+});
 
 test('confirmed hiring plan and a source chip show only the requested board while all jobs and company-level analytics remain accessible', () => {
   const ids = planJobSources({ hiringTargets:[campus.hiringGroup], boards:[campus,other] });
