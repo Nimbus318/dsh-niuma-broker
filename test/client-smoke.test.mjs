@@ -488,6 +488,41 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       return out
     }
 
+    // Remote policy stays a single-selection, single-tab-stop group across mouse and keyboard input.
+    ReactShim.__reset()
+    const renderRemote = () => {
+      const tree = renderTree({ type: I18nProvider, props: { children: {
+        type: GoalEditorPanel,
+        props: { config: { goal: 'Product Manager' }, intent: { remotePolicy: 'allowed' }, act: async () => ({ ok: true }) },
+      } } })
+      return findAll(tree, n => String(n.props?.className || '').includes('ca-goal-remote-pills'))[0]
+    }
+    const remoteRadios = group => findAll(group, n => n.props?.role === 'radio')
+    const assertRemote = value => {
+      const radios = remoteRadios(renderRemote())
+      assert.equal(radios.length, 4)
+      assert.deepEqual(radios.filter(n => n.props['aria-checked']).map(n => n.props.value), [value])
+      assert.deepEqual(radios.filter(n => n.props.tabIndex === 0).map(n => n.props.value), [value])
+      return radios
+    }
+    assertRemote('allowed')
+    for (const value of ['unset', 'allowed', 'only', 'excluded']) {
+      remoteRadios(renderRemote()).find(n => n.props.value === value).props.onClick()
+      assertRemote(value)
+    }
+    for (const [key, expected] of [['ArrowRight', 'unset'], ['ArrowLeft', 'excluded'], ['Home', 'unset'], ['End', 'excluded'], ['ArrowDown', 'unset'], ['ArrowUp', 'excluded']]) {
+      const group = renderRemote()
+      let focused, prevented = false
+      group.props.onKeyDown({ key, preventDefault() { prevented = true }, currentTarget: {
+        querySelectorAll: () => remoteRadios(group).map(n => ({ value: n.props.value, focus() { focused = n.props.value } })),
+      } })
+      assert.ok(prevented)
+      assert.equal(focused, expected)
+      assertRemote(expected)
+    }
+    renderRemote().props.onKeyDown({ key: 'Tab', preventDefault() { assert.fail('Tab must leave the radio group') } })
+    ReactShim.__reset()
+
     // 1. Mount main slot and sidebar icon via apply(ctx)
     let mainComp = null
     const registeredSlots = []

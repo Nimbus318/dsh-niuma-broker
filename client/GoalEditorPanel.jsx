@@ -394,7 +394,21 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
           </div>
           <div className="ca-goal-track-row">
             <span className="ca-goal-terms-label">{t('jobs.goalRemoteLabel')}</span>
-            <div className="ca-goal-track-pills" role="radiogroup" aria-label={t('jobs.goalRemoteLabel')}>
+            <div
+              className="ca-goal-track-pills ca-goal-remote-pills"
+              role="radiogroup"
+              aria-label={t('jobs.goalRemoteLabel')}
+              onKeyDown={e => {
+                if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return
+                e.preventDefault()
+                const options = Array.from(e.currentTarget.querySelectorAll('[role="radio"]'))
+                const current = options.findIndex(option => option.value === remotePolicy)
+                const next = e.key === 'Home' ? 0 : e.key === 'End' ? options.length - 1
+                  : (current + (e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1) + options.length) % options.length
+                setRemotePolicy(options[next].value)
+                options[next].focus()
+              }}
+            >
               {[
                 { value: 'unset', label: t('jobs.goalRemoteUnset') },
                 { value: 'allowed', label: t('jobs.goalRemoteAllowed') },
@@ -408,6 +422,8 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
                     type="button"
                     role="radio"
                     aria-checked={active}
+                    value={opt.value}
+                    tabIndex={active ? 0 : -1}
                     className={`ca-goal-track-pill${active ? ' is-active' : ''}`}
                     onClick={() => {
                       setRemotePolicy(opt.value)
