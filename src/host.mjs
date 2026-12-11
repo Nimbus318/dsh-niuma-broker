@@ -909,6 +909,7 @@ export async function apply(ctx) {
       patrolProfile,
       feedbackMap,
       basisResume,
+      locale,
     })
     const stripCohort = ({ cohort: _drop, ...rest }) => rest
     const grantedEvidence = (core.evidence ?? []).filter(item => isEvidenceGranted(core, item))
@@ -1111,6 +1112,7 @@ export async function apply(ctx) {
       const primary = resumeFor(core.resumes, undefined, core.defaultMasterTrackId)
       const preProfile = buildPatrolSearchProfile({
         resumeText: primary?.status === 'approved' && typeof primary.text === 'string' ? primary.text.slice(0, 4000) : '',
+        intent: control.intent ?? control.config.intent ?? null,
         goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
         evidence: core.evidence,
         feedback: control.jobFeedback ?? {},
@@ -2364,6 +2366,7 @@ export async function apply(ctx) {
             || (await defaultModelRoute().catch(() => ''))
           const purgeProfile = buildPatrolSearchProfile({
             resumeText: primaryResume?.status === 'approved' && typeof primaryResume.text === 'string' ? primaryResume.text.slice(0, 4000) : '',
+            intent: control.intent ?? control.config.intent ?? null,
             goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
             evidence: core.evidence,
             feedback: control.jobFeedback ?? {},

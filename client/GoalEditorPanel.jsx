@@ -1,6 +1,6 @@
 import React from 'react'
 import { migrateBoardsToHiringScope, resolveDefaultHiringScope } from '../src/job-view-scope.mjs'
-import { addCityToList, removeCityFromList, stripCityTokensFromRoleGoal } from '../src/search-intent.mjs'
+import { addCityToList, isRemoteAlias, removeCityFromList, stripCityTokensFromRoleGoal } from '../src/search-intent.mjs'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { DeepSeekMark } from './Emblems.jsx'
 import { hiringScopeLabel, list } from './shared.js'
@@ -16,7 +16,13 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
   const { t, locale } = useI18n()
   const inputRef = React.useRef(null)
   const initialScope = React.useMemo(() => resolveDefaultHiringScope(config), [config])
-  const initialIncludeCities = list(intent?.includeCities).length > 0 ? list(intent.includeCities) : list(config.targetCities)
+  const hasStructuredIntent = Boolean(intent && typeof intent === 'object')
+  const rawInitialCities = hasStructuredIntent ? list(intent.includeCities) : list(config.targetCities)
+  const initialIncludeCities = rawInitialCities.filter(c => !isRemoteAlias(c))
+  const initialExcludeCities = list(intent?.excludeCities).filter(c => !isRemoteAlias(c))
+  const initialRemotePolicy = (intent?.remotePolicy && intent.remotePolicy !== 'unset')
+    ? intent.remotePolicy
+    : (rawInitialCities.some(isRemoteAlias) ? 'allowed' : (intent?.remotePolicy || 'unset'))
   const [goal, setGoal] = React.useState(() => {
     const raw = intent?.roleSummary || config.goal || ''
     if (initialIncludeCities.length > 0 && !intent?.migrationPendingReview) {
@@ -28,8 +34,8 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
   const [syncBoards, setSyncBoards] = React.useState(true)
   const [terms, setTerms] = React.useState(() => (list(intent?.searchTerms).length > 0 ? list(intent.searchTerms) : list(config.searchTerms)))
   const [targetCities, setTargetCities] = React.useState(() => initialIncludeCities)
-  const [excludeCities, setExcludeCities] = React.useState(() => list(intent?.excludeCities))
-  const [remotePolicy, setRemotePolicy] = React.useState(() => intent?.remotePolicy || 'unset')
+  const [excludeCities, setExcludeCities] = React.useState(() => initialExcludeCities)
+  const [remotePolicy, setRemotePolicy] = React.useState(() => initialRemotePolicy)
   const [dismissedTerms, setDismissedTerms] = React.useState(() => list(config.dismissedTerms))
   const [aiSuggestions, setAiSuggestions] = React.useState(() => list(patrolProfile?.suggestedTerms))
   const [suggestLoading, setSuggestLoading] = React.useState(false)
@@ -38,16 +44,17 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
   const [excludeCityInput, setExcludeCityInput] = React.useState('')
   const [saving, setSaving] = React.useState(false)
 
-  const syncCitiesKey = JSON.stringify(list(intent?.includeCities).length > 0 ? list(intent.includeCities) : list(config.targetCities))
+  const syncCitiesKey = JSON.stringify(initialIncludeCities)
   React.useEffect(() => {
-    setTargetCities(list(intent?.includeCities).length > 0 ? list(intent.includeCities) : list(config.targetCities))
+    setTargetCities(initialIncludeCities)
   }, [syncCitiesKey])
+  const syncExcludeKey = JSON.stringify(initialExcludeCities)
   React.useEffect(() => {
-    setExcludeCities(list(intent?.excludeCities))
-  }, [JSON.stringify(list(intent?.excludeCities))])
+    setExcludeCities(initialExcludeCities)
+  }, [syncExcludeKey])
   React.useEffect(() => {
-    if (intent?.remotePolicy) setRemotePolicy(intent.remotePolicy)
-  }, [intent?.remotePolicy])
+    setRemotePolicy(initialRemotePolicy)
+  }, [initialRemotePolicy])
 
   const currentBoards = React.useMemo(() => list(config.boards), [config.boards])
   const migrationPreview = React.useMemo(
@@ -177,11 +184,19 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
 
   const removeTerm = target => setTerms(cur => cur.filter(item => item !== target))
   const addCity = raw => {
+    if (isRemoteAlias(raw)) {
+      setRemotePolicy(cur => (cur === 'only' ? 'only' : 'allowed'))
+      return
+    }
     setTargetCities(cur => addCityToList(cur, raw))
     setExcludeCities(cur => removeCityFromList(cur, raw))
   }
   const removeCity = target => setTargetCities(cur => removeCityFromList(cur, target))
   const addExcludeCity = raw => {
+    if (isRemoteAlias(raw)) {
+      setRemotePolicy('excluded')
+      return
+    }
     setExcludeCities(cur => addCityToList(cur, raw))
     setTargetCities(cur => removeCityFromList(cur, raw))
   }
@@ -195,13 +210,18 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
       ? [...terms, pendingTerm].slice(0, 24)
       : terms
     const pendingCity = cityInput.trim()
-    const finalCities = pendingCity ? addCityToList(targetCities, pendingCity) : targetCities
     const pendingExclude = excludeCityInput.trim()
-    const finalExcludeCities = pendingExclude ? addCityToList(excludeCities, pendingExclude) : excludeCities
-    const finalRemoteCities = (remotePolicy === 'allowed' || remotePolicy === 'only')
+    const effectiveRemotePolicy = pendingExclude && isRemoteAlias(pendingExclude)
+      ? 'excluded'
+      : (pendingCity && isRemoteAlias(pendingCity) && remotePolicy !== 'only' ? 'allowed' : remotePolicy)
+    const finalCities = (pendingCity ? addCityToList(targetCities, pendingCity) : targetCities)
+      .filter(c => !isRemoteAlias(c))
+    const finalExcludeCities = (pendingExclude ? addCityToList(excludeCities, pendingExclude) : excludeCities)
+      .filter(c => !isRemoteAlias(c))
+    const finalRemoteCities = (effectiveRemotePolicy === 'allowed' || effectiveRemotePolicy === 'only')
       ? addCityToList(finalCities, '远程')
       : finalCities
-    const hasCityOrRemoteConstraint = finalCities.length > 0 || remotePolicy === 'allowed' || remotePolicy === 'only'
+    const hasCityOrRemoteConstraint = finalCities.length > 0 || effectiveRemotePolicy === 'allowed' || effectiveRemotePolicy === 'only'
     const cleanRoleGoal = hasCityOrRemoteConstraint
       ? stripCityTokensFromRoleGoal(goal.trim(), { allowEmpty: true })
       : goal.trim()
@@ -216,9 +236,9 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
         intent: {
           roleSummary: cleanRoleGoal,
           searchTerms: finalTerms,
-          includeCities: finalCities.filter(c => c !== '远程' && c.toLowerCase() !== 'remote'),
-          excludeCities: finalExcludeCities.filter(c => c !== '远程' && c.toLowerCase() !== 'remote'),
-          remotePolicy,
+          includeCities: finalCities,
+          excludeCities: finalExcludeCities,
+          remotePolicy: effectiveRemotePolicy,
           ...(intent?.migrationPendingReview ? { dismissMigrationReview: true } : {}),
         },
         dismissedTerms,
@@ -322,7 +342,7 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
         </Button>
       </div>
 
-      {(targetCities.length > 0 || excludeCities.length > 0 || goal.trim()) && (
+      {(targetCities.length > 0 || excludeCities.length > 0 || remotePolicy !== 'unset' || goal.trim()) && (
         <>
           <div className="ca-goal-editor-terms">
             <span className="ca-goal-terms-label">{t('jobs.goalCitiesLabel')}</span>
@@ -389,7 +409,11 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
                     role="radio"
                     aria-checked={active}
                     className={`ca-goal-track-pill${active ? ' is-active' : ''}`}
-                    onClick={() => setRemotePolicy(opt.value)}
+                    onClick={() => {
+                      setRemotePolicy(opt.value)
+                      if (isRemoteAlias(cityInput)) setCityInput('')
+                      if (isRemoteAlias(excludeCityInput)) setExcludeCityInput('')
+                    }}
                   >
                     {opt.label}
                   </button>

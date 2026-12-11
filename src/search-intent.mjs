@@ -293,14 +293,27 @@ export function applyIntentPatch(currentIntent, patch = {}) {
   const next = normalizeSearchIntent(currentIntent)
   if (!patch || typeof patch !== 'object') return next
 
-  if (patch.intent && typeof patch.intent === 'object' && !Array.isArray(patch.intent)) {
+  const hasExplicitIntentPatch = Boolean(patch.intent && typeof patch.intent === 'object' && !Array.isArray(patch.intent))
+  const hasExplicitIntentCities = hasExplicitIntentPatch && 'includeCities' in patch.intent
+  const hasExplicitIntentRemote = hasExplicitIntentPatch && 'remotePolicy' in patch.intent
+    && ['unset', 'allowed', 'only', 'excluded'].includes(patch.intent.remotePolicy)
+
+  if (hasExplicitIntentPatch) {
     const p = patch.intent
     if ('roleSummary' in p) next.roleSummary = String(p.roleSummary || '').trim().slice(0, 2000)
     if ('searchTerms' in p) next.searchTerms = normalizeSearchTerms(p.searchTerms)
-    if ('includeCities' in p) next.includeCities = normalizeCitySet(p.includeCities).filter(c => c !== '远程')
+    let explicitIncludeHadRemote = false
+    if ('includeCities' in p) {
+      const normalizedInc = normalizeCitySet(p.includeCities)
+      explicitIncludeHadRemote = normalizedInc.includes('远程')
+      next.includeCities = normalizedInc.filter(c => c !== '远程')
+    }
     if ('excludeCities' in p) next.excludeCities = normalizeCitySet(p.excludeCities).filter(c => c !== '远程')
     if ('remotePolicy' in p && ['unset', 'allowed', 'only', 'excluded'].includes(p.remotePolicy)) {
       next.remotePolicy = p.remotePolicy
+    }
+    if (explicitIncludeHadRemote && next.remotePolicy === 'unset') {
+      next.remotePolicy = 'allowed'
     }
     if ('targetSeniority' in p) {
       next.targetSeniority = typeof p.targetSeniority === 'string' && p.targetSeniority.trim()
@@ -351,19 +364,21 @@ export function applyIntentPatch(currentIntent, patch = {}) {
     next.searchTerms = normalizeSearchTerms(patch.searchTerms)
   }
 
-  if ('targetCities' in patch) {
+  if ('targetCities' in patch && (!hasExplicitIntentCities || !hasExplicitIntentRemote)) {
     const clean = normalizeTargetCitiesPatch(patch.targetCities)
-    next.includeCities = []
+    if (!hasExplicitIntentCities) next.includeCities = []
     let hasRemote = false
     for (const c of clean) {
       const canon = canonicalCityToken(c)
       if (canon === '远程') hasRemote = true
-      else if (canon && !next.includeCities.some(x => x.toLowerCase() === canon.toLowerCase())) {
+      else if (!hasExplicitIntentCities && canon && !next.includeCities.some(x => x.toLowerCase() === canon.toLowerCase())) {
         next.includeCities.push(canon)
       }
     }
-    if (hasRemote) next.remotePolicy = next.remotePolicy === 'only' ? 'only' : 'allowed'
-    else if (next.remotePolicy === 'allowed') next.remotePolicy = 'unset'
+    if (!hasExplicitIntentRemote) {
+      if (hasRemote) next.remotePolicy = next.remotePolicy === 'only' ? 'only' : 'allowed'
+      else if (next.remotePolicy === 'allowed') next.remotePolicy = 'unset'
+    }
   }
 
   if (typeof patch.targetCityAdd === 'string' && patch.targetCityAdd.trim()) {

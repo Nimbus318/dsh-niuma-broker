@@ -32,7 +32,25 @@ export function classifyLocationFit(job, { intent, locale = 'zh', normalizedLoca
   if (norm.options.length > 0 && remainingOptions.length === 0) {
     return { status: 'excluded', matchedCityIds: [], norm }
   }
-  if (norm.cityIds.size > 0 && [...norm.cityIds].every(id => excludeIds.has(id))) {
+  const excludedTokens = new Set([
+    ...norm.cities.filter(c => excludeIds.has(c.id)).flatMap(c => [c.label, c.addToken]),
+    ...norm.options.filter(opt => opt.cityId && excludeIds.has(opt.cityId)).map(opt => opt.raw),
+  ].map(s => String(s || '').trim().toLowerCase()).filter(Boolean))
+  const mentionsExcludedCity = raw => {
+    const low = String(raw || '').toLowerCase()
+    for (const tok of excludedTokens) {
+      if (/^[a-z0-9\s-]+$/i.test(tok)) {
+        if (new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(low)) return true
+      } else if (tok.length >= 2 && low.includes(tok)) {
+        return true
+      }
+    }
+    return false
+  }
+  const hasIndependentCitylessOption = remainingOptions.some(opt => (
+    !opt.cityId && (opt.workMode === 'remote' || opt.isNationwide) && !mentionsExcludedCity(opt.raw)
+  ))
+  if (norm.cityIds.size > 0 && [...norm.cityIds].every(id => excludeIds.has(id)) && !hasIndependentCitylessOption) {
     return { status: 'excluded', matchedCityIds: [], norm }
   }
   if (remotePolicy === 'excluded' && norm.locationKind === 'remote_only') {

@@ -1128,6 +1128,8 @@
     "goalAnchorAria": "修改求职目标方向",
     "emptyNoJobs": "暂无岗位",
     "emptyFiltered": "当前筛选下无匹配岗位",
+    "emptyLocationGoal": "当前地点目标下暂无岗位",
+    "editGoalBtn": "修改求职目标",
     "totalInLibrary": "共 {count} 个机会在库中",
     "subscribeBoardsCta": "订阅官网招聘板",
     "clearFilters": "清除筛选",

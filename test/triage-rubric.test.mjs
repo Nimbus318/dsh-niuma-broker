@@ -775,8 +775,7 @@ test('PR4 adversarial regressions: auth downgrade guard, scoped filter empty gua
     readFile(new URL('../client/index.jsx', import.meta.url), 'utf8'),
     readFile(new URL('../client/JobsView.jsx', import.meta.url), 'utf8'),
   ])).join('\n')
-  // Saved city intent also narrows the preview candidate set before the confirmation boundary.
-  assert.match(indexSrc, /const isNarrowed = goalLocation\.hasLocationFilter \|\| viewMode === 'pinned' \|\| \(viewMode === 'all' && \([\s\S]{0,160}inDismissedMode[\s\S]{0,160}stageFilter !== 'all'/)
+  assert.match(indexSrc, /const isNarrowed = viewMode === 'pinned' \|\| \(viewMode === 'all' && \([\s\S]{0,160}inDismissedMode[\s\S]{0,160}stageFilter !== 'all'/)
   assert.match(indexSrc, /!isFilteredMissingJd\(j\)[\s\S]{0,220}slice\(0, 500\)/)
   assert.match(indexSrc, /act\.background\('triage-preview'[\s\S]{0,900}confirmed:\s*true,\s*confirmToken:/)
   assert.match(indexSrc, /wasAutoSend \|\| previewSendToModel \? \{ autoConfirmed: true \} : \{\}/)

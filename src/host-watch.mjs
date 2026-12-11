@@ -320,6 +320,7 @@ export function createHostWatch(deps) {
     const control = getControl()
     const patrolProfile = buildPatrolSearchProfile({
       resumeText: primaryResumeText,
+      intent: control.intent ?? control.config.intent ?? null,
       goal: config.goal,
       searchTerms: config.searchTerms,
       targetCities: config.targetCities,
@@ -583,6 +584,7 @@ export function createHostWatch(deps) {
                 const activeOpps = next.opportunities.filter(o => o && !o.closedAt && (o.provider === 'manual' || o.oneOff === true || activeBoardSet.has(o.sourceId)))
                 const patrolProfile = buildPatrolSearchProfile({
                   resumeText: snapshotResumeText,
+                  intent: next.intent ?? next.config.intent ?? null,
                   goal: next.config.goal,
                   searchTerms: next.config.searchTerms,
                   targetCities: next.config.targetCities,

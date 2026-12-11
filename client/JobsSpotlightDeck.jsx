@@ -49,6 +49,7 @@ export default function JobsSpotlightDeck({
   config = {},
   personalSync = null,
   opportunitiesCount = 0,
+  goalFilteredEmpty = false,
   pendingManualCount = 0,
   triage = null,
   activeOperations = null,
@@ -62,6 +63,7 @@ export default function JobsSpotlightDeck({
   onNextBatch,
   onResetExposures,
   onSwitchToAll,
+  onEditGoal,
   onRunBatchTriage,
   onPurgeLegacy,
   onOpenBoards,
@@ -87,16 +89,20 @@ export default function JobsSpotlightDeck({
           <EmptySearchEmblem size={54} emptyCatalog={opportunitiesCount === 0} />
         </div>
         <p className="ca-jobs-empty-title">
-          {opportunitiesCount === 0 ? t('jobs.emptyNoJobs') : t('jobs.spotlightEmptyTitle')}
+          {opportunitiesCount === 0
+            ? t('jobs.emptyNoJobs')
+            : (goalFilteredEmpty ? t('jobs.emptyLocationGoal') : t('jobs.spotlightEmptyTitle'))}
         </p>
         <p className="ca-jobs-empty-sub">
           {opportunitiesCount === 0
             ? t('jobs.spotlightHeadline')
-            : effectiveUnreviewedCount > 0
-              ? t('jobs.spotlightEmptyPendingHint', { pending: effectiveUnreviewedCount })
-              : legacyCount > 0
-                ? t('jobs.spotlightEmptyLegacyHint', { legacy: legacyCount })
-                : t('jobs.spotlightEmptyHandledHint')}
+            : goalFilteredEmpty
+              ? t('jobs.totalInLibrary', { count: opportunitiesCount })
+              : effectiveUnreviewedCount > 0
+                ? t('jobs.spotlightEmptyPendingHint', { pending: effectiveUnreviewedCount })
+                : legacyCount > 0
+                  ? t('jobs.spotlightEmptyLegacyHint', { legacy: legacyCount })
+                  : t('jobs.spotlightEmptyHandledHint')}
         </p>
         <div className="ca-inline ca-spotlight-empty-actions">
           {opportunitiesCount === 0 ? (
@@ -107,7 +113,12 @@ export default function JobsSpotlightDeck({
             </>
           ) : (
             <>
-              {effectiveUnreviewedCount > 0 && onRunBatchTriage && (
+              {goalFilteredEmpty && onEditGoal && (
+                <Button variant="primary" size="sm" onClick={onEditGoal}>
+                  {t('jobs.editGoalBtn')}
+                </Button>
+              )}
+              {!goalFilteredEmpty && effectiveUnreviewedCount > 0 && onRunBatchTriage && (
                 <Button variant="primary" size="sm" disabled={!!busy} onClick={onRunBatchTriage}>
                   {t('jobs.spotlightEvalNow')}
                 </Button>
@@ -115,7 +126,7 @@ export default function JobsSpotlightDeck({
               {legacyCount > 0 && onPurgeLegacy && (
                 <LegacyPurgeControl count={legacyCount} purging={purgingLegacy} disabled={!!busy} onPurge={onPurgeLegacy} />
               )}
-              {hasAnyExposures && (
+              {hasAnyExposures && !goalFilteredEmpty && (
                 <Button variant="ghost" size="sm" onClick={onResetExposures}>
                   {t('jobs.spotlightResetSkipped')}
                 </Button>
