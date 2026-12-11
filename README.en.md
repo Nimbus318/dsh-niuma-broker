@@ -127,6 +127,7 @@ Use **Market Insights' market observation and priority breakthroughs** to steer 
       <br /><br />
       • <b>Side-by-side Job Matrix (1–5 roles)</b>: Compare comp notes, location, strengths, and watchouts in the Right Sidebar via <code>@</code> mentions or 1-click <code>Add to chat</code><br />
       • <b>Official career boards on autopilot</b>: Subscribe to target companies' public boards to pull fresh openings and verify closed postings automatically while filtering cross-domain noise<br />
+      • <b>City targeting</b>: Excluded cities leave active results and Spotlight; multi-city roles remain when they offer a target city, and saved or in-progress roles stay accessible<br />
       • <b>End-to-end pipeline + native schedule</b>: Track New → Applied → Interview → Offer in one view, with interview times and offer deadlines synced to Apple Calendar &amp; Reminders
     </td>
     <td width="40%" valign="top">

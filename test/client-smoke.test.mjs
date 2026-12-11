@@ -621,7 +621,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       intakes: [{ id: 'intake-1', status: 'pending', kind: 'receipt', opportunityId: 'j-spot-1', summary: 'Submitted' }],
       personalSync: { items: {} },
     }
-    const renderJobs = (inSidebar = false) => renderTree({
+    const renderJobs = (inSidebar = false, jobsAct = noopAct) => renderTree({
       type: I18nProvider,
       props: {
         children: {
@@ -629,7 +629,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
           props: {
             state: jobsState,
             inSidebar,
-            act: noopAct,
+            act: jobsAct,
             busy: '',
             onOpenJob: () => {},
             onClearFocus: () => {},
@@ -669,6 +669,47 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     const pinnedCards = findAll(pinnedTree, n => n.type === 'article' && String(n.props?.className || '').includes('ca-job-card'))
     assert.equal(pinnedCards.length, 1)
     assert.equal(pinnedCards[0].props?.['data-job-id'], 'j-pinned-1')
+
+    // Saving a city intent must remove excluded discovery cards from both Jobs surfaces and batch evaluation.
+    ReactShim.__reset()
+    jobsState.intent = { roleSummary: '产品经理', includeCities: ['上海'], excludeCities: ['杭州', '北京', '深圳'], remotePolicy: 'allowed' }
+    jobsState.opportunities.push(
+      { id: 'j-sh-eval', company: 'TestCo', title: '已评估上海产品经理', location: '上海', stage: 'discovered', match: { zone: 'rubric_v2', tier: 'top', mode: 'llm', rubric: { D: 3, E: 3, L: null, incomplete: false } } },
+      { id: 'j-sh-new', company: 'TestCo', title: '大数据产品经理', location: '上海', stage: 'discovered', match: { zone: 'pending_local' } },
+      { id: 'j-sh-bj-new', company: 'TestCo', title: '数据产品经理', location: '上海 / 北京', stage: 'discovered', match: { zone: 'pending_local' } },
+      { id: 'j-bj-hz-new', company: 'TestCo', title: '数据产品经理', location: '北京 / 杭州', stage: 'discovered', match: { zone: 'pending_local' } },
+      { id: 'j-bj-saved', company: 'TestCo', title: '已投递产品经理', location: '北京', stage: 'submitted', receiptCount: 1, match: { zone: 'pending_local' } },
+    )
+    const goalModeTab = findAll(renderJobs(), n => n.type === 'SegmentedControl' && n.props?.id === 'jobs-view-mode')[0]
+    goalModeTab.props.onChange('spotlight')
+    const goalSpotlight = renderJobs()
+    assert.equal(findAll(goalSpotlight, n => n.type === 'SegmentedControl' && n.props?.id === 'jobs-view-mode')[0]?.props?.value, 'spotlight')
+    assert.equal(findAll(goalSpotlight, n => n.props?.['data-surface'] === 'jobs-spotlight').length, 1)
+    assert.equal(findAll(goalSpotlight, n => n.props?.['data-job-id'] === 'j-sh-eval').length, 1)
+    assert.equal(findAll(goalSpotlight, n => n.props?.['data-job-id'] === 'j-spot-1').length, 0, 'Excluded Beijing role leaves Spotlight')
+    goalModeTab.props.onChange('all')
+    const goalAllTree = renderJobs()
+    const goalCardIds = findAll(goalAllTree, n => n.type === 'article' && String(n.props?.className || '').includes('ca-job-card'))
+      .map(n => n.props?.['data-job-id'])
+    assert.ok(goalCardIds.includes('j-sh-new'))
+    assert.ok(goalCardIds.includes('j-sh-bj-new'), 'Mixed Shanghai / Beijing role has an eligible city')
+    assert.ok(goalCardIds.includes('j-bj-saved'), 'Applied history remains accessible')
+    assert.ok(!goalCardIds.includes('j-spot-1'))
+    assert.ok(!goalCardIds.includes('j-bj-hz-new'))
+    const previewCalls = []
+    const goalAct = async () => ({ ok: true, result: {} })
+    goalAct.background = async (action, payload) => {
+      previewCalls.push({ action, payload })
+      return { ok: true, result: {} }
+    }
+    const evalTree = renderJobs(false, goalAct)
+    const evalButton = findAll(evalTree, n => n.type === 'Button' && String(n.props?.className || '').includes('ca-triage-btn'))[0]
+    await evalButton.props.onClick()
+    assert.equal(previewCalls[0]?.action, 'triage-preview')
+    assert.equal(previewCalls[0]?.payload?.filterScope, 'filtered')
+    assert.ok(previewCalls[0]?.payload?.targetJobIds.includes('j-sh-new'))
+    assert.ok(!previewCalls[0]?.payload?.targetJobIds.includes('j-bj-saved'), 'Saved off-goal role does not consume an evaluation slot')
+    assert.ok(!previewCalls[0]?.payload?.targetJobIds.includes('j-bj-hz-new'))
 
     // Regression: in compact sidebar mode, WatchTransparencyBar still collapses/expands when a company filter is active
     ReactShim.__reset()
