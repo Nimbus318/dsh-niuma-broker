@@ -493,7 +493,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     const renderRemote = () => {
       const tree = renderTree({ type: I18nProvider, props: { children: {
         type: GoalEditorPanel,
-        props: { config: { goal: '产品经理' }, intent: { remotePolicy: 'allowed' }, act: async () => ({ ok: true }) },
+        props: { config: { goal: 'Product Manager' }, intent: { remotePolicy: 'allowed' }, act: async () => ({ ok: true }) },
       } } })
       return findAll(tree, n => String(n.props?.className || '').includes('ca-goal-remote-pills'))[0]
     }
