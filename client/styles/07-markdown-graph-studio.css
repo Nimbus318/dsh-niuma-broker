@@ -1755,6 +1755,27 @@
   font-weight: 580;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), inset 0 0 0 0.5px var(--ca-line);
 }
+.ca-goal-remote-pills {
+  flex-wrap: wrap;
+  max-width: 100%;
+  padding: 3px;
+  background: var(--ca-layer-2);
+}
+.ca-goal-remote-pills .ca-goal-track-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  font-weight: 600;
+}
+.ca-goal-remote-pills .ca-goal-track-pill:hover:not(.is-active) {
+  background: var(--ca-hover);
+}
+.ca-goal-remote-pills .ca-goal-track-pill.is-active {
+  background: color-mix(in srgb, var(--ca-blue) 12%, var(--ca-bg));
+  color: var(--ca-blue);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ca-blue) 40%, transparent);
+}
 .ca-goal-sync-check {
   display: inline-flex;
   align-items: center;

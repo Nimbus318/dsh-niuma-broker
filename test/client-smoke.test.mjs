@@ -407,6 +407,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       import { apply } from ${JSON.stringify(join(ROOT, 'client', 'index.jsx'))};
       import { Evidence, LibrarySheet } from ${JSON.stringify(join(ROOT, 'client', 'ResumeLibrary.jsx'))};
       import Jobs from ${JSON.stringify(join(ROOT, 'client', 'JobsView.jsx'))};
+      import GoalEditorPanel from ${JSON.stringify(join(ROOT, 'client', 'GoalEditorPanel.jsx'))};
       import { JobCard } from ${JSON.stringify(join(ROOT, 'client', 'JobCard.jsx'))};
       import JobNotesSection from ${JSON.stringify(join(ROOT, 'client', 'JobNotesSection.jsx'))};
       import JobsSpotlightDeck from ${JSON.stringify(join(ROOT, 'client', 'JobsSpotlightDeck.jsx'))};
@@ -415,7 +416,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       import LocalTemplatePaper from ${JSON.stringify(join(ROOT, 'client', 'LocalTemplatePaper.jsx'))};
       import { I18nProvider } from ${JSON.stringify(join(ROOT, 'client', 'i18n.jsx'))};
       import * as ReactShim from 'react';
-      export { apply, Evidence, LibrarySheet, Jobs, JobCard, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, LocalTemplatePaper, I18nProvider, ReactShim };
+      export { apply, Evidence, LibrarySheet, Jobs, GoalEditorPanel, JobCard, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, LocalTemplatePaper, I18nProvider, ReactShim };
     `
 
     await esbuild({
@@ -460,7 +461,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     setGlobal('sessionStorage', { getItem: () => null, setItem() {}, removeItem() {} })
     setGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} })
 
-    const { apply, Evidence, LibrarySheet, Jobs, JobCard, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, LocalTemplatePaper, I18nProvider, ReactShim } = await import(tempOut)
+    const { apply, Evidence, LibrarySheet, Jobs, GoalEditorPanel, JobCard, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, LocalTemplatePaper, I18nProvider, ReactShim } = await import(tempOut)
 
     const renderTree = (el, keyPath = '0') => {
       if (!el || typeof el !== 'object') return el
@@ -486,6 +487,41 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       if (node.props?.children) findAll(node.props.children, pred, out)
       return out
     }
+
+    // Remote policy stays a single-selection, single-tab-stop group across mouse and keyboard input.
+    ReactShim.__reset()
+    const renderRemote = () => {
+      const tree = renderTree({ type: I18nProvider, props: { children: {
+        type: GoalEditorPanel,
+        props: { config: { goal: '产品经理' }, intent: { remotePolicy: 'allowed' }, act: async () => ({ ok: true }) },
+      } } })
+      return findAll(tree, n => String(n.props?.className || '').includes('ca-goal-remote-pills'))[0]
+    }
+    const remoteRadios = group => findAll(group, n => n.props?.role === 'radio')
+    const assertRemote = value => {
+      const radios = remoteRadios(renderRemote())
+      assert.equal(radios.length, 4)
+      assert.deepEqual(radios.filter(n => n.props['aria-checked']).map(n => n.props.value), [value])
+      assert.deepEqual(radios.filter(n => n.props.tabIndex === 0).map(n => n.props.value), [value])
+      return radios
+    }
+    assertRemote('allowed')
+    for (const value of ['unset', 'allowed', 'only', 'excluded']) {
+      remoteRadios(renderRemote()).find(n => n.props.value === value).props.onClick()
+      assertRemote(value)
+    }
+    for (const [key, expected] of [['ArrowRight', 'unset'], ['ArrowLeft', 'excluded'], ['Home', 'unset'], ['End', 'excluded'], ['ArrowDown', 'unset'], ['ArrowUp', 'excluded']]) {
+      const group = renderRemote()
+      let focused, prevented = false
+      group.props.onKeyDown({ key, preventDefault() { prevented = true }, currentTarget: {
+        querySelectorAll: () => remoteRadios(group).map(n => ({ value: n.props.value, focus() { focused = n.props.value } })),
+      } })
+      assert.ok(prevented)
+      assert.equal(focused, expected)
+      assertRemote(expected)
+    }
+    renderRemote().props.onKeyDown({ key: 'Tab', preventDefault() { assert.fail('Tab must leave the radio group') } })
+    ReactShim.__reset()
 
     // 1. Mount main slot and sidebar icon via apply(ctx)
     let mainComp = null
