@@ -15,6 +15,8 @@ import {
   selectGoalLocationJobs,
 } from '../src/job-view-scope.mjs';
 import { proposeIntake } from '../src/intake.mjs';
+import { applyIntentPatch } from '../src/search-intent.mjs';
+import { collectOpportunities } from '../src/opportunities.mjs';
 
 const campus = findCompanyBoard('tencent','campus');
 const social = findCompanyBoard('tencent','social');
@@ -76,6 +78,118 @@ test('Pinned tab batch evaluation includes saved off-target roles while All rema
     selectFilteredTriageJobs(pool.filter(job => job.feedback?.status === 'pinned'), { ...options, viewMode: 'pinned' }).map(job => job.id),
     ['saved-off-target'],
   );
+});
+
+test('location fit keeps global remote options while excluding hybrid modifiers and parenthesized remote qualifiers', () => {
+  const remoteAlt = [
+    { id: 'paris-remote', location: 'Paris / Remote Worldwide' },
+    { id: 'paris-only', location: 'Paris' },
+    { id: 'london-hybrid', location: 'London / Hybrid (weekly presence within the office)' },
+  ];
+  assert.deepEqual(
+    selectGoalLocationJobs(remoteAlt, {
+      intent: { includeCities: ['上海'], excludeCities: ['巴黎'], remotePolicy: 'allowed' },
+    }).jobs.map(job => job.id),
+    ['paris-remote'],
+  );
+  assert.deepEqual(
+    selectGoalLocationJobs(remoteAlt, {
+      intent: { includeCities: [], excludeCities: ['伦敦'], remotePolicy: 'unset' },
+      locale: 'en',
+    }).jobs.map(job => job.id),
+    ['paris-remote', 'paris-only'],
+  );
+  assert.deepEqual(
+    selectGoalLocationJobs([
+      { id: 'ningbo-remote-bound', location: '宁波 / 远程（限宁波）' },
+      { id: 'paris-remote', location: 'Paris / Remote Worldwide' },
+    ], {
+      intent: { includeCities: [], excludeCities: ['宁波'], remotePolicy: 'only' },
+    }).jobs.map(job => job.id),
+    ['paris-remote'],
+  );
+
+  const qualifierCases = [
+    { id: 'remote-us-ca', location: 'Fully remote (US or Canada)' },
+    { id: 'portland-or-remote', location: 'Portland, OR (Remote)' },
+    { id: 'sf-ca-remote', location: 'San Francisco, California, United States or Remote' },
+  ];
+  assert.deepEqual(
+    selectGoalLocationJobs(qualifierCases, {
+      intent: { includeCities: [], excludeCities: ['旧金山'], remotePolicy: 'excluded' },
+      locale: 'en',
+    }).jobs.map(job => job.id),
+    [],
+  );
+
+  assert.deepEqual(
+    selectGoalLocationJobs([{ id: 'sg-sub', location: 'Singapore - Central or East' }], {
+      intent: { includeCities: [], excludeCities: ['新加坡'], remotePolicy: 'unset' },
+      locale: 'en',
+    }).jobs.map(job => job.id),
+    [],
+  );
+});
+
+test('collectOpportunities preserves Ashby and Lever workplaceType so regional remote jobs honor remotePolicy', async () => {
+  const fetchImpl = async url => {
+    const u = String(url);
+    if (u.includes('api.ashbyhq.com/posting-api/job-board/linear')) {
+      return Response.json({
+        jobs: [{
+          isListed: true,
+          jobUrl: 'https://jobs.ashbyhq.com/linear/c97e034e-19a8-4ec7-89a5-c81987451da8',
+          title: 'Creative Producer',
+          location: 'Europe',
+          workplaceType: 'Remote',
+          descriptionPlain: 'Produce product films across Europe.',
+        }],
+      });
+    }
+    throw new Error(`Unexpected url: ${u}`);
+  };
+  const { opportunities } = await collectOpportunities(
+    [{ provider: 'ashby', slug: 'linear', company: 'Linear' }],
+    { fetchImpl },
+  );
+  assert.equal(opportunities.length, 1);
+  assert.equal(opportunities[0].workMode, 'remote');
+  assert.deepEqual(
+    selectGoalLocationJobs(opportunities, {
+      intent: { includeCities: [], excludeCities: [], remotePolicy: 'only' },
+      locale: 'en',
+    }).jobs.map(job => job.id),
+    [opportunities[0].id],
+  );
+  assert.deepEqual(
+    selectGoalLocationJobs(opportunities, {
+      intent: { includeCities: [], excludeCities: [], remotePolicy: 'excluded' },
+      locale: 'en',
+    }).jobs.map(job => job.id),
+    [],
+  );
+});
+
+test('applyIntentPatch keeps explicit remotePolicy while still promoting remote aliases when unset', () => {
+  const next = applyIntentPatch(
+    { includeCities: [], excludeCities: [], remotePolicy: 'only' },
+    {
+      targetCities: ['远程'],
+      intent: { includeCities: [], excludeCities: [], remotePolicy: 'excluded' },
+    },
+  );
+  assert.deepEqual(next.includeCities, []);
+  assert.equal(next.remotePolicy, 'excluded');
+
+  const promoted = applyIntentPatch(
+    { includeCities: [], excludeCities: [], remotePolicy: 'unset' },
+    {
+      targetCities: ['居家办公'],
+      intent: { includeCities: ['居家办公'], excludeCities: [], remotePolicy: 'unset' },
+    },
+  );
+  assert.deepEqual(promoted.includeCities, []);
+  assert.equal(promoted.remotePolicy, 'allowed');
 });
 
 test('confirmed hiring plan and a source chip show only the requested board while all jobs and company-level analytics remain accessible', () => {

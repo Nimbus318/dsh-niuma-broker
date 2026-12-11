@@ -570,13 +570,20 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const userScope = resolveDefaultHiringScope(config)
   const trackTag = hiringScopeLabel(userScope, t)
   const goalTerms = list(state.intent?.searchTerms).length > 0 ? list(state.intent.searchTerms) : list(config.searchTerms)
-  const extraTargetCities = list(state.intent?.includeCities).length > 0
+  const extraTargetCities = state.intent && typeof state.intent === 'object'
     ? [
         ...list(state.intent.includeCities),
-        ...((state.intent.remotePolicy === 'allowed' || state.intent.remotePolicy === 'only') ? [t('jobs.goalRemoteAllowed')] : []),
+        ...(state.intent.remotePolicy === 'only'
+          ? [t('jobs.goalRemoteOnly')]
+          : state.intent.remotePolicy === 'allowed'
+            ? [t('jobs.goalRemoteAllowed')]
+            : []),
       ]
     : list(config.targetCities)
-  const excludedTargetCities = list(state.intent?.excludeCities)
+  const excludedTargetCities = [
+    ...list(state.intent?.excludeCities),
+    ...(state.intent?.remotePolicy === 'excluded' ? [t('jobs.goalRemoteExcluded')] : []),
+  ]
   const hasGoal = Boolean((state.intent?.roleSummary || config.goal || '').trim() || goalTerms.length > 0 || extraTargetCities.length > 0 || excludedTargetCities.length > 0 || config.hiringScope)
   const showGoalEditor = goalEditing || (!hasGoal && !goalGuideDismissed)
   const triage = state.triageSummary ?? null
@@ -836,7 +843,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
 
   const activeStageBucket = (viewMode === 'all' && !inDismissedMode) ? PIPELINE_BUCKETS.find(b => b.id === stageFilter) : null
   const externalFilterCount = (companyFilter ? 1 : 0) + (keywordFilter ? 1 : 0) + (aiFilter ? 1 : 0)
-  const isNarrowed = goalLocation.hasLocationFilter || viewMode === 'pinned' || (viewMode === 'all' && (
+  const isNarrowed = viewMode === 'pinned' || (viewMode === 'all' && (
     inDismissedMode
     || excludePinnedInAll
     || stageFilter !== 'all'
@@ -1305,7 +1312,8 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
             config={config}
             personalSync={state.personalSync}
             opportunitiesCount={opportunities.length}
-            pendingManualCount={opportunities.filter(j => !j.closedAt && j.feedback?.status !== 'dismissed' && j.provider === 'manual' && j.match?.zone === 'pending_local').length}
+            goalFilteredEmpty={goalLocation.hasLocationFilter && goalMatchedOpportunities.length === 0 && opportunities.length > 0}
+            pendingManualCount={goalMatchedOpportunities.filter(j => !j.closedAt && j.feedback?.status !== 'dismissed' && j.provider === 'manual' && j.match?.zone === 'pending_local').length}
             triage={triage}
             activeOperations={state.activeOperations}
             busy={busy}
@@ -1318,6 +1326,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
             onNextBatch={handleNextSpotlightBatch}
             onResetExposures={handleResetSpotlightExposures}
             onSwitchToAll={() => selectViewMode('all', { persist: true })}
+            onEditGoal={openGoalEditor}
             onRunBatchTriage={requestBatchTriage}
             onPurgeLegacy={handlePurgeLegacy}
             onOpenBoards={openBoards}
@@ -1464,13 +1473,16 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                 (viewMode === 'all' && !inDismissedMode && (stageFilter !== 'all' || excludePinnedInAll))
                 || companyFilter || keywordFilter || aiFilter || query.trim(),
               )
+              const locationGoalEmpty = viewMode === 'all' && !inDismissedMode && goalLocation.hasLocationFilter && !hasRefineConstraint
               return (
                 <div className="ca-jobs-empty">
                   <div className="ca-jobs-empty-art" aria-hidden="true">
                     <EmptySearchEmblem size={54} emptyCatalog={opportunities.length === 0} />
                   </div>
                   <p className="ca-jobs-empty-title">
-                    {opportunities.length === 0 ? t('jobs.emptyNoJobs') : t('jobs.emptyFiltered')}
+                    {opportunities.length === 0
+                      ? t('jobs.emptyNoJobs')
+                      : (locationGoalEmpty ? t('jobs.emptyLocationGoal') : t('jobs.emptyFiltered'))}
                   </p>
                   {opportunities.length > 0 && (
                     <p className="ca-jobs-empty-sub">
@@ -1490,6 +1502,11 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                           clearRefineFilters()
                           if (excludePinnedInAll) setHidePinnedPref(false)
                         }}>{t('jobs.clearFilters')}</Button>
+                      )}
+                      {viewMode === 'all' && !inDismissedMode && goalLocation.hasLocationFilter && (
+                        <Button variant={locationGoalEmpty ? 'outline' : 'ghost'} size="sm" onClick={openGoalEditor}>
+                          {t('jobs.editGoalBtn')}
+                        </Button>
                       )}
                       {(viewMode === 'pinned' || inDismissedMode) && (
                         <Button variant="ghost" size="sm" onClick={() => {

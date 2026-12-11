@@ -433,12 +433,23 @@ export function upsertOpportunity(opportunities = [], raw) {
   return { job, updated: Boolean(prior), opportunities: nextList };
 }
 
+function normalizeBoardWorkMode(workplaceType, isRemote = false) {
+  const clean = typeof workplaceType === 'string'
+    ? workplaceType.trim().toLowerCase().replace(/[\s_-]+/g, '')
+    : '';
+  if (clean === 'remote' || isRemote === true) return 'remote';
+  if (clean === 'hybrid') return 'hybrid';
+  if (clean === 'onsite') return 'onsite';
+  return '';
+}
+
 function normalizePosting(source, posting, checkedAt) {
   if (!posting || typeof posting !== 'object') return null;
   const { provider, slug, company } = source;
   let externalId;
   let title;
   let location;
+  let workMode = '';
   let orgUnit = '';
   let jd;
   let url;
@@ -459,6 +470,7 @@ function normalizePosting(source, posting, checkedAt) {
     externalId = posting.id;
     title = posting.text;
     location = posting.categories?.location;
+    workMode = normalizeBoardWorkMode(posting.workplaceType, false);
     orgUnit = posting.categories?.team || posting.categories?.department || '';
     const sections = Array.isArray(posting.lists) ? posting.lists.slice(0, 30) : [];
     jd = [
@@ -476,6 +488,7 @@ function normalizePosting(source, posting, checkedAt) {
     externalId = parts[1];
     title = posting.title;
     location = posting.location;
+    workMode = normalizeBoardWorkMode(posting.workplaceType, posting.isRemote === true);
     orgUnit = posting.team?.name || posting.department?.name || '';
     jd = plainText(posting.descriptionPlain, MAX_DESCRIPTION) || plainText(posting.descriptionHtml, MAX_DESCRIPTION, true);
     if (postingTenant(provider, slug) === 'cursor') {
@@ -646,6 +659,7 @@ function normalizePosting(source, posting, checkedAt) {
   return {
     id: `${sourceId}:${externalId}`, sourceId, provider, externalId, company, title,
     location: plainText(location, 300, true).replace(/\s+/g, ' '),
+    ...(workMode ? { workMode } : {}),
     ...(cleanOrgUnit ? { orgUnit: cleanOrgUnit } : {}),
     jd, url,
     ...(listedSalary ? { listedSalary } : {}),
@@ -1478,7 +1492,7 @@ async function readPublicFeed(source, fetchImpl) {
         body: JSON.stringify({
           operationName: 'ApiJobBoardWithTeams',
           variables: { organizationHostedJobsPageName: source.slug },
-          query: 'query ApiJobBoardWithTeams($organizationHostedJobsPageName: String!) { jobBoard: jobBoardWithTeams(organizationHostedJobsPageName: $organizationHostedJobsPageName) { jobPostings { id title locationName compensationTierSummary } } }',
+          query: 'query ApiJobBoardWithTeams($organizationHostedJobsPageName: String!) { jobBoard: jobBoardWithTeams(organizationHostedJobsPageName: $organizationHostedJobsPageName) { jobPostings { id title locationName workplaceType compensationTierSummary } } }',
         }),
       });
       const rows = Array.isArray(gql?.data?.jobBoard?.jobPostings) ? gql.data.jobBoard.jobPostings : null;
@@ -1488,6 +1502,7 @@ async function readPublicFeed(source, fetchImpl) {
           jobUrl: `https://jobs.ashbyhq.com/${source.slug}/${row?.id ?? ''}`,
           title: row?.title ?? '',
           location: row?.locationName ?? '',
+          ...(row?.workplaceType ? { workplaceType: row.workplaceType } : {}),
           descriptionPlain: '',
           ...(row?.compensationTierSummary ? { compensationTierSummary: row.compensationTierSummary } : {}),
         })),

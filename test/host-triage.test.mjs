@@ -734,3 +734,222 @@ test('mergeBoards preserves nonempty jdPreview, skips partial international feed
   assert.equal(afterRace.opportunities.some(o => o.externalId === 'K8SJ'), false, 'Superseded in-flight patrol must not admit old-query results')
   assert.equal(afterRace.opportunities.some(o => o.externalId === 'PYJ'), false, 'Superseded in-flight patrol must not commit stale merge')
 })
+
+test('default server triage preview, run, and summary honor saved location intent while explicit pinned/single targets still evaluate', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-host-triage-loc-'))
+  t.after(async () => rm(dir, { recursive: true, force: true }))
+
+  const scoredTitles = []
+  const h = createFetchHarness()
+  let dispose
+  t.after(async () => { try { await dispose?.() } finally {} })
+  await apply({
+    profileContext: { dir },
+    connection: h.connection,
+    llm: {
+      listProviders: () => [{ id: 'mock', name: 'Mock' }],
+      resolveModelInfo: async () => ({ context: { contextWindow: 64_000 }, defaultMaxTokens: 4096 }),
+      prepareCall: async () => ({
+        model: { provider: 'mock', id: 'fast-v1' },
+        async *stream(req) {
+          const text = JSON.stringify({ system: req?.system, messages: req?.messages })
+          if (text.includes('SH-ONLY')) scoredTitles.push('SH-ONLY')
+          if (text.includes('BJ-EXCL')) scoredTitles.push('BJ-EXCL')
+          if (text.includes('REMOTE-EXCL')) scoredTitles.push('REMOTE-EXCL')
+          const ids = [...new Set([...text.matchAll(/"(job-[a-z-]+)"/g)].map(m => m[1]))]
+          const payload = JSON.stringify({
+            items: ids.map(id => ({
+              id,
+              D: 3,
+              E: 2,
+              L: null,
+              incomplete: false,
+              resumeEvidence: [],
+              jdEvidence: [],
+              strengths: ['技术方向贴合'],
+              gaps: [],
+              verdict: '匹配度高',
+            })),
+          })
+          yield { type: 'text-delta', text: payload }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }),
+    },
+    sessionQuery: { listSessions: async () => [], readTitleSnapshots: async () => [] },
+    get() {},
+    on() {},
+    emit() {},
+    provide() {},
+    effect(fn) { dispose = fn() },
+  })
+
+  await h.call('POST', '/api/career-agent/action', {
+    action: 'configure',
+    config: {
+      mode: 'search',
+      sendToModel: true,
+      model: 'mock:fast-v1',
+      goal: 'Go 后端工程师',
+      searchTerms: ['Go', '后端'],
+      intent: {
+        roleSummary: 'Go 后端工程师',
+        searchTerms: ['Go', '后端'],
+        includeCities: ['上海'],
+        excludeCities: ['北京'],
+        remotePolicy: 'excluded',
+      },
+    },
+  })
+
+  const fullJd = '负责高并发 Go 分布式后端服务设计与研发，深入排查系统性能与稳定性问题，要求 3 年以上 Go 服务开发经验。'
+  await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
+    ctrl.opportunities.push(
+      { id: 'job-sh', provider: 'greenhouse', sourceId: 'greenhouse:acme', oneOff: true, company: 'Acme', title: 'Go 后端工程师 SH-ONLY', url: 'https://example.org/jobs/sh-1', location: '上海', jd: fullJd },
+      { id: 'job-bj', provider: 'greenhouse', sourceId: 'greenhouse:acme', oneOff: true, company: 'Acme', title: 'Go 后端工程师 BJ-EXCL', location: '北京', jd: fullJd },
+      { id: 'job-remote', provider: 'greenhouse', sourceId: 'greenhouse:acme', oneOff: true, company: 'Acme', title: 'Go 后端工程师 REMOTE-EXCL', location: '远程', jd: fullJd },
+    )
+    ctrl.jobFeedback['job-bj'] = { status: 'pinned', updatedAt: new Date().toISOString() }
+  })
+
+  const stateRes = await h.call('GET', '/api/career-agent/state')
+  assert.equal(stateRes.status, 200)
+  assert.equal(stateRes.json.triageSummary.unreviewedCount, 1)
+  assert.equal(stateRes.json.triageSummary.eligibleCount, 1)
+
+  const defaultPreview = await h.call('POST', '/api/career-agent/action', {
+    action: 'triage-preview',
+    filterScope: 'default',
+    limit: 20,
+    upgradeLegacy: true,
+  })
+  assert.equal(defaultPreview.status, 200)
+  assert.deepEqual(defaultPreview.json.result.targetJobIds, ['job-sh'])
+
+  const pinnedPreview = await h.call('POST', '/api/career-agent/action', {
+    action: 'triage-preview',
+    filterScope: 'filtered',
+    targetJobIds: ['job-bj'],
+    limit: 20,
+    upgradeLegacy: true,
+  })
+  assert.equal(pinnedPreview.status, 200)
+  assert.deepEqual(pinnedPreview.json.result.targetJobIds, ['job-bj'])
+
+  const singlePreview = await h.call('POST', '/api/career-agent/action', {
+    action: 'triage-preview',
+    id: 'job-remote',
+  })
+  assert.equal(singlePreview.status, 200)
+  assert.deepEqual(singlePreview.json.result.targetJobIds, ['job-remote'])
+
+  // Stale default confirmToken after a location goal change is rejected before calling the model
+  await h.call('POST', '/api/career-agent/action', {
+    action: 'configure',
+    config: {
+      intent: {
+        roleSummary: 'Go 后端工程师',
+        searchTerms: ['Go', '后端'],
+        includeCities: ['北京'],
+        excludeCities: [],
+        remotePolicy: 'excluded',
+      },
+    },
+  })
+  const staleDefaultRun = await h.call('POST', '/api/career-agent/action', {
+    action: 'triage-jobs',
+    confirmed: true,
+    autoConfirmed: true,
+    confirmToken: defaultPreview.json.result.confirmToken,
+  })
+  assert.equal(staleDefaultRun.status, 200)
+  assert.equal(staleDefaultRun.json.result.staleConfirmation, true)
+  assert.deepEqual(scoredTitles, [])
+
+  // Restore Shanghai goal and verify confirmed default execution drops a job whose location changed to excluded
+  await h.call('POST', '/api/career-agent/action', {
+    action: 'configure',
+    config: {
+      intent: {
+        roleSummary: 'Go 后端工程师',
+        searchTerms: ['Go', '后端'],
+        includeCities: ['上海'],
+        excludeCities: ['北京'],
+        remotePolicy: 'excluded',
+      },
+    },
+  })
+  const shPreviewForLocMove = await h.call('POST', '/api/career-agent/action', {
+    action: 'triage-preview',
+    filterScope: 'default',
+    limit: 20,
+    upgradeLegacy: true,
+  })
+  assert.deepEqual(shPreviewForLocMove.json.result.targetJobIds, ['job-sh'])
+  await h.call('POST', '/api/career-agent/action', {
+    action: 'job-add',
+    job: { url: 'https://example.org/jobs/sh-1', company: 'Acme', title: 'Go 后端工程师 SH-ONLY', location: '北京' },
+  })
+  const movedLocRun = await h.call('POST', '/api/career-agent/action', {
+    action: 'triage-jobs',
+    confirmed: true,
+    autoConfirmed: true,
+    confirmToken: shPreviewForLocMove.json.result.confirmToken,
+  })
+  assert.equal(movedLocRun.status, 200)
+  assert.equal(movedLocRun.json.result.emptyTarget, true)
+  assert.deepEqual(scoredTitles, [])
+
+  // Restore job-sh location and verify direct default triage-jobs evaluates ONLY Shanghai
+  await h.call('POST', '/api/career-agent/action', {
+    action: 'job-add',
+    job: { url: 'https://example.org/jobs/sh-1', company: 'Acme', title: 'Go 后端工程师 SH-ONLY', location: '上海' },
+  })
+  const defaultRun = await h.call('POST', '/api/career-agent/action', {
+    action: 'triage-jobs',
+    filterScope: 'default',
+    force: true,
+    limit: 20,
+    upgradeLegacy: true,
+  })
+  assert.equal(defaultRun.status, 200)
+  assert.deepEqual(scoredTitles, ['SH-ONLY'])
+
+  // Explicit targetJobIds preview (even without filterScope='filtered') preserves its scope on confirm
+  const explicitIdsPreview = await h.call('POST', '/api/career-agent/action', {
+    action: 'triage-preview',
+    targetJobIds: ['job-bj'],
+  })
+  assert.equal(explicitIdsPreview.status, 200)
+  assert.equal(explicitIdsPreview.json.result.filterScope, 'filtered')
+  assert.deepEqual(explicitIdsPreview.json.result.targetJobIds, ['job-bj'])
+
+  // Explicit pinned preview still evaluates off-goal saved roles when confirmed
+  const pinnedRun = await h.call('POST', '/api/career-agent/action', {
+    action: 'triage-jobs',
+    confirmed: true,
+    autoConfirmed: true,
+    confirmToken: explicitIdsPreview.json.result.confirmToken,
+  })
+  assert.equal(pinnedRun.status, 200)
+  assert.deepEqual(scoredTitles, ['SH-ONLY', 'BJ-EXCL'])
+
+  // Switching remote-only -> remote-excluded persists cleanly through configure
+  await h.call('POST', '/api/career-agent/action', {
+    action: 'configure',
+    config: {
+      targetCities: ['远程'],
+      intent: { roleSummary: 'Go 后端工程师', searchTerms: ['Go'], includeCities: [], excludeCities: [], remotePolicy: 'only' },
+    },
+  })
+  await h.call('POST', '/api/career-agent/action', {
+    action: 'configure',
+    config: {
+      targetCities: [],
+      intent: { roleSummary: 'Go 后端工程师', searchTerms: ['Go'], includeCities: [], excludeCities: [], remotePolicy: 'excluded' },
+    },
+  })
+  const afterRemote = await h.call('GET', '/api/career-agent/state')
+  assert.equal(afterRemote.json.intent.remotePolicy, 'excluded')
+  assert.deepEqual(afterRemote.json.intent.includeCities, [])
+})

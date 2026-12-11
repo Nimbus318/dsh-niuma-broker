@@ -1128,6 +1128,8 @@
     "goalAnchorAria": "Edit target direction",
     "emptyNoJobs": "No roles yet",
     "emptyFiltered": "No roles match current filters",
+    "emptyLocationGoal": "No roles match your location goal",
+    "editGoalBtn": "Edit career goal",
     "totalInLibrary": "{count} roles saved",
     "subscribeBoardsCta": "Subscribe to career boards",
     "clearFilters": "Clear filters",

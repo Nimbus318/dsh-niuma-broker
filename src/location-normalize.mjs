@@ -185,7 +185,7 @@ export function normalizeJobLocation(jobOrString, locale = 'zh') {
     return kept.join(' / ')
   })()
 
-  // Split disjunctive location options first ("上海现场或美国境内远程", "Shanghai / Beijing", "Hybrid, Shanghai")
+  // Split disjunctive location options first ("上海现场或美国境内远程", "Shanghai / Beijing")
   const optionClauses = cleanedLocation
     .split(/\s*(?:或者?|\/|\||;|；)\s*/u)
     .map(c => c.trim())
@@ -227,7 +227,7 @@ export function normalizeJobLocation(jobOrString, locale = 'zh') {
 
     if (NATIONWIDE_RE.test(clause)) {
       sawNationwide = true
-      options.push({ cityId: null, cityLabel: '', addToken: '', workMode: clauseMode, remoteRegion, raw: clause })
+      options.push({ cityId: null, cityLabel: '', addToken: '', workMode: clauseMode, remoteRegion, isNationwide: true, raw: clause })
       continue
     }
     if (UNSPECIFIED_RE.test(clause)) {

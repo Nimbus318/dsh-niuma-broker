@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { organizeResumeVersions } from './resume-versions.mjs'
 import { normalizeLocale } from './i18n/index.mjs'
-import { DEFAULT_TRIAGE_BATCH_LIMIT } from './job-view-scope.mjs'
+import { DEFAULT_TRIAGE_BATCH_LIMIT, selectGoalLocationJobs } from './job-view-scope.mjs'
+import { normalizeSearchIntent } from './search-intent.mjs'
 import {
   MATCH_ZONE_RANK,
   TIER_RANK,
@@ -24,6 +25,15 @@ import {
 } from './job-triage.mjs'
 
 export const TRIAGE_PREVIEW_TTL_MS = 5 * 60 * 1000
+
+function locationGoalSignature(intent = null, config = {}) {
+  const norm = normalizeSearchIntent(intent, config)
+  return JSON.stringify({
+    inc: [...norm.includeCities].map(c => c.toLowerCase()).sort(),
+    exc: [...norm.excludeCities].map(c => c.toLowerCase()).sort(),
+    rem: norm.remotePolicy,
+  })
+}
 
 export function buildEvalBasisMeta(core, primaryResume, loc = 'zh') {
   if (!primaryResume) return { kind: 'goal' }
@@ -165,19 +175,26 @@ export function createHostTriageController(deps) {
     }
   }
 
-  function buildTriageSummary({ visibleFresh = [], patrolProfile, feedbackMap = {}, basisResume = null } = {}) {
+  function buildTriageSummary({ visibleFresh = [], patrolProfile, feedbackMap = {}, basisResume = null, locale = 'zh' } = {}) {
+    const ctrl = getControl()
     const activeFresh = visibleFresh.filter(j => j.feedback?.status !== 'dismissed')
+    const goalLocation = selectGoalLocationJobs(activeFresh, {
+      intent: ctrl?.intent ?? ctrl?.config?.intent ?? null,
+      config: ctrl?.config ?? {},
+      locale,
+    })
+    const goalMatchedIds = new Set(goalLocation.jobs.map(j => j.id))
     const isLegacyZone = j => j.match?.zone === 'legacy_v1'
     const isCompleteLlmZone = j => (j.match?.zone === 'rubric_v2' && isCompleteRubricV2Match(j.match, j)) || isLegacyZone(j)
     const completeRubricFresh = activeFresh.filter(j => j.match?.zone === 'rubric_v2' && isCompleteRubricV2Match(j.match, j))
     const legacyFresh = activeFresh.filter(isLegacyZone)
-    const incompleteRubricCount = activeFresh.filter(j => j.match?.zone === 'rubric_v2' && !isCompleteRubricV2Match(j.match, j)).length
+    const incompleteRubricCount = activeFresh.filter(j => goalMatchedIds.has(j.id) && j.match?.zone === 'rubric_v2' && !isCompleteRubricV2Match(j.match, j)).length
     const stage0ExcludedIds = new Set(
       activeFresh
         .filter(j => !isCompleteLlmZone(j) && j.match?.zone !== 'rubric_v2' && isStage0HardExcluded(j, patrolProfile, feedbackMap).excluded)
         .map(j => j.id),
     )
-    const eligiblePendingFresh = activeFresh.filter(j => !stage0ExcludedIds.has(j.id))
+    const eligiblePendingFresh = activeFresh.filter(j => goalMatchedIds.has(j.id) && !stage0ExcludedIds.has(j.id))
     const rubricV2Count = activeFresh.filter(j => j.match?.zone === 'rubric_v2').length
     const legacyCount = legacyFresh.length
     const unreviewedCount = eligiblePendingFresh.filter(j => j.match?.zone === 'pending_local').length
@@ -279,6 +296,7 @@ export function createHostTriageController(deps) {
     const preRouteControl = getControl()
     const profile = buildPatrolSearchProfile({
       resumeText: primaryResumeText,
+      intent: preRouteControl.intent ?? preRouteControl.config.intent ?? null,
       goal: preRouteControl.config.goal,
       searchTerms: preRouteControl.config.searchTerms,
       targetCities: preRouteControl.config.targetCities,
@@ -306,9 +324,17 @@ export function createHostTriageController(deps) {
       : requestedLimit
     const effectiveRecheck = Boolean(normalizedId || recheck)
     const allowStage0Override = Boolean(normalizedId)
+    const resolvedPreviewScope = filterScope || (normalizedId ? 'single' : (targetIdSet ? 'filtered' : 'default'))
+    const previewLocationGoalKey = resolvedPreviewScope === 'default'
+      ? locationGoalSignature(control.intent ?? control.config.intent ?? null, control.config)
+      : ''
     const opportunitiesInput = targetIdSet
       ? control.opportunities.filter(o => o && targetIdSet.has(o.id))
-      : control.opportunities
+      : selectGoalLocationJobs(control.opportunities, {
+        intent: control.intent ?? control.config.intent ?? null,
+        config: control.config,
+        locale: loc,
+      }).jobs
     if (targetIdSet && opportunitiesInput.length === 0) {
       return {
         count: 0,
@@ -430,7 +456,8 @@ export function createHostTriageController(deps) {
         force: true,
         recheck: effectiveRecheck,
         upgradeLegacy: Boolean(upgradeLegacy),
-        filterScope: filterScope || (normalizedId ? 'single' : 'default'),
+        filterScope: resolvedPreviewScope,
+        ...(previewLocationGoalKey ? { locationGoalKey: previewLocationGoalKey } : {}),
         estimated: {
           inputTokens: tokenEst.estimatedInputTokens ?? 0,
           minOutputTokens: tokenEst.minOutputTokens ?? 0,
@@ -455,7 +482,7 @@ export function createHostTriageController(deps) {
       degradedCount: tokenEst.degradedCount ?? 0,
       fullJdCount: tokenEst.fullJdCount,
       excerptedJdCount: tokenEst.excerptedJdCount,
-      filterScope: filterScope || (normalizedId ? 'single' : 'default'),
+      filterScope: resolvedPreviewScope,
       model: fastRoute,
       basisResume: evalBasis.kind === 'resume' ? evalBasis : null,
       confirmToken,
@@ -524,6 +551,7 @@ export function createHostTriageController(deps) {
         const preRouteControl = getControl()
         const profile = buildPatrolSearchProfile({
           resumeText: primaryResumeText,
+          intent: preRouteControl.intent ?? preRouteControl.config.intent ?? null,
           goal: preRouteControl.config.goal,
           searchTerms: preRouteControl.config.searchTerms,
           targetCities: preRouteControl.config.targetCities,
@@ -555,9 +583,22 @@ export function createHostTriageController(deps) {
           && (fastRoute !== disclosedConfirmation.modelRoute || fastKind !== disclosedConfirmation.modelKind)) {
           return { skipped: true, requiresConfirmation: true, staleConfirmation: true, triagedCount: 0, llmScoredCount: 0 }
         }
-        let opportunitiesInput = targetIdSet
+        if (disclosedConfirmation?.filterScope === 'default'
+          && disclosedConfirmation.locationGoalKey
+          && locationGoalSignature(control.intent ?? control.config.intent ?? null, control.config) !== disclosedConfirmation.locationGoalKey) {
+          return { skipped: true, requiresConfirmation: true, staleConfirmation: true, triagedCount: 0, llmScoredCount: 0 }
+        }
+        const applyDefaultLocationGoal = !targetIdSet || disclosedConfirmation?.filterScope === 'default'
+        const rawPool = targetIdSet
           ? control.opportunities.filter(o => o && targetIdSet.has(o.id))
           : control.opportunities
+        let opportunitiesInput = applyDefaultLocationGoal
+          ? selectGoalLocationJobs(rawPool, {
+            intent: control.intent ?? control.config.intent ?? null,
+            config: control.config,
+            locale: loc,
+          }).jobs
+          : rawPool
         if (disclosedConfirmation) {
           const disclosedFps = disclosedConfirmation.jobFingerprints || {}
           opportunitiesInput = opportunitiesInput.filter(job =>

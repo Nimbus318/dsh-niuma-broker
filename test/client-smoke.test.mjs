@@ -407,6 +407,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       import { apply } from ${JSON.stringify(join(ROOT, 'client', 'index.jsx'))};
       import { Evidence, LibrarySheet } from ${JSON.stringify(join(ROOT, 'client', 'ResumeLibrary.jsx'))};
       import Jobs from ${JSON.stringify(join(ROOT, 'client', 'JobsView.jsx'))};
+      import GoalEditorPanel from ${JSON.stringify(join(ROOT, 'client', 'GoalEditorPanel.jsx'))};
       import { JobCard } from ${JSON.stringify(join(ROOT, 'client', 'JobCard.jsx'))};
       import JobNotesSection from ${JSON.stringify(join(ROOT, 'client', 'JobNotesSection.jsx'))};
       import JobsSpotlightDeck from ${JSON.stringify(join(ROOT, 'client', 'JobsSpotlightDeck.jsx'))};
@@ -415,7 +416,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       import LocalTemplatePaper from ${JSON.stringify(join(ROOT, 'client', 'LocalTemplatePaper.jsx'))};
       import { I18nProvider } from ${JSON.stringify(join(ROOT, 'client', 'i18n.jsx'))};
       import * as ReactShim from 'react';
-      export { apply, Evidence, LibrarySheet, Jobs, JobCard, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, LocalTemplatePaper, I18nProvider, ReactShim };
+      export { apply, Evidence, LibrarySheet, Jobs, GoalEditorPanel, JobCard, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, LocalTemplatePaper, I18nProvider, ReactShim };
     `
 
     await esbuild({
@@ -460,7 +461,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     setGlobal('sessionStorage', { getItem: () => null, setItem() {}, removeItem() {} })
     setGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} })
 
-    const { apply, Evidence, LibrarySheet, Jobs, JobCard, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, LocalTemplatePaper, I18nProvider, ReactShim } = await import(tempOut)
+    const { apply, Evidence, LibrarySheet, Jobs, GoalEditorPanel, JobCard, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, LocalTemplatePaper, I18nProvider, ReactShim } = await import(tempOut)
 
     const renderTree = (el, keyPath = '0') => {
       if (!el || typeof el !== 'object') return el
@@ -706,10 +707,120 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     const evalButton = findAll(evalTree, n => n.type === 'Button' && String(n.props?.className || '').includes('ca-triage-btn'))[0]
     await evalButton.props.onClick()
     assert.equal(previewCalls[0]?.action, 'triage-preview')
-    assert.equal(previewCalls[0]?.payload?.filterScope, 'filtered')
-    assert.ok(previewCalls[0]?.payload?.targetJobIds.includes('j-sh-new'))
-    assert.ok(!previewCalls[0]?.payload?.targetJobIds.includes('j-bj-saved'), 'Saved off-goal role does not consume an evaluation slot')
-    assert.ok(!previewCalls[0]?.payload?.targetJobIds.includes('j-bj-hz-new'))
+    assert.equal(previewCalls[0]?.payload?.filterScope, 'default', 'Saved city goal uses server default scope rather than permanent narrowed filter mode')
+    assert.equal(previewCalls[0]?.payload?.targetJobIds, undefined)
+
+    // Narrowing with an active search query still submits filtered goal-matched IDs (skipping saved off-goal roles)
+    const searchInput = findAll(evalTree, n => n.type === 'input' && String(n.props?.className || '').includes('ca-jobs-search'))[0]
+    searchInput.props.onChange({ target: { value: '产品经理' } })
+    const filteredEvalTree = renderJobs(false, goalAct)
+    const filteredEvalButton = findAll(filteredEvalTree, n => n.type === 'Button' && String(n.props?.className || '').includes('ca-triage-btn'))[0]
+    await filteredEvalButton.props.onClick()
+    assert.equal(previewCalls[1]?.action, 'triage-preview')
+    assert.equal(previewCalls[1]?.payload?.filterScope, 'filtered')
+    assert.ok(previewCalls[1]?.payload?.targetJobIds.includes('j-sh-new'))
+    assert.ok(!previewCalls[1]?.payload?.targetJobIds.includes('j-bj-saved'), 'Saved off-goal role does not consume an evaluation slot')
+    assert.ok(!previewCalls[1]?.payload?.targetJobIds.includes('j-bj-hz-new'))
+
+    // Location-goal empty states in both All and Spotlight explain the city constraint and offer Edit Career Goal
+    ReactShim.__reset()
+    const locEmptyState = {
+      ...jobsState,
+      intent: { roleSummary: '产品经理', includeCities: ['上海'], excludeCities: ['北京'], remotePolicy: 'excluded' },
+      opportunities: [
+        { id: 'j-only-bj', company: 'TestCo', title: '北京产品经理', location: '北京', stage: 'discovered', match: { zone: 'pending_local' } },
+      ],
+      triageSummary: { evaluatedCount: 0, rubricV2Count: 0, legacyCount: 0, unreviewedCount: 0, eligibleCount: 0 },
+    }
+    const renderLocEmpty = () => renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: Jobs,
+          props: { state: locEmptyState, act: noopAct, busy: '', onOpenJob: () => {}, onClearFocus: () => {}, onResume: () => {}, onSources: () => {} },
+        },
+      },
+    })
+    const emptyAllTree = renderLocEmpty()
+    const emptyAllJson = JSON.stringify(emptyAllTree)
+    assert.match(emptyAllJson, /当前地点目标下暂无岗位|No roles match your location goal/)
+    assert.match(emptyAllJson, /修改求职目标|Edit career goal/)
+    const emptyModeTab = findAll(emptyAllTree, n => n.type === 'SegmentedControl' && n.props?.id === 'jobs-view-mode')[0]
+    emptyModeTab.props.onChange('spotlight')
+    const locEmptySpotJson = JSON.stringify(renderLocEmpty())
+    assert.match(locEmptySpotJson, /当前地点目标下暂无岗位|No roles match your location goal/)
+    assert.match(locEmptySpotJson, /修改求职目标|Edit career goal/)
+    assert.doesNotMatch(locEmptySpotJson, /AI 评估高潜候选|Evaluate top candidates/)
+
+    // Regression: GoalEditorPanel switching remote-only -> remote-excluded works even when role text is empty and keeps remote controls visible
+    ReactShim.__reset()
+    const goalPatches = []
+    const editorAct = async (action, payload) => {
+      goalPatches.push({ action, payload })
+      return { ok: true }
+    }
+    editorAct.background = editorAct
+    const renderEditor = (props = {}) => renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: GoalEditorPanel,
+          props: {
+            config: { goal: '', targetCities: ['远程'], searchTerms: [] },
+            intent: { roleSummary: '', searchTerms: [], includeCities: [], excludeCities: [], remotePolicy: 'only' },
+            patrolProfile: {},
+            act: editorAct,
+            busy: '',
+            ...props,
+          },
+        },
+      },
+    })
+    const editorTree0 = renderEditor()
+    const excludeRemoteBtn = findAll(editorTree0, n => n.type === 'button' && /不看远程|No remote|Exclude remote/i.test(JSON.stringify(n)))[0]
+    assert.ok(excludeRemoteBtn, 'GoalEditorPanel must keep remote controls visible when reopened with remote-only and empty role text')
+    excludeRemoteBtn.props.onClick()
+    const editorTree1 = renderEditor()
+    const formEl = findAll(editorTree1, n => n.type === 'form')[0]
+    await formEl.props.onSubmit({ preventDefault() {} })
+    assert.equal(goalPatches[0]?.action, 'configure')
+    assert.deepEqual(goalPatches[0]?.payload?.config?.targetCities, [])
+    assert.equal(goalPatches[0]?.payload?.config?.intent?.remotePolicy, 'excluded')
+    assert.deepEqual(goalPatches[0]?.payload?.config?.intent?.includeCities, [])
+
+    // Regression: GoalEditorPanel preserves non-canonical remote aliases such as 居家办公 via shared isRemoteAlias
+    ReactShim.__reset()
+    const aliasTree = renderEditor({
+      config: { goal: 'Go 后端', targetCities: ['居家办公'], searchTerms: ['Go'] },
+      intent: { roleSummary: 'Go 后端', searchTerms: ['Go'], includeCities: ['居家办公'], excludeCities: [], remotePolicy: 'unset' },
+    })
+    const aliasForm = findAll(aliasTree, n => n.type === 'form')[0]
+    await aliasForm.props.onSubmit({ preventDefault() {} })
+    assert.equal(goalPatches[1]?.payload?.config?.intent?.remotePolicy, 'allowed')
+    assert.deepEqual(goalPatches[1]?.payload?.config?.intent?.includeCities, [])
+
+    // Regression: typing "remote" into city input then explicitly clicking "No remote" preserves "excluded" on save
+    ReactShim.__reset()
+    const overrideTree0 = renderEditor({
+      config: { goal: 'Go 后端', targetCities: [], searchTerms: ['Go'] },
+      intent: { roleSummary: 'Go 后端', searchTerms: ['Go'], includeCities: [], excludeCities: [], remotePolicy: 'unset' },
+    })
+    const cityInputEl = findAll(overrideTree0, n => n.type === 'input' && n.props?.className === 'ca-goal-term-input')[0]
+    cityInputEl.props.onChange({ target: { value: 'remote' } })
+    const overrideTree1 = renderEditor({
+      config: { goal: 'Go 后端', targetCities: [], searchTerms: ['Go'] },
+      intent: { roleSummary: 'Go 后端', searchTerms: ['Go'], includeCities: [], excludeCities: [], remotePolicy: 'unset' },
+    })
+    const noRemoteBtn = findAll(overrideTree1, n => n.type === 'button' && /不看远程|No remote|Exclude remote/i.test(JSON.stringify(n)))[0]
+    noRemoteBtn.props.onClick()
+    const overrideTree2 = renderEditor({
+      config: { goal: 'Go 后端', targetCities: [], searchTerms: ['Go'] },
+      intent: { roleSummary: 'Go 后端', searchTerms: ['Go'], includeCities: [], excludeCities: [], remotePolicy: 'unset' },
+    })
+    const overrideForm = findAll(overrideTree2, n => n.type === 'form')[0]
+    await overrideForm.props.onSubmit({ preventDefault() {} })
+    assert.equal(goalPatches[2]?.payload?.config?.intent?.remotePolicy, 'excluded')
+    assert.deepEqual(goalPatches[2]?.payload?.config?.intent?.includeCities, [])
 
     // Regression: in compact sidebar mode, WatchTransparencyBar still collapses/expands when a company filter is active
     ReactShim.__reset()
