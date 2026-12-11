@@ -1,5 +1,5 @@
 import React from 'react'
-import { DEFAULT_TRIAGE_BATCH_LIMIT, matchesJobFilter, reconcileJobSources, resolveDefaultHiringScope, selectGoalLocationJobs, TRIAGE_PROGRESS_CELLS } from '../src/job-view-scope.mjs'
+import { DEFAULT_TRIAGE_BATCH_LIMIT, matchesJobFilter, reconcileJobSources, resolveDefaultHiringScope, selectActiveJobOpportunities, selectFilteredTriageJobs, selectGoalLocationJobs, TRIAGE_PROGRESS_CELLS } from '../src/job-view-scope.mjs'
 import { SAVED_STAGE_SET, exposureBucketOf, isSpotlightEligibleJob, localDayKey, recordBatchSkipExposure, selectSpotlightBatch } from '../src/jobs-deck.mjs'
 import { stripCityTokensFromRoleGoal } from '../src/search-intent.mjs'
 import { buildBoardsTogglePatch, formatBoardScanToast } from '../src/automation-toggles.mjs'
@@ -768,18 +768,9 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     [aiFilter],
   )
   const activeOpportunities = React.useMemo(
-    () => opportunities.filter(item => {
-      if (item.feedback?.status === 'dismissed') return false
-      if (goalMatchedIds.has(item.id)) return true
-      // Explicitly saved, manually added, or progressed roles remain accessible after a goal change.
-      return item.feedback?.status === 'pinned'
-        || item.provider === 'manual'
-        || Number(item.receiptCount || 0) > 0
-        || list(item.receipts).length > 0
-        || list(item.interviewNotes).length > 0
-        || !SAVED_STAGE_SET.has(item.stage ?? item.status ?? 'discovered')
-    }),
-    [opportunities, goalMatchedIds],
+    // Market Insights passes explicit IDs; include those roles before the ID filter narrows the list.
+    () => selectActiveJobOpportunities(opportunities, { goalMatchedIds, aiOrderMap }),
+    [opportunities, goalMatchedIds, aiOrderMap],
   )
   const pinnedOpportunities = React.useMemo(
     () => opportunities.filter(item => item.feedback?.status === 'pinned'),
@@ -950,8 +941,8 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const isFilteredMissingJd = j => j?.match?.zone === 'missing_jd'
     || (j?.match?.mode !== 'llm' && (j?.match?.missingJd || j?.match?.uncertaintyCode === 'missing_jd'))
   const eligibleFiltered = isNarrowed
-    // A saved off-goal role may stay visible, but must not consume a goal-filtered evaluation slot.
-    ? filtered.filter(j => goalMatchedIds.has(j.id) && !j.closedAt && j.feedback?.status !== 'dismissed' && !isCompleteRubricCard(j))
+    // Pinned tab is an explicit user selection; other views still evaluate only goal-matched roles.
+    ? selectFilteredTriageJobs(filtered, { goalMatchedIds, viewMode, isCompleteRubricCard })
     : []
   const filteredPendingIds = isNarrowed
     ? [

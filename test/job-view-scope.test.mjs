@@ -10,6 +10,8 @@ import {
   planJobSources,
   reconcileJobSources,
   resolveDefaultHiringScope,
+  selectActiveJobOpportunities,
+  selectFilteredTriageJobs,
   selectGoalLocationJobs,
 } from '../src/job-view-scope.mjs';
 import { proposeIntake } from '../src/intake.mjs';
@@ -40,6 +42,39 @@ test('Jobs location scope excludes unwanted cities and retains a valid option in
   assert.deepEqual(
     selectGoalLocationJobs(pool, { intent: { excludeCities: ['北京'] } }).jobs.map(job => job.id),
     ['sh', 'sz', 'hz', 'bj-hz', 'sh-bj', 'remote', 'unknown'],
+  );
+});
+
+test('explicit Market Insights IDs keep off-target discovery roles visible without restoring unrelated roles', () => {
+  // The insight drill-down must recover its requested role after the saved city goal filters discovery.
+  const pool = [
+    { id: 'target', location: '上海', stage: 'discovered' },
+    { id: 'insight', location: '北京', stage: 'discovered' },
+    { id: 'other', location: '深圳', stage: 'discovered', jobNote: 'Investigate later' },
+    { id: 'dismissed', location: '北京', stage: 'discovered', feedback: { status: 'dismissed' } },
+  ];
+  const goalMatchedIds = new Set(selectGoalLocationJobs(pool, { intent: { includeCities: ['上海'], excludeCities: ['北京', '深圳'] } }).jobs.map(job => job.id));
+  assert.deepEqual(selectActiveJobOpportunities(pool, { goalMatchedIds }).map(job => job.id), ['target']);
+  assert.deepEqual(
+    selectActiveJobOpportunities(pool, { goalMatchedIds, aiOrderMap: new Map([['insight', 0], ['dismissed', 1]]) }).map(job => job.id),
+    ['target', 'insight'],
+  );
+});
+
+test('Pinned tab batch evaluation includes saved off-target roles while All remains city scoped', () => {
+  // Evaluation still excludes completed, closed, and dismissed cards within the selected tab.
+  const pool = [
+    { id: 'target', location: '上海' },
+    { id: 'saved-off-target', location: '北京', feedback: { status: 'pinned' } },
+    { id: 'saved-complete', location: '北京', feedback: { status: 'pinned' }, complete: true },
+    { id: 'saved-closed', location: '北京', feedback: { status: 'pinned' }, closedAt: '2026-12-01' },
+    { id: 'dismissed', location: '北京', feedback: { status: 'dismissed' } },
+  ];
+  const options = { goalMatchedIds: new Set(['target']), isCompleteRubricCard: job => job.complete === true };
+  assert.deepEqual(selectFilteredTriageJobs(pool, { ...options, viewMode: 'all' }).map(job => job.id), ['target']);
+  assert.deepEqual(
+    selectFilteredTriageJobs(pool.filter(job => job.feedback?.status === 'pinned'), { ...options, viewMode: 'pinned' }).map(job => job.id),
+    ['saved-off-target'],
   );
 });
 

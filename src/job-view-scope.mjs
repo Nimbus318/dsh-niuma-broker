@@ -1,6 +1,7 @@
 import { companyBoardChannels, companyHiringBoards, findCompanyBoard, hiringScopesFromText, namedCompanyRequests } from './company-boards.mjs';
 import { classifyLocationFit } from './job-location-fit.mjs';
 import { normalizeSearchIntent } from './search-intent.mjs';
+import { SAVED_STAGE_SET } from './jobs-deck.mjs';
 
 const keyOf = board => board.provider + ':' + board.slug.toLowerCase();
 
@@ -19,6 +20,27 @@ export function selectGoalLocationJobs(jobs = [], { intent = null, config = {}, 
     hasLocationFilter,
     jobs: jobs.filter(job => classifyLocationFit(job, { intent: normalizedIntent, locale }).status === 'matched'),
   };
+}
+
+/** Keep explicit insight drill-downs and saved history visible after city targeting. */
+export function selectActiveJobOpportunities(jobs = [], { goalMatchedIds = new Set(), aiOrderMap = null } = {}) {
+  return jobs.filter(item => {
+    if (item.feedback?.status === 'dismissed') return false;
+    if (goalMatchedIds.has(item.id) || aiOrderMap?.has(item.id)) return true;
+    // A note alone does not preserve an off-target discovery role.
+    return item.feedback?.status === 'pinned'
+      || item.provider === 'manual'
+      || Number(item.receiptCount || 0) > 0
+      || (Array.isArray(item.receipts) && item.receipts.length > 0)
+      || (Array.isArray(item.interviewNotes) && item.interviewNotes.length > 0)
+      || !SAVED_STAGE_SET.has(item.stage ?? item.status ?? 'discovered');
+  });
+}
+
+/** Pinned tab evaluation follows the user's explicit saved-role scope, including off-target cities. */
+export function selectFilteredTriageJobs(jobs = [], { goalMatchedIds = new Set(), viewMode = 'all', isCompleteRubricCard = () => false } = {}) {
+  return jobs.filter(job => (viewMode === 'pinned' || goalMatchedIds.has(job.id))
+    && !job.closedAt && job.feedback?.status !== 'dismissed' && !isCompleteRubricCard(job));
 }
 
 export function normalizeHiringScope(value) {
