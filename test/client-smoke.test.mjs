@@ -488,39 +488,48 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       return out
     }
 
-    // Remote policy stays a single-selection, single-tab-stop group across mouse and keyboard input.
-    ReactShim.__reset()
-    const renderRemote = () => {
+    // Both goal radio groups keep selection and keyboard focus independent.
+    const renderGoal = () => {
       const tree = renderTree({ type: I18nProvider, props: { children: {
         type: GoalEditorPanel,
         props: { config: { goal: 'Product Manager' }, intent: { remotePolicy: 'allowed' }, act: async () => ({ ok: true }) },
       } } })
-      return findAll(tree, n => String(n.props?.className || '').includes('ca-goal-remote-pills'))[0]
+      return findAll(tree, n => n.props?.role === 'radiogroup')
     }
-    const remoteRadios = group => findAll(group, n => n.props?.role === 'radio')
-    const assertRemote = value => {
-      const radios = remoteRadios(renderRemote())
-      assert.equal(radios.length, 4)
-      assert.deepEqual(radios.filter(n => n.props['aria-checked']).map(n => n.props.value), [value])
-      assert.deepEqual(radios.filter(n => n.props.tabIndex === 0).map(n => n.props.value), [value])
-      return radios
+    const radiosIn = group => findAll(group, n => n.props?.role === 'radio')
+    for (const { index, values, initial } of [
+      { index: 0, values: ['experienced', 'campus'], initial: 'experienced' },
+      { index: 1, values: ['unset', 'allowed', 'only', 'excluded'], initial: 'allowed' },
+    ]) {
+      ReactShim.__reset()
+      const renderGroup = () => renderGoal()[index]
+      const otherInitial = index === 0 ? 'allowed' : 'experienced'
+      const assertSelection = value => {
+        const groups = renderGoal()
+        const radios = radiosIn(groups[index])
+        assert.deepEqual(radios.map(n => n.props.value), values)
+        assert.deepEqual(radios.filter(n => n.props['aria-checked']).map(n => n.props.value), [value])
+        assert.deepEqual(radios.filter(n => n.props.tabIndex === 0).map(n => n.props.value), [value])
+        assert.deepEqual(radiosIn(groups[1 - index]).filter(n => n.props['aria-checked']).map(n => n.props.value), [otherInitial])
+      }
+      assertSelection(initial)
+      for (const value of values) {
+        radiosIn(renderGroup()).find(n => n.props.value === value).props.onClick()
+        assertSelection(value)
+      }
+      const first = values[0], last = values.at(-1)
+      for (const [key, expected] of [['ArrowRight', first], ['ArrowLeft', last], ['Home', first], ['End', last], ['ArrowDown', first], ['ArrowUp', last]]) {
+        const group = renderGroup()
+        let focused, prevented = false
+        group.props.onKeyDown({ key, preventDefault() { prevented = true }, currentTarget: {
+          querySelectorAll: () => radiosIn(group).map(n => ({ value: n.props.value, focus() { focused = n.props.value } })),
+        } })
+        assert.ok(prevented)
+        assert.equal(focused, expected)
+        assertSelection(expected)
+      }
+      renderGroup().props.onKeyDown({ key: 'Tab', preventDefault() { assert.fail('Tab must leave the radio group') } })
     }
-    assertRemote('allowed')
-    for (const value of ['unset', 'allowed', 'only', 'excluded']) {
-      remoteRadios(renderRemote()).find(n => n.props.value === value).props.onClick()
-      assertRemote(value)
-    }
-    for (const [key, expected] of [['ArrowRight', 'unset'], ['ArrowLeft', 'excluded'], ['Home', 'unset'], ['End', 'excluded'], ['ArrowDown', 'unset'], ['ArrowUp', 'excluded']]) {
-      const group = renderRemote()
-      let focused, prevented = false
-      group.props.onKeyDown({ key, preventDefault() { prevented = true }, currentTarget: {
-        querySelectorAll: () => remoteRadios(group).map(n => ({ value: n.props.value, focus() { focused = n.props.value } })),
-      } })
-      assert.ok(prevented)
-      assert.equal(focused, expected)
-      assertRemote(expected)
-    }
-    renderRemote().props.onKeyDown({ key: 'Tab', preventDefault() { assert.fail('Tab must leave the radio group') } })
     ReactShim.__reset()
 
     // 1. Mount main slot and sidebar icon via apply(ctx)
