@@ -1,3 +1,4 @@
+import { normalizeJobCategories } from './job-categories.mjs'
 import { PLACE_RULES, resolveCityTokenToId } from './location-normalize.mjs'
 
 export const REMOTE_CITY_ALIASES = new Set(['远程', 'remote', '居家办公'])
@@ -101,6 +102,7 @@ export function emptySearchIntent() {
   return {
     version: 1,
     roleSummary: '',
+    jobCategories: [],
     searchTerms: [],
     includeCities: [],
     excludeCities: [],
@@ -207,6 +209,7 @@ export function migrateLegacyGoalToIntent({
   goal = '',
   searchTerms = [],
   targetCities = [],
+  jobCategories = [],
 } = {}) {
   const cleanGoal = String(goal || '').trim().slice(0, 2000)
   const explicitCities = normalizeCitySet(targetCities)
@@ -232,6 +235,7 @@ export function migrateLegacyGoalToIntent({
   return {
     version: 1,
     roleSummary: cleanRoleSummary,
+    jobCategories: normalizeJobCategories(jobCategories),
     searchTerms: normalizeSearchTerms(searchTerms),
     includeCities,
     excludeCities: [],
@@ -272,6 +276,7 @@ export function normalizeSearchIntent(raw, fallbackConfig = {}) {
   return {
     ...base,
     roleSummary,
+    jobCategories: normalizeJobCategories(raw.jobCategories ?? fallbackConfig.jobCategories),
     searchTerms: normalizeSearchTerms(raw.searchTerms),
     includeCities,
     excludeCities,
@@ -300,6 +305,7 @@ export function applyIntentPatch(currentIntent, patch = {}) {
 
   if (hasExplicitIntentPatch) {
     const p = patch.intent
+    if ('jobCategories' in p) next.jobCategories = normalizeJobCategories(p.jobCategories, { strict: true })
     if ('roleSummary' in p) next.roleSummary = String(p.roleSummary || '').trim().slice(0, 2000)
     if ('searchTerms' in p) next.searchTerms = normalizeSearchTerms(p.searchTerms)
     let explicitIncludeHadRemote = false
@@ -324,6 +330,10 @@ export function applyIntentPatch(currentIntent, patch = {}) {
       next.migrationPendingReview = false
       next.migrationNotes = []
     }
+  }
+
+  if ('jobCategories' in patch && !(hasExplicitIntentPatch && 'jobCategories' in patch.intent)) {
+    next.jobCategories = normalizeJobCategories(patch.jobCategories, { strict: true })
   }
 
   if ('goal' in patch) {

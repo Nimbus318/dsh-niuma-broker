@@ -74,6 +74,7 @@ export function createHostAiActions(deps) {
     const patrolProfile = buildPatrolSearchProfile({
       resumeText,
       intent: control.intent ?? control.config.intent ?? null,
+      jobCategories: control.config.jobCategories,
       goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
       evidence: core.evidence,
       feedback: control.jobFeedback ?? {},
@@ -144,6 +145,7 @@ export function createHostAiActions(deps) {
           resumeText,
           evidence: shareableEvidence,
           intent: control.intent ?? control.config.intent ?? null,
+          jobCategories: control.config.jobCategories,
           goal: control.config.goal,
           searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
           history: control.marketHistory ?? [],
@@ -204,6 +206,7 @@ export function createHostAiActions(deps) {
         const llmConfig = llmCallConfig(control.config, resolvedModel)
         const input = buildMarketInsightInput({
           analysis,
+          jobCategories: control.config.jobCategories,
           goal: control.config.goal,
           searchTerms: control.config.searchTerms,
           resumeText,
@@ -292,6 +295,7 @@ export function createHostAiActions(deps) {
           resumeText,
           evidence: grantedOtherEvidence,
           intent: control.intent ?? control.config.intent ?? null,
+          jobCategories: control.config.jobCategories,
           goal: control.config.goal,
           searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
           history: control.marketHistory ?? [],

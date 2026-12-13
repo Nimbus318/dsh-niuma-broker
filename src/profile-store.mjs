@@ -395,6 +395,7 @@ export class ProfileStore {
     const intent = normalizeSearchIntent(parsed.intent, config)
     config.targetCities = intentTargetCitiesForConfig(intent)
     config.searchTerms = [...intent.searchTerms]
+    config.jobCategories = [...intent.jobCategories]
     return sanitizeOptionalFields({
       ...parsed,
       career,
@@ -507,6 +508,7 @@ export class ProfileStore {
     const normConfig = { ...structuredClone(this.defaultConfig), ...(config || {}) }
     normConfig.targetCities = intentTargetCitiesForConfig(normIntent)
     normConfig.searchTerms = [...normIntent.searchTerms]
+    normConfig.jobCategories = [...normIntent.jobCategories]
 
     const rootObj = sanitizeOptionalFields({
       ...rest,

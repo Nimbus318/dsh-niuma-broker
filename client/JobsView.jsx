@@ -1,5 +1,6 @@
+import { classifyJobCategoryFit, jobCategoryLabels } from '../src/job-categories.mjs'
 import React from 'react'
-import { DEFAULT_TRIAGE_BATCH_LIMIT, matchesJobFilter, reconcileJobSources, resolveDefaultHiringScope, selectActiveJobOpportunities, selectFilteredTriageJobs, selectGoalLocationJobs, TRIAGE_PROGRESS_CELLS } from '../src/job-view-scope.mjs'
+import { DEFAULT_TRIAGE_BATCH_LIMIT, matchesJobFilter, reconcileJobSources, resolveDefaultHiringScope, selectActiveJobOpportunities, selectFilteredTriageJobs, selectGoalCategoryJobs, selectGoalLocationJobs, TRIAGE_PROGRESS_CELLS } from '../src/job-view-scope.mjs'
 import { SAVED_STAGE_SET, exposureBucketOf, isSpotlightEligibleJob, localDayKey, recordBatchSkipExposure, selectSpotlightBatch } from '../src/jobs-deck.mjs'
 import { stripCityTokensFromRoleGoal } from '../src/search-intent.mjs'
 import { buildBoardsTogglePatch, formatBoardScanToast } from '../src/automation-toggles.mjs'
@@ -487,6 +488,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     const prompt = buildCuaCollectPrompt({
       locale,
       goal: config.goal || '',
+      jobCategories: config.jobCategories,
       searchTerms: list(config.searchTerms),
       hiringScope: config.hiringScope || '',
       careerLevel: config.careerLevel || '',
@@ -497,7 +499,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     if (ok) {
       act.notify?.(opts.mode === 'current-page' ? t('jobs.collectCurrentToast') : t('jobs.collectViaDshToast'))
     }
-  }, [onStartSession, locale, config.goal, config.searchTerms, config.hiringScope, config.careerLevel, act, t])
+  }, [onStartSession, locale, config.goal, config.jobCategories, config.searchTerms, config.hiringScope, config.careerLevel, act, t])
   const toggleCollectPanel = React.useCallback(() => {
     setCollectOpen(v => {
       const next = !v
@@ -556,7 +558,15 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     () => selectGoalLocationJobs(opportunities, { intent: state.intent, config, locale }),
     [opportunities, state.intent, config, locale],
   )
-  const goalMatchedOpportunities = goalLocation.jobs
+  const goalCategory = React.useMemo(
+    () => selectGoalCategoryJobs(goalLocation.jobs, { intent: state.intent, config }),
+    [goalLocation.jobs, state.intent, config],
+  )
+  const goalMatchedOpportunities = goalCategory.jobs
+  const pendingCategoryIds = React.useMemo(
+    () => new Set(goalCategory.pendingJobs.map(job => job.id)),
+    [goalCategory.pendingJobs],
+  )
   const goalMatchedIds = React.useMemo(
     () => new Set(goalMatchedOpportunities.map(item => item.id)),
     [goalMatchedOpportunities],
@@ -569,6 +579,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const boards = list(config.boards)
   const userScope = resolveDefaultHiringScope(config)
   const trackTag = hiringScopeLabel(userScope, t)
+  const goalCategories = jobCategoryLabels(state.intent?.jobCategories ?? config.jobCategories, locale)
   const goalTerms = list(state.intent?.searchTerms).length > 0 ? list(state.intent.searchTerms) : list(config.searchTerms)
   const extraTargetCities = state.intent && typeof state.intent === 'object'
     ? [
@@ -584,7 +595,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     ...list(state.intent?.excludeCities),
     ...(state.intent?.remotePolicy === 'excluded' ? [t('jobs.goalRemoteExcluded')] : []),
   ]
-  const hasGoal = Boolean((state.intent?.roleSummary || config.goal || '').trim() || goalTerms.length > 0 || extraTargetCities.length > 0 || excludedTargetCities.length > 0 || config.hiringScope)
+  const hasGoal = Boolean(goalCategories.length > 0 || (state.intent?.roleSummary || config.goal || '').trim() || goalTerms.length > 0 || extraTargetCities.length > 0 || excludedTargetCities.length > 0 || config.hiringScope)
   const showGoalEditor = goalEditing || (!hasGoal && !goalGuideDismissed)
   const triage = state.triageSummary ?? null
   const focusedJobId = typeof focusedJob === 'string' ? focusedJob : focusedJob?.id ?? null
@@ -601,7 +612,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
       setAutoDefaultMode(hasSpotlightCandidates ? 'spotlight' : 'all')
     }
   }, [opportunities.length, autoDefaultMode, hasSpotlightCandidates])
-  const viewMode = (viewOverride === 'spotlight' || viewOverride === 'all' || viewOverride === 'pinned')
+  const viewMode = (viewOverride === 'spotlight' || viewOverride === 'all' || viewOverride === 'pinned' || (viewOverride === 'pending' && goalCategory.hasCategoryFilter))
     ? viewOverride
     : (autoDefaultMode || (hasSpotlightCandidates ? 'spotlight' : 'all'))
 
@@ -776,8 +787,10 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   )
   const activeOpportunities = React.useMemo(
     // Market Insights passes explicit IDs; include those roles before the ID filter narrows the list.
-    () => selectActiveJobOpportunities(opportunities, { goalMatchedIds, aiOrderMap }),
-    [opportunities, goalMatchedIds, aiOrderMap],
+    () => goalCategory.hasCategoryFilter
+      ? goalMatchedOpportunities.filter(job => job.feedback?.status !== 'dismissed')
+      : selectActiveJobOpportunities(opportunities, { goalMatchedIds, aiOrderMap }),
+    [opportunities, goalMatchedIds, aiOrderMap, goalCategory.hasCategoryFilter, goalMatchedOpportunities],
   )
   const pinnedOpportunities = React.useMemo(
     () => opportunities.filter(item => item.feedback?.status === 'pinned'),
@@ -790,7 +803,9 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   // One unified list for status filtering and recommendation ordering; counts ALWAYS match filtered list.
   const inDismissedMode = viewMode === 'all' && showDismissed
   const excludePinnedInAll = viewMode === 'all' && !inDismissedMode && hidePinned && pinnedOpportunities.length > 0
-  const scopeBase = viewMode === 'pinned'
+  const scopeBase = viewMode === 'pending'
+    ? goalCategory.pendingJobs
+    : viewMode === 'pinned'
     ? pinnedOpportunities
     : inDismissedMode
       ? dismissedOpportunities
@@ -843,7 +858,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
 
   const activeStageBucket = (viewMode === 'all' && !inDismissedMode) ? PIPELINE_BUCKETS.find(b => b.id === stageFilter) : null
   const externalFilterCount = (companyFilter ? 1 : 0) + (keywordFilter ? 1 : 0) + (aiFilter ? 1 : 0)
-  const isNarrowed = viewMode === 'pinned' || (viewMode === 'all' && (
+  const isNarrowed = viewMode === 'pending' || viewMode === 'pinned' || (viewMode === 'all' && (
     inDismissedMode
     || excludePinnedInAll
     || stageFilter !== 'all'
@@ -941,6 +956,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   }, [act, config.sendToModel, t])
 
   const isCompleteRubricCard = j => {
+    if (goalCategory.hasCategoryFilter && classifyJobCategoryFit(j, state.intent?.jobCategories ?? config.jobCategories) === 'pending') return false
     const r = j?.match?.rubric
     return j?.match?.zone === 'rubric_v2' && j?.match?.mode === 'llm' && r && r.incomplete !== true
       && !(typeof r.E === 'number' && r.E >= 2 && (!Array.isArray(r.resumeEvidence) || r.resumeEvidence.length === 0))
@@ -949,7 +965,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     || (j?.match?.mode !== 'llm' && (j?.match?.missingJd || j?.match?.uncertaintyCode === 'missing_jd'))
   const eligibleFiltered = isNarrowed
     // Pinned tab is an explicit user selection; other views still evaluate only goal-matched roles.
-    ? selectFilteredTriageJobs(filtered, { goalMatchedIds, viewMode, isCompleteRubricCard })
+    ? selectFilteredTriageJobs(filtered, { goalMatchedIds: viewMode === 'pending' ? pendingCategoryIds : goalMatchedIds, viewMode, isCompleteRubricCard })
     : []
   const filteredPendingIds = isNarrowed
     ? [
@@ -1109,6 +1125,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
           </svg>
           {hasGoal ? <>
             {trackTag && <span className={`ca-goal-track-badge${userScope === 'campus' ? ' is-campus' : ''}`}>{trackTag}</span>}
+            {goalCategories.length > 0 && <span className="ca-goal-city-badge" title={goalCategories.join(' / ')}>{goalCategories.join(' · ')}</span>}
             <span className="ca-goal-anchor-text">
               {(() => {
                 const rawGoal = String(state.intent?.roleSummary || config.goal || '').trim()
@@ -1116,7 +1133,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                   ? stripCityTokensFromRoleGoal(rawGoal, { allowEmpty: true })
                   : rawGoal
                 if (displayGoal) return displayGoal
-                return goalTerms.length > 0 ? goalTerms.slice(0, 3).join(' · ') : t('jobs.goalSetPrompt')
+                return goalTerms.length > 0 ? goalTerms.slice(0, 3).join(' · ') : (goalCategories.length ? '' : t('jobs.goalSetPrompt'))
               })()}
             </span>
             {extraTargetCities.length > 0 && (
@@ -1149,6 +1166,11 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
         busy={busy}
         isFirstTime={!hasGoal && !goalEditing}
         onDone={() => setGoalEditing(false)}
+        onSaved={() => {
+          selectViewMode('all')
+          setShowDismissed(false)
+          setExtraVisible(0)
+        }}
         onDismissGuide={dismissGoalGuide}
       />
     )}
@@ -1176,7 +1198,10 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
           onChange={next => selectViewMode(next, { persist: true })}
           options={[
             { value: 'spotlight', label: t('jobs.spotlightTab') },
-            { value: 'all', label: t('jobs.allRolesTab', { count: activeOpportunities.length }) },
+            { value: 'all', label: goalCategory.hasCategoryFilter
+              ? t('jobs.categoryMatchesTab', { count: activeOpportunities.length })
+              : t('jobs.allRolesTab', { count: activeOpportunities.length }) },
+            ...(goalCategory.hasCategoryFilter ? [{ value: 'pending', label: t('jobs.categoryPendingTab', { count: goalCategory.pendingJobs.length }) }] : []),
             { value: 'pinned', label: t('jobs.scopePinned', { count: pinnedOpportunities.length }) },
           ]}
         />
@@ -1299,6 +1324,10 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
         activeStage={stageFilter}
         onSelect={setStageFilter}
       />
+    )}
+
+    {goalCategory.hasCategoryFilter && (
+      <p className="ca-jobs-category-hint">{t('jobs.categoryPendingHint')}</p>
     )}
 
     {/* 2-Column Desktop Cockpit (single-col inside DSH where native chat lives on the left) */}
@@ -1473,6 +1502,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                 (viewMode === 'all' && !inDismissedMode && (stageFilter !== 'all' || excludePinnedInAll))
                 || companyFilter || keywordFilter || aiFilter || query.trim(),
               )
+              const categoryGoalEmpty = viewMode === 'all' && !inDismissedMode && goalCategory.hasCategoryFilter && !hasRefineConstraint
               const locationGoalEmpty = viewMode === 'all' && !inDismissedMode && goalLocation.hasLocationFilter && !hasRefineConstraint
               return (
                 <div className="ca-jobs-empty">
@@ -1482,11 +1512,14 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                   <p className="ca-jobs-empty-title">
                     {opportunities.length === 0
                       ? t('jobs.emptyNoJobs')
+                      : categoryGoalEmpty ? t('jobs.emptyCategoryGoal')
                       : (locationGoalEmpty ? t('jobs.emptyLocationGoal') : t('jobs.emptyFiltered'))}
                   </p>
                   {opportunities.length > 0 && (
                     <p className="ca-jobs-empty-sub">
-                      {reasonParts.length > 0
+                      {categoryGoalEmpty
+                        ? t('jobs.emptyCategoryPending', { count: goalCategory.pendingJobs.length })
+                        : reasonParts.length > 0
                         ? t('jobs.emptyScopeReasons', { filters: reasonParts.join(' · ') })
                         : t('jobs.totalInLibrary', { count: opportunities.length })}
                     </p>
@@ -1497,6 +1530,9 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                       <Button variant="outline" size="sm" onClick={() => setCollectOpen(true)}>{t('jobs.collectJobs')}</Button>
                       <Button variant="outline" size="sm" onClick={() => setManual(true)}>{t('jobs.addJob')}</Button>
                     </> : <>
+                      {categoryGoalEmpty && goalCategory.pendingJobs.length > 0 && (
+                        <Button variant="primary" size="sm" onClick={() => selectViewMode('pending')}>{t('jobs.viewCategoryPending')}</Button>
+                      )}
                       {hasRefineConstraint && (
                         <Button variant="outline" size="sm" onClick={() => {
                           clearRefineFilters()

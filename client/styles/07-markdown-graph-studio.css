@@ -2017,3 +2017,66 @@
     display: none;
   }
 }
+
+/* Single-level job category multi-select. */
+.ca-jobs-category-hint {
+  margin: 0;
+  color: var(--ca-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ca-goal-category-row {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ca-goal-category-picker {
+  flex: 1 1 280px;
+  min-width: 0;
+  font-size: 12px;
+}
+.ca-goal-category-count {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  color: var(--ca-muted);
+}
+.ca-goal-category-picker fieldset {
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--ca-line);
+  border-radius: 8px;
+}
+.ca-goal-category-picker legend {
+  padding: 0 4px;
+  color: var(--ca-muted);
+}
+.ca-goal-category-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 4px 12px;
+}
+.ca-goal-category-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  border-radius: 6px;
+  color: var(--ca-ink);
+  cursor: pointer;
+}
+.ca-goal-category-options label:hover {
+  background: var(--ca-layer);
+}
+.ca-goal-category-options input {
+  accent-color: var(--ca-blue);
+  margin: 0;
+}
+.ca-goal-category-help {
+  margin: 8px 0 0;
+  line-height: 1.5;
+  color: var(--ca-muted);
+}

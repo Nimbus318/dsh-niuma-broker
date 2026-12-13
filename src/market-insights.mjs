@@ -1,3 +1,4 @@
+import { jobCategoryContext } from './job-categories.mjs'
 import { createHash } from 'node:crypto'
 import { uiLanguageDirective } from './i18n/prompt.mjs'
 import { CN_PROVIDERS } from './host-provenance.mjs'
@@ -2207,12 +2208,13 @@ export function computeInsightsV3({
   }
 }
 
-export function computeInsightsIntentKey({ scope = 'target', intent = null, goal = '', searchTerms = [], targetCities = [] } = {}) {
-  const norm = normalizeSearchIntent(intent, { goal, searchTerms, targetCities })
+export function computeInsightsIntentKey({ scope = 'target', intent = null, goal = '', searchTerms = [], targetCities = [], jobCategories = [] } = {}) {
+  const norm = normalizeSearchIntent(intent, { goal, searchTerms, targetCities, jobCategories })
   return createHash('sha256')
     .update(JSON.stringify({
       scope: scope === 'all' ? 'all' : 'target',
       roleSummary: String(norm.roleSummary || '').trim(),
+      ...(norm.jobCategories.length ? { jobCategories: jobCategoryContext(norm.jobCategories) } : {}),
       searchTerms: [...norm.searchTerms].map(s => String(s || '').trim()).sort(),
       includeCities: scope === 'target' ? [...norm.includeCities].sort() : [],
       excludeCities: scope === 'target' ? [...norm.excludeCities].sort() : [],
@@ -2222,8 +2224,8 @@ export function computeInsightsIntentKey({ scope = 'target', intent = null, goal
     .slice(0, 16)
 }
 
-export function computeInsightsDefinitionKey({ scope = 'target', intent = null, goal = '', searchTerms = [], targetCities = [], resumeId = '' } = {}) {
-  const intentKey = computeInsightsIntentKey({ scope, intent, goal, searchTerms, targetCities })
+export function computeInsightsDefinitionKey({ scope = 'target', intent = null, goal = '', searchTerms = [], targetCities = [], jobCategories = [], resumeId = '' } = {}) {
+  const intentKey = computeInsightsIntentKey({ scope, intent, goal, searchTerms, targetCities, jobCategories })
   return createHash('sha256')
     .update(JSON.stringify({
       v: 3,
@@ -3489,6 +3491,7 @@ export function buildMarketInsightSystem(locale = 'zh') {
 
 export function buildMarketInsightInput({
   analysis,
+  jobCategories = [],
   goal = '',
   searchTerms = [],
   resumeText = '',
@@ -3569,6 +3572,7 @@ export function buildMarketInsightInput({
   return {
     scope: analysis.scope,
     fallbackToAll: analysis.fallbackToAll,
+    ...(jobCategories.length ? { candidateJobCategories: jobCategoryContext(jobCategories) } : {}),
     goal: String(goal || '').slice(0, 240),
     searchTerms: (Array.isArray(searchTerms) ? searchTerms : []).slice(0, 16),
     stats: {

@@ -451,6 +451,7 @@ function normalizePosting(source, posting, checkedAt) {
   let location;
   let workMode = '';
   let orgUnit = '';
+  let sourceJobCategory = '';
   let jd;
   let url;
   let mihoyoSummaryOnly = false;
@@ -514,7 +515,8 @@ function normalizePosting(source, posting, checkedAt) {
       ? posting.city_list.map(c => c?.name || c?.i18n_name).filter(Boolean)
       : [posting.city_info?.name || posting.city_info?.i18n_name].filter(Boolean);
     location = [...new Set(cities)].join(' / ');
-    orgUnit = posting.job_category?.name || posting.department?.name || '';
+    sourceJobCategory = posting.job_category?.name || '';
+    orgUnit = sourceJobCategory || posting.department?.name || '';
     jd = [
       posting.description ? `岗位职责\n${plainText(posting.description, MAX_DESCRIPTION)}` : '',
       posting.requirement ? `岗位要求\n${plainText(posting.requirement, MAX_DESCRIPTION)}` : '',
@@ -661,6 +663,7 @@ function normalizePosting(source, posting, checkedAt) {
     location: plainText(location, 300, true).replace(/\s+/g, ' '),
     ...(workMode ? { workMode } : {}),
     ...(cleanOrgUnit ? { orgUnit: cleanOrgUnit } : {}),
+    ...(sourceJobCategory ? { sourceJobCategory: plainText(sourceJobCategory, 200, true) } : {}),
     jd, url,
     ...(listedSalary ? { listedSalary } : {}),
     ...(publicId ? { publicId } : {}),

@@ -1,3 +1,4 @@
+import { jobCategoryContext } from './job-categories.mjs'
 import { createHash } from 'node:crypto'
 import { PLACE_RULES, resolveCityTokenToId, PLACE_RULE_BY_ID } from './location-normalize.mjs'
 import { CITY_ALIAS_GROUPS, canonicalCityToken, containsCityToken, intentTargetCitiesForConfig, normalizeSearchIntent, stripCityTokensFromRoleGoal } from './search-intent.mjs'
@@ -1023,7 +1024,9 @@ export function resolveCachedJobMatch(cached, job, profile, locale = 'zh', { cur
       || (profile?.legacyDismissFingerprint1200 && cached.fingerprint === profile.legacyDismissFingerprint1200)
     ),
   )
-  if ((sameProfile || legacyLlmCompat) && cached?.mode === 'llm') {
+  const sameCategoryContext = !profile?.jobCategories?.length
+    || JSON.stringify(cached?.rubric?.categoryContext) === JSON.stringify(jobCategoryContext(profile.jobCategories))
+  if ((sameProfile || legacyLlmCompat) && sameCategoryContext && cached?.mode === 'llm') {
     const jobFpValid = cached.jobFingerprint ? cached.jobFingerprint === currentJobFp : true
     if (jobFpValid && isValidEvaluatedLlmMatch(cached, job)) {
       const match = localizeCachedMatch(cached, job, profile, locale)
@@ -1584,6 +1587,7 @@ export function buildPatrolSearchProfile({
   goal = '',
   searchTerms = [],
   targetCities: extraTargetCities = [],
+  jobCategories = [],
   intent = null,
   evidence = [],
   feedback = {},
@@ -1603,7 +1607,7 @@ export function buildPatrolSearchProfile({
     .join(' ')
 
   // 1. Target cities & domestic/global affinity (respecting clause-safe SearchIntent negations)
-  const normIntent = normalizeSearchIntent(intent, { goal: goalStr, searchTerms: termsArr, targetCities: extraCitiesArr })
+  const normIntent = normalizeSearchIntent(intent, { goal: goalStr, searchTerms: termsArr, targetCities: extraCitiesArr, jobCategories })
   const targetCities = extractTargetCities(goalStr, termsArr, '', extraCitiesArr, normIntent)
   const geoQuery = [normIntent.roleSummary, ...termsArr, ...targetCities].join(' ').replace(/\bU\.?S(?:\.?A)?\b/g, 'United States')
   const targetMarkets = LOCATION_MARKETS.filter(market => market.country.test(geoQuery))
@@ -1721,6 +1725,7 @@ export function buildPatrolSearchProfile({
 
   const buildProfileFingerprint = (resumeLimit, includeFeedback = false) => createHash('sha256').update(JSON.stringify({
     v: 16,
+    ...(normIntent.jobCategories.length ? { jobCategories: jobCategoryContext(normIntent.jobCategories) } : {}),
     goal: goalStr.slice(0, 500),
     terms: termsArr,
     resumeHead: resumeStr.slice(0, resumeLimit),
@@ -1739,6 +1744,7 @@ export function buildPatrolSearchProfile({
 
   return {
     fingerprint,
+    jobCategories: normIntent.jobCategories,
     ...(legacyDismissFingerprint && legacyDismissFingerprint !== fingerprint ? { legacyDismissFingerprint } : {}),
     legacyFingerprint1200,
     ...(legacyDismissFingerprint1200 && legacyDismissFingerprint1200 !== legacyFingerprint1200 ? { legacyDismissFingerprint1200 } : {}),
@@ -2101,6 +2107,7 @@ export function buildTriageSharedPayload(profile = {}, resumeText = '') {
   const roleOnlyGoal = cleanStr(stripCityTokensFromRoleGoal(profile.goal || ''), 600)
   return {
     candidateGoal: roleOnlyGoal,
+    ...(profile.jobCategories?.length ? { candidateJobCategories: jobCategoryContext(profile.jobCategories) } : {}),
     candidateKeywords: (profile.searchTerms || []).slice(0, 16),
     avoidHints: profile.avoidHints || [],
     ...(resumeSegments.numberedText ? { candidateResumeSegments: resumeSegments.numberedText } : {}),
@@ -2123,7 +2130,7 @@ export function estimateTriageBatchTokens({ jobs = [], profile = {}, resumeText 
       excerptedJdCount: 0,
     }
   }
-  const systemPrompt = buildRubricSystemPrompt(locale, uiLanguageDirective)
+  const systemPrompt = buildRubricSystemPrompt(locale, uiLanguageDirective, Boolean(profile.jobCategories?.length))
   const sharedPayload = buildTriageSharedPayload(profile, resumeText)
   const plan = planTriageBatches({
     jobs: readyJobs,
@@ -2272,7 +2279,7 @@ export async function triageBatchWithLlm({
     return [...fallbackMap.values()]
   }
 
-  const systemPrompt = buildRubricSystemPrompt(locale, uiLanguageDirective)
+  const systemPrompt = buildRubricSystemPrompt(locale, uiLanguageDirective, Boolean(profile.jobCategories?.length))
   const { resumeSegments, snapshotHash } = buildTriageResumeSnapshot(resumeText)
   const hasResume = resumeSegments.segments.length > 0
   const sharedPayload = buildTriageSharedPayload(profile, resumeText)
@@ -2555,6 +2562,7 @@ export async function triageBatchWithLlm({
         const rRank = recallRanks.has(id) ? Number(recallRanks.get(id)) : list.findIndex(j => j.id === id)
         const rubricObj = {
           version: RUBRIC_PROTOCOL_VERSION,
+          categoryContext: jobCategoryContext(profile.jobCategories),
           D: validation.D,
           E: validation.E,
           L: validation.L,

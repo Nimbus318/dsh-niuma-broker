@@ -297,6 +297,7 @@ export function createHostTriageController(deps) {
     const profile = buildPatrolSearchProfile({
       resumeText: primaryResumeText,
       intent: preRouteControl.intent ?? preRouteControl.config.intent ?? null,
+      jobCategories: preRouteControl.config.jobCategories,
       goal: preRouteControl.config.goal,
       searchTerms: preRouteControl.config.searchTerms,
       targetCities: preRouteControl.config.targetCities,
@@ -552,6 +553,7 @@ export function createHostTriageController(deps) {
         const profile = buildPatrolSearchProfile({
           resumeText: primaryResumeText,
           intent: preRouteControl.intent ?? preRouteControl.config.intent ?? null,
+          jobCategories: preRouteControl.config.jobCategories,
           goal: preRouteControl.config.goal,
           searchTerms: preRouteControl.config.searchTerms,
           targetCities: preRouteControl.config.targetCities,

@@ -41,7 +41,7 @@
 
 ### 1. First, define your target and find roles that actually fit
 
-Start by setting your target role direction, cities, and keywords, scoping folder-level privacy permissions, and subscribing to official company career boards on autopilot—then review matched openings against your real track record with AI Deep Read, actionable Red Flags with ready-to-ask interview questions, and native calendar sync:
+Start by choosing job categories (a single-level multi-select; explicit occupation names or recruiting categories filter immediately; unclear categories are listed separately) and setting your target role direction, cities, and keywords, scoping folder-level privacy permissions, and subscribing to official company career boards on autopilot—then review matched openings against your real track record with AI Deep Read, actionable Red Flags with ready-to-ask interview questions, and native calendar sync:
 
 <p align="center">
   <img src="./docs/animations/03-job-review-and-scheduling.webp" alt="Target goal setting, career board patrols, AI Deep Read, red flags breakdown, and native schedule sync" width="100%" />

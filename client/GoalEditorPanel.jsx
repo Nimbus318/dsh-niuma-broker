@@ -1,3 +1,4 @@
+import { JOB_CATEGORIES, jobCategoryLabels, normalizeJobCategories } from '../src/job-categories.mjs'
 import React from 'react'
 import { migrateBoardsToHiringScope, resolveDefaultHiringScope } from '../src/job-view-scope.mjs'
 import { addCityToList, isRemoteAlias, removeCityFromList, stripCityTokensFromRoleGoal } from '../src/search-intent.mjs'
@@ -12,7 +13,7 @@ import {
   profileRequestHeaders,
 } from './profile-storage.js'
 
-export default function GoalEditorPanel({ config, intent, patrolProfile, act, busy, isFirstTime, onDone, onDismissGuide }) {
+export default function GoalEditorPanel({ config, intent, patrolProfile, act, busy, isFirstTime, onDone, onSaved, onDismissGuide }) {
   const { t, locale } = useI18n()
   const inputRef = React.useRef(null)
   const initialScope = React.useMemo(() => resolveDefaultHiringScope(config), [config])
@@ -30,6 +31,9 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
     }
     return raw
   })
+  const initialCategoriesKey = JSON.stringify(normalizeJobCategories(intent?.jobCategories ?? config.jobCategories))
+  const [jobCategories, setJobCategories] = React.useState(() => JSON.parse(initialCategoriesKey))
+  React.useEffect(() => { setJobCategories(JSON.parse(initialCategoriesKey)) }, [initialCategoriesKey])
   const [hiringScope, setHiringScope] = React.useState(() => initialScope)
   const [syncBoards, setSyncBoards] = React.useState(true)
   const [terms, setTerms] = React.useState(() => (list(intent?.searchTerms).length > 0 ? list(intent.searchTerms) : list(config.searchTerms)))
@@ -70,13 +74,13 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
 
   const suggestAbortRef = React.useRef(null)
   const suggestReqIdRef = React.useRef(0)
-  const savedGoalRef = React.useRef((config.goal || '').trim())
+  const savedSuggestionKeyRef = React.useRef(JSON.stringify([(config.goal || '').trim(), initialCategoriesKey]))
 
   React.useEffect(() => {
-    const nextSavedGoal = (config.goal || '').trim()
+    const nextSavedKey = JSON.stringify([(config.goal || '').trim(), initialCategoriesKey])
     const incoming = list(patrolProfile?.suggestedTerms)
-    if (nextSavedGoal !== savedGoalRef.current) {
-      savedGoalRef.current = nextSavedGoal
+    if (nextSavedKey !== savedSuggestionKeyRef.current) {
+      savedSuggestionKeyRef.current = nextSavedKey
       suggestReqIdRef.current += 1
       suggestAbortRef.current?.abort()
       suggestAbortRef.current = null
@@ -84,10 +88,10 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
       setAiSuggestions(incoming)
       return
     }
-    if (goal.trim() === nextSavedGoal && incoming.length > 0 && aiSuggestions.length === 0) {
+    if (JSON.stringify([goal.trim(), JSON.stringify(jobCategories)]) === nextSavedKey && incoming.length > 0 && aiSuggestions.length === 0) {
       setAiSuggestions(incoming)
     }
-  }, [config.goal, patrolProfile?.suggestedTerms])
+  }, [config.goal, initialCategoriesKey, patrolProfile?.suggestedTerms])
 
   React.useEffect(() => () => {
     suggestReqIdRef.current += 1
@@ -106,8 +110,17 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
     }
   }
 
+  const changeCategories = next => {
+    setJobCategories(normalizeJobCategories(next))
+    suggestReqIdRef.current += 1
+    suggestAbortRef.current?.abort()
+    suggestAbortRef.current = null
+    setSuggestLoading(false)
+    setAiSuggestions([])
+  }
+
   const loadAiSuggestions = React.useCallback(async (force = false) => {
-    if (!goal.trim() && terms.length === 0) return
+    if (!goal.trim() && terms.length === 0 && jobCategories.length === 0) return
     const reqCtx = captureProfileContext()
     suggestAbortRef.current?.abort()
     const controller = new AbortController()
@@ -122,6 +135,7 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
         body: JSON.stringify({
           force,
           goal: goal.trim(),
+          jobCategories,
           searchTerms: terms,
           dismissedTerms,
           explicitInteractive: true,
@@ -142,7 +156,7 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
         setSuggestLoading(false)
       }
     }
-  }, [goal, terms, dismissedTerms, locale])
+  }, [goal, terms, jobCategories, dismissedTerms, locale])
 
   const recommended = React.useMemo(() => {
     const excluded = new Set([
@@ -230,11 +244,13 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
       const runner = typeof act?.background === 'function' ? act.background : act
       const patch = {
         goal: cleanRoleGoal,
+        jobCategories,
         hiringScope,
         searchTerms: finalTerms,
         targetCities: finalRemoteCities,
         intent: {
           roleSummary: cleanRoleGoal,
+          jobCategories,
           searchTerms: finalTerms,
           includeCities: finalCities,
           excludeCities: finalExcludeCities,
@@ -251,6 +267,7 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
         setTermInput('')
         setCityInput('')
         setExcludeCityInput('')
+        onSaved?.()
         onDone?.()
       }
     } finally {
@@ -263,7 +280,8 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
   const excludeChanged = JSON.stringify(excludeCities) !== JSON.stringify(list(intent?.excludeCities))
   const remoteChanged = remotePolicy !== (intent?.remotePolicy || 'unset')
   const canSave = Boolean(
-    goal.trim() || terms.length > 0 || termInput.trim() || targetCities.length > 0
+    jobCategories.length > 0 || JSON.stringify(jobCategories) !== initialCategoriesKey
+    || goal.trim() || terms.length > 0 || termInput.trim() || targetCities.length > 0
     || cityInput.trim() || excludeCities.length > 0 || excludeCityInput.trim()
     || citiesChanged || excludeChanged || remoteChanged || scopeChanged,
   )
@@ -308,6 +326,39 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
         </div>
       </div>
 
+      <div className="ca-goal-category-row">
+        <span className="ca-goal-terms-label">{t('jobs.categoriesLabel')}</span>
+        <div className="ca-goal-category-picker">
+          <div className="ca-goal-category-count">
+            {jobCategories.length ? t('jobs.categoriesSelected', { count: jobCategories.length }) : t('jobs.categoriesUnlimited')}
+            <button type="button" className="ca-text-button" disabled={!jobCategories.length}
+              onClick={() => changeCategories([])}>{t('jobs.categoriesClear')}</button>
+          </div>
+          <fieldset>
+            <legend>{t('jobs.categoriesChoose')}</legend>
+            <div className="ca-goal-category-options">
+              {JOB_CATEGORIES.map(category => (
+                <label key={category.id}>
+                  <input type="checkbox" checked={jobCategories.includes(category.id)}
+                    onChange={event => changeCategories(event.target.checked
+                      ? [...jobCategories, category.id]
+                      : jobCategories.filter(id => id !== category.id))} />
+                  <span>{t(`jobs.categories.${category.id}`)}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <p className="ca-goal-category-help">{t('jobs.categoriesHint')}</p>
+        </div>
+        {jobCategories.map(id => (
+          <span key={id} className="ca-term-chip is-selected">
+            <span>{t(`jobs.categories.${id}`)}</span>
+            <button type="button" aria-label={t('jobs.categoriesRemove', { category: jobCategoryLabels([id], locale)[0] })}
+              onClick={() => changeCategories(jobCategories.filter(item => item !== id))}>×</button>
+          </span>
+        ))}
+      </div>
+
       {showSyncOption && (
         <label className="ca-goal-sync-check">
           <input
@@ -342,7 +393,7 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
         </Button>
       </div>
 
-      {(targetCities.length > 0 || excludeCities.length > 0 || remotePolicy !== 'unset' || goal.trim()) && (
+      {(targetCities.length > 0 || excludeCities.length > 0 || remotePolicy !== 'unset' || goal.trim() || jobCategories.length > 0) && (
         <>
           <div className="ca-goal-editor-terms">
             <span className="ca-goal-terms-label">{t('jobs.goalCitiesLabel')}</span>
@@ -464,7 +515,7 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
         </div>
       </div>
 
-      {(recommended.length > 0 || goal.trim() || terms.length > 0) && (
+      {(recommended.length > 0 || goal.trim() || terms.length > 0 || jobCategories.length > 0) && (
         <div className="ca-goal-editor-recs">
           <span className="ca-goal-terms-label">{t('jobs.goalRecommended')}</span>
           <div className="ca-goal-rec-pills">
