@@ -84,14 +84,14 @@ function harness(t, opportunities = fixture) {
 test('JobsView chips change rendered JobCards, preserve counts and select an OR union', t => {
   const h = harness(t)
   let tree = h.render()
-  assert.deepEqual(h.jobIds(tree), ['product', 'engineering', 'sales', 'hybrid'])
+  assert.deepEqual(h.jobIds(tree), ['product', 'engineering', 'sales', 'hybrid', 'unknown'])
   h.click(tree, '产品1'); tree = h.render()
   assert.deepEqual(h.jobIds(tree), ['product'])
   assert.ok(textOf(tree).includes('研发2'))
   h.click(tree, '销售与解决方案2'); tree = h.render()
   assert.deepEqual(h.jobIds(tree), ['product', 'sales', 'hybrid'])
   h.click(tree, '清除类别'); tree = h.render()
-  assert.deepEqual(h.jobIds(tree), ['product', 'engineering', 'sales', 'hybrid'])
+  assert.deepEqual(h.jobIds(tree), ['product', 'engineering', 'sales', 'hybrid', 'unknown'])
   assert.equal(h.calls.length, 0, 'local filtering must not configure the goal or call a model')
 })
 
@@ -130,12 +130,30 @@ test('a category plus text refinement keeps unclassified jobs accessible', t => 
   assert.deepEqual(h.jobIds(tree), ['unknown'])
 })
 
-test('an unrestricted, fully classified list keeps the original default triage route', async t => {
-  const h = harness(t, fixture.slice(0, 4))
+test('an unrestricted list including unknown titles keeps the original default triage route', async t => {
+  const h = harness(t)
   const tree = h.render()
   const evaluate = nodes(tree).find(n => n.type === 'button' && textOf(n).includes('评估高潜候选'))
   assert.ok(evaluate)
   await evaluate.props.onClick()
   assert.equal(h.calls[0][1].filterScope, 'default')
   assert.equal(h.calls[0][1].targetJobIds, undefined)
+})
+
+test('default JobsView preserves unknown top recommendations and counts unknown applied roles', t => {
+  const rows = [
+    { id: 'insight-top', title: 'AI Infra优化专家', location: '上海' },
+    fixture[0],
+    { id: 'applied-unknown', title: '业务专家', location: '北京', stage: 'applied', receiptCount: 1 },
+    fixture[1],
+  ]
+  const h = harness(t, rows)
+  let tree = h.render()
+  assert.deepEqual(h.jobIds(tree), rows.map(job => job.id))
+  const stages = nodes(tree).find(n => n.type === './LifecycleMachine.jsx')
+  assert.ok(stages)
+  assert.equal(stages.props.counts.applied, 1)
+  assert.equal(nodes(tree).some(n => n.props?.className === 'ca-job-category-unknown'), false)
+  stages.props.onSelect('applied'); tree = h.render()
+  assert.deepEqual(h.jobIds(tree), ['applied-unknown'])
 })

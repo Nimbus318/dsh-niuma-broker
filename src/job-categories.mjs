@@ -61,14 +61,15 @@ export function selectJobCategoryView(jobs = [], selected = [], { showUnknown = 
     if (!selection.size || tags.some(id => selection.has(id))) tagged.push(job)
   }
   const available = JOB_CATEGORIES.filter(category => counts[category.id] > 0)
-  // If nothing can be tagged, keep the existing list usable rather than hiding it all.
-  const foldUnknown = available.length > 0 || selection.size > 0
-  const jobsInView = foldUnknown ? tagged : (selection.size ? [] : jobs)
+  // Without an explicit selection, preserve every row and its original order,
+  // including unclassified insight recommendations and tracked history.
+  const foldUnknown = selection.size > 0
+  const jobsInView = foldUnknown ? tagged : jobs
   return {
     counts, available, showChips: available.length > 1 || selection.size > 0,
     jobs: jobsInView, unknownJobs: foldUnknown ? unknownJobs : [],
     // Triage uses exactly the expanded view, never hidden/other-category jobs.
     triageJobs: showUnknown && foldUnknown ? [...jobsInView, ...unknownJobs] : jobsInView,
-    narrowed: selection.size > 0 || (foldUnknown && unknownJobs.length > 0 && !showUnknown),
+    narrowed: foldUnknown,
   }
 }

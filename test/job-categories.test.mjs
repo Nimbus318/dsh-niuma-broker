@@ -60,7 +60,7 @@ test('unknown jobs are collapsed at the bottom, expanded explicitly and included
   assert.deepEqual(ids(closed.triageJobs), ['sales', 'hybrid'])
   const expanded = selectJobCategoryView(jobs, ['sales'], { showUnknown: true })
   assert.deepEqual(ids(expanded.triageJobs), ['sales', 'hybrid', 'unknown'])
-  assert.deepEqual(ids(selectJobCategoryView(jobs).jobs), ['product', 'engineering', 'sales', 'hybrid'])
+  assert.deepEqual(selectJobCategoryView(jobs).jobs, jobs)
   assert.deepEqual(selectJobCategoryView([jobs[4]]).jobs, [jobs[4]])
   assert.equal(selectJobCategoryView([jobs[0]]).showChips, false)
   assert.equal(selectJobCategoryView([]).showChips, false)
@@ -118,4 +118,27 @@ test('business and market development are not software development', () => {
   assert.deepEqual(jobCategoryTags({ title: '业务开发经理', sourceJobCategory: '销售类' }), ['sales'])
   assert.deepEqual(jobCategoryTags({ title: '市场开发经理', sourceJobCategory: '市场类' }), ['marketing'])
   assert.deepEqual(jobCategoryTags({ title: '软件开发经理' }), ['engineering'])
+})
+
+test('no category selection preserves unknown recommendations and tracked rows in their original order', () => {
+  const ranked = [
+    { id: 'insight-top', title: 'AI Infra优化专家', location: '上海' },
+    jobs[0],
+    { id: 'applied-unknown', title: '业务专家', stage: 'applied', receiptCount: 1 },
+    jobs[1],
+  ]
+  for (const selected of [[], ['removed-category']]) {
+    for (const showUnknown of [false, true]) {
+      const view = selectJobCategoryView(ranked, selected, { showUnknown })
+      assert.equal(view.jobs, ranked, 'default view must preserve the input ordering')
+      assert.equal(view.triageJobs, ranked)
+      assert.deepEqual(view.unknownJobs, [])
+      assert.equal(view.narrowed, false)
+    }
+  }
+  const selected = selectJobCategoryView(ranked, ['product'])
+  assert.deepEqual(ids(selected.jobs), ['product'])
+  assert.deepEqual(ids(selected.unknownJobs), ['insight-top', 'applied-unknown'])
+  assert.equal(selected.narrowed, true)
+  assert.equal(selectJobCategoryView(ranked, []).jobs, ranked, 'clearing selection restores all rows')
 })
