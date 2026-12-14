@@ -1,5 +1,3 @@
-import { jobCategoryLabels } from './job-categories.mjs'
-
 export const MIN_CUA_DSH_VERSION = '0.2.3-alpha.2'
 export const MIN_CUA_DSH_LABEL = '0.2.3 (0.2.3-alpha.2+)'
 
@@ -77,7 +75,6 @@ export function buildCuaCollectPrompt({
   careersUrl = '',
   goal = '',
   searchTerms = [],
-  jobCategories = [],
   hiringScope = '',
   careerLevel = '',
   targetCount,
@@ -105,11 +102,7 @@ export function buildCuaCollectPrompt({
     ? (isEn ? selectedPlatform.labelEn : selectedPlatform.labelZh)
     : String(platform || '').trim()
 
-  const categories = jobCategoryLabels(jobCategories, locale)
   const prefLines = []
-  if (categories.length) prefLines.push(isEn
-    ? `- Job categories (match any; Other means unlisted roles): ${categories.join(', ')}. Refine by the target direction and keywords; judge actual JD duties, including cross-category roles.`
-    : `- 岗位类别（符合任一类别即可；其他为未列出的类别）：${categories.join('、')}。结合目标与关键词细化，按 JD 实际职责判断，保留跨类别岗位。`)
   if (cleanGoal) prefLines.push(isEn ? `- Target direction: ${cleanGoal}` : `- 求职目标方向：${cleanGoal}`)
   if (cleanTerms.length) prefLines.push(isEn ? `- Search keywords: ${cleanTerms.join(', ')}` : `- 搜索关键词：${cleanTerms.join('、')}`)
   if (scopeLabel) prefLines.push(isEn ? `- Track: ${scopeLabel}` : `- 岗位类型：${scopeLabel}`)

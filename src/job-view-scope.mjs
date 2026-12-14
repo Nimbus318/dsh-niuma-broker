@@ -2,7 +2,6 @@ import { companyBoardChannels, companyHiringBoards, findCompanyBoard, hiringScop
 import { classifyLocationFit } from './job-location-fit.mjs';
 import { normalizeSearchIntent } from './search-intent.mjs';
 import { SAVED_STAGE_SET } from './jobs-deck.mjs';
-import { classifyJobCategoryFit, normalizeJobCategories } from './job-categories.mjs';
 
 const keyOf = board => board.provider + ':' + board.slug.toLowerCase();
 
@@ -21,21 +20,6 @@ export function selectGoalLocationJobs(jobs = [], { intent = null, config = {}, 
     hasLocationFilter,
     jobs: jobs.filter(job => classifyLocationFit(job, { intent: normalizedIntent, locale }).status === 'matched'),
   };
-}
-
-/** Apply profession categories independently of resume matching scores. */
-export function selectGoalCategoryJobs(jobs = [], { intent = null, config = {} } = {}) {
-  const categories = normalizeJobCategories(intent?.jobCategories ?? config.jobCategories);
-  if (!categories.length) return { hasCategoryFilter: false, jobs, pendingJobs: [] };
-  const active = jobs.filter(job => !job.closedAt && job.feedback?.status !== 'dismissed');
-  const matched = [];
-  const pending = [];
-  for (const job of active) {
-    const fit = classifyJobCategoryFit(job, categories);
-    if (fit === 'match') matched.push(job);
-    else if (fit === 'pending') pending.push(job);
-  }
-  return { hasCategoryFilter: true, jobs: matched, pendingJobs: pending };
 }
 
 /** Keep explicit insight drill-downs and saved history visible after city targeting. */

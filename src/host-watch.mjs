@@ -1,4 +1,3 @@
-import { normalizeJobCategories } from './job-categories.mjs'
 import { createHash } from 'node:crypto'
 import { boardSourceId, canProbeDomesticClosure, collectOpportunities, MAX_SOURCES, mergeListedSalary, probeDomesticOpportunityStatuses, validateBoardSource } from './opportunities.mjs'
 import {
@@ -21,7 +20,6 @@ export const RUN_SCOPES = new Set(['all', 'boards', 'sessions'])
 function boardPatrolConfigKey(cfg) {
   return JSON.stringify({
     goal: String(cfg?.goal || '').trim(),
-    jobCategories: normalizeJobCategories(cfg?.jobCategories),
     searchTerms: Array.isArray(cfg?.searchTerms) ? cfg.searchTerms : [],
     hiringScope: String(cfg?.hiringScope || ''),
     discoverFromWeb: Boolean(cfg?.discoverFromWeb),
@@ -323,7 +321,6 @@ export function createHostWatch(deps) {
     const patrolProfile = buildPatrolSearchProfile({
       resumeText: primaryResumeText,
       intent: control.intent ?? control.config.intent ?? null,
-      jobCategories: config.jobCategories,
       goal: config.goal,
       searchTerms: config.searchTerms,
       targetCities: config.targetCities,
@@ -588,7 +585,6 @@ export function createHostWatch(deps) {
                 const patrolProfile = buildPatrolSearchProfile({
                   resumeText: snapshotResumeText,
                   intent: next.intent ?? next.config.intent ?? null,
-                  jobCategories: next.config.jobCategories,
                   goal: next.config.goal,
                   searchTerms: next.config.searchTerms,
                   targetCities: next.config.targetCities,
@@ -616,7 +612,6 @@ export function createHostWatch(deps) {
                   resumeText: snapshotResumeText,
                   evidence: shareableEvidence,
                   intent: next.intent ?? next.config.intent ?? null,
-                  jobCategories: next.config.jobCategories,
                   goal: next.config.goal,
                   searchTerms: next.config.searchTerms,
                   targetCities: next.config.targetCities,
@@ -634,7 +629,6 @@ export function createHostWatch(deps) {
                   resumeText: snapshotResumeText,
                   evidence: shareableEvidence,
                   intent: next.intent ?? next.config.intent ?? null,
-                  jobCategories: next.config.jobCategories,
                   goal: next.config.goal,
                   searchTerms: next.config.searchTerms,
                   targetCities: next.config.targetCities,
@@ -756,7 +750,6 @@ export function createHostWatch(deps) {
                   resumeText,
                   evidence: shareableEvidence,
                   intent: postCommitControl.intent ?? postCommitControl.config.intent ?? null,
-                  jobCategories: postCommitControl.config.jobCategories,
                   goal: postCommitControl.config.goal,
                   searchTerms: postCommitControl.config.searchTerms,
                   targetCities: postCommitControl.config.targetCities,

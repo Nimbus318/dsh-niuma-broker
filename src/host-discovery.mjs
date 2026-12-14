@@ -1,4 +1,3 @@
-import { jobCategoryContext, jobCategoryLabels, normalizeJobCategories } from './job-categories.mjs'
 import { createHash } from 'node:crypto'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
@@ -377,7 +376,6 @@ export function createHostDiscovery(deps) {
       resumeText: primaryResumeText,
       goal,
       searchTerms: hasCustomKeywords ? cleanKeywords : latestControl.config.searchTerms,
-      jobCategories: latestControl.intent?.jobCategories ?? latestControl.config.jobCategories,
       evidence: core ? core.evidence : [],
       feedback: hasCustomKeywords ? {} : (latestControl.jobFeedback ?? {}),
     })
@@ -385,7 +383,7 @@ export function createHostDiscovery(deps) {
       patrolProfile.wantsIntern = true
       patrolProfile.avoidHints = (patrolProfile.avoidHints || []).filter(a => !/实习|校招|应届|intern|campus|new\s*grad|graduate/i.test(a))
     }
-    const hasProfile = Boolean(patrolProfile.jobCategories.length || patrolProfile.expandedQueries.length || patrolProfile.resumeKeywords?.length || primaryResumeText)
+    const hasProfile = Boolean(patrolProfile.expandedQueries.length || patrolProfile.resumeKeywords?.length || primaryResumeText)
     return { core, patrolProfile, hasProfile, effectiveScope }
   }
 
@@ -395,7 +393,7 @@ export function createHostDiscovery(deps) {
     const tracker = createActivityTracker(operationId, 'discover-companies')
     try {
       const controlStart = getControl()
-      const query = string(rawQuery || controlStart.config.goal || controlStart.config.searchTerms.join(' ') || jobCategoryLabels(controlStart.config.jobCategories, loc).join(' / '), 500, '目标公司需求')
+      const query = string(rawQuery || controlStart.config.goal || controlStart.config.searchTerms.join(' '), 500, '目标公司需求')
       const requestedScope = normalizeHiringScope(explicitScope) || normalizeHiringScope(controlStart.config.hiringScope)
       const queryScopes = hiringScopesFromText(query)
       const effectiveScopes = queryScopes.length
@@ -421,14 +419,11 @@ export function createHostDiscovery(deps) {
 严格约束：
 1. 绝不套用固定行业模板，也不盲目只推互联网大厂！严格按候选人的真实行业、城市、职能与简历背景推荐对应赛道的优质公司。
 2. 每家公司必须给出真实准确的官网主域名 domain（用于自动拉取官方 LOGO），绝不编造虚假域名。
-3. candidateJobCategories 是多选类别，按“或”取并集推荐有对应岗位的公司；具体岗位以用户目标和关键词细化。“其他”按给定范围理解，不视为不限。
-4. 同一家公司可有独立的社招（experienced）和校招（campus）入口。按用户的招聘类型选择对应入口。如确知其公开 ATS 招聘板（如 *.jobs.feishu.cn、job-boards.greenhouse.io/slug、jobs.ashbyhq.com/slug、jobs.lever.co/slug、Moka 项目或官方社招页），填入 careersUrl、provider 与 slug；不确定 ATS slug 时只填官网或招聘主页 HTTPS 链接，不要乱编 slug。
+3. 同一家公司可有独立的社招（experienced）和校招（campus）入口。按用户的招聘类型选择对应入口。如确知其公开 ATS 招聘板（如 *.jobs.feishu.cn、job-boards.greenhouse.io/slug、jobs.ashbyhq.com/slug、jobs.lever.co/slug、Moka 项目或官方社招页），填入 careersUrl、provider 与 slug；不确定 ATS slug 时只填官网或招聘主页 HTTPS 链接，不要乱编 slug。
 输出 JSON：{"companies":[{"company":"公司名称","domain":"official-domain.com","industry":"赛道标签(2-8字)","location":"主要城市或Remote","reason":"结合用户简历与需求的1句话推荐理由","careersUrl":"https://...","provider":"公开目录中的 provider 或空字符串","slug":""}]}
 
 ${uiLanguageDirective(loc)}`, {
         query,
-        candidateJobCategories: jobCategoryContext(control.config.jobCategories),
-        jobCategories: control.config.jobCategories,
         goal: control.config.goal,
         ...(requestedScope ? { hiringScope: requestedScope } : {}),
         searchTerms: control.config.searchTerms,
@@ -513,7 +508,6 @@ ${uiLanguageDirective(loc)}`, {
       })
       const currentControl = getControl()
       const filteredDiscoverKeywords = buildPatrolSearchProfile({
-        jobCategories: currentControl.config.jobCategories,
         goal: currentControl.config.goal,
         searchTerms: currentControl.config.searchTerms,
       }).expandedQueries
@@ -564,9 +558,6 @@ ${uiLanguageDirective(loc)}`, {
     const searchTerms = Array.isArray(input?.searchTerms)
       ? input.searchTerms.map(t => String(t || '').trim()).filter(Boolean).slice(0, 24)
       : (control.config.searchTerms ?? [])
-    const jobCategories = Object.hasOwn(input, 'jobCategories')
-      ? normalizeJobCategories(input.jobCategories, { strict: true })
-      : normalizeJobCategories(control.intent?.jobCategories ?? control.config.jobCategories)
     const dismissedTerms = Array.isArray(input?.dismissedTerms)
       ? input.dismissedTerms.map(t => String(t || '').trim()).filter(Boolean).slice(0, 48)
       : (control.config.dismissedTerms ?? [])
@@ -586,10 +577,9 @@ ${uiLanguageDirective(loc)}`, {
       .slice(0, 8)
       .map(j => `${j.company} · ${j.title}${j.location ? ` (${j.location})` : ''}`)
 
-    const hasProfile = Boolean(jobCategories.length || goal || searchTerms.length || resumeText || evidenceItems.length || boards.length || trackedJobs.length)
+    const hasProfile = Boolean(goal || searchTerms.length || resumeText || evidenceItems.length || boards.length || trackedJobs.length)
     const fingerprint = createHash('sha256').update(JSON.stringify({
       v: 2,
-      ...(jobCategories.length ? { jobCategories: jobCategoryContext(jobCategories) } : {}),
       locale: loc,
       goal,
       searchTerms: [...searchTerms].sort(),
@@ -638,14 +628,12 @@ ${uiLanguageDirective(loc)}`, {
    - label：${isEn ? '2–3 concise words (<= 24 chars) compact pill label so all 4 pills fit on one line' : '3–6 个中文字（或等价短词）的极简胶囊标签，确保 4 个胶囊能在单行内完整展示'}；
    - query：${isEn ? '8–20 word company discovery query' : '12–36 字的完整找公司检索句（可直接传给「AI 找公司」）'}；
    - basis：${isEn ? '1 concise provenance sentence (e.g., "Based on your observability & cloud-native architecture work")' : '一句 10–24 字的出处说明（例如「基于你的可观测平台与云原生架构经历」）'}。
-4. 用户多选的 candidateJobCategories 按“或”取并集，在具体目标和关键词限定的方向内推荐；仅选择类别时，在所选类别内建议方向，不臆造已有经历。“其他”是未覆盖类别，不是不限。
-keywords：6–8 个严格锚定候选人已有 goal 与 searchTerms 的同工种精准补充词（中英文常见别名、简称、官网职位常见写法或该工种直接核心技能词）。严禁把辅修修饰词或通用工具词（如 AI、Python、工作流、工具链、平台）发散成其它独立工种（例如用户找「技术美术 / AI 3D / UE5」，绝不能推荐「Agent」「大模型应用」「AI平台」「智能体」「LLM算法」等无关方向）。必须排除已有 searchTerms 与已忽略的 dismissedTerms。
+4. keywords：6–8 个严格锚定候选人已有 goal 与 searchTerms 的同工种精准补充词（中英文常见别名、简称、官网职位常见写法或该工种直接核心技能词）。严禁把辅修修饰词或通用工具词（如 AI、Python、工作流、工具链、平台）发散成其它独立工种（例如用户找「技术美术 / AI 3D / UE5」，绝不能推荐「Agent」「大模型应用」「AI平台」「智能体」「LLM算法」等无关方向）。必须排除已有 searchTerms 与已忽略的 dismissedTerms。
 ${previousLabels.length || previousKeywords.length ? `5. 用户点击了「换一批」，请换一组不同于 [${[...previousLabels, ...previousKeywords].slice(0, 12).join('、')}] 的新延展角度与补充词。` : ''}
 只输出 JSON：{"directions":[{"label":"...","query":"...","basis":"..."}],"keywords":["..."]}
 
 ${uiLanguageDirective(loc)}`, {
       goal,
-      candidateJobCategories: jobCategoryContext(jobCategories),
       searchTerms,
       dismissedTerms,
       subscribedCompanies: boards,
@@ -687,8 +675,6 @@ ${uiLanguageDirective(loc)}`, {
     const record = {
       fingerprint,
       goal,
-      jobCategories,
-      categoryContext: jobCategoryContext(jobCategories),
       hasProfile: true,
       directions,
       keywords,
@@ -701,8 +687,7 @@ ${uiLanguageDirective(loc)}`, {
     }
     const matchesSavedConfig = () => {
       const ctrl = getControl()
-      return JSON.stringify(jobCategories) === JSON.stringify(normalizeJobCategories(ctrl.intent?.jobCategories ?? ctrl.config.jobCategories))
-        && goal === (ctrl.config.goal || '').trim()
+      return goal === (ctrl.config.goal || '').trim()
         && JSON.stringify([...searchTerms].sort()) === JSON.stringify([...(ctrl.config.searchTerms ?? [])].sort())
     }
     if (matchesSavedConfig() && (directions.length > 0 || keywords.length > 0)) {

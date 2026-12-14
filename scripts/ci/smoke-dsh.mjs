@@ -19,7 +19,7 @@ const profile = 'release-smoke'
 const profileArgs = ['--profile', profile]
 const apiPath = '/api/career-agent/'
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-  /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|PNPM_HOME|COREPACK_HOME|NODE_EXTRA_CA_CERTS|LANG|LC_ALL|LOGNAME|SHELL|USER|CI)$/i.test(key),
+  /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|PNPM_HOME|COREPACK_HOME|LANG|LC_ALL|LOGNAME|SHELL|USER|CI)$/i.test(key),
 ))
 
 // Give the host only disposable data directories and the credentials for the loopback mock.
@@ -177,7 +177,7 @@ try {
   await Promise.all([workspace, env.TMPDIR, home, env.APPDATA, env.LOCALAPPDATA].filter(Boolean).map((dir) => mkdir(dir, { recursive: true })))
   const version = runCli(['--version'])
   runCli([...profileArgs, '--from-default-profile', 'web', '--dump-config'])
-  runCli(['plugin', ...profileArgs, 'add', '-w', archive])
+  runCli(['plugin', ...profileArgs, 'add', archive])
   const manifestPath = 'profiles/release-smoke/node_modules/dsh-niuma-broker/package.json'
   const installed = JSON.parse(await readFile(join(home, manifestPath), 'utf8'))
   const packageJson = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'))
@@ -225,7 +225,7 @@ try {
   // Exercise real 0.1.3 -> candidate in-place upgrade in an isolated profile on all platforms
   const upgradeProfileArgs = ['--profile', 'upgrade-smoke']
   runCli([...upgradeProfileArgs, '--from-default-profile', 'web', '--dump-config'])
-  runCli(['plugin', ...upgradeProfileArgs, 'add', '-w', 'dsh-niuma-broker@0.1.3'])
+  runCli(['plugin', ...upgradeProfileArgs, 'add', 'dsh-niuma-broker@0.1.3'])
   const upgradePkgPath = join(home, 'profiles/upgrade-smoke/node_modules/dsh-niuma-broker/package.json')
   const beforeUpgradePkg = JSON.parse(await readFile(upgradePkgPath, 'utf8'))
   assert.equal(beforeUpgradePkg.version, '0.1.3')
@@ -243,7 +243,7 @@ try {
   assert((await checked(session, 'action', { action: 'resume-review', id: upResumeId, decision: 'approve' })).ok)
   await stopHost()
 
-  runCli(['plugin', ...upgradeProfileArgs, 'add', '-w', archive])
+  runCli(['plugin', ...upgradeProfileArgs, 'add', archive])
   const afterUpgradePkg = JSON.parse(await readFile(upgradePkgPath, 'utf8'))
   assert.equal(afterUpgradePkg.version, packageJson.version)
 

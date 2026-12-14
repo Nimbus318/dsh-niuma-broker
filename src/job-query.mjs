@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto'
 import { PLACE_RULE_BY_ID, normalizeJobLocation, resolveCityTokenToId } from './location-normalize.mjs'
 import { applyIntentPatch, normalizeSearchIntent } from './search-intent.mjs'
 import { classifyLocationFit } from './job-location-fit.mjs'
-import { classifyJobCategoryFit } from './job-categories.mjs'
 
 // Preserve the server API while sharing browser-safe location rules with the Jobs view.
 export { classifyLocationFit } from './job-location-fit.mjs'
@@ -119,7 +118,6 @@ export function queryJobs(opportunities = [], {
   intent = null,
   goal = '',
   searchTerms = [],
-  jobCategories = [],
   targetCities = [],
   resumeText = '',
   basisResume = null,
@@ -128,14 +126,13 @@ export function queryJobs(opportunities = [], {
   includeUnspecifiedInTarget = false,
 } = {}) {
   const isEn = locale === 'en'
-  const normIntent = normalizeSearchIntent(intent, { goal, searchTerms, targetCities, jobCategories })
+  const normIntent = normalizeSearchIntent(intent, { goal, searchTerms, targetCities })
   const effectiveTerms = normIntent.searchTerms.length > 0
     ? normIntent.searchTerms
     : (Array.isArray(searchTerms) ? searchTerms.map(t => String(t || '').trim()).filter(Boolean) : [])
   const effectiveRoleSummary = normIntent.roleSummary || String(goal || '').trim()
   const hasRoleGoal = Boolean(
-    normIntent.jobCategories.length > 0
-    || effectiveTerms.length > 0
+    effectiveTerms.length > 0
     || extractFallbackRoleTerms(effectiveRoleSummary).length > 0
     || effectiveRoleSummary,
   )
@@ -171,7 +168,6 @@ export function queryJobs(opportunities = [], {
   const nationwideIds = []
   const unspecifiedIds = []
   const roleFitJobs = []
-  const pendingCategoryJobs = []
   const cityBuckets = new Map()
 
   const ensureCityBucket = (id, label, addToken, isTarget) => {
@@ -198,13 +194,11 @@ export function queryJobs(opportunities = [], {
 
   for (const job of allOpenJobs) {
     const normLoc = normalizeJobLocation(job, locale)
-    let roleFit = classifyRoleFit(job, {
+    const roleFit = classifyRoleFit(job, {
       searchTerms: effectiveTerms,
       roleSummary: effectiveRoleSummary,
       hasRoleGoal,
     })
-    const categoryFit = classifyJobCategoryFit(job, normIntent.jobCategories)
-    if (categoryFit !== 'unset') roleFit = { status: categoryFit === 'match' ? 'verified' : categoryFit === 'rejected' ? 'rejected' : 'unreviewed', matchedTerms: [] }
     const locationFit = classifyLocationFit(job, {
       intent: normIntent,
       locale,
@@ -215,7 +209,6 @@ export function queryJobs(opportunities = [], {
       || (includeNationwideInTarget && locationFit.status === 'nationwide')
       || (includeUnspecifiedInTarget && locationFit.status === 'unspecified')
     const inTarget = isRoleMatch && isLocMatch
-    if (categoryFit === 'pending' && isLocMatch) pendingCategoryJobs.push(job)
     const isReady = inTarget && isJobReadyForResume(job, { resumeHash, basisResumeId, hasResume })
 
     annotations.set(job.id, { roleFit, locationFit, normLoc, inTarget, isReady })
@@ -322,8 +315,6 @@ export function queryJobs(opportunities = [], {
     roleFitJobs,
     targetJobs,
     targetIds,
-    pendingCategoryJobs,
-    pendingCategoryIds: pendingCategoryJobs.map(job => job.id),
     verifiedIds,
     candidateIds,
     readyIds,

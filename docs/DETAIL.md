@@ -9,7 +9,7 @@
 ## Core Capabilities
 
 ### 1. Define your target and find roles that actually fit
-- **Goal-setting & privacy scope**: Choose job categories (a single-level multi-select; matching any category is sufficient) and set your target role direction, cities, and keywords while scoping work capture strictly to authorized folders.
+- **Goal-setting & privacy scope**: Set your target role direction, cities, and keywords while scoping work capture strictly to authorized folders.
 - **Career board patrols**: Subscribe to target employers' public boards to pull fresh openings and verify closed roles automatically, paired with match rationales and gap notes.
 - **AI Deep Read & Red Flags**: Break down strengths and scope leaps against your real track record, paired with ready-to-ask interview questions and direct jumps back to highlighted JD sentences.
 - **Application tracking & schedule sync**: Bring New → Applied → Interview → Offer into one view, with sync to Apple Calendar, Reminders, or Things on macOS and `.ics` export.

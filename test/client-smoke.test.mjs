@@ -707,8 +707,9 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     const evalButton = findAll(evalTree, n => n.type === 'Button' && String(n.props?.className || '').includes('ca-triage-btn'))[0]
     await evalButton.props.onClick()
     assert.equal(previewCalls[0]?.action, 'triage-preview')
-    assert.equal(previewCalls[0]?.payload?.filterScope, 'default', 'Saved city goal uses server default scope rather than permanent narrowed filter mode')
-    assert.equal(previewCalls[0]?.payload?.targetJobIds, undefined)
+    assert.equal(previewCalls[0]?.payload?.filterScope, 'filtered', 'Collapsed unclassified jobs narrow triage to the visible list')
+    assert.ok(previewCalls[0]?.payload?.targetJobIds.includes('j-sh-new'))
+    assert.ok(!previewCalls[0]?.payload?.targetJobIds.includes('j-bj-saved'), 'Saved off-goal history remains outside default triage eligibility')
 
     // Narrowing with an active search query still submits filtered goal-matched IDs (skipping saved off-goal roles)
     const searchInput = findAll(evalTree, n => n.type === 'input' && String(n.props?.className || '').includes('ca-jobs-search'))[0]

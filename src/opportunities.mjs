@@ -644,7 +644,8 @@ function normalizePosting(source, posting, checkedAt) {
       ? posting.addressDetailList.map(c => c?.addressDetail).filter(Boolean)
       : [];
     location = [...new Set(cities)].join(' / ');
-    orgUnit = posting.competencyType || '';
+    sourceJobCategory = posting.competencyType || '';
+    orgUnit = sourceJobCategory;
     const formatted = buildMihoyoJd(posting);
     jd = formatted.jd;
     mihoyoSummaryOnly = formatted.summaryOnly;

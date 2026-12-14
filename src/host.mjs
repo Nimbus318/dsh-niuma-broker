@@ -1,4 +1,3 @@
-import { jobCategoryContext, normalizeJobCategories } from './job-categories.mjs'
 import { createStagingSeed, detectCuaCapability, inferSourceSiteFromUrl, registerBrokerDshTools } from './dsh-tools.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
@@ -85,7 +84,7 @@ const SOURCES = new Set([SESSION_SOURCE, 'manual', 'github', 'im', 'transcript',
 const MODES = new Set(['off', 'observe', 'search'])
 const DEFAULT_CONFIG = {
   intervalMinutes: 360, historyDays: 30, sendToModel: false, tabAutocomplete: true, watchSessions: true, autoJobIntel: false, model: '', tabModel: '', reasoningEffort: '', tabReasoningEffort: '',
-  goal: '', jobCategories: [], hiringScope: '', searchTerms: [], targetCities: [], dismissedTerms: [], boards: [], discoverFromWeb: false, locale: 'auto',
+  goal: '', hiringScope: '', searchTerms: [], targetCities: [], dismissedTerms: [], boards: [], discoverFromWeb: false, locale: 'auto',
   careerLevel: 'ic',
 }
 const MINUTE = 60_000
@@ -228,8 +227,6 @@ function validateConfig(patch, previous) {
     if (rawEffort && !/^[a-zA-Z0-9_-]{1,40}$/.test(rawEffort)) throw new Error('Tab 补全推理等级设置无效。')
     next.tabReasoningEffort = rawEffort
   }
-  if ('jobCategories' in patch) next.jobCategories = normalizeJobCategories(patch.jobCategories, { strict: true })
-  if (patch.intent && typeof patch.intent === 'object' && 'jobCategories' in patch.intent) normalizeJobCategories(patch.intent.jobCategories, { strict: true })
   if ('goal' in patch) next.goal = string(patch.goal, 2000, '目标', true)
   if ('targetCities' in patch) next.targetCities = normalizeTargetCitiesPatch(patch.targetCities)
   if ('targetCityAdd' in patch) string(patch.targetCityAdd, 48, '目标城市')
@@ -739,7 +736,6 @@ export async function apply(ctx) {
     const patrolProfile = buildPatrolSearchProfile({
       resumeText: primaryResumeText,
       intent: control.intent ?? control.config.intent ?? null,
-      jobCategories: control.config.jobCategories,
       goal: control.config.goal,
       searchTerms: control.config.searchTerms,
       targetCities: control.config.targetCities,
@@ -927,7 +923,6 @@ export async function apply(ctx) {
         resumeText: primaryResumeText,
         evidence: grantedEvidence,
         intent: control.intent ?? control.config.intent ?? null,
-        jobCategories: control.config.jobCategories,
         goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
         history: control.marketHistory ?? [],
         scope: 'target',
@@ -943,7 +938,6 @@ export async function apply(ctx) {
         resumeText: primaryResumeText,
         evidence: grantedEvidence,
         intent: control.intent ?? control.config.intent ?? null,
-        jobCategories: control.config.jobCategories,
         goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
         history: control.marketHistory ?? [],
         scope: 'all',
@@ -1006,8 +1000,6 @@ export async function apply(ctx) {
     const savedGoalTrimmed = (control.config.goal || '').trim()
     const cachedDirections = control.discoveryDirections
     const directionsMatchGoal = Boolean(cachedDirections)
-      && JSON.stringify(normalizeJobCategories(cachedDirections?.jobCategories)) === JSON.stringify(normalizeJobCategories(control.intent?.jobCategories))
-      && (!control.intent?.jobCategories?.length || JSON.stringify(cachedDirections?.categoryContext) === JSON.stringify(jobCategoryContext(control.intent.jobCategories)))
       && (typeof cachedDirections.goal === 'string'
         ? cachedDirections.goal.trim() === savedGoalTrimmed
         : savedGoalTrimmed === '')
@@ -1121,7 +1113,6 @@ export async function apply(ctx) {
       const preProfile = buildPatrolSearchProfile({
         resumeText: primary?.status === 'approved' && typeof primary.text === 'string' ? primary.text.slice(0, 4000) : '',
         intent: control.intent ?? control.config.intent ?? null,
-        jobCategories: control.config.jobCategories,
         goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
         evidence: core.evidence,
         feedback: control.jobFeedback ?? {},
@@ -1197,8 +1188,7 @@ export async function apply(ctx) {
       const preferences = Object.fromEntries(['timezone', 'notificationHour', 'notificationEndHour',
         'notificationsEnabled', 'allowReflections'].filter(key => key in patch).map(key => [key, patch[key]]))
       const patchKeys = Object.keys(patch)
-      const categoryPatch = 'jobCategories' in patch || (patch.intent && typeof patch.intent === 'object' && 'jobCategories' in patch.intent)
-      const isDisplayOnly = !categoryPatch && !sessionProjects
+      const isDisplayOnly = !sessionProjects
         && !('sources' in patch)
         && !('mode' in patch)
         && Object.keys(preferences).length === 0
@@ -1216,7 +1206,7 @@ export async function apply(ctx) {
         && patchKeys.length > 0
         && patchKeys.every(key => key === 'locale' || key === 'autoJobIntel' || key === 'tabAutocomplete'
           || key === 'reasoningEffort' || key === 'tabReasoningEffort' || key === 'boards'
-          || key === 'goal' || key === 'jobCategories' || key === 'hiringScope' || key === 'searchTerms' || key === 'targetCities'
+          || key === 'goal' || key === 'hiringScope' || key === 'searchTerms' || key === 'targetCities'
           || key === 'targetCityAdd' || key === 'targetCityRemove' || key === 'excludeCityAdd'
           || key === 'excludeCityRemove' || key === 'targetSeniority' || key === 'dismissMigrationReview'
           || key === 'intent' || key === 'dismissedTerms' || key === 'discoverFromWeb'
@@ -1224,7 +1214,7 @@ export async function apply(ctx) {
           || key === 'intervalMinutes' || key === 'expectedRevision')
       const shouldRefreshWatch = refreshWatch && !preserveWatchSchedule
       if (!preserveWatchSchedule) invalidate()
-      else if (!isDisplayOnly && (categoryPatch || 'boards' in patch || 'goal' in patch || 'hiringScope' in patch || 'searchTerms' in patch)) {
+      else if (!isDisplayOnly && ('boards' in patch || 'goal' in patch || 'hiringScope' in patch || 'searchTerms' in patch)) {
         triage.abort()
         aiActions.abortMarketInsight()
       }
@@ -1254,13 +1244,11 @@ export async function apply(ctx) {
         if ('mode' in patch) applyModeToCareerState(careerState, patch.mode)
         if (validatedExclusions !== null) applyExclusionsToCareerState(careerState, validatedExclusions)
 
-        const prevCategories = normalizeJobCategories(nextState.intent?.jobCategories)
         const prevConfig = nextState.config
         const nextConfig = validateConfig(patch, prevConfig)
         nextState.intent = applyIntentPatch(nextState.intent, patch)
         nextConfig.targetCities = intentTargetCitiesForConfig(nextState.intent)
         nextConfig.searchTerms = [...nextState.intent.searchTerms]
-        nextConfig.jobCategories = [...nextState.intent.jobCategories]
         delete nextConfig.expectedRevision
         nextState.config = nextConfig
 
@@ -1268,9 +1256,7 @@ export async function apply(ctx) {
         const nextGoalTrimmed = (nextConfig.goal || '').trim()
         const modelChanged = (nextConfig.model || '') !== (prevConfig.model || '')
           || (nextConfig.tabModel || '') !== (prevConfig.tabModel || '')
-        const categoriesChanged = JSON.stringify(prevCategories) !== JSON.stringify(nextState.intent.jobCategories)
-        if (categoriesChanged && nextState.triageMeta?.autoKey) nextState.triageMeta = { ...nextState.triageMeta, autoKey: '' }
-        if (nextGoalTrimmed !== prevGoalTrimmed || categoriesChanged) {
+        if (nextGoalTrimmed !== prevGoalTrimmed) {
           nextState.discoveryDirections = null
         }
         if (modelChanged && nextState.jobMatches) {
@@ -1847,7 +1833,6 @@ export async function apply(ctx) {
         hasSubscriptions: activeBoards.size > 0,
         boards: control.config.boards,
         resumeExcerpt,
-        jobCategories: control.config.jobCategories,
         goal: control.config.goal,
         ...(control.config.hiringScope ? { hiringScope: control.config.hiringScope } : {}),
         searchTerms: control.config.searchTerms,
@@ -2382,7 +2367,6 @@ export async function apply(ctx) {
           const purgeProfile = buildPatrolSearchProfile({
             resumeText: primaryResume?.status === 'approved' && typeof primaryResume.text === 'string' ? primaryResume.text.slice(0, 4000) : '',
             intent: control.intent ?? control.config.intent ?? null,
-            jobCategories: control.config.jobCategories,
             goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
             evidence: core.evidence,
             feedback: control.jobFeedback ?? {},
