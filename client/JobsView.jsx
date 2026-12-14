@@ -1,3 +1,5 @@
+import { JOB_CATEGORIES, selectJobCategoryView } from '../src/job-categories.mjs'
+import JobsCategoryFilter from './JobsCategoryFilter.jsx'
 import React from 'react'
 import { DEFAULT_TRIAGE_BATCH_LIMIT, matchesJobFilter, reconcileJobSources, resolveDefaultHiringScope, selectActiveJobOpportunities, selectFilteredTriageJobs, selectGoalLocationJobs, TRIAGE_PROGRESS_CELLS } from '../src/job-view-scope.mjs'
 import { SAVED_STAGE_SET, exposureBucketOf, isSpotlightEligibleJob, localDayKey, recordBatchSkipExposure, selectSpotlightBatch } from '../src/jobs-deck.mjs'
@@ -515,6 +517,8 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const [keywordFilter, setKeywordFilter] = React.useState('')
   const [aiFilter, setAiFilter] = React.useState(null) // { label, ids, reasons } | null
   const [query, setQuery] = React.useState('')
+  const [categorySelection, setCategorySelection] = React.useState([])
+  const [showUnknownCategories, setShowUnknownCategories] = React.useState(false)
   const [purgingLegacy, setPurgingLegacy] = React.useState(false)
   const [spotlightBatchIds, setSpotlightBatchIds] = React.useState(() => {
     const raw = readJsonLocal(SPOTLIGHT_BATCH_KEY, [])
@@ -535,6 +539,8 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     setDismissedReceiptAt(readProfileLocal(TRIAGE_RECEIPT_DISMISSED_KEY) || '')
     setViewOverride(readProfileLocal(JOBS_VIEW_MODE_KEY) || '')
     setAutoDefaultMode('')
+    setCategorySelection([])
+    setShowUnknownCategories(false)
     setShowDismissed(false)
     setHidePinned(readProfileLocal(JOBS_HIDE_PINNED_KEY) === '1')
     setCollectOpen(false)
@@ -607,6 +613,8 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
 
   const selectViewMode = React.useCallback((next, { persist = true } = {}) => {
     setViewOverride(next)
+    setCategorySelection([])
+    setShowUnknownCategories(false)
     if (next !== 'all') setShowDismissed(false)
     setStageFilter('all')
     setCompanyFilter(null)
@@ -737,6 +745,8 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
 
   const openBoards = (tab = 'curated') => setBoardsTab(tab || 'curated')
   const clearRefineFilters = React.useCallback(() => {
+    setCategorySelection([])
+    setShowUnknownCategories(false)
     setStageFilter('all')
     setCompanyFilter(null)
     setKeywordFilter('')
@@ -824,11 +834,12 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const bucketCounts = React.useMemo(() => Object.fromEntries(
     PIPELINE_BUCKETS.map(bucket => [
       bucket.id,
-      scopedPool.filter(item => bucket.stages.has(item.stage ?? item.status ?? 'discovered')).length,
+      selectJobCategoryView(scopedPool, categorySelection, { showUnknown: showUnknownCategories }).triageJobs
+        .filter(item => bucket.stages.has(item.stage ?? item.status ?? 'discovered')).length,
     ]),
-  ), [scopedPool])
+  ), [scopedPool, categorySelection, showUnknownCategories])
 
-  const filtered = React.useMemo(() => {
+  const beforeCategoryFilter = React.useMemo(() => {
     const rows = (viewMode !== 'all' || inDismissedMode || stageFilter === 'all')
       ? scopedPool.slice()
       : scopedPool.filter(item => {
@@ -841,9 +852,20 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     return rows
   }, [scopedPool, viewMode, inDismissedMode, stageFilter, aiOrderMap])
 
+  const categoryView = React.useMemo(
+    () => selectJobCategoryView(beforeCategoryFilter, categorySelection, { showUnknown: showUnknownCategories }),
+    [beforeCategoryFilter, categorySelection, showUnknownCategories],
+  )
+  const filtered = viewMode === 'spotlight' ? beforeCategoryFilter : categoryView.triageJobs
+  const changeCategories = next => {
+    setCategorySelection(next)
+    setShowUnknownCategories(false)
+    setExtraVisible(0)
+  }
+
   const activeStageBucket = (viewMode === 'all' && !inDismissedMode) ? PIPELINE_BUCKETS.find(b => b.id === stageFilter) : null
   const externalFilterCount = (companyFilter ? 1 : 0) + (keywordFilter ? 1 : 0) + (aiFilter ? 1 : 0)
-  const isNarrowed = viewMode === 'pinned' || (viewMode === 'all' && (
+  const isNarrowed = (viewMode !== 'spotlight' && categoryView.narrowed) || viewMode === 'pinned' || (viewMode === 'all' && (
     inDismissedMode
     || excludePinnedInAll
     || stageFilter !== 'all'
@@ -854,8 +876,9 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   ))
   const DEFAULT_JOB_LIMIT = isNarrowed ? 30 : 16
   const visibleLimit = DEFAULT_JOB_LIMIT + extraVisible
-  const visibleJobs = filtered.slice(0, visibleLimit)
-  const hiddenJobCount = Math.max(0, filtered.length - visibleJobs.length)
+  const visibleJobs = categoryView.jobs.slice(0, visibleLimit)
+  const visibleUnknownJobs = showUnknownCategories ? categoryView.unknownJobs.slice(0, visibleLimit) : []
+  const hiddenJobCount = Math.max(0, categoryView.jobs.length - visibleJobs.length) + (showUnknownCategories ? Math.max(0, categoryView.unknownJobs.length - visibleUnknownJobs.length) : 0)
 
   const handleNextSpotlightBatch = React.useCallback(() => {
     const unactedIds = displayedSpotlightItems
@@ -948,7 +971,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const isFilteredMissingJd = j => j?.match?.zone === 'missing_jd'
     || (j?.match?.mode !== 'llm' && (j?.match?.missingJd || j?.match?.uncertaintyCode === 'missing_jd'))
   const eligibleFiltered = isNarrowed
-    // Pinned tab is an explicit user selection; other views still evaluate only goal-matched roles.
+    // Preserve the existing triage eligibility within the visible category scope.
     ? selectFilteredTriageJobs(filtered, { goalMatchedIds, viewMode, isCompleteRubricCard })
     : []
   const filteredPendingIds = isNarrowed
@@ -1340,6 +1363,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
           const showListBar = opportunities.length > 0 && (inDismissedMode || hasListSearch || externalFilterCount > 0 || hasListRight)
           return (
           <div className="ca-jobs-list-shell">
+            <JobsCategoryFilter view={categoryView} selected={categorySelection} onChange={changeCategories} />
             {showListBar && (
               <div className="ca-jobs-list-bar">
                 <div className="ca-jobs-list-bar-left">
@@ -1416,7 +1440,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
               </div>
             )}
 
-            {visibleJobs.length ? <>
+            {visibleJobs.length || categoryView.unknownJobs.length ? <>
               <div className="ca-job-list" ref={listRef}>
                 {visibleJobs.map(item => (
                   <JobCard
@@ -1451,6 +1475,32 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                   )}
                 </div>
               )}
+              {categoryView.unknownJobs.length > 0 && <div className="ca-job-category-unknown">
+                <button type="button" className="ca-text-button" aria-expanded={showUnknownCategories}
+                  onClick={() => setShowUnknownCategories(value => !value)}>
+                  {t(showUnknownCategories ? 'jobs.categoryUnknownHide' : 'jobs.categoryUnknownShow', { count: categoryView.unknownJobs.length })}
+                </button>
+                {showUnknownCategories && <div className="ca-job-list">
+                {visibleUnknownJobs.map(item => (
+                  <JobCard
+                    key={item.id}
+                    item={item}
+                    config={config}
+                    personalSync={state.personalSync}
+                    activeOperations={state.activeOperations}
+                    basisResume={triage?.basisResume || null}
+                    aiReason={aiFilter?.reasons?.[item.id] || ''}
+                    busy={busy}
+                    act={act}
+                    onSelect={onOpenJob}
+                    onResume={onResume}
+                    onTailorJob={onTailorJob}
+                    onRecheckMatch={recheckSingleJob}
+                    onAddToChat={(inSidebar || onStartSession) ? () => addJobToChat(item) : null}
+                  />
+                ))}
+                </div>}
+              </div>}
             </> : (() => {
               const scopeReasonLabel = viewMode === 'pinned'
                 ? t('jobs.scopePinned', { count: pinnedOpportunities.length })
@@ -1462,6 +1512,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                 : ''
               const reasonParts = [
                 scopeReasonLabel,
+                ...JOB_CATEGORIES.filter(category => categorySelection.includes(category.id)).map(category => locale === 'en' ? category.en : category.zh),
                 excludePinnedInAll ? t('jobs.hidePinnedActive', { count: pinnedOpportunities.length }) : '',
                 stageReasonLabel,
                 companyFilter?.label || '',
@@ -1471,7 +1522,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
               ].filter(Boolean)
               const hasRefineConstraint = Boolean(
                 (viewMode === 'all' && !inDismissedMode && (stageFilter !== 'all' || excludePinnedInAll))
-                || companyFilter || keywordFilter || aiFilter || query.trim(),
+                || companyFilter || keywordFilter || aiFilter || query.trim() || categorySelection.length > 0,
               )
               const locationGoalEmpty = viewMode === 'all' && !inDismissedMode && goalLocation.hasLocationFilter && !hasRefineConstraint
               return (

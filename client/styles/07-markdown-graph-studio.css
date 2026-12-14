@@ -2023,3 +2023,23 @@
     display: none;
   }
 }
+
+.ca-job-category-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.ca-job-category-filters .ca-filter-chip {
+  color: var(--ca-muted);
+  background: transparent;
+  border: 1px solid var(--ca-line);
+}
+.ca-job-category-filters .ca-filter-chip.is-selected {
+  color: var(--ca-blue);
+  background: color-mix(in srgb, var(--ca-blue) 12%, transparent);
+  border-color: var(--ca-blue);
+}
+.ca-job-category-unknown { margin-top: 16px; }
+.ca-job-category-unknown > button { margin-bottom: 12px; }

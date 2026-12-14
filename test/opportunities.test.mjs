@@ -134,7 +134,7 @@ test('supports domestic Chinese big-tech public boards (Feishu Hire, Tencent, Me
     fetchImpl: async url => {
       if (url.includes('csrf/token')) return json({ code: 0, data: { token: 'tok-123' } });
       if (url.includes('jobs.bytedance.com/api/v1/search')) {
-        return json({ code: 0, data: { job_post_list: [{ id: '762956', title: 'AI Infra 工程师', city_info: { name: '上海' }, description: '负责推理调度', requirement: '熟悉 Go' }] } });
+        return json({ code: 0, data: { job_post_list: [{ id: '762956', title: 'AI Infra 工程师', job_category: { name: '技术类' }, city_info: { name: '上海' }, description: '负责推理调度', requirement: '熟悉 Go' }] } });
       }
       if (url.includes('careers.tencent.com')) {
         return json({ Code: 200, Data: { Posts: [{ PostId: '206670', RecruitPostName: '混元 AI Infra', LocationName: '深圳', BGName: 'TEG', Responsibility: '大模型训练平台' }] } });
@@ -151,6 +151,7 @@ test('supports domestic Chinese big-tech public boards (Feishu Hire, Tencent, Me
       return new Response('not found', { status: 404 });
     },
   });
+  assert.equal(res.opportunities.find(job => job.provider === 'feishu').sourceJobCategory, '技术类');
   assert.equal(res.opportunities.length, 5);
   assert.ok(res.results.every(r => r.status === 'ok' && r.count === 1));
   for (const job of res.opportunities) {
@@ -262,6 +263,7 @@ test('supports expanded Chinese big-tech boards (Alibaba, Aliyun, Baidu, Xiaohon
   assert.ok(res.results.every(r => r.status === 'ok' && r.count === 1));
   const mihoyo = res.opportunities.find(o => o.provider === 'mihoyo');
   assert.match(mihoyo.jd, /AI 效率工具/);
+  assert.equal(mihoyo.sourceJobCategory, '产品类');
   const openai = res.opportunities.find(o => o.provider === 'ashby');
   assert.equal(openai.url, 'https://jobs.ashbyhq.com/openai/fa49d49e-0a9b-4927-898e-2e3faa6be981');
   for (const job of res.opportunities) {
