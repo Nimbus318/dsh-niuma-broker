@@ -12,6 +12,17 @@ import {
   profileRequestHeaders,
 } from './profile-storage.js'
 
+function handleRadioGroupKeyDown(event, value, onChange) {
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  const options = Array.from(event.currentTarget.querySelectorAll('[role="radio"]'))
+  const current = options.findIndex(option => option.value === value)
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1
+    : (current + (event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1) + options.length) % options.length
+  onChange(options[next].value)
+  options[next].focus()
+}
+
 export default function GoalEditorPanel({ config, intent, patrolProfile, act, busy, isFirstTime, onDone, onDismissGuide }) {
   const { t, locale } = useI18n()
   const inputRef = React.useRef(null)
@@ -286,7 +297,12 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
 
       <div className="ca-goal-track-row">
         <span className="ca-goal-terms-label">{t('jobs.hiringTrackLabel')}</span>
-        <div className="ca-goal-track-pills" role="radiogroup" aria-label={t('jobs.hiringTrackAria')}>
+        <div
+          className="ca-goal-track-pills"
+          role="radiogroup"
+          aria-label={t('jobs.hiringTrackAria')}
+          onKeyDown={event => handleRadioGroupKeyDown(event, hiringScope, setHiringScope)}
+        >
           {[
             { value: 'experienced', label: t('jobs.hiringTrackExperienced') },
             { value: 'campus', label: t('jobs.hiringTrackCampus') },
@@ -298,6 +314,8 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
                 type="button"
                 role="radio"
                 aria-checked={active}
+                value={opt.value}
+                tabIndex={active ? 0 : -1}
                 className={`ca-goal-track-pill${active ? ' is-active' : ''}`}
                 onClick={() => setHiringScope(opt.value)}
               >
@@ -394,7 +412,12 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
           </div>
           <div className="ca-goal-track-row">
             <span className="ca-goal-terms-label">{t('jobs.goalRemoteLabel')}</span>
-            <div className="ca-goal-track-pills" role="radiogroup" aria-label={t('jobs.goalRemoteLabel')}>
+            <div
+              className="ca-goal-track-pills ca-goal-remote-pills"
+              role="radiogroup"
+              aria-label={t('jobs.goalRemoteLabel')}
+              onKeyDown={event => handleRadioGroupKeyDown(event, remotePolicy, setRemotePolicy)}
+            >
               {[
                 { value: 'unset', label: t('jobs.goalRemoteUnset') },
                 { value: 'allowed', label: t('jobs.goalRemoteAllowed') },
@@ -408,6 +431,8 @@ export default function GoalEditorPanel({ config, intent, patrolProfile, act, bu
                     type="button"
                     role="radio"
                     aria-checked={active}
+                    value={opt.value}
+                    tabIndex={active ? 0 : -1}
                     className={`ca-goal-track-pill${active ? ' is-active' : ''}`}
                     onClick={() => {
                       setRemotePolicy(opt.value)

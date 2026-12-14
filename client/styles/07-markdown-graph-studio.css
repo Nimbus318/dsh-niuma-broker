@@ -1728,32 +1728,38 @@
 .ca-goal-track-pills {
   display: inline-flex;
   align-items: center;
-  padding: 2px;
+  flex-wrap: wrap;
+  max-width: 100%;
+  padding: 3px;
   border-radius: 9px;
-  background: var(--ca-layer);
+  background: var(--ca-layer-2);
   border: 0.5px solid var(--ca-line);
   gap: 2px;
 }
 .ca-goal-track-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
   appearance: none;
   border: 0;
   border-radius: 7px;
   background: transparent;
   color: var(--ca-muted);
   font-size: 12px;
-  font-weight: 520;
+  font-weight: 600;
   padding: 4px 11px;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 .ca-goal-track-pill:hover:not(.is-active) {
+  background: var(--ca-hover);
   color: var(--ca-ink);
 }
 .ca-goal-track-pill.is-active {
-  background: var(--ca-bg);
-  color: var(--ca-ink);
-  font-weight: 580;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), inset 0 0 0 0.5px var(--ca-line);
+  background: color-mix(in srgb, var(--ca-blue) 12%, var(--ca-bg));
+  color: var(--ca-blue);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ca-blue) 40%, transparent);
 }
 .ca-goal-sync-check {
   display: inline-flex;
