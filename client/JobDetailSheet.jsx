@@ -1,3 +1,4 @@
+import { normalizePublishedAt, publicationDateText } from '../src/job-publication.mjs'
 import React from 'react'
 import { Button, Checkbox, SegmentedControl, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AiTraceCard, useTrackedOperation } from './AiActivity.jsx'
@@ -768,13 +769,14 @@ export default function JobDetailSheet({
     const hasFullJd = Boolean(job.jd && String(job.jd).trim() && !job.jdPreview)
     const provider = String(job.detailProvider || job.provider || '').trim().toLowerCase()
     const needsSalary = hasFullJd && !job.listedSalary && (provider === 'greenhouse' || provider === 'ashby' || provider === 'lever')
-    if (hasFullJd && !needsSalary) {
+    const needsPublication = hasFullJd && !normalizePublishedAt(job.publishedAt) && ['feishu', 'alibaba', 'baidu'].includes(provider)
+    if (hasFullJd && !needsSalary && !needsPublication) {
       JD_HYDRATE_ATTEMPTED.delete(job.id)
       return
     }
     if (JD_HYDRATE_ATTEMPTED.has(job.id)) return
     void hydrateJobJd(false)
-  }, [job?.id, job?.jd, job?.jdPreview, job?.listedSalary, job?.provider, job?.detailProvider, job?.closedAt, hydrateJobJd])
+  }, [job?.id, job?.jd, job?.jdPreview, job?.listedSalary, job?.publishedAt, job?.provider, job?.detailProvider, job?.closedAt, hydrateJobJd])
 
   if (!job) return null
   const { config, personalSync } = state
@@ -973,6 +975,11 @@ export default function JobDetailSheet({
     onClose={onClose}
   >
     {({ dismiss }) => <div className="ca-sheet-body ca-job-detail-body" data-surface="job-detail" data-stage={stage}>
+      <p className="ca-job-publication-detail" title={t('jobs.publicationHint')}>
+        {publicationDateText(job.publishedAt, { timeZone: config.timezone, full: true })
+          ? t('jobs.publishedOn', { date: publicationDateText(job.publishedAt, { timeZone: config.timezone, full: true }) })
+          : t('jobs.publicationUnknown')}
+      </p>
       {/* Sculpted Horizontal Journey Rail (unified recessed progress track, zero box-in-box) */}
       <div className={`ca-detail-journey${closed ? ' is-closed' : ` is-tone-${STEP_SPECS[activeStep]?.tone || 'indigo'}`}`}>
         <div className="ca-detail-journey-head">

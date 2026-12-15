@@ -1,3 +1,4 @@
+import { PUBLICATION_FILTERS, matchesPublicationFilter } from '../src/job-publication.mjs'
 import { JOB_CATEGORIES, selectJobCategoryView } from '../src/job-categories.mjs'
 import JobsCategoryFilter from './JobsCategoryFilter.jsx'
 import React from 'react'
@@ -517,6 +518,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const [keywordFilter, setKeywordFilter] = React.useState('')
   const [aiFilter, setAiFilter] = React.useState(null) // { label, ids, reasons } | null
   const [query, setQuery] = React.useState('')
+  const [publicationFilter, setPublicationFilter] = React.useState('all')
   const [categorySelection, setCategorySelection] = React.useState([])
   const [showUnknownCategories, setShowUnknownCategories] = React.useState(false)
   const [purgingLegacy, setPurgingLegacy] = React.useState(false)
@@ -539,6 +541,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     setDismissedReceiptAt(readProfileLocal(TRIAGE_RECEIPT_DISMISSED_KEY) || '')
     setViewOverride(readProfileLocal(JOBS_VIEW_MODE_KEY) || '')
     setAutoDefaultMode('')
+    setPublicationFilter('all')
     setCategorySelection([])
     setShowUnknownCategories(false)
     setShowDismissed(false)
@@ -613,6 +616,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
 
   const selectViewMode = React.useCallback((next, { persist = true } = {}) => {
     setViewOverride(next)
+    setPublicationFilter('all')
     setCategorySelection([])
     setShowUnknownCategories(false)
     if (next !== 'all') setShowDismissed(false)
@@ -745,6 +749,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
 
   const openBoards = (tab = 'curated') => setBoardsTab(tab || 'curated')
   const clearRefineFilters = React.useCallback(() => {
+    setPublicationFilter('all')
     setCategorySelection([])
     setShowUnknownCategories(false)
     setStageFilter('all')
@@ -815,6 +820,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
       ? new RegExp(`(?:^|[^a-z0-9])${kwNeedle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[^a-z0-9])`, 'i')
       : null
     return base.filter(item => {
+      if (!matchesPublicationFilter(item, publicationFilter, { timeZone: config.timezone })) return false
       if (!matchesJobFilter(item, companyFilter)) return false
       if (aiOrderMap && !aiOrderMap.has(item.id)) return false
       if (kwNeedle) {
@@ -829,7 +835,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
       }
       return true
     })
-  }, [scopeBase, companyFilter, keywordFilter, aiOrderMap, query])
+  }, [scopeBase, companyFilter, keywordFilter, aiOrderMap, query, publicationFilter, config.timezone])
 
   const bucketCounts = React.useMemo(() => Object.fromEntries(
     PIPELINE_BUCKETS.map(bucket => [
@@ -865,7 +871,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
 
   const activeStageBucket = (viewMode === 'all' && !inDismissedMode) ? PIPELINE_BUCKETS.find(b => b.id === stageFilter) : null
   const externalFilterCount = (companyFilter ? 1 : 0) + (keywordFilter ? 1 : 0) + (aiFilter ? 1 : 0)
-  const isNarrowed = (viewMode !== 'spotlight' && categoryView.narrowed) || viewMode === 'pinned' || (viewMode === 'all' && (
+  const isNarrowed = (viewMode !== 'spotlight' && (categoryView.narrowed || publicationFilter !== 'all')) || viewMode === 'pinned' || (viewMode === 'all' && (
     inDismissedMode
     || excludePinnedInAll
     || stageFilter !== 'all'
@@ -1042,7 +1048,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     }
   }, [isNarrowed, filteredPendingIds, config.sendToModel, state.profileKey, act, t])
 
-  useRiseList(listRef, `${viewMode}:${inDismissedMode ? 'dismissed' : 'active'}:${stageFilter}:${companyFilter?.key || ''}:${keywordFilter}:${aiFilter?.label || ''}:${visibleJobs.length}:${query}`)
+  useRiseList(listRef, `${viewMode}:${inDismissedMode ? 'dismissed' : 'active'}:${stageFilter}:${companyFilter?.key || ''}:${keywordFilter}:${aiFilter?.label || ''}:${visibleJobs.length}:${query}:${publicationFilter}`)
 
   const watchBar = (
     <WatchTransparencyBar
@@ -1364,6 +1370,15 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
           return (
           <div className="ca-jobs-list-shell">
             <JobsCategoryFilter view={categoryView} selected={categorySelection} onChange={changeCategories} />
+            <div className="ca-job-category-filters" role="group" aria-label={t('jobs.publicationFilterLabel')} title={t('jobs.publicationHint')}>
+              <span className="ca-publication-filter-label">{t('jobs.publicationFilterLabel')}</span>
+              {PUBLICATION_FILTERS.map(value => <button key={value} type="button"
+                className={`ca-filter-chip${publicationFilter === value ? ' is-selected' : ''}`}
+                aria-pressed={publicationFilter === value}
+                onClick={() => { setPublicationFilter(value); setExtraVisible(0) }}>
+                {t(`jobs.${{ all: 'publicationAll', week: 'publicationWeek', month: 'publicationMonth', older: 'publicationOlder' }[value]}`)}
+              </button>)}
+            </div>
             {showListBar && (
               <div className="ca-jobs-list-bar">
                 <div className="ca-jobs-list-bar-left">
@@ -1512,6 +1527,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                 : ''
               const reasonParts = [
                 scopeReasonLabel,
+                publicationFilter !== 'all' ? t(`jobs.${{ week: 'publicationWeek', month: 'publicationMonth', older: 'publicationOlder' }[publicationFilter]}`) : '',
                 ...JOB_CATEGORIES.filter(category => categorySelection.includes(category.id)).map(category => locale === 'en' ? category.en : category.zh),
                 excludePinnedInAll ? t('jobs.hidePinnedActive', { count: pinnedOpportunities.length }) : '',
                 stageReasonLabel,
@@ -1522,7 +1538,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
               ].filter(Boolean)
               const hasRefineConstraint = Boolean(
                 (viewMode === 'all' && !inDismissedMode && (stageFilter !== 'all' || excludePinnedInAll))
-                || companyFilter || keywordFilter || aiFilter || query.trim() || categorySelection.length > 0,
+                || companyFilter || keywordFilter || aiFilter || query.trim() || categorySelection.length > 0 || publicationFilter !== 'all',
               )
               const locationGoalEmpty = viewMode === 'all' && !inDismissedMode && goalLocation.hasLocationFilter && !hasRefineConstraint
               return (

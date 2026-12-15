@@ -115,7 +115,7 @@ test('JobsView preserves tracked off-city roles and hides the category row for a
   const h = harness(t, [{ ...fixture[5], stage: 'applied', receiptCount: 1 }])
   const tree = h.render()
   assert.deepEqual(h.jobIds(tree), ['excluded'])
-  assert.equal(nodes(tree).some(n => n.props?.['aria-label'] === '岗位类别筛选'), false)
+  assert.equal(nodes(tree).some(n => n.props?.['aria-label'] === '岗位类型'), false)
 })
 
 test('a category plus text refinement keeps unclassified jobs accessible', t => {
@@ -156,4 +156,44 @@ test('default JobsView preserves unknown top recommendations and counts unknown 
   assert.equal(nodes(tree).some(n => n.props?.className === 'ca-job-category-unknown'), false)
   stages.props.onSelect('applied'); tree = h.render()
   assert.deepEqual(h.jobIds(tree), ['applied-unknown'])
+})
+
+test('publication filters compose with categories and triage uses the same visible scope', async t => {
+  const today = new Date().toISOString()
+  const old = '2020-01-01'
+  const h = harness(t, [
+    { ...fixture[0], publishedAt: today },
+    { ...fixture[2], publishedAt: today },
+    { ...fixture[3], publishedAt: old },
+    fixture[1],
+  ])
+  let tree = h.render()
+  h.click(tree, '最近一周'); tree = h.render()
+  assert.deepEqual(h.jobIds(tree), ['product', 'sales'])
+  h.click(tree, '销售与解决方案1'); tree = h.render()
+  assert.deepEqual(h.jobIds(tree), ['sales'])
+  await nodes(tree).find(n => n.type === 'button' && textOf(n).includes('评估当前筛选')).props.onClick()
+  assert.deepEqual(h.calls[0][1].targetJobIds, ['sales'])
+  h.click(tree, '清除类别'); tree = h.render()
+  h.click(tree, '更早'); tree = h.render()
+  assert.deepEqual(h.jobIds(tree), ['hybrid'])
+  h.click(tree, '不限时间'); tree = h.render()
+  assert.deepEqual(h.jobIds(tree), ['product', 'sales', 'hybrid', 'engineering'])
+  assert.ok(textOf(tree).includes('岗位类型'))
+  const dateRow = nodes(tree).find(n => n.props?.['aria-label'] === '发布时间')
+  assert.ok(dateRow)
+  assert.deepEqual(nodes(dateRow).filter(n => n.type === 'button').map(textOf), ['不限时间', '最近一周', '最近一个月', '更早'])
+  assert.equal(h.calls.length, 1, 'changing dates must remain local')
+})
+
+test('a publication date with no matches keeps filter controls available and offers clear filters', t => {
+  const h = harness(t)
+  let tree = h.render()
+  h.click(tree, '最近一个月'); tree = h.render()
+  assert.deepEqual(h.jobIds(tree), [])
+  assert.ok(textOf(tree).includes('最近一个月'))
+  const clear = nodes(tree).find(n => n.type === 'button' && textOf(n).includes('清除筛选'))
+  assert.ok(clear)
+  clear.props.onClick(); tree = h.render()
+  assert.equal(h.jobIds(tree).length, 5)
 })
