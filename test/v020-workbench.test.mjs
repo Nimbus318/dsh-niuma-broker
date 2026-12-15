@@ -7,8 +7,9 @@ import { createFetchHarness } from './_fetch-harness.mjs'
 import { registerWorkbenchDshTools } from '../src/dsh-workbench-tools.mjs'
 import { organizeResumeVersions } from '../src/resume-versions.mjs'
 import { apply } from '../src/host.mjs'
+import { ProfileStore, mutateProfileDiskState, readProfileDiskState } from '../src/profile-store.mjs'
 
-async function mountHostFixture(t, { sendToModel = false } = {}) {
+async function mountHostFixture(t, { sendToModel = false, opportunities = [] } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'niuma-v020-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const harness = createFetchHarness()
@@ -49,6 +50,12 @@ async function mountHostFixture(t, { sendToModel = false } = {}) {
       if (typeof dispose === 'function') effects.push(dispose)
       return dispose
     },
+  }
+
+  if (opportunities.length) {
+    const profileDir = join(dir, 'career-broker')
+    await new ProfileStore({ dir: profileDir, defaultConfig: {} }).init()
+    await mutateProfileDiskState(profileDir, control => { control.opportunities = opportunities })
   }
 
   // Pre-seed control state cleanly via action endpoints after apply
@@ -2639,4 +2646,28 @@ test('concurrent applyResumeProposal from two host inspectors on an autosaved dr
     assert.doesNotMatch(finalText, /主导分布式训练调度模块研发与落地。/)
     assert.equal((await inspectorA.buildResumeSnapshot(draft.id)).pendingProposal, null)
   }
+})
+
+test('opening an old full-JD role hydrates publication metadata once without changing its JD', async t => {
+  const job = {
+    id: 'baidu:social:pub123', sourceId: 'baidu:social', provider: 'baidu', externalId: 'pub123',
+    company: '百度', title: '工程师', location: '上海', jd: 'Original verified JD', firstSeenAt: '2026-11-01T00:00:00Z',
+  }
+  const { callPost, dir } = await mountHostFixture(t, { opportunities: [job] })
+  const originalFetch = globalThis.fetch
+  let requests = 0
+  globalThis.fetch = async url => {
+    assert.match(String(url), /getPostDetail\?postId=pub123/)
+    requests++
+    return Response.json({ status: 'ok', data: { postId: 'pub123', name: '工程师', workContent: 'Changed upstream JD', publishDate: '2026-12-02' } })
+  }
+  t.after(() => { globalThis.fetch = originalFetch })
+  const first = await callPost('action', { action: 'fetch-job-jd', id: job.id })
+  assert.equal(first.status, 200)
+  assert.equal(first.data.result.jd, job.jd)
+  await callPost('action', { action: 'fetch-job-jd', id: job.id })
+  assert.equal(requests, 1)
+  const state = await readProfileDiskState(join(dir, 'career-broker'))
+  assert.equal(state.opportunities[0].publishedAt, '2026-12-02')
+  assert.equal(state.opportunities[0].firstSeenAt, job.firstSeenAt)
 })

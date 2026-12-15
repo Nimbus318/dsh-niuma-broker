@@ -1,3 +1,4 @@
+import { publicationDateText } from '../src/job-publication.mjs'
 import React from 'react'
 import { Button, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import CompanyAvatar from './CompanyAvatar.jsx'
@@ -280,6 +281,9 @@ export function JobCard({
     syncCount > 0 && t('jobs.syncedCalendar'),
   ].filter(Boolean).join(' · ')
 
+  const publishedDate = publicationDateText(item.publishedAt, { timeZone: config.timezone })
+  const publicationLabel = publishedDate ? t('jobs.publishedOn', { date: publishedDate }) : t('jobs.publicationUnknown')
+
   const match = item.match ?? null
   const isMissingJd = Boolean(match && match.mode !== 'llm' && (match.missingJd || match.uncertaintyCode === 'missing_jd'))
   const matchZone = match?.zone || (isMissingJd ? 'missing_jd' : match?.mode === 'llm' ? 'legacy_v1' : 'pending_local')
@@ -388,6 +392,7 @@ export function JobCard({
             className="ca-jc-avatar"
           />
           <span className="ca-jc-company-text" title={companyMetaText}>{companyMetaText}</span>
+          <span className="ca-jc-publication" title={publicationLabel}>{publicationLabel}</span>
           {cardCompText && (
             <span className="ca-jc-comp-pill" title={`${cardCompText}${compSourceTag ? ` ${compSourceTag}` : ''}`}>
               {cardCompText}{compSourceTag ? ` ${compSourceTag}` : ''}
