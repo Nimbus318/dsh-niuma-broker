@@ -2621,7 +2621,7 @@ test('incomplete jobs from non-detail adapters do not consume batch triage quota
       goal: '上海 AI Infra 平台研发',
       searchTerms: ['AI Infra', 'GPU'],
       boards: [
-        { provider: 'xiaohongshu', slug: 'social', company: 'XhsCo', label: 'XhsCo' },
+        { provider: 'feishu', slug: 'acme', company: 'FeishuCo', label: 'FeishuCo' },
         { provider: 'greenhouse', slug: 'acme', company: 'GhCo', label: 'GhCo' },
       ],
     },
@@ -2631,11 +2631,11 @@ test('incomplete jobs from non-detail adapters do not consume batch triage quota
   await mutateProfileDiskState(join(dir, 'career-broker'), ctrl => {
     for (let i = 0; i < 30; i += 1) {
       ctrl.opportunities.push({
-        id: `xiaohongshu:social:no-jd-${i}`,
+        id: `feishu:acme:no-jd-${i}`,
         externalId: `no-jd-${i}`,
-        provider: 'xiaohongshu',
-        sourceId: 'xiaohongshu:social',
-        company: 'XhsCo',
+        provider: 'feishu',
+        sourceId: 'feishu:acme',
+        company: 'FeishuCo',
         title: 'AI Infra 平台研发工程师',
         location: '上海',
         jd: '',

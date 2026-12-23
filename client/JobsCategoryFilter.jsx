@@ -5,7 +5,6 @@ export default function JobsCategoryFilter({ view, selected, onChange }) {
   const { t, locale } = useI18n()
   if (!view.showChips) return null
   return <div className="ca-job-category-filters" role="group" aria-label={t('jobs.categoryFilterLabel')}>
-    <span className="ca-publication-filter-label">{t('jobs.categoryFilterLabel')}</span>
     {view.available.map(category => (
       <button key={category.id} type="button" className={`ca-filter-chip${selected.includes(category.id) ? ' is-selected' : ''}`}
         aria-pressed={selected.includes(category.id)} onClick={() => onChange(selected.includes(category.id)

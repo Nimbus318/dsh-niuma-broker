@@ -1,7 +1,5 @@
 import { resolveActiveTimeZone, zonedParts } from './timezone.mjs'
 
-export const PUBLICATION_FILTERS = ['all', 'week', 'month', 'older']
-
 // Preserve date-only values: a source that gives a day has not given an instant.
 export function normalizePublishedAt(value) {
   if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -32,15 +30,4 @@ export function publicationDateText(value, { timeZone, full = false } = {}) {
   const parts = zonedParts(new Date(normalized), zone)
   const day = `${parts.yearStr}-${parts.monthStr}-${parts.dayStr}`
   return full ? `${day} ${parts.hourStr}:${parts.minuteStr} (${zone})` : day
-}
-
-// Calendar days in the display timezone, inclusive of today. DST does not change the window.
-export function matchesPublicationFilter(job, filter = 'all', { now = Date.now(), timeZone } = {}) {
-  if (!PUBLICATION_FILTERS.includes(filter) || filter === 'all') return true
-  const day = publicationDateText(job?.publishedAt, { timeZone })
-  if (!day) return false
-  const today = publicationDateText(new Date(now).toISOString(), { timeZone })
-  const age = Math.round((Date.parse(today) - Date.parse(day)) / 86_400_000)
-  if (age < 0) return false
-  return filter === 'week' ? age < 7 : filter === 'month' ? age < 30 : age >= 30
 }

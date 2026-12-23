@@ -1,5 +1,5 @@
-import { normalizePublishedAt } from './job-publication.mjs'
 import { createStagingSeed, detectCuaCapability, inferSourceSiteFromUrl, registerBrokerDshTools } from './dsh-tools.mjs'
+import { normalizePublishedAt } from './job-publication.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -1381,6 +1381,7 @@ export async function apply(ctx) {
       ? raw.captureMode.trim().slice(0, 32)
       : (prior?.captureMode || '')
     const listedSalary = sanitizeListedSalary(raw?.listedSalary ?? raw?.salary ?? '') || sanitizeListedSalary(prior?.listedSalary ?? '')
+    const publishedAt = normalizePublishedAt(raw?.publishedAt) || normalizePublishedAt(prior?.publishedAt)
     const rawDetail = extractDetailIdentity(raw)
     const detailIdentity = Object.keys(rawDetail).length ? rawDetail : extractDetailIdentity(prior)
     const incomingPreview = raw?.jdPreview === true
@@ -1398,6 +1399,7 @@ export async function apply(ctx) {
       url: href || (prior?.url ?? ''),
       ...(sourceSite ? { sourceSite } : {}), ...(captureMode ? { captureMode } : {}),
       ...(listedSalary ? { listedSalary } : {}),
+      ...(publishedAt ? { publishedAt } : {}),
       ...detailIdentity,
       firstSeenAt: prior?.firstSeenAt ?? new Date().toISOString(),
       verifiedAt: prior?.verifiedAt ?? null,
@@ -1538,7 +1540,6 @@ export async function apply(ctx) {
   const SALARY_DETAIL_PROVIDERS = new Set(['greenhouse', 'ashby', 'lever'])
   const inFlightJdFetch = new Map()
   const salaryHydratedIds = new Set()
-  const publicationHydratedIds = new Set()
   async function ensureOpportunityJd(id, { strict = false, signal = null } = {}) {
     const existing = picked(control, id)
     const hasFullJd = Boolean(existing.jd && String(existing.jd).trim() && !existing.jdPreview)
@@ -1547,9 +1548,7 @@ export async function apply(ctx) {
       && !existing.listedSalary
       && !salaryHydratedIds.has(id)
       && Boolean(target && SALARY_DETAIL_PROVIDERS.has(target.provider))
-    const needsPublication = hasFullJd && !normalizePublishedAt(existing.publishedAt)
-      && !publicationHydratedIds.has(id) && ['feishu', 'alibaba', 'baidu'].includes(target?.provider)
-    if (hasFullJd && !needsSalaryOnly && !needsPublication) {
+    if (hasFullJd && !needsSalaryOnly) {
       return { opportunity: existing, jd: existing.jd, fetched: false, cached: true }
     }
     if (!target) {
@@ -1569,12 +1568,10 @@ export async function apply(ctx) {
             return { opportunity: existing, jd: hasFullJd ? existing.jd : '', fetched: true, cached: hasFullJd, aborted: true }
           }
           if (SALARY_DETAIL_PROVIDERS.has(target.provider)) salaryHydratedIds.add(id)
-          if (['feishu', 'alibaba', 'baidu'].includes(target.provider)) publicationHydratedIds.add(id)
-          const detailPublishedAt = normalizePublishedAt(detail?.publishedAt)
           const jd = typeof detail?.jd === 'string' ? detail.jd.trim() : ''
           const detailSalary = mergeListedSalary('', detail?.listedSalary)
-          if (!hasFullJd && !jd && !detailSalary && !detailPublishedAt) return { opportunity: existing, jd: '', fetched: true, cached: false }
-          if (hasFullJd && !detailSalary && !detailPublishedAt) return { opportunity: existing, jd: existing.jd, fetched: true, cached: true }
+          if (!hasFullJd && !jd && !detailSalary) return { opportunity: existing, jd: '', fetched: true, cached: false }
+          if (hasFullJd && !detailSalary) return { opportunity: existing, jd: existing.jd, fetched: true, cached: true }
           let updated = existing
           let changed = false
           let jdChanged = false
@@ -1609,10 +1606,6 @@ export async function apply(ctx) {
               }
               if (!row.listedSalary && detailSalary) {
                 row.listedSalary = detailSalary
-                changed = true
-              }
-              if (!normalizePublishedAt(row.publishedAt) && detailPublishedAt) {
-                row.publishedAt = detailPublishedAt
                 changed = true
               }
               updated = { ...row }

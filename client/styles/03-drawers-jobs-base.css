@@ -1043,6 +1043,13 @@ button.ca-jc-fact-chip.is-warn:hover {
 }
 
 /* JobDetailSheet Workspace */
+.ca-job-publication {
+  margin: 0;
+  color: var(--ca-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .ca-job-detail-body { gap: 16px; }
 .ca-job-detail-body > * { flex-shrink: 0; }
 
@@ -2201,6 +2208,3 @@ button.ca-jc-fact-chip.is-warn:hover {
   background: var(--ca-blue);
   opacity: 0.72;
 }
-
-.ca-jc-publication { flex: none; white-space: nowrap; font-size: 11px; color: var(--ca-muted); }
-.ca-job-publication-detail, .ca-publication-filter-label { color: var(--ca-muted); font-size: 12px; }

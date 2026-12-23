@@ -737,6 +737,7 @@ test('client JobCard, JobNotesSection, and SidebarWorkbench display listedSalary
               jd: 'Complete job description without salary prose.',
               jdPreview: false,
               listedSalary: '$250K–$445K',
+              publishedAt: '2026-12-03',
               provider: 'ashby',
               sourceId: 'ashby:openai',
               externalId: '12345678-1234-1234-1234-123456789abc',
@@ -777,6 +778,7 @@ test('client JobCard, JobNotesSection, and SidebarWorkbench display listedSalary
     const jobAddCall = boardActions.find(a => a.actionName === 'job-add')
     assert.equal(jobAddCall?.payload?.captureMode, 'company-preview')
     assert.equal(jobAddCall?.payload?.jobs?.[0]?.listedSalary, '$250K–$445K')
+    assert.equal(jobAddCall?.payload?.jobs?.[0]?.publishedAt, '2026-12-03')
 
     assert.ok(SidebarWorkbench)
   } finally {

@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { normalizePublishedAt, postingPublication, publicationDateText, matchesPublicationFilter, PUBLICATION_FILTERS } from '../src/job-publication.mjs'
-import { collectOpportunities, fetchOpportunityDetail } from '../src/opportunities.mjs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { apply } from '../src/host.mjs'
+import { createFetchHarness } from './_fetch-harness.mjs'
+import { normalizePublishedAt, postingPublication, publicationDateText } from '../src/job-publication.mjs'
+import { collectOpportunities, canFetchOpportunityDetail } from '../src/opportunities.mjs'
 import { mergeBoards } from '../src/host-watch.mjs'
-
-const options = { now: Date.parse('2026-12-15T12:00:00Z'), timeZone: 'Asia/Shanghai' }
 
 test('publication normalization preserves source precision and rejects malformed dates and ambiguous times', () => {
   assert.equal(normalizePublishedAt('2026-12-02'), '2026-12-02')
@@ -17,25 +20,9 @@ test('publication normalization preserves source precision and rejects malformed
   assert.deepEqual(postingPublication('tencent', { LastUpdateTime: '2026-12-02', publishTime: 1797300000000 }), {})
 })
 
-test('publication calendar windows include today, respect display timezone and include unknown dates only with any time', () => {
-  const matches = (publishedAt, filter, opts = options) => matchesPublicationFilter({ publishedAt, firstSeenAt: '2026-12-15' }, filter, opts)
-  for (const day of ['2026-12-15', '2026-12-09']) assert.equal(matches(day, 'week'), true)
-  assert.equal(matches('2026-12-08', 'week'), false)
-  assert.equal(matches('2026-11-16', 'month'), true)
-  assert.equal(matches('2026-11-15', 'month'), false)
-  assert.equal(matches('2026-11-15', 'older'), true)
-  assert.equal(matches('2026-11-16', 'older'), false)
-  assert.equal(matches('2026-12-16', 'week'), false)
-  assert.equal(matches('2026-12-16', 'older'), false)
-  for (const filter of ['week', 'month', 'older']) assert.equal(matches(undefined, filter), false)
-  assert.deepEqual(PUBLICATION_FILTERS, ['all', 'week', 'month', 'older'])
-  assert.equal(matches('invalid', 'all'), true)
-  assert.equal(matches(undefined, 'all'), true)
-  assert.equal(matches('2026-12-08T17:00:00Z', 'week'), true)
-  assert.equal(matches('2026-12-08T17:00:00Z', 'week', { ...options, timeZone: 'UTC' }), false)
+test('publication display preserves date-only precision and formats timestamps in the display timezone', () => {
   assert.equal(publicationDateText('2026-12-02', { full: true, timeZone: 'America/Los_Angeles' }), '2026-12-02')
   assert.equal(publicationDateText('2026-12-08T17:00:00Z', { full: true, timeZone: 'Asia/Shanghai' }), '2026-12-09 01:00 (Asia/Shanghai)')
-  assert.equal(matches('2026-03-02', 'week', { now: Date.parse('2026-03-08T16:00:00Z'), timeZone: 'America/New_York' }), true, 'DST keeps seven calendar days')
 })
 
 const sourceRows = [
@@ -44,31 +31,20 @@ const sourceRows = [
   [{ provider: 'baidu', slug: 'social' }, { postId: '12345', name: '工程师', publishDate: '2026-12-02', workContent: '原始 JD' }],
 ]
 for (const [source, row] of sourceRows) {
-  test(`${source.provider} retains official publication dates in list and matching detail responses`, async () => {
-    const fetchImpl = async (url, options) => {
+  test(`${source.provider} retains official publication dates from the list without enabling detail fetching`, async () => {
+    const fetchImpl = async url => {
       if (url.includes('csrf/token')) return Response.json({ code: 0, data: { token: 'test' } })
       if (url.includes('off-campus/position-list')) return new Response('<html></html>')
       if (url.includes('/search/job/posts')) return Response.json({ code: 0, data: { job_post_list: [row] } })
       if (url.includes('/position/search')) return Response.json({ content: { datas: [row] } })
       if (url.includes('getPostListNew')) return Response.json({ status: 'ok', data: { list: [row] } })
-      if (url.includes('/job/posts/')) return Response.json({ code: 0, data: { job_post_detail: row } })
-      if (url.includes('/position/detail')) return Response.json({ success: true, content: row })
-      if (url.includes('getPostDetail')) {
-        assert.equal(options.headers.Referer, 'https://talent.baidu.com/jobs/social-list')
-        assert.equal(options.headers['User-Agent'], 'Mozilla/5.0')
-        return Response.json({ status: 'ok', data: row })
-      }
       throw new Error(`unexpected URL ${url}`)
     }
     const result = await collectOpportunities([source], { fetchImpl, keywords: ['工程师'] })
     assert.equal(result.results[0].status, 'ok')
     const job = result.opportunities[0]
     assert.deepEqual({ publishedAt: job.publishedAt }, postingPublication(source.provider, row))
-    const detail = await fetchOpportunityDetail(job, { fetchImpl })
-    assert.equal(detail.publishedAt, job.publishedAt)
-    assert.ok(detail.jd.includes('原始 JD'))
-    const mismatched = await fetchOpportunityDetail({ ...job, externalId: '99999' }, { fetchImpl })
-    assert.deepEqual(mismatched, { jd: '' })
+    assert.equal(canFetchOpportunityDetail(job), false)
   })
 }
 
@@ -85,4 +61,69 @@ test('patrol fills old publication metadata, preserves it on omission and accept
   assert.equal(control.opportunities[0].publishedAt, '2026-12-02')
   merge({ publishedAt: '2026-12-14' })
   assert.equal(control.opportunities[0].publishedAt, '2026-12-14')
+})
+
+test('official list dates survive company preview, selected import and state readback without detail requests', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-publication-import-'))
+  const harness = createFetchHarness()
+  const originalFetch = globalThis.fetch
+  let dispose
+  const requests = []
+  t.after(async () => {
+    globalThis.fetch = originalFetch
+    await dispose?.()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  const posting = {
+    postId: 'published-role-1',
+    name: 'Platform Engineer',
+    workPlace: 'Beijing',
+    publishDate: '2026-12-02',
+    workContent: 'Design Kubernetes scheduling, operate multi-tenant infrastructure, and improve GPU utilization.',
+  }
+  globalThis.fetch = async (input, options) => {
+    const url = new URL(input)
+    requests.push(url.pathname)
+    assert.equal(url.origin, 'https://talent.baidu.com')
+    assert.equal(url.pathname, '/httservice/getPostListNew')
+    assert.equal(options.method, 'POST')
+    return Response.json({ status: 'ok', data: { list: [posting, {
+      ...posting, postId: 'undated-role-2', name: 'Systems Engineer', publishDate: '2026-02-31',
+    }] } })
+  }
+  await apply({
+    profileContext: { dir }, connection: harness.connection,
+    get() {}, on() {}, emit() {}, provide() {}, effect(fn) { dispose = fn() },
+  })
+  const action = body => harness.call('POST', '/api/career-agent/action', body)
+  const state = async () => (await harness.call('GET', '/api/career-agent/state')).data
+  const preview = await action({
+    action: 'company-search-jobs', company: 'Baidu', provider: 'baidu', slug: 'social', previewOnly: true,
+  })
+  assert.equal(preview.status, 200)
+  const candidates = preview.data.result.candidates
+  const dated = candidates.find(row => row.externalId === posting.postId)
+  const undated = candidates.find(row => row.externalId === 'undated-role-2')
+  assert.equal(dated.publishedAt, '2026-12-02')
+  assert.equal(undated.publishedAt, undefined)
+  assert.equal((await state()).opportunities.length, 0)
+
+  const importJobs = jobs => action({ action: 'job-add', captureMode: 'company-preview', jobs })
+  const imported = await importJobs([dated, { ...undated, publishedAt: '2026-02-31' }])
+  assert.equal(imported.status, 200)
+  assert.equal(imported.data.result.committedCount, 2)
+  const saved = (await state()).opportunities
+  assert.equal(saved.find(job => job.title === dated.title).publishedAt, '2026-12-02')
+  const savedUndated = saved.find(job => job.title === undated.title)
+  assert.equal(savedUndated.publishedAt, undefined)
+
+  const refetchedJd = await action({ action: 'fetch-job-jd', id: savedUndated.id })
+  assert.equal(refetchedJd.status, 200)
+  assert.equal(refetchedJd.data.result.fetched, false)
+  assert.deepEqual(requests, ['/httservice/getPostListNew'])
+
+  const repeatedImport = await importJobs([{ ...dated, publishedAt: undefined }])
+  assert.equal(repeatedImport.data.result.updatedCount, 1)
+  assert.equal((await state()).opportunities.find(job => job.title === dated.title).publishedAt, '2026-12-02')
 })

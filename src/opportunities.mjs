@@ -1,5 +1,5 @@
-import { postingPublication } from './job-publication.mjs';
 import { cursorCareerUrl, cursorDirectoryLinks } from './cursor-careers.mjs';
+import { postingPublication } from './job-publication.mjs';
 import { classifyPublicPosting } from './posting-hiring-scope.mjs';
 import { alibabaCampusJobUrl, campusAlibaba, campusJd, campusNetease, campusTencent, mihoyoGraduateProjects, neteaseCampusDetail } from './native-hiring.mjs';
 import { ATS_FEISHU_TARGETS, acceptFeishuHiringRow } from './ats-hiring.mjs';
@@ -953,10 +953,6 @@ export function resolveOpportunityDetailTarget(opportunity) {
   if (['moka', 'greenhouse', 'ashby', 'lever'].includes(provider)) {
     return isValidBoardSlug(provider, slug) ? { provider, externalId, slug } : null;
   }
-  if (['feishu', 'alibaba', 'baidu'].includes(provider) && isValidBoardSlug(provider, slug)
-    && !(provider === 'alibaba' && slug.endsWith('-campus'))) {
-    return { provider, externalId, slug };
-  }
   if (provider === 'mihoyo' || provider === 'tencent') {
     return { provider, externalId, slug };
   }
@@ -1300,37 +1296,6 @@ export async function fetchOpportunityDetail(opportunity, { fetchImpl = fetch, m
   const target = resolveOpportunityDetailTarget(opportunity);
   if (!target) return { jd: '' };
   const { provider, externalId, slug } = target;
-
-  if (['feishu', 'alibaba', 'baidu'].includes(provider)) {
-    let response;
-    let posting;
-    if (provider === 'baidu') {
-      response = await fetchJsonBody(`https://talent.baidu.com/httservice/getPostDetail?postId=${encodeURIComponent(externalId)}&recruitType=${slug === 'campus' ? 'GRADUATE' : 'SOCIAL'}`, fetchImpl, {
-        headers: { 'User-Agent': 'Mozilla/5.0', Referer: slug === 'campus' ? 'https://talent.baidu.com/jobs/list' : 'https://talent.baidu.com/jobs/social-list' },
-      });
-      if (response?.status === 'ok') posting = response.data;
-    } else if (provider === 'feishu') {
-      const session = await openFeishuProbeSession(slug, fetchImpl, signal);
-      if (!session) return { jd: '' };
-      response = await fetchJsonBody(`${session.target.origin}/api/v1/job/posts/${encodeURIComponent(externalId)}?portal_type=${session.target.portalType ?? 2}`, fetchImpl, {
-        headers: { 'x-csrf-token': session.token, ...(session.cookies ? { Cookie: session.cookies } : {}), 'website-path': session.websitePath },
-      });
-      if (response?.code === 0) posting = response.data?.job_post_detail;
-    } else {
-      const session = await openAlibabaProbeSession(slug, fetchImpl, signal);
-      if (!session) return { jd: '' };
-      response = await fetchJsonBody(`${ALIBABA_SOCIAL_ORIGIN}/position/detail?_csrf=${encodeURIComponent(session.xsrf)}`, fetchImpl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Referer: session.pageUrl, ...(session.cookies ? { Cookie: session.cookies } : {}), ...(session.xsrf ? { 'X-XSRF-TOKEN': session.xsrf } : {}) },
-        body: JSON.stringify({ id: externalId, channel: 'group_official_site', language: 'zh' }),
-      });
-      if (response?.success === true) posting = response.content;
-    }
-    // Match the source identity before accepting detail metadata.
-    if (String(posting?.id ?? posting?.postId ?? posting?.jobId ?? '') !== externalId) return { jd: '' };
-    const normalized = normalizePosting({ provider, slug, company: opportunity.company || '' }, posting, new Date().toISOString());
-    return { jd: normalized?.jd || '', ...postingPublication(provider, posting) };
-  }
 
   if (provider === 'moka' && isValidBoardSlug(provider, slug)) {
     return { jd: plainText(await readMokaDetail(slug, externalId, fetchImpl, mokaRenderer, signal), MAX_DESCRIPTION) };

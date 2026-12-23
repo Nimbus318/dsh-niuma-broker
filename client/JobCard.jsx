@@ -282,7 +282,6 @@ export function JobCard({
   ].filter(Boolean).join(' · ')
 
   const publishedDate = publicationDateText(item.publishedAt, { timeZone: config.timezone })
-  const publicationLabel = publishedDate ? t('jobs.publishedOn', { date: publishedDate }) : t('jobs.publicationUnknown')
 
   const match = item.match ?? null
   const isMissingJd = Boolean(match && match.mode !== 'llm' && (match.missingJd || match.uncertaintyCode === 'missing_jd'))
@@ -392,7 +391,6 @@ export function JobCard({
             className="ca-jc-avatar"
           />
           <span className="ca-jc-company-text" title={companyMetaText}>{companyMetaText}</span>
-          <span className="ca-jc-publication" title={publicationLabel}>{publicationLabel}</span>
           {cardCompText && (
             <span className="ca-jc-comp-pill" title={`${cardCompText}${compSourceTag ? ` ${compSourceTag}` : ''}`}>
               {cardCompText}{compSourceTag ? ` ${compSourceTag}` : ''}
@@ -449,6 +447,7 @@ export function JobCard({
 
       {/* Slot 3: Uniform Summary / Next Step Line */}
       <div className="ca-jc-summary">
+        {publishedDate && <p className="ca-job-publication">{t('jobs.publishedOn', { date: publishedDate })}</p>}
         {aiReason ? (
           <div className="ca-job-ai-reason">
             <span className="ca-job-ai-mark" aria-hidden="true"><DeepSeekMark size={11} /></span>
