@@ -1,4 +1,4 @@
-import { publicationDateText } from '../src/job-publication.mjs'
+import { publicationStamp } from '../src/job-publication.mjs'
 import React from 'react'
 import { Button, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import CompanyAvatar from './CompanyAvatar.jsx'
@@ -109,19 +109,19 @@ function latestJobSummary(item, timezone, t, locale) {
   const top = ordered[0]
   const customNote = String(top.notes || '').trim()
   if (top.type === 'interview_confirmed' && top.startsAt) {
-    return `${t('jobs.summaryInterview', { round: top.round || t('jobs.defaultInterview'), time: readableDate(top.startsAt, timezone, locale) })}${top.location ? ` · ${top.location}` : ''}`
+    return `${t('jobs.summaryInterview', { round: top.round || t('jobs.defaultInterview'), time: readableDate(top.startsAt, timezone, locale) })}${top.location ? ` ${top.location}` : ''}`
   }
   if (top.type === 'offer_received') {
     const formLabel = top.form === 'written' ? t('followups.writtenOffer') : top.form === 'verbal' ? t('followups.verbalOffer') : ''
     if (top.replyBy) return t('jobs.summaryOfferDeadline', { form: formLabel || 'Offer', time: readableDate(top.replyBy, timezone, locale) })
-    return [formLabel, customNote].filter(Boolean).join(' · ')
+    return [formLabel, customNote].filter(Boolean).join(' ')
   }
   if (top.type === 'interview_invited' || top.type === 'interview_completed') {
-    return [top.round, customNote].filter(Boolean).join(' · ')
+    return [top.round, customNote].filter(Boolean).join(' ')
   }
   if ((top.type === 'application_submitted' || top.type === 'resume_sent') && String(top.material || '').trim()) {
     const mat = t('jobs.summaryMaterial', { material: String(top.material).trim() })
-    return customNote ? `${mat} · ${customNote}` : mat
+    return customNote ? `${mat} ${customNote}` : mat
   }
   return customNote
 }
@@ -276,12 +276,12 @@ export function JobCard({
   const originLabel = opportunityOriginLabel(item, t)
   const companyMetaText = [
     companyName,
-    item.location,
     channelBadge,
     syncCount > 0 && t('jobs.syncedCalendar'),
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' ')
 
-  const publishedDate = publicationDateText(item.publishedAt, { timeZone: config.timezone })
+  const publicationId = React.useId()
+  const pubStamp = publicationStamp(item.publishedAt, { timeZone: config.timezone, locale })
 
   const match = item.match ?? null
   const isMissingJd = Boolean(match && match.mode !== 'llm' && (match.missingJd || match.uncertaintyCode === 'missing_jd'))
@@ -298,6 +298,11 @@ export function JobCard({
     aiReason || (isEvaluated ? (match?.reason || '') : (intelVerdict || match?.reason || '')),
   )
   const displayCaution = cleanTriageDisplayText(match?.caution || '')
+  const summaryText = displayReason || displayCaution || (isEvaluated && (
+    match?.tier === 'top' ? t('jobs.tierTop')
+      : match?.tier === 'good' ? t('jobs.tierGood')
+        : match?.tier === 'stretch' ? t('jobs.tierStretch') : t('jobs.tierLow')
+  ))
   const canRecheck = !isDismissed && (item.oneOff || matchedBoard || item.provider === 'manual' || isPinned)
 
   const recheck = async () => {
@@ -337,8 +342,9 @@ export function JobCard({
   }
 
   const stageText = stageLabel(stage, t) || t('stage.discovered')
-  const cardAriaLabel = [item.title || t('common.role'), companyName, stageText].filter(Boolean).join(' · ')
+  const cardAriaLabel = [item.title || t('common.role'), companyName, stageText].filter(Boolean).join(' ')
   const liveProgressText = latestNote || nextStepNote
+  const showProgress = !isDiscoveryStage && Boolean(liveProgressText)
   const hasStageBadge = !isDiscoveryStage || receipts.length > 0
   const showScoreInFacts = hasStageBadge && (isDiscoveryStage || isEvaluated)
   const publicSalary = resolvePublicSalaryDisplay(item, t, locale)
@@ -381,15 +387,15 @@ export function JobCard({
     >
       {/* Slot 1: Eyebrow */}
       <div className="ca-jc-eyebrow">
-        <div className="ca-jc-eyebrow-left">
-          <CompanyAvatar
-            company={companyName}
-            domain={matchedBoard?.domain || ''}
-            slug={matchedBoard?.slug || ''}
-            url={item.url}
-            size={20}
-            className="ca-jc-avatar"
-          />
+        <CompanyAvatar
+          className="ca-jc-avatar"
+          company={companyName}
+          domain={matchedBoard?.domain || ''}
+          slug={matchedBoard?.slug || ''}
+          url={item.url}
+          size={32}
+        />
+        <div className="ca-jc-company">
           <span className="ca-jc-company-text" title={companyMetaText}>{companyMetaText}</span>
           {cardCompText && (
             <span className="ca-jc-comp-pill" title={`${cardCompText}${compSourceTag ? ` ${compSourceTag}` : ''}`}>
@@ -404,13 +410,30 @@ export function JobCard({
             </span>
           )}
         </div>
+        {(item.location || pubStamp) && (
+          <div className="ca-jc-meta">
+            {item.location && <span className="ca-jc-location" title={item.location}>{item.location}</span>}
+            {pubStamp && (
+              <time
+                id={publicationId}
+                className="ca-jc-publication"
+                dateTime={pubStamp.exactDay}
+                data-today={pubStamp.ageDays === 0}
+                title={t('jobs.publishedOn', { date: pubStamp.exactDay })}
+                aria-label={t('jobs.publishedOn', { date: pubStamp.exactDay })}
+              >
+                {t('jobs.publishedRelative', { date: pubStamp.label })}
+              </time>
+            )}
+          </div>
+        )}
         <div className="ca-jc-status" onClick={event => event.stopPropagation()}>
           {hasStageBadge ? (
             <button
               type="button"
               className="ca-jc-stage-btn"
               onClick={() => onSelect(item.id, 'progress')}
-              aria-label={`${stageText} · ${t('jobDetail.tabProgress', { count: receipts.length })}`}
+              aria-label={`${stageText} ${t('jobDetail.tabProgress', { count: receipts.length })}`}
             >
               <Tag tone={stageTone}>{stageText}</Tag>
             </button>
@@ -437,6 +460,7 @@ export function JobCard({
             type="button"
             className="ca-job-card-open"
             aria-label={cardAriaLabel}
+            aria-describedby={pubStamp ? publicationId : undefined}
             onClick={() => onSelect(item.id, isDiscoveryStage && !item.closedAt ? 'jd' : 'progress')}
           >
             {item.title || t('common.role')}
@@ -447,30 +471,19 @@ export function JobCard({
 
       {/* Slot 3: Uniform Summary / Next Step Line */}
       <div className="ca-jc-summary">
-        {publishedDate && <p className="ca-job-publication">{t('jobs.publishedOn', { date: publishedDate })}</p>}
         {aiReason ? (
           <div className="ca-job-ai-reason">
             <span className="ca-job-ai-mark" aria-hidden="true"><DeepSeekMark size={11} /></span>
             <span className="ca-job-ai-reason-text">{aiReason}</span>
           </div>
-        ) : !isDiscoveryStage && liveProgressText ? (
+        ) : showProgress ? (
           <p className="ca-job-latest">{t('jobs.cardNextStepPrefix', { text: liveProgressText })}</p>
-        ) : displayReason ? (
+        ) : summaryText ? (
           <div className="ca-jc-reason">
-            {(match?.mode === 'llm' || (!isEvaluated && intelVerdict)) && (
+            {displayReason && (match?.mode === 'llm' || (!isEvaluated && intelVerdict)) && (
               <span className="ca-job-ai-mark" aria-hidden="true"><DeepSeekMark size={11} /></span>
             )}
-            <span className="ca-jc-reason-text">{displayReason}</span>
-          </div>
-        ) : displayCaution ? (
-          <div className="ca-jc-reason">
-            <span className="ca-jc-reason-text">{displayCaution}</span>
-          </div>
-        ) : isEvaluated ? (
-          <div className="ca-jc-reason">
-            <span className="ca-jc-reason-text">
-              {match?.tier === 'top' ? t('jobs.tierTop') : match?.tier === 'good' ? t('jobs.tierGood') : match?.tier === 'stretch' ? t('jobs.tierStretch') : t('jobs.tierLow')}
-            </span>
+            <span className="ca-jc-reason-text">{summaryText}</span>
           </div>
         ) : (
           <div className="ca-jc-unassessed">
@@ -492,7 +505,7 @@ export function JobCard({
         )}
       </div>
 
-      {/* Slot 4: Compact Single-Row Facts & Watch Chips */}
+      {/* Slot 4: Job facts and watch signals */}
       <div
         className={`ca-jc-facts${hasFacts ? '' : ' is-empty'}`}
         onClick={showScoreInFacts ? (event => event.stopPropagation()) : undefined}
@@ -528,7 +541,7 @@ export function JobCard({
           ) : (
             <span
               key={chip.key}
-              className={`ca-jc-fact-chip is-${chip.tone}${chip.key === 'listed-salary' ? ' is-salary' : ''}`}
+              className={`ca-jc-fact-chip is-${chip.tone}`}
               title={chip.title || undefined}
             >
               {chip.text}

@@ -23,6 +23,7 @@
   --ca-active: var(--dsw-alias-interactive-bg-active, rgba(23, 25, 28, 0.08));
   --ca-error: var(--dsw-alias-state-error-primary, #c4323f);
   --ca-warn: var(--dsw-static-amber-600, #c47614);
+  --ca-publication: color-mix(in srgb, var(--ca-error) 65%, var(--ca-warn));
   --ca-success: var(--dsw-alias-state-success-primary, #1d834e);
   --ca-diff-added-bg: var(--dsw-alias-code-diff-added, rgba(29, 131, 78, 0.07));
   --ca-diff-deleted-bg: var(--dsw-alias-code-diff-deleted, rgba(196, 50, 63, 0.06));

@@ -1635,6 +1635,87 @@
   flex-wrap: wrap;
   min-width: 0;
 }
+.ca-jobs-list-bar-left:has(.ca-jobs-search-group) {
+  flex: 1 1 320px;
+}
+.ca-jobs-search-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 320px;
+  max-width: 440px;
+}
+.ca-jobs-search-field {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-inline: 10px;
+  min-width: 0;
+  flex: 1;
+  border-radius: 9px;
+  color: var(--ca-muted);
+  background: var(--ca-layer);
+}
+.ca-jobs-search-field svg { flex: none; }
+.ca-jobs-search-field:focus-within {
+  box-shadow: 0 0 0 1.5px var(--ca-blue);
+  background: var(--ca-bg);
+}
+.ca-page .ca-jobs-search-field input.ca-jobs-search {
+  padding: 0;
+  border: 0;
+  font-size: 12.5px;
+  background: transparent;
+}
+.ca-page input.ca-jobs-search::placeholder { color: var(--ca-muted); }
+.ca-jobs-search:placeholder-shown::-webkit-search-cancel-button { display: none; }
+
+.ca-jobs-order {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+}
+.ca-jobs-order button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px 0 20px;
+  border: 0;
+  background: transparent;
+  border-radius: 5px;
+  height: 32px;
+  color: var(--ca-muted);
+  font-size: 12.5px;
+  font-weight: 520;
+  white-space: nowrap;
+}
+.ca-jobs-order svg {
+  position: absolute;
+  inset-inline-start: 2px;
+  transform: scaleX(.2);
+  transform-origin: left;
+  opacity: 0;
+}
+.ca-jobs-order [aria-checked="true"] {
+  color: var(--ca-ink);
+  font-weight: 620;
+}
+.ca-jobs-order [aria-checked="true"] svg {
+  transform: scaleX(1);
+  opacity: 1;
+}
+@media (hover: hover) {
+  .ca-jobs-order button:hover { background: var(--ca-hover); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ca-jobs-order svg {
+    transition: transform 220ms var(--ca-out), opacity 160ms ease;
+  }
+  .ca-jobs-order button { transition: color 160ms ease, transform 120ms var(--ca-out); }
+  .ca-jobs-order button:active { transform: scale(.96); }
+}
 .ca-jobs-hide-pinned-btn {
   display: inline-flex;
   align-items: center;
