@@ -1462,6 +1462,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
               id: 'jc-1',
               company: 'ByteDance',
               title: 'Infra',
+              publishedAt: '2026-12-03',
               location: '杭州',
               stage: 'interview_confirmed',
               receipts: [{ id: 'rc-1', type: 'interview_confirmed', round: '二面', occurredAt: '2026-12-03T10:00:00Z', startsAt: '2026-12-04T07:00:00Z' }],
@@ -1485,6 +1486,10 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     })
     const cardArticle = findAll(jcTree, n => n.type === 'article' && String(n.props?.className || '').includes('ca-job-card'))[0]
     assert.equal(cardArticle.props.children.length, 5, 'JobCard article must always render exactly 5 direct children for CSS subgrid')
+    const summary = findAll(cardArticle, n => n.props?.className === 'ca-jc-summary')[0]
+    const date = findAll(summary, n => n.props?.className === 'ca-job-publication')
+    assert.equal(date.length, 1, 'Publication dates belong in the secondary slot')
+    assert.match(JSON.stringify(date[0].props.children), /2026-12-03/)
     const jcJson = JSON.stringify(jcTree)
     assert.equal(jcJson.includes('35k×15'), true)
     assert.equal(jcJson.includes('ca-jc-note-dot'), true)
@@ -1641,6 +1646,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       onSelect: () => {},
     }
     const renderSkipCard = () => renderTree({ type: I18nProvider, props: { children: { type: JobCard, props: skipCardProps } } })
+    assert.equal(findAll(renderSkipCard(), n => n.props?.className === 'ca-job-publication').length, 0)
     const skipTreeBefore = renderSkipCard()
     const cautionBtn = findAll(skipTreeBefore, n => n.type === 'button' && String(n.props?.className || '').includes('ca-jc-fact-chip'))[0]
     assert.ok(cautionBtn, 'Evaluated caution chip must render as clickable button')

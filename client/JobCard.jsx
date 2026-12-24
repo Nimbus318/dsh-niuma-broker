@@ -1,3 +1,4 @@
+import { publicationDateText } from '../src/job-publication.mjs'
 import React from 'react'
 import { Button, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import CompanyAvatar from './CompanyAvatar.jsx'
@@ -280,6 +281,8 @@ export function JobCard({
     syncCount > 0 && t('jobs.syncedCalendar'),
   ].filter(Boolean).join(' · ')
 
+  const publishedDate = publicationDateText(item.publishedAt, { timeZone: config.timezone })
+
   const match = item.match ?? null
   const isMissingJd = Boolean(match && match.mode !== 'llm' && (match.missingJd || match.uncertaintyCode === 'missing_jd'))
   const matchZone = match?.zone || (isMissingJd ? 'missing_jd' : match?.mode === 'llm' ? 'legacy_v1' : 'pending_local')
@@ -444,6 +447,7 @@ export function JobCard({
 
       {/* Slot 3: Uniform Summary / Next Step Line */}
       <div className="ca-jc-summary">
+        {publishedDate && <p className="ca-job-publication">{t('jobs.publishedOn', { date: publishedDate })}</p>}
         {aiReason ? (
           <div className="ca-job-ai-reason">
             <span className="ca-job-ai-mark" aria-hidden="true"><DeepSeekMark size={11} /></span>

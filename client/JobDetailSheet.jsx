@@ -1,4 +1,5 @@
 import React from 'react'
+import { publicationDateText } from '../src/job-publication.mjs'
 import { Button, Checkbox, SegmentedControl, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AiTraceCard, useTrackedOperation } from './AiActivity.jsx'
 import { resolveDefaultModelRoute, useModels } from './model-route.js'
@@ -948,6 +949,7 @@ export default function JobDetailSheet({
   const stageText = stageLabel(stage, t)
   const preset = boardForSourceId(job.sourceId)
   const companyName = (locale === 'en' && job.company === preset?.company && preset?.companyEn) || job.company
+  const publishedDate = publicationDateText(job.publishedAt, { timeZone: config.timezone, full: true })
   const subscribedBoards = Array.isArray(config.boards) ? config.boards : []
   const userScope = resolveDefaultHiringScope(config)
   const channelBadge = contextualBoardChannelLabel(preset, t, { userScope, boards: subscribedBoards })
@@ -973,6 +975,7 @@ export default function JobDetailSheet({
     onClose={onClose}
   >
     {({ dismiss }) => <div className="ca-sheet-body ca-job-detail-body" data-surface="job-detail" data-stage={stage}>
+      {publishedDate && <p className="ca-job-publication">{t('jobs.publishedOn', { date: publishedDate })}</p>}
       {/* Sculpted Horizontal Journey Rail (unified recessed progress track, zero box-in-box) */}
       <div className={`ca-detail-journey${closed ? ' is-closed' : ` is-tone-${STEP_SPECS[activeStep]?.tone || 'indigo'}`}`}>
         <div className="ca-detail-journey-head">

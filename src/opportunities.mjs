@@ -1,4 +1,5 @@
 import { cursorCareerUrl, cursorDirectoryLinks } from './cursor-careers.mjs';
+import { postingPublication } from './job-publication.mjs';
 import { classifyPublicPosting } from './posting-hiring-scope.mjs';
 import { alibabaCampusJobUrl, campusAlibaba, campusJd, campusNetease, campusTencent, mihoyoGraduateProjects, neteaseCampusDetail } from './native-hiring.mjs';
 import { ATS_FEISHU_TARGETS, acceptFeishuHiringRow } from './ats-hiring.mjs';
@@ -666,6 +667,7 @@ function normalizePosting(source, posting, checkedAt) {
     ...(cleanOrgUnit ? { orgUnit: cleanOrgUnit } : {}),
     ...(sourceJobCategory ? { sourceJobCategory: plainText(sourceJobCategory, 200, true) } : {}),
     jd, url,
+    ...postingPublication(provider, posting),
     ...(listedSalary ? { listedSalary } : {}),
     ...(publicId ? { publicId } : {}),
     ...(deptCodes ? { deptCodes } : {}),

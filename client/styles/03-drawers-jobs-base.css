@@ -1043,6 +1043,13 @@ button.ca-jc-fact-chip.is-warn:hover {
 }
 
 /* JobDetailSheet Workspace */
+.ca-job-publication {
+  margin: 0;
+  color: var(--ca-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .ca-job-detail-body { gap: 16px; }
 .ca-job-detail-body > * { flex-shrink: 0; }
 

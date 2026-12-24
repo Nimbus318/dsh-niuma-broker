@@ -1128,6 +1128,7 @@
     "goalAnchorAria": "Edit target direction",
     "emptyNoJobs": "No roles yet",
     "emptyFiltered": "No roles match current filters",
+    "publishedOn": "Published {date}",
     "categoryFilterLabel": "Filter by job category",
     "categoryFilterClear": "Clear categories",
     "categoryUnknownShow": "Show unclassified jobs ({count})",

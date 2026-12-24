@@ -1,4 +1,5 @@
 import { createStagingSeed, detectCuaCapability, inferSourceSiteFromUrl, registerBrokerDshTools } from './dsh-tools.mjs'
+import { normalizePublishedAt } from './job-publication.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -1380,6 +1381,7 @@ export async function apply(ctx) {
       ? raw.captureMode.trim().slice(0, 32)
       : (prior?.captureMode || '')
     const listedSalary = sanitizeListedSalary(raw?.listedSalary ?? raw?.salary ?? '') || sanitizeListedSalary(prior?.listedSalary ?? '')
+    const publishedAt = normalizePublishedAt(raw?.publishedAt) || normalizePublishedAt(prior?.publishedAt)
     const rawDetail = extractDetailIdentity(raw)
     const detailIdentity = Object.keys(rawDetail).length ? rawDetail : extractDetailIdentity(prior)
     const incomingPreview = raw?.jdPreview === true
@@ -1397,6 +1399,7 @@ export async function apply(ctx) {
       url: href || (prior?.url ?? ''),
       ...(sourceSite ? { sourceSite } : {}), ...(captureMode ? { captureMode } : {}),
       ...(listedSalary ? { listedSalary } : {}),
+      ...(publishedAt ? { publishedAt } : {}),
       ...detailIdentity,
       firstSeenAt: prior?.firstSeenAt ?? new Date().toISOString(),
       verifiedAt: prior?.verifiedAt ?? null,

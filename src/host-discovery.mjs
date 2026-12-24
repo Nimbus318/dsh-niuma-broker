@@ -165,6 +165,7 @@ function serializePreviewCandidate(job, entry, company, inferSite = '') {
     url: job.url || '',
     jd: job.jd || '',
     ...(job.listedSalary ? { listedSalary: job.listedSalary } : {}),
+    ...(job.publishedAt ? { publishedAt: job.publishedAt } : {}),
     jdPreview: Boolean(job.jdPreview || isOpportunityJdIncomplete(job)),
     provider: job.provider || '',
     sourceId: job.sourceId || '',

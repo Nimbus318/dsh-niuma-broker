@@ -1128,6 +1128,7 @@
     "goalAnchorAria": "修改求职目标方向",
     "emptyNoJobs": "暂无岗位",
     "emptyFiltered": "当前筛选下无匹配岗位",
+    "publishedOn": "发布于 {date}",
     "categoryFilterLabel": "岗位类别筛选",
     "categoryFilterClear": "清除类别",
     "categoryUnknownShow": "展开类别不明的岗位（{count}）",

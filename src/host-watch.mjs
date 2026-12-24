@@ -1,3 +1,4 @@
+import { normalizePublishedAt } from './job-publication.mjs'
 import { createHash } from 'node:crypto'
 import { boardSourceId, canProbeDomesticClosure, collectOpportunities, MAX_SOURCES, mergeListedSalary, probeDomesticOpportunityStatuses, validateBoardSource } from './opportunities.mjs'
 import {
@@ -922,14 +923,17 @@ export function mergeBoards(next, board) {
     const current = seen.get(job.id)
     if (current) {
       const listedSalary = mergeListedSalary(job.listedSalary, current.listedSalary)
+      const publishedAt = normalizePublishedAt(current.publishedAt) || normalizePublishedAt(job.publishedAt)
       const merged = {
         ...current,
         ...(job.initialSeed ? { initialSeed: true } : {}),
         ...(listedSalary ? { listedSalary } : {}),
         jd: current.jd?.trim() ? current.jd : (job.jd || ''),
         firstSeenAt: job.firstSeenAt,
+        ...(publishedAt ? { publishedAt } : {}),
       }
       if (!listedSalary) delete merged.listedSalary
+      if (!publishedAt) delete merged.publishedAt
       if (!current.oneOff) delete merged.oneOff
       const currentTrim = (current.jd || '').trim()
       const jobTrim = (job.jd || '').trim()
