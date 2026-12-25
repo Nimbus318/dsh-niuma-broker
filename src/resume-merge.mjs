@@ -1,5 +1,6 @@
 import { modelJson } from './watch.mjs'
 import { detectTextLanguage, resumeEditingLanguageDirective } from './i18n/prompt.mjs'
+import { verifyMergedMarkdownFacts } from './resume-fact-guard.mjs'
 
 const WORK_SECTION_RE = /(?:工作经历|职业经历|工作履历|从业经历|任职经历|work\s*experience|professional\s*experience|employment|experience)/i
 const PROJECT_SECTION_RE = /(?:项目经历|核心项目|代表项目|主要项目|工程项目|selected\s*projects?|projects?)/i
@@ -263,7 +264,7 @@ function hasLazyTrailingUpdateHeading(baseMarkdown, mergedMarkdown) {
   return /^##\s*简历更新\s*$/m.test(mergedMarkdown)
 }
 
-function validateMergedMarkdown(baseMarkdown, candidateMarkdown) {
+function validateMergedMarkdown(baseMarkdown, candidateMarkdown, allowedSourceTexts = []) {
   if (typeof candidateMarkdown !== 'string') return null
   const clean = candidateMarkdown.replace(/\r\n?/g, '\n').trim()
   if (!clean || clean.length > 100_000 || clean.includes('\0')) return null
@@ -280,6 +281,7 @@ function validateMergedMarkdown(baseMarkdown, candidateMarkdown) {
   const baseLang = detectTextLanguage(baseTrim)
   const nextLang = detectTextLanguage(clean)
   if ((baseLang === 'en' || baseLang === 'zh') && nextLang !== 'unknown' && nextLang !== baseLang) return null
+  if (!verifyMergedMarkdownFacts(baseTrim, clean, allowedSourceTexts)) return null
   return `${clean}\n`
 }
 
@@ -333,7 +335,11 @@ export async function mergeEvidenceIntoResume({ llm, config, baseMarkdown, baseT
           newEvidence: evidencePayload,
         },
       )
-      const validMarkdown = validateMergedMarkdown(baseText, output?.markdown)
+      const validMarkdown = validateMergedMarkdown(
+        baseText,
+        output?.markdown,
+        evidencePayload.flatMap(item => [item.title, item.text, item.role, item.impact, String(item.occurredAt || '').slice(0, 10)].filter(Boolean)),
+      )
       if (validMarkdown) {
         const rawPlacements = Array.isArray(output?.placements) ? output.placements : []
         const placements = rawPlacements.slice(0, 40).flatMap(row => {
@@ -433,7 +439,7 @@ export async function rebaseTailoredResume({
         undefined,
         { timeoutMs: 60_000, ...(typeof onProgress === 'function' ? { onProgress } : {}) },
       )
-      const validMarkdown = validateMergedMarkdown(branchText, output?.markdown)
+      const validMarkdown = validateMergedMarkdown(branchText, output?.markdown, [latestMaster])
       if (validMarkdown) {
         const placements = (Array.isArray(output?.placements) ? output.placements : []).slice(0, 20).flatMap(row => {
           if (!row || typeof row !== 'object') return []

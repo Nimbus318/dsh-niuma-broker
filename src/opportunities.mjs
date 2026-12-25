@@ -1829,6 +1829,22 @@ function foldIcs(line) {
   return folded;
 }
 
+/** Clear cached match, breakdown intel, and JD probes when an opportunity's JD changes. */
+export function invalidateOpportunityEvaluations(state, oppId) {
+  if (!state || !oppId) return false;
+  const hadMatch = Boolean(state.jobMatches && Object.hasOwn(state.jobMatches, oppId));
+  if (hadMatch) delete state.jobMatches[oppId];
+  if (Array.isArray(state.intels)) {
+    state.intels = state.intels.filter(row => row?.opportunityId !== oppId);
+  }
+  if (state.jdProbes && typeof state.jdProbes === 'object') {
+    for (const [key, probe] of Object.entries(state.jdProbes)) {
+      if (probe?.opportunityId === oppId) delete state.jdProbes[key];
+    }
+  }
+  return hadMatch;
+}
+
 export function createInterviewIcs(input, opportunity, { sequence = 0 } = {}) {
   const receipt = validateReceipt(input);
   if (receipt.type !== 'interview_confirmed' || receipt.opportunityId !== opportunity?.id) {

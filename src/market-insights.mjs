@@ -7,6 +7,7 @@ import { normalizeSearchIntent } from './search-intent.mjs'
 import { classifyLocationFit, classifyRoleFit, queryJobs } from './job-query.mjs'
 export { resolvePrimaryCity }
 import { isNonExperienceResumeLine } from './resume-apply.mjs'
+import { stripGapNegativeClauses } from './jd-highlight.mjs'
 import { RESUME_SNAPSHOT_MAX_CHARS, segmentTextForRubric } from './triage-rubric.mjs'
 
 const DAY_MS = 86_400_000
@@ -730,7 +731,7 @@ export function extractJobMarketFeatures(job) {
 }
 
 export function extractPersonalSkillCoverage({ resumeText = '', evidence = [] } = {}) {
-  const cleanResume = String(resumeText || '')
+  const cleanResume = stripGapNegativeClauses(resumeText, { capabilityOnly: true })
   const resumeSkills = new Set()
   if (cleanResume.trim()) {
     for (const skill of MARKET_SKILLS) {
@@ -745,18 +746,20 @@ export function extractPersonalSkillCoverage({ resumeText = '', evidence = [] } 
   const activeEvidence = rawEvidence.filter(
     item => item && item.status === 'approved' && item.shareable === true,
   )
+  const activeEvidenceTexts = []
   for (const item of activeEvidence) {
-    const text = [item.title, item.text, item.role, item.impact].filter(Boolean).join('\n')
+    const text = stripGapNegativeClauses([item.title, item.text, item.role, item.impact].filter(Boolean).join('\n'), { capabilityOnly: true })
     if (!text.trim()) continue
+    const row = {
+      id: item.id,
+      title: String(item.title || '').trim(),
+      status: item.status,
+      shareable: true,
+      occurredAt: item.occurredAt || item.createdAt || '',
+    }
+    activeEvidenceTexts.push({ row, text })
     for (const skill of MARKET_SKILLS) {
       if (!matchesAny(text, skill.compiled)) continue
-      const row = {
-        id: item.id,
-        title: String(item.title || '').trim(),
-        status: item.status,
-        shareable: true,
-        occurredAt: item.occurredAt || item.createdAt || '',
-      }
       const list = evidenceSkillMap.get(skill.id)
       if (list) {
         if (list.length < 4) list.push(row)
@@ -772,16 +775,8 @@ export function extractPersonalSkillCoverage({ resumeText = '', evidence = [] } 
     activeEvidenceCount: activeEvidence.length,
     pendingEvidenceCount,
     hasResume: cleanResume.trim().length >= 40,
-    activeEvidenceTexts: activeEvidence.map(item => ({
-      row: {
-        id: item.id,
-        title: String(item.title || '').trim(),
-        status: item.status,
-        shareable: true,
-        occurredAt: item.occurredAt || item.createdAt || '',
-      },
-      text: [item.title, item.text, item.role, item.impact].filter(Boolean).join('\n'),
-    })),
+    cleanResumeText: cleanResume,
+    activeEvidenceTexts,
   }
 }
 
@@ -2842,7 +2837,7 @@ export function analyzeMarketCorpus({
       && other.lowKey.includes(cand.lowKey)
       && other.count >= cand.count * 0.65,
   ))
-  const cleanResumeForDyn = String(resumeText || '')
+  const cleanResumeForDyn = personal.cleanResumeText ?? stripGapNegativeClauses(resumeText, { capabilityOnly: true })
   const dynamicScoredSkills = survivingDynamic.map(agg => {
     const patterns = compilePatterns([agg.label])
     const inResume = cleanResumeForDyn.trim().length > 0 && matchesAny(cleanResumeForDyn, patterns)

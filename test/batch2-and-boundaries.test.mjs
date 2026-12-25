@@ -176,6 +176,157 @@ test('A2: semantic metric anchoring rejects relabeled metric subjects and writte
   })
   assert.equal(badZhRelabel.ok, false)
   assert.equal(badZhRelabel.code, 'metric_semantic')
+
+  // Reject reversed metric direction polarity while allowing quality/synonymous verbs
+  const badFlipEn = validateResumeEditLine({
+    original: '- Reduced p99 request latency by 20% in the gateway.',
+    rewritten: 'Increased p99 request latency by 20% in the gateway.',
+    resumeLang: 'en',
+    locale: 'en',
+  })
+  assert.equal(badFlipEn.ok, false)
+  assert.equal(badFlipEn.code, 'metric_direction')
+
+  const validImproveEn = validateResumeEditLine({
+    original: '- Reduced p99 request latency by 20% in the gateway.',
+    rewritten: 'Improved p99 gateway latency by 20% cleanly.',
+    resumeLang: 'en',
+    locale: 'en',
+  })
+  assert.equal(validImproveEn.ok, true)
+
+  const badFlipZh = validateResumeEditLine({
+    original: '- 核心链路 MTTR 下降 38%。',
+    rewritten: '核心链路 MTTR 上升了 38%。',
+    resumeLang: 'zh',
+    locale: 'zh',
+  })
+  assert.equal(badFlipZh.ok, false)
+  assert.equal(badFlipZh.code, 'metric_direction')
+
+  const badRaiseZh = validateResumeEditLine({
+    original: '- 核心链路 MTTR 下降 38%。',
+    rewritten: '核心链路 MTTR 提升 38%。',
+    resumeLang: 'zh',
+    locale: 'zh',
+  })
+  assert.equal(badRaiseZh.ok, false)
+  assert.equal(badRaiseZh.code, 'metric_direction')
+
+  const badRaiseEn = validateResumeEditLine({
+    original: '- Reduced latency by 20%.',
+    rewritten: 'Raised latency by 20%.',
+    resumeLang: 'en',
+    locale: 'en',
+  })
+  assert.equal(badRaiseEn.ok, false)
+  assert.equal(badRaiseEn.code, 'metric_direction')
+
+  const badCommaSwap = validateResumeEditLine({
+    original: '- Reduced latency by 20% and increased throughput by 30%.',
+    rewritten: 'Increased latency by 20%, reduced throughput by 30%.',
+    resumeLang: 'en',
+    locale: 'en',
+  })
+  assert.equal(badCommaSwap.ok, false)
+  assert.equal(badCommaSwap.code, 'metric_direction')
+
+  const badCommaMetricSwap = validateResumeEditLine({
+    original: '- Reduced latency by 20% and increased throughput by 30%.',
+    rewritten: 'Increased latency by 30%, reduced throughput by 20%.',
+    resumeLang: 'en',
+    locale: 'en',
+  })
+  assert.equal(badCommaMetricSwap.ok, false)
+  assert.equal(badCommaMetricSwap.code, 'metric_semantic')
+
+  const badZhScalar = validateResumeEditLine({
+    original: '- QPS 提升到 2000。',
+    rewritten: 'QPS 下降到 2000。',
+    resumeLang: 'zh',
+    locale: 'zh',
+  })
+  assert.equal(badZhScalar.ok, false)
+  assert.equal(badZhScalar.code, 'metric_direction')
+
+  const badScaleBytes = validateResumeEditLine({
+    original: '- Processed 10 GB daily.',
+    rewritten: 'Processed 10 TB daily.',
+    resumeLang: 'en',
+    locale: 'en',
+  })
+  assert.equal(badScaleBytes.ok, false)
+  assert.equal(badScaleBytes.code, 'metric')
+
+  const validIncidentalZh = validateResumeEditLine({
+    original: '- QPS 增加 30%。',
+    rewritten: '在降低成本的前提下将 QPS 提升 30%。',
+    resumeLang: 'zh',
+    locale: 'zh',
+  })
+  assert.equal(validIncidentalZh.ok, true)
+
+  const validIncidentalEn = validateResumeEditLine({
+    original: '- Increased QPS by 30%.',
+    rewritten: 'Raised QPS by 30% at lower cost.',
+    resumeLang: 'en',
+    locale: 'en',
+  })
+  assert.equal(validIncidentalEn.ok, true)
+
+  const badScaleCount = validateResumeEditLine({
+    original: '- Served 10k users in production.',
+    rewritten: 'Served 10M users in production.',
+    resumeLang: 'en',
+    locale: 'en',
+  })
+  assert.equal(badScaleCount.ok, false)
+  assert.equal(badScaleCount.code, 'metric')
+
+  const badScaleTime = validateResumeEditLine({
+    original: '- Reduced batch runtime to 5s.',
+    rewritten: 'Reduced batch runtime to 5ms.',
+    resumeLang: 'en',
+    locale: 'en',
+  })
+  assert.equal(badScaleTime.ok, false)
+  assert.equal(badScaleTime.code, 'metric')
+
+  const badCommaClauseDomain = validateResumeEditLine({
+    original: '- 用户增长30%，90%的用户来自自然渠道。',
+    rewritten: '营收增长30%，90%的用户来自自然渠道。',
+    resumeLang: 'zh',
+    locale: 'zh',
+  })
+  assert.equal(badCommaClauseDomain.ok, false)
+  assert.equal(badCommaClauseDomain.code, 'metric_semantic')
+
+  const badCalendarYearAsMetric = validateResumeEditLine({
+    original: '- 2026 年负责 QPS 优化。',
+    rewritten: 'QPS 提升至 2026。',
+    resumeLang: 'zh',
+    locale: 'zh',
+  })
+  assert.equal(badCalendarYearAsMetric.ok, false)
+  assert.equal(badCalendarYearAsMetric.code, 'metric')
+
+  const badEnYearAsMetric = validateResumeEditLine({
+    original: '- Optimized QPS in 2026.',
+    rewritten: 'Increased QPS to 2026.',
+    resumeLang: 'en',
+    locale: 'en',
+  })
+  assert.equal(badEnYearAsMetric.ok, false)
+  assert.equal(badEnYearAsMetric.code, 'metric')
+
+  const badThousandsFlip = validateResumeEditLine({
+    original: '- Reduced latency from 1,200 ms to 800 ms.',
+    rewritten: 'Increased latency to 800 ms.',
+    resumeLang: 'en',
+    locale: 'en',
+  })
+  assert.equal(badThousandsFlip.ok, false)
+  assert.equal(badThousandsFlip.code, 'metric_direction')
 })
 
 test('A3: second same-label Round 1 after elapsed session or with isNewSession creates independent schedule ID while reschedule reuses ID', async () => {

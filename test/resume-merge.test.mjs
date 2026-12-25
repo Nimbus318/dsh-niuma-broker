@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CareerStore, resumeEvidenceIds } from '../src/career.mjs'
-import { mergeEvidenceIntoResume, smartPlaceEvidenceIntoResume } from '../src/resume-merge.mjs'
+import { mergeEvidenceIntoResume, rebaseTailoredResume, smartPlaceEvidenceIntoResume } from '../src/resume-merge.mjs'
 
 const SAMPLE_RESUME = `# 林予安
 _AI Infra 平台研发工程师 · 算力调度与高可用推理_
@@ -204,4 +204,164 @@ test('CareerStore.proposeResume preserves smart mergedText while enforcing full 
   assert.equal(redactedRow.status, 'revoked')
   assert.equal(redactedRow.mergedText, undefined)
   assert.equal(redactedRow.placements, undefined)
+})
+
+test('mergeEvidenceIntoResume and rebaseTailoredResume enforce metric guards while allowing faithful LLM merges and dates', async () => {
+  const validMd = SAMPLE_RESUME.replace(
+    '- 优化多租户配额治理与告警降噪，核心链路 MTTR 下降 38%。',
+    '- 优化多租户配额治理与告警降噪，核心链路 MTTR 下降 38%。\n- 2026.03 主导闲置 GPU 自动回收与分时复用策略，月度算力成本降低 22%。',
+  )
+  const validRes = await mergeEvidenceIntoResume({
+    llm: mockLlmReturning({ markdown: validMd, summary: '合理并入新成果与日期' }),
+    config: { model: 'mock:test' },
+    baseMarkdown: SAMPLE_RESUME,
+    additions: [{
+      id: 'ev-gpu',
+      title: 'GPU 回收',
+      text: '完成闲置 GPU 自动回收机制落地，月度算力成本降低 22%。',
+      occurredAt: '2026-03-15',
+    }],
+  })
+  assert.equal(validRes.mode, 'llm')
+  assert.ok(validRes.markdown.includes('2026.03'))
+
+  const inflatedMd = SAMPLE_RESUME.replace(
+    '- 优化多租户配额治理与告警降噪，核心链路 MTTR 下降 38%。',
+    '- 优化多租户配额治理与告警降噪，核心链路 MTTR 下降 38%。\n- 设计并落地闲置 GPU 自动回收与分时复用策略，月度算力成本降低 65%。',
+  )
+  const inflatedRes = await mergeEvidenceIntoResume({
+    llm: mockLlmReturning({ markdown: inflatedMd, summary: '夸大了比例' }),
+    config: { model: 'mock:test' },
+    baseMarkdown: SAMPLE_RESUME,
+    additions: [{ id: 'ev-gpu', title: 'GPU 回收', text: '完成闲置 GPU 自动回收机制落地，月度算力成本降低 22%。' }],
+  })
+  assert.equal(inflatedRes.mode, 'structural')
+  assert.ok(inflatedRes.markdown.includes('22%'))
+  assert.equal(inflatedRes.markdown.includes('65%'), false)
+
+  const scaleJumpMd = SAMPLE_RESUME.replace(
+    '- 优化多租户配额治理与告警降噪，核心链路 MTTR 下降 38%。',
+    '- 优化多租户配额治理与告警降噪，核心链路 MTTR 下降 38%。\n- 服务 10M users 并保持低延迟。',
+  )
+  const scaleJumpRes = await mergeEvidenceIntoResume({
+    llm: mockLlmReturning({ markdown: scaleJumpMd, summary: '夸大量级' }),
+    config: { model: 'mock:test' },
+    baseMarkdown: SAMPLE_RESUME,
+    additions: [{ id: 'ev-scale', title: '服务规模', text: 'Served 10k users in production.' }],
+  })
+  assert.equal(scaleJumpRes.mode, 'structural')
+  assert.equal(scaleJumpRes.markdown.includes('10M'), false)
+
+  const byteScaleRes = await mergeEvidenceIntoResume({
+    llm: mockLlmReturning({
+      markdown: SAMPLE_RESUME.replace('日均吞吐 40TB。', '日均吞吐 40TB。\n- 每日处理 10 TB 日志数据。'),
+      summary: '夸大存储单位',
+    }),
+    config: { model: 'mock:test' },
+    baseMarkdown: SAMPLE_RESUME,
+    additions: [{ id: 'ev-bytes', title: '存储处理', text: '每日处理 10 GB 日志数据。' }],
+  })
+  assert.equal(byteScaleRes.mode, 'structural')
+
+  const badDateRes = await mergeEvidenceIntoResume({
+    llm: mockLlmReturning({
+      markdown: SAMPLE_RESUME.replace('核心链路 MTTR 下降 38%。', '核心链路 MTTR 下降 38%。\n- 交付了 9 个项目。'),
+      summary: '日期数字偷换为数量',
+    }),
+    config: { model: 'mock:test' },
+    baseMarkdown: SAMPLE_RESUME,
+    additions: [{ id: 'ev-gpu', title: '交付', text: '完成项目交付。', occurredAt: '2026-03-09T12:34:56.000Z' }],
+  })
+  assert.equal(badDateRes.mode, 'structural')
+
+  const badMonthRes = await mergeEvidenceIntoResume({
+    llm: mockLlmReturning({
+      markdown: SAMPLE_RESUME.replace('核心链路 MTTR 下降 38%。', '核心链路 MTTR 下降 38%。\n- 2026-09 降低算力成本 22%。'),
+      summary: '篡改月份',
+    }),
+    config: { model: 'mock:test' },
+    baseMarkdown: SAMPLE_RESUME,
+    additions: [{ id: 'ev-gpu', title: 'GPU 回收', text: '算力成本降低 22%。', occurredAt: '2026-03-09' }],
+  })
+  assert.equal(badMonthRes.mode, 'structural')
+
+  const commaDomainSwapRes = await mergeEvidenceIntoResume({
+    llm: mockLlmReturning({
+      markdown: SAMPLE_RESUME.replace('核心链路 MTTR 下降 38%。', '核心链路 MTTR 下降 38%。\n- 营收增长30%，90%的用户来自自然渠道。'),
+      summary: '替换主语',
+    }),
+    config: { model: 'mock:test' },
+    baseMarkdown: SAMPLE_RESUME,
+    additions: [{ id: 'ev-growth', title: '增长', text: '用户增长30%，90%的用户来自自然渠道。' }],
+  })
+  assert.equal(commaDomainSwapRes.mode, 'structural')
+
+  const yearAsMetricRes = await mergeEvidenceIntoResume({
+    llm: mockLlmReturning({
+      markdown: SAMPLE_RESUME.replace('核心链路 MTTR 下降 38%。', '核心链路 MTTR 下降 38%。\n- QPS 提升至 2026。'),
+      summary: '年份偷换指标',
+    }),
+    config: { model: 'mock:test' },
+    baseMarkdown: SAMPLE_RESUME,
+    additions: [{ id: 'ev-yr', title: '规划', text: '2026 年负责 QPS 优化。' }],
+  })
+  assert.equal(yearAsMetricRes.mode, 'structural')
+
+  const scalar2000Res = await mergeEvidenceIntoResume({
+    llm: mockLlmReturning({
+      markdown: SAMPLE_RESUME.replace('核心链路 MTTR 下降 38%。', '核心链路 MTTR 下降 38%。\n- QPS 下降到 2000。'),
+      summary: '反转 2000 QPS 方向',
+    }),
+    config: { model: 'mock:test' },
+    baseMarkdown: SAMPLE_RESUME,
+    additions: [{ id: 'ev-qps', title: 'QPS', text: 'QPS 提升到 2000。' }],
+  })
+  assert.equal(scalar2000Res.mode, 'structural')
+
+  const flippedMd = SAMPLE_RESUME.replace(
+    '- 优化多租户配额治理与告警降噪，核心链路 MTTR 下降 38%。',
+    '- 优化多租户配额治理与告警降噪，核心链路 MTTR 下降 38%。\n- 设计并落地闲置 GPU 自动回收与分时复用策略，月度算力成本增加 22%。',
+  )
+  const flippedRes = await mergeEvidenceIntoResume({
+    llm: mockLlmReturning({ markdown: flippedMd, summary: '方向写反了' }),
+    config: { model: 'mock:test' },
+    baseMarkdown: SAMPLE_RESUME,
+    additions: [{ id: 'ev-gpu', title: 'GPU 回收', text: '完成闲置 GPU 自动回收机制落地，月度算力成本降低 22%。' }],
+  })
+  assert.equal(flippedRes.mode, 'structural')
+  assert.ok(flippedRes.markdown.includes('降低 22%'))
+  assert.equal(flippedRes.markdown.includes('增加 22%'), false)
+
+  const commaReversedMd = SAMPLE_RESUME.replace(
+    '- 优化多租户配额治理与告警降噪，核心链路 MTTR 下降 38%。',
+    '- 优化多租户配额治理与告警降噪，核心链路 MTTR 下降 38%。\n- Increased latency by 20%, reduced throughput by 30%.',
+  )
+  const commaReversedRes = await mergeEvidenceIntoResume({
+    llm: mockLlmReturning({ markdown: commaReversedMd, summary: '逗号拆句反转' }),
+    config: { model: 'mock:test' },
+    baseMarkdown: SAMPLE_RESUME,
+    additions: [{ id: 'ev-lat', title: '性能优化', text: 'Reduced latency by 20% and increased throughput by 30%.' }],
+  })
+  assert.equal(commaReversedRes.mode, 'structural')
+
+  const latestMaster = SAMPLE_RESUME.replace(
+    '- 优化多租户配额治理与告警降噪，核心链路 MTTR 下降 38%。',
+    '- 优化多租户配额治理与告警降噪，核心链路 MTTR 下降 38%。\n- 完成推理镜像缓存优化，吞吐提升 30%。',
+  )
+  const badRebaseMd = SAMPLE_RESUME.replace(
+    '- 优化多租户配额治理与告警降噪，核心链路 MTTR 下降 38%。',
+    '- 优化多租户配额治理与告警降噪，核心链路 MTTR 下降 38%。\n- 完成推理镜像缓存优化，吞吐提升 95%。',
+  )
+  const rebased = await rebaseTailoredResume({
+    llm: mockLlmReturning({ markdown: badRebaseMd, summary: '编造数字' }),
+    config: { model: 'mock:test' },
+    branchMarkdown: SAMPLE_RESUME,
+    latestMasterMarkdown: latestMaster,
+    prevMasterMarkdown: SAMPLE_RESUME,
+    jobTitle: 'Infra Engineer',
+    company: 'CloudCo',
+  })
+  assert.equal(rebased.mode, 'structural')
+  assert.ok(rebased.markdown.includes('30%'))
+  assert.equal(rebased.markdown.includes('95%'), false)
 })
