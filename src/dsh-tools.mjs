@@ -9,6 +9,7 @@ export const CUA_SUPPORTED_PLATFORMS = new Set(['darwin', 'win32'])
 
 const CUA_PLUGIN_PACKAGES = new Set([
   '@deepseek-ai/dsh-cua-bundle',
+  '@deepseek-ai/dsh-cua-mcp',
   '@deepseek-ai/dsh-cua',
   '@deepseek-ai/dsh-cua-macos',
   '@deepseek-ai/dsh-cua-windows',
@@ -38,13 +39,15 @@ export function inferSourceSiteFromUrl(rawUrl, fallback = '') {
 }
 
 function parseSemver(version) {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/u.exec(String(version || '').trim())
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u.exec(String(version || '').trim())
   if (!match) return null
+  const pre = match[4]?.split('.') ?? []
+  if ([match[1], match[2], match[3], ...pre].some(part => /^0\d+$/u.test(part))) return null
   return {
     major: Number(match[1]),
     minor: Number(match[2]),
     patch: Number(match[3]),
-    pre: match[4] ? match[4].split('.').map(part => (/^\d+$/u.test(part) ? Number(part) : part)) : [],
+    pre: pre.map(part => (/^\d+$/u.test(part) ? Number(part) : part)),
   }
 }
 
@@ -73,6 +76,17 @@ export function compareSemver(a, b) {
   return 0
 }
 
+function validVersion(version) {
+  return typeof version === 'string' && parseSemver(version) ? version.trim() : ''
+}
+
+function isHostPackage(name) {
+  if (name === '@deepseek-ai/dsh') return true
+  // CUA helpers such as dsh-cua-animations are not providers or host version sources.
+  return typeof name === 'string' && name.startsWith('@deepseek-ai/dsh-')
+    && !CUA_PLUGIN_PACKAGES.has(name) && !name.startsWith('@deepseek-ai/dsh-cua-')
+}
+
 export async function detectCuaCapability({ ctx = null, optionalService = null, platform = process.platform } = {}) {
   const resolveSvc = key => {
     if (typeof optionalService === 'function') return optionalService(key)
@@ -86,9 +100,19 @@ export async function detectCuaCapability({ ctx = null, optionalService = null, 
   const computerUse = resolveSvc('computerUse')
   const providerName = typeof computerUse?.providerName === 'string' ? computerUse.providerName.trim() : ''
 
-  let dshVersion = ''
+  const { runtimeVersion, installAnchor, dir } = ctx?.profileContext ?? {}
+  let dshVersion = validVersion(runtimeVersion)
   let cuaBundlePresent = false
   let diagnostic = ''
+
+  if (!dshVersion && typeof installAnchor === 'string' && installAnchor) {
+    try {
+      const pkg = JSON.parse(await readFile(installAnchor, 'utf8'))
+      if (isHostPackage(pkg?.name)) dshVersion = validVersion(pkg.version)
+    } catch {
+      // Older installations may not expose a readable package manifest.
+    }
+  }
 
   const inventory = resolveSvc('pluginInventory')
   if (typeof inventory?.list === 'function') {
@@ -98,43 +122,34 @@ export async function detectCuaCapability({ ctx = null, optionalService = null, 
         new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 600)),
       ])
       const entries = Array.isArray(snap?.entries) ? snap.entries : []
+      let fallbackVersion = ''
       for (const entry of entries) {
-        const name = String(entry?.moduleName || '')
-        const ver = typeof entry?.meta?.version === 'string' ? entry.meta.version.trim() : ''
-        if (!dshVersion && (name === '@deepseek-ai/dsh-base' || name === '@deepseek-ai/dsh') && parseSemver(ver)) {
-          dshVersion = ver
-        }
+        const name = entry?.moduleName
         if (CUA_PLUGIN_PACKAGES.has(name)) {
           cuaBundlePresent = true
-          if (!dshVersion && parseSemver(ver)) dshVersion = ver
           if (entry?.diagnostic && !diagnostic) diagnostic = String(entry.diagnostic).slice(0, 240)
+        } else if (!dshVersion && isHostPackage(name)) {
+          if (name === '@deepseek-ai/dsh-base' || name === '@deepseek-ai/dsh') dshVersion = validVersion(entry.meta?.version)
+          else fallbackVersion ||= validVersion(entry.meta?.version)
         }
       }
-      if (!dshVersion) {
-        const anyDsh = entries.find(e => String(e?.moduleName || '').startsWith('@deepseek-ai/dsh-') && parseSemver(e?.meta?.version))
-        if (anyDsh?.meta?.version) dshVersion = String(anyDsh.meta.version).trim()
-      }
+      dshVersion ||= fallbackVersion
     } catch {
       // Ignore slow/unavailable inventory lookup; fall back to runtime metadata or profile package.json.
     }
   }
 
-  if (!dshVersion) {
-    const runtimeInfo = resolveSvc('runtimeInfo')
-    if (typeof runtimeInfo?.version === 'string' && parseSemver(runtimeInfo.version)) {
-      dshVersion = runtimeInfo.version.trim()
-    }
-  }
+  dshVersion ||= validVersion(resolveSvc('runtimeInfo')?.version)
 
-  if (!dshVersion && ctx?.profileContext?.dir) {
+  if (!dshVersion && dir) {
     try {
-      const pkg = JSON.parse(await readFile(join(ctx.profileContext.dir, 'package.json'), 'utf8'))
+      const pkg = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'))
       const bundles = Array.isArray(pkg?.dsh?.profile?.bundles) ? pkg.dsh.profile.bundles : []
       if (bundles.some(b => CUA_PLUGIN_PACKAGES.has(String(b || '')))) cuaBundlePresent = true
       const depVer = pkg?.dependencies?.['@deepseek-ai/dsh-subagent-codex']
-        || pkg?.dependencies?.['@deepseek-ai/dsh-cua-bundle']
-        || pkg?.dependencies?.['@deepseek-ai/dsh-base']
-      if (typeof depVer === 'string' && parseSemver(depVer)) dshVersion = depVer.trim()
+      dshVersion = validVersion(pkg?.dependencies?.['@deepseek-ai/dsh-base'])
+        || validVersion(pkg?.dependencies?.['@deepseek-ai/dsh'])
+        || validVersion(depVer)
     } catch {}
   }
 

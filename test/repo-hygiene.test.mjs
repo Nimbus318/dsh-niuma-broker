@@ -324,31 +324,36 @@ test('PR title workflow is SHA-pinned, read-only, and enforces hygiene patterns'
   }
 })
 
-test('CI workflow runs Linux DSH smoke on PRs and full 3-OS matrix on main, release branches, and release workflow_call', () => {
+test('CI workflow tests both DSH versions on Linux for PRs and all three OSes for pushes and release workflow_call', () => {
   const ciWorkflow = readFileSync(join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8')
   const releaseWorkflow = readFileSync(join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8')
 
   assert.match(ciWorkflow, /push:\s*\n\s*branches:\s*\[main,\s*'release\/\*\*'\]/)
   assert.match(ciWorkflow, /\bpull_request:\s*\n/)
   assert.match(ciWorkflow, /\bworkflow_call:\s*\n/)
-  assert.match(ciWorkflow, /name:\s*DSH smoke \(\$\{\{\s*matrix\.os\s*\}\}\)/)
-  assert.match(ciWorkflow, /needs:\s*verify\b/)
 
   const smokeBlock = ciWorkflow.slice(ciWorkflow.indexOf('\n  smoke:'))
   const smokeHeader = smokeBlock.slice(0, smokeBlock.indexOf('\n    steps:'))
+  assert.match(smokeHeader, /name:\s*DSH smoke \(\$\{\{\s*matrix\.os\s*\}\}\)/)
+  assert.match(smokeHeader, /needs:\s*verify\b/)
+  assert.match(smokeHeader, /runs-on:\s*\$\{\{\s*matrix\.os\s*\}\}/)
   assert.doesNotMatch(smokeHeader, /^\s*if:/m, 'smoke job must not be skipped on PRs')
 
-  const matrixOsMatch = smokeBlock.match(/os:\s*\$\{\{\s*github\.event_name == 'pull_request' && fromJson\('([^']+)'\) \|\| fromJson\('([^']+)'\)\s*\}\}/)
+  const matrixOsMatch = smokeHeader.match(/os:\s*\$\{\{\s*github\.event_name == 'pull_request' && fromJson\('([^']+)'\) \|\| fromJson\('([^']+)'\)\s*\}\}/)
   assert.ok(matrixOsMatch, 'smoke job must use dynamic pull_request vs main/release matrix')
   assert.deepEqual(JSON.parse(matrixOsMatch[1]), ['ubuntu-24.04'])
   assert.deepEqual(JSON.parse(matrixOsMatch[2]), ['windows-2025', 'macos-15', 'ubuntu-24.04'])
+  assert.match(smokeBlock, /npm install .*@deepseek-ai\/dsh@0\.2\.2-rc\.5\b/)
+  assert.match(smokeBlock, /npm install .*@deepseek-ai\/dsh@0\.4\.0-alpha\.1\b/)
+  assert.equal((smokeBlock.match(/node scripts\/ci\/smoke-dsh\.mjs\b/g) || []).length, 2)
   assert.match(releaseWorkflow, /uses:\s*\.\/\.github\/workflows\/ci\.yml\b/)
 })
 
-test('README install tarball examples stay in sync with package.json version', () => {
+test('README install examples match the package version and DSH engine range', () => {
   const pkg = readJson('package.json')
   for (const readmePath of ['README.md', 'README.en.md']) {
     const content = readFileSync(join(ROOT, readmePath), 'utf8')
+    assert.ok(content.includes(`\`${pkg.engines.dsh}\``), `${readmePath} must reference DSH ${pkg.engines.dsh}`)
     const matches = [...content.matchAll(/dsh-niuma-broker-(\d+\.\d+\.\d+)\.tgz/g)]
     assert.ok(matches.length >= 1, `${readmePath} must reference dsh-niuma-broker-${pkg.version}.tgz`)
     for (const match of matches) {

@@ -22,6 +22,8 @@ test('compareSemver orders stable and prerelease DSH versions accurately', () =>
   assert.equal(compareSemver('0.2.3-alpha.2', MIN_CUA_DSH_VERSION), 0)
   assert.equal(compareSemver('0.2.3', MIN_CUA_DSH_VERSION) > 0, true)
   assert.equal(compareSemver('0.2.4', MIN_CUA_DSH_VERSION) > 0, true)
+  assert.equal(compareSemver('0.2.3-alpha.2+build.1', MIN_CUA_DSH_VERSION), 0)
+  assert.equal(compareSemver('0.2.3-alpha.02', MIN_CUA_DSH_VERSION), null)
 })
 
 test('detectCuaCapability distinguishes ready, disabled, upgrade_required, unsupported_platform, and unknown', async t => {
@@ -33,15 +35,12 @@ test('detectCuaCapability distinguishes ready, disabled, upgrade_required, unsup
 
   const ready = await detectCuaCapability({
     platform: 'darwin',
-    optionalService: key => key === 'computerUse'
-      ? { providerName: 'macos-cua' }
-      : (key === 'pluginInventory'
-        ? { list: async () => ({ entries: [{ moduleName: '@deepseek-ai/dsh-base', meta: { version: '0.2.3-alpha.2' } }] }) }
-        : null),
+    ctx: { profileContext: { runtimeVersion: '0.2.2-rc.5' } },
+    optionalService: key => key === 'computerUse' ? { providerName: 'macos-cua' } : null,
   })
   assert.equal(ready.status, 'ready')
   assert.equal(ready.providerName, 'macos-cua')
-  assert.equal(ready.dshVersion, '0.2.3-alpha.2')
+  assert.equal(ready.dshVersion, '0.2.2-rc.5')
 
   const upgrade = await detectCuaCapability({
     platform: 'darwin',
@@ -78,6 +77,79 @@ test('detectCuaCapability distinguishes ready, disabled, upgrade_required, unsup
 
   const unknown = await detectCuaCapability({ platform: 'darwin', ctx: {} })
   assert.equal(unknown.status, 'unknown')
+})
+
+test('detectCuaCapability prefers runtimeVersion over installAnchor and still reads CUA diagnostics', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-cua-runtime-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const installAnchor = join(dir, 'package.json')
+  await writeFile(installAnchor, JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.2-rc.5' }))
+  const capability = await detectCuaCapability({
+    platform: 'darwin',
+    ctx: {
+      profileContext: { runtimeVersion: '0.4.0-alpha.1', installAnchor },
+      pluginInventory: { list: () => ({ entries: [
+        { moduleName: '@deepseek-ai/dsh-base', meta: { version: '0.2.2' } },
+        { moduleName: '@deepseek-ai/dsh-cua-mcp', meta: { version: '0.1.0' }, diagnostic: 'disabled' },
+      ] }) },
+    },
+  })
+  assert.equal(capability.dshVersion, '0.4.0-alpha.1')
+  assert.equal(capability.cuaBundlePresent, true)
+  assert.equal(capability.diagnostic, 'disabled')
+  assert.equal(capability.status, 'disabled')
+})
+
+test('detectCuaCapability reads the installed DSH package and skips invalid or unrelated anchors', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-cua-anchor-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const installAnchor = join(dir, 'package.json')
+  const ctx = {
+    profileContext: { runtimeVersion: '0.4.0 invalid', installAnchor },
+    pluginInventory: { list: () => ({ entries: [{ moduleName: '@deepseek-ai/dsh', meta: { version: '0.3.0' } }] }) },
+  }
+  const detect = () => detectCuaCapability({ platform: 'win32', ctx })
+  for (const [name, version, status] of [
+    ['@deepseek-ai/dsh', '0.3.0-rc.2', 'disabled'],
+    ['@deepseek-ai/dsh-base', '0.2.2-rc.5', 'upgrade_required'],
+  ]) {
+    await writeFile(installAnchor, JSON.stringify({ name, version }))
+    const capability = await detect()
+    assert.equal(capability.dshVersion, version)
+    assert.equal(capability.status, status)
+  }
+  for (const name of [undefined, 123, 'another-package', '@deepseek-ai/dsh-cua-mcp', '@deepseek-ai/dsh-cua-animations']) {
+    await writeFile(installAnchor, JSON.stringify({ name, version: '0.1.0' }))
+    assert.equal((await detect()).dshVersion, '0.3.0')
+  }
+  await writeFile(installAnchor, JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.1.0invalid' }))
+  assert.equal((await detect()).dshVersion, '0.3.0')
+  await writeFile(installAnchor, '{')
+  assert.equal((await detect()).dshVersion, '0.3.0')
+})
+
+test('detectCuaCapability keeps independently versioned CUA packages out of host version fallbacks', async t => {
+  const entries = [{ moduleName: '@deepseek-ai/dsh-cua-mcp', meta: { version: '0.1.0' } }]
+  const pluginInventory = { list: () => ({ entries }) }
+  const detect = ctx => detectCuaCapability({ platform: 'darwin', ctx: { pluginInventory, ...ctx } })
+  const cuaOnly = await detect()
+  assert.equal(cuaOnly.cuaBundlePresent, true)
+  assert.equal(cuaOnly.dshVersion, '')
+  assert.equal(cuaOnly.status, 'disabled')
+
+  entries.push({ moduleName: '@deepseek-ai/dsh-cua-bundle', meta: { version: '0.1.0' } })
+  assert.equal((await detect({ runtimeInfo: { version: '0.3.0' } })).dshVersion, '0.3.0')
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-cua-profile-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await writeFile(join(dir, 'package.json'), JSON.stringify({
+    dependencies: { '@deepseek-ai/dsh-cua-bundle': '0.1.0', '@deepseek-ai/dsh': '0.3.0-rc.2' },
+  }))
+  assert.equal((await detect({ profileContext: { dir } })).dshVersion, '0.3.0-rc.2')
+
+  entries.push({ moduleName: '@deepseek-ai/dsh-client', meta: { version: '0.3.0' } })
+  assert.equal((await detect()).dshVersion, '0.3.0')
+  entries.push({ moduleName: '@deepseek-ai/dsh-base', meta: { version: '0.3.1' } })
+  assert.equal((await detect()).dshVersion, '0.3.1')
 })
 
 test('Scheme B staging drawer, duplicate in-place updates, DSH native tools, and skill registration', async t => {

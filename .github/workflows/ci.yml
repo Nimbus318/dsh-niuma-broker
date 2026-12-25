@@ -61,7 +61,7 @@ jobs:
       matrix:
         os: ${{ github.event_name == 'pull_request' && fromJson('["ubuntu-24.04"]') || fromJson('["windows-2025", "macos-15", "ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -88,13 +88,18 @@ jobs:
           name: dsh-niuma-broker-${{ github.sha }}
           path: ${{ runner.temp }}/niuma-candidate
 
-      - name: Install supported DSH host
+      - name: Smoke floor DSH host (0.2.2-rc.5)
         shell: bash
         run: |
-          npm install --prefix "$RUNNER_TEMP/niuma-dsh-runtime" --no-audit --no-fund --save-exact @deepseek-ai/dsh@0.2.2-rc.5
-
-      - name: Install candidate and exercise DSH import
-        shell: bash
-        run: |
+          runtime="$RUNNER_TEMP/niuma-dsh-runtime-floor"
+          npm install --prefix "$runtime" --no-audit --no-fund --save-exact @deepseek-ai/dsh@0.2.2-rc.5
           archive="$(node scripts/ci/release-archive.mjs "$RUNNER_TEMP/niuma-candidate")"
-          node scripts/ci/smoke-dsh.mjs "$archive" "$RUNNER_TEMP/niuma-dsh-runtime"
+          node scripts/ci/smoke-dsh.mjs "$archive" "$runtime"
+
+      - name: Smoke latest supported DSH host (0.4.0-alpha.1)
+        shell: bash
+        run: |
+          runtime="$RUNNER_TEMP/niuma-dsh-runtime-ceiling"
+          npm install --prefix "$runtime" --no-audit --no-fund --save-exact @deepseek-ai/dsh@0.4.0-alpha.1
+          archive="$(node scripts/ci/release-archive.mjs "$RUNNER_TEMP/niuma-candidate")"
+          node scripts/ci/smoke-dsh.mjs "$archive" "$runtime"
