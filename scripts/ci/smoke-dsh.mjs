@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { compareSemver } from '../../src/dsh-tools.mjs'
+import { pkg } from './release-archive.mjs'
 
 const [archivePath, runtimeDir] = process.argv.slice(2)
 assert(archivePath && runtimeDir, 'Usage: node scripts/ci/smoke-dsh.mjs <package.tgz> <DSH runtime directory>')
@@ -15,8 +17,7 @@ const isWindows = process.platform === 'win32'
 const scratch = await mkdtemp(join(tmpdir(), 'niuma-dsh-ci-'))
 const home = join(scratch, 'home')
 const workspace = join(scratch, 'empty-workspace')
-const profile = 'release-smoke'
-const profileArgs = ['--profile', profile]
+const profileArgs = ['--profile', 'release-smoke']
 const apiPath = '/api/career-agent/'
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|PNPM_HOME|COREPACK_HOME|LANG|LC_ALL|LOGNAME|SHELL|USER|CI)$/i.test(key),
@@ -80,6 +81,70 @@ function runCli(args) {
   }
 }
 
+async function addPlugin(args, version = pkg.version, reinstall = false) {
+  const spec = version === pkg.version ? archive : `${pkg.name}@${version}`
+  runCli(['plugin', ...args, 'add', spec, ...(reinstall ? ['--force'] : [])])
+  const root = runCli(['plugin', ...args, 'root'])
+  const installed = JSON.parse(await readFile(join(root, pkg.name, 'package.json'), 'utf8'))
+  assert.equal(installed.name, pkg.name)
+  assert.equal(installed.version, version)
+}
+
+async function requiredPrimitives() {
+  const dir = new URL('../../client/', import.meta.url)
+  const names = new Set()
+  const imports = /^\s*import\s*\{([^}]*)\}\s*from\s*['"]@deepseek-ai\/dsh-client-ui-primitives['"]/gm
+  for (const file of await readdir(dir)) {
+    if (!file.endsWith('.jsx')) continue
+    const source = await readFile(new URL(file, dir), 'utf8')
+    for (const [, list] of source.matchAll(imports)) {
+      for (const spec of list.split(',')) {
+        const [name] = spec.trim().split(/\s+/)
+        if (name) names.add(name)
+      }
+    }
+  }
+  assert(names.size, 'No DSH UI imports found in client/*.jsx')
+  return names
+}
+
+async function verifyClient({ origin, cookie, html }) {
+  const boot = html.match(/globalThis\["__DSH_BOOT__"\]\s*=\s*([^<]+)/)
+  assert(boot, 'DSH Web did not advertise client modules')
+  const { entries } = JSON.parse(boot[1])
+  const clientUrl = id => entries.find(row => row.id === id)?.url
+  async function script(src) {
+    assert(src, 'Missing DSH client script URL')
+    const url = new URL(src, origin)
+    assert.equal(url.origin, origin)
+    const response = await fetch(url, { headers: { cookie }, redirect: 'manual', signal: AbortSignal.timeout(10_000) })
+    assert.equal(response.status, 200, src)
+    assert.match(response.headers.get('content-type'), /javascript/i)
+    return response.text()
+  }
+
+  const client = await script(clientUrl(pkg.name))
+  assert(client.includes(`window.__ModuleLoader__.load({id:${JSON.stringify(pkg.name)}`), 'Wrong plugin client bundle')
+  const primitives = clientUrl('@deepseek-ai/dsh-client-ui-primitives')
+  let exported
+  if (primitives) {
+    const bundle = await script(primitives)
+    exported = bundle.matchAll(/\bexports\.([\w$]+)\s*=/g)
+  } else {
+    // DSH 0.2 embeds the primitives namespace in the Web frontend's entry module.
+    const frontend = await script(html.match(/<script type="module"[^>]*src="([^"]+)"/)?.[1])
+    const id = frontend.match(/"@deepseek-ai\/dsh-client-ui-primitives":([\w$]+)/)?.[1]
+    assert(id, 'DSH Web is missing the primitives namespace')
+    const table = frontend.split(id + '=', 2)[1]?.match(/\{([^{}]+)\}/)?.[1]
+    assert(table, 'Missing DSH Web primitives exports')
+    exported = table.matchAll(/([\w$]+):/g)
+  }
+  const available = new Set(Array.from(exported, match => match[1]))
+  const required = await requiredPrimitives()
+  assert.deepEqual([...required.difference(available)], [], 'Missing DSH UI exports')
+  console.log(`DSH Web served the plugin client (HTTP 200) and all ${required.size} required UI exports`)
+}
+
 let host
 async function stopHost() {
   if (!host) return
@@ -128,8 +193,9 @@ async function startHost(patch, pArgs = profileArgs) {
         ? await fetch(origin, { headers: { cookie }, signal: AbortSignal.timeout(10_000) })
         : response
       assert.equal(landing.status, 200, 'DSH Web login')
-      assert.match(await landing.text(), /<html/i, 'DSH Web returned no HTML')
-      return { origin, cookie }
+      const html = await landing.text()
+      assert.match(html, /<html/i, 'DSH Web returned no HTML')
+      return { origin, cookie, html }
     }
     await delay(120)
   }
@@ -158,7 +224,6 @@ function assertVisible(text, fixture) {
   for (const marker of fixture.hidden || []) assert(!text.includes(marker), `${fixture.name} exposed ${marker}`)
 }
 
-const saved = new Map()
 async function preview(session, id, fixture) {
   const { result } = await checked(session, 'local-preview', { id, template: 'onyx' })
   assertVisible(result.html, fixture)
@@ -170,20 +235,15 @@ async function saveAndPreview(session, title, text, fixture) {
   assert(id, `${fixture.name} returned no saved resume ID`)
   assert((await checked(session, 'action', { action: 'resume-review', id, decision: 'approve' })).ok)
   await preview(session, id, fixture)
-  saved.set(id, fixture)
+  return id
 }
 
 try {
   await Promise.all([workspace, env.TMPDIR, home, env.APPDATA, env.LOCALAPPDATA].filter(Boolean).map((dir) => mkdir(dir, { recursive: true })))
   const version = runCli(['--version'])
   runCli([...profileArgs, '--from-default-profile', 'web', '--dump-config'])
-  runCli(['plugin', ...profileArgs, 'add', archive])
-  const manifestPath = 'profiles/release-smoke/node_modules/dsh-niuma-broker/package.json'
-  const installed = JSON.parse(await readFile(join(home, manifestPath), 'utf8'))
-  const packageJson = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'))
-  assert.equal(installed.name, packageJson.name)
-  assert.equal(installed.version, packageJson.version)
-  console.log(`Installed ${installed.name}@${installed.version} via official DSH ${version} (${process.platform})`)
+  await addPlugin(profileArgs)
+  console.log(`Installed ${pkg.name}@${pkg.version} via official DSH ${version} (${process.platform})`)
 
   mock.listen(0, '127.0.0.1')
   await once(mock, 'listening')
@@ -204,56 +264,46 @@ try {
   await writeFile(enabled, patch)
 
   let session = await startHost(enabled)
+  await verifyClient(session)
   const unauthenticated = await request({ origin: session.origin }, 'state')
   assert([401, 403].includes(unauthenticated.status), `Unauthenticated state returned ${unauthenticated.status}`)
   await unauthenticated.body?.cancel()
   const models = await checked(session, 'models')
   assert(models.some((item) => item.provider === 'qa-local' && item.id === 'qa-stream'), 'Mock model is unavailable')
-  await saveAndPreview(session, 'QA Markdown Resume', '# 测试候选人\n\n- candidate@example.com\n- GPU 调度', txt)
+  const markdown = '# 测试候选人\n\n- candidate@example.com\n- GPU 调度'
+  const id = await saveAndPreview(session, 'QA Markdown Resume', markdown, txt)
   assert.equal(requestedModelBodies.length, 0, 'Markdown import called the loopback model')
 
   await stopHost()
   session = await startHost(enabled)
   const state = await checked(session, 'state')
-  for (const [id, fixture] of saved) {
-    assert(state.resumes.some((resume) => resume.id === id), `${fixture.name} did not survive DSH restart`)
-    await preview(session, id, fixture)
-  }
-  console.log(`Restarted official DSH Web and re-previewed all ${saved.size} approved resumes`)
+  assert.equal(state.capabilities.cua.dshVersion, version, 'Detected DSH version differs from the running host')
+  assert.equal(state.resumes.find(resume => resume.id === id)?.status, 'approved', 'Resume lost during restart')
+  await preview(session, id, txt)
+  console.log('Restarted official DSH Web and re-previewed the approved resume')
 
   await stopHost()
-  // Exercise real 0.1.3 -> candidate in-place upgrade in an isolated profile on all platforms
+  // Published 0.1.3 requires DSH <0.3.0. Newer hosts reinstall the candidate in place.
+  const fromVersion = compareSemver(version, '0.3.0') < 0 ? '0.1.3' : pkg.version
   const upgradeProfileArgs = ['--profile', 'upgrade-smoke']
   runCli([...upgradeProfileArgs, '--from-default-profile', 'web', '--dump-config'])
-  runCli(['plugin', ...upgradeProfileArgs, 'add', 'dsh-niuma-broker@0.1.3'])
-  const upgradePkgPath = join(home, 'profiles/upgrade-smoke/node_modules/dsh-niuma-broker/package.json')
-  const beforeUpgradePkg = JSON.parse(await readFile(upgradePkgPath, 'utf8'))
-  assert.equal(beforeUpgradePkg.version, '0.1.3')
+  await addPlugin(upgradeProfileArgs, fromVersion)
 
   session = await startHost(enabled, upgradeProfileArgs)
   const upgradeGoal = 'Synthetic QA upgrade verification goal'
   assert((await checked(session, 'action', { action: 'configure', config: { goal: upgradeGoal } })).ok)
-  const upImport = await checked(session, 'action', {
-    action: 'resume-import',
-    title: 'Upgrade Anchor',
-    text: '# 测试候选人\n\n- candidate@example.com\n- GPU 调度',
-  })
-  const upResumeId = upImport.result.id
-  assert(upResumeId, '0.1.3 pre-upgrade resume import failed')
-  assert((await checked(session, 'action', { action: 'resume-review', id: upResumeId, decision: 'approve' })).ok)
+  const upResumeId = await saveAndPreview(session, 'Upgrade Anchor', markdown, txt)
   await stopHost()
 
-  runCli(['plugin', ...upgradeProfileArgs, 'add', archive])
-  const afterUpgradePkg = JSON.parse(await readFile(upgradePkgPath, 'utf8'))
-  assert.equal(afterUpgradePkg.version, packageJson.version)
+  await addPlugin(upgradeProfileArgs, pkg.version, fromVersion === pkg.version)
 
   session = await startHost(enabled, upgradeProfileArgs)
   const upgradedState = await checked(session, 'state')
-  assert.equal(upgradedState.config.goal, upgradeGoal, 'Goal lost during 0.1.3 -> candidate upgrade')
-  assert(upgradedState.resumes.some((resume) => resume.id === upResumeId), 'Approved resume lost during 0.1.3 -> candidate upgrade')
+  assert.equal(upgradedState.config.goal, upgradeGoal, 'Goal lost during plugin add')
+  assert.equal(upgradedState.resumes.find(resume => resume.id === upResumeId)?.status, 'approved', 'Approved resume lost during plugin add')
   await preview(session, upResumeId, txt)
   await saveAndPreview(session, 'Post-upgrade Markdown', '# 测试候选人\n\n- GPU 调度', txt)
-  console.log(`In-place upgrade 0.1.3 -> ${installed.version} preserved resume, goal, preview, and fresh import`)
+  console.log(`In-place ${fromVersion} -> ${pkg.version} preserved resume, goal, preview, and fresh import`)
 } finally {
   try {
     await stopHost()
