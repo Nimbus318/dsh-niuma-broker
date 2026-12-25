@@ -3,6 +3,7 @@ import { migrateBoardsToHiringScope, resolveDefaultHiringScope } from '../src/jo
 import { addCityToList, isRemoteAlias, removeCityFromList, stripCityTokensFromRoleGoal } from '../src/search-intent.mjs'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { DeepSeekMark } from './Emblems.jsx'
+import { handleRadioGroupKeyDown } from './radio-group.js'
 import { hiringScopeLabel, list } from './shared.js'
 import { getActiveLocale, useI18n } from './i18n.jsx'
 import {
@@ -11,17 +12,6 @@ import {
   isProfileContextCurrent,
   profileRequestHeaders,
 } from './profile-storage.js'
-
-function handleRadioGroupKeyDown(event, value, onChange) {
-  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
-  event.preventDefault()
-  const options = Array.from(event.currentTarget.querySelectorAll('[role="radio"]'))
-  const current = options.findIndex(option => option.value === value)
-  const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1
-    : (current + (event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1) + options.length) % options.length
-  onChange(options[next].value)
-  options[next].focus()
-}
 
 export default function GoalEditorPanel({ config, intent, patrolProfile, act, busy, isFirstTime, onDone, onDismissGuide }) {
   const { t, locale } = useI18n()

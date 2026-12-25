@@ -667,7 +667,7 @@ function normalizePosting(source, posting, checkedAt) {
     ...(cleanOrgUnit ? { orgUnit: cleanOrgUnit } : {}),
     ...(sourceJobCategory ? { sourceJobCategory: plainText(sourceJobCategory, 200, true) } : {}),
     jd, url,
-    ...postingPublication(provider, posting),
+    ...postingPublication(provider, posting, slug),
     ...(listedSalary ? { listedSalary } : {}),
     ...(publicId ? { publicId } : {}),
     ...(deptCodes ? { deptCodes } : {}),

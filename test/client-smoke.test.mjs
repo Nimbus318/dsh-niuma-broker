@@ -300,7 +300,7 @@ test('client production bundle and lazy chunks have zero unbound global identifi
   }
 })
 
-test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidence request, and RecordEvidence sourceRef cleanly', async () => {
+test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidence request, and RecordEvidence sourceRef cleanly', async t => {
   const tempDir = await mkdtemp(join(tmpdir(), 'niuma-client-smoke-'))
   const tempOut = join(tempDir, 'probe.mjs')
   const globalKeys = ['window', 'document', 'sessionStorage', 'localStorage', 'fetch']
@@ -409,6 +409,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       import Jobs from ${JSON.stringify(join(ROOT, 'client', 'JobsView.jsx'))};
       import GoalEditorPanel from ${JSON.stringify(join(ROOT, 'client', 'GoalEditorPanel.jsx'))};
       import { JobCard } from ${JSON.stringify(join(ROOT, 'client', 'JobCard.jsx'))};
+      import JobDetailSheet from ${JSON.stringify(join(ROOT, 'client', 'JobDetailSheet.jsx'))};
       import JobNotesSection from ${JSON.stringify(join(ROOT, 'client', 'JobNotesSection.jsx'))};
       import JobsSpotlightDeck from ${JSON.stringify(join(ROOT, 'client', 'JobsSpotlightDeck.jsx'))};
       import { AnnotatedJd } from ${JSON.stringify(join(ROOT, 'client', 'JobJdWorkbench.jsx'))};
@@ -416,7 +417,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       import LocalTemplatePaper from ${JSON.stringify(join(ROOT, 'client', 'LocalTemplatePaper.jsx'))};
       import { I18nProvider } from ${JSON.stringify(join(ROOT, 'client', 'i18n.jsx'))};
       import * as ReactShim from 'react';
-      export { apply, Evidence, LibrarySheet, Jobs, GoalEditorPanel, JobCard, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, LocalTemplatePaper, I18nProvider, ReactShim };
+      export { apply, Evidence, LibrarySheet, Jobs, GoalEditorPanel, JobCard, JobDetailSheet, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, LocalTemplatePaper, I18nProvider, ReactShim };
     `
 
     await esbuild({
@@ -461,7 +462,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     setGlobal('sessionStorage', { getItem: () => null, setItem() {}, removeItem() {} })
     setGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} })
 
-    const { apply, Evidence, LibrarySheet, Jobs, GoalEditorPanel, JobCard, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, LocalTemplatePaper, I18nProvider, ReactShim } = await import(tempOut)
+    const { apply, Evidence, LibrarySheet, Jobs, GoalEditorPanel, JobCard, JobDetailSheet, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, LocalTemplatePaper, I18nProvider, ReactShim } = await import(tempOut)
 
     const renderTree = (el, keyPath = '0') => {
       if (!el || typeof el !== 'object') return el
@@ -632,6 +633,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
           id: 'j-pinned-1',
           company: 'MiniMax',
           title: '推理引擎开发',
+          publishedAt: '2026-12-03',
           location: '上海',
           stage: 'discovered',
           receipts: [],
@@ -697,6 +699,29 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     const allRolesTree = renderJobs()
     assert.equal(findAll(allRolesTree, n => n.type === 'SegmentedControl' && n.props?.id === 'jobs-scope-filter').length, 0)
     assert.ok(findAll(allRolesTree, n => n.props?.className === 'ca-jobs-list-bar').length === 1)
+    const publicationNodes = tree => findAll(tree, n => n.props?.className === 'ca-jc-publication')
+    const calendarLeaves = tree => findAll(tree, n => n.props?.className === 'ca-calendar-leaf')
+    const checkCardAvatar = article => {
+      const [eyebrow] = article.props.children
+      const avatars = eyebrow.props.children.filter(n => /\bca-(?:company-logo|app-badge)\b/.test(n?.props?.className))
+      assert.equal(avatars.length, 1, 'The company avatar stays in the eyebrow without a flip wrapper')
+      assert.equal(calendarLeaves(article).length, 0, 'Only the detail sheet shows a calendar')
+    }
+    const orderButton = (tree, order) => findAll(tree, n => n.props?.role === 'radio' && n.props.value === order)[0]
+    orderButton(allRolesTree, 'newest').props.onClick()
+    const newestTree = renderJobs()
+    for (const [tree, order] of [[allRolesTree, 'default'], [newestTree, 'newest']]) {
+      assert.equal(orderButton(tree, order).props['aria-checked'], true)
+      const cards = findAll(tree, n => n.type === 'article' && n.props?.['data-job-id'])
+      assert.ok(cards.length >= 2)
+      assert.equal(publicationNodes(cards).length, 1, 'Both dated and undated cards stay visible')
+      for (const card of cards) {
+        checkCardAvatar(card)
+        const role = jobsState.opportunities.find(item => item.id === card.props['data-job-id'])
+        assert.equal(publicationNodes(card).length, role.publishedAt ? 1 : 0)
+      }
+    }
+    orderButton(newestTree, 'default').props.onClick()
     const watchChip = findAll(allRolesTree, n => n.type === 'button' && String(n.props?.className || '').includes('ca-watch-source'))[0]
     assert.ok(watchChip, 'Watch source chip should render')
     const watchCountNode = findAll(watchChip, n => n.type === 'small')[0]
@@ -1452,6 +1477,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
 
     // 10. JobCard renders exact 5-slot subgrid structure, salary pill, fact chips, and symmetrical footer action
     ReactShim.__reset()
+    const clock = t.mock.method(Date, 'now', () => Date.UTC(2026, 11, 6, 4))
     const jcTree = renderTree({
       type: I18nProvider,
       props: {
@@ -1476,7 +1502,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
               },
               jobNote: { slots: { comp: { text: '35k×15', source: 'chat' }, place: { text: '杭州', source: 'chat' } }, body: '' },
             },
-            config: {},
+            config: { timezone: 'Asia/Shanghai' },
             personalSync: {},
             act: noopAct,
             onSelect: () => {},
@@ -1485,11 +1511,29 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       },
     })
     const cardArticle = findAll(jcTree, n => n.type === 'article' && String(n.props?.className || '').includes('ca-job-card'))[0]
-    assert.equal(cardArticle.props.children.length, 5, 'JobCard article must always render exactly 5 direct children for CSS subgrid')
-    const summary = findAll(cardArticle, n => n.props?.className === 'ca-jc-summary')[0]
-    const date = findAll(summary, n => n.props?.className === 'ca-job-publication')
-    assert.equal(date.length, 1, 'Publication dates belong in the secondary slot')
-    assert.match(JSON.stringify(date[0].props.children), /2026-12-03/)
+    const checkPublication = (article, exactDay = '2026-12-03') => {
+      assert.equal(article.type, 'article')
+      assert.equal(article.props.children.length, 5, 'JobCard must preserve the five subgrid slots')
+      checkCardAvatar(article)
+      const [eyebrow, title, summary, facts] = article.props.children
+      assert.equal(summary.props.className, 'ca-jc-summary')
+      assert.doesNotMatch(JSON.stringify(summary), /发布于|Published |2026-12-03/)
+      const [stamp] = publicationNodes(eyebrow)
+      assert.deepEqual(findAll(article, n => n.type === 'time'), [stamp])
+      assert.equal(stamp.props.dateTime, exactDay)
+      assert.ok(['发布于 ' + exactDay, 'Published ' + exactDay].includes(stamp.props.title))
+      assert.equal(stamp.props['aria-label'], stamp.props.title)
+      const [open] = findAll(title, n => n.props?.className === 'ca-job-card-open')
+      assert.ok(stamp.props.id)
+      assert.equal(open.props['aria-describedby'], stamp.props.id)
+      assert.equal(findAll(facts, n => n.type === 'time').length, 0)
+      return stamp.props.children
+    }
+    for (const text of ['ByteDance', '杭州']) {
+      assert.ok(findAll(cardArticle.props.children[0], n => n.props?.children === text).length)
+    }
+    assert.match(checkPublication(cardArticle), /^(3天前发布|Posted 3d ago)$/)
+    assert.equal(findAll(cardArticle.props.children[2], n => n.props?.className === 'ca-job-latest').length, 1)
     const jcJson = JSON.stringify(jcTree)
     assert.equal(jcJson.includes('35k×15'), true)
     assert.equal(jcJson.includes('ca-jc-note-dot'), true)
@@ -1497,6 +1541,94 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.equal(jcJson.includes('ca-jc-facts'), true)
     assert.equal(jcJson.includes('ca-jc-footer'), true)
     assert.equal(jcJson.includes('记进展') || jcJson.includes('Update'), true)
+
+    const renderDiscoveryCard = (overrides, props = {}) => renderTree({
+      type: I18nProvider, props: { children: { type: JobCard, props: {
+        item: { id: 'discovery', title: 'Engineer', provider: 'manual', publishedAt: '2026-12-02T18:00:00Z', ...overrides },
+        config: { timezone: 'Asia/Shanghai' }, act: noopAct, ...props,
+      } } },
+    })
+    for (const fields of [{ reason: '技术方向匹配' }, { caution: '需要出差' }, { tier: 'top' }]) {
+      const article = renderDiscoveryCard({ match: { zone: 'rubric_v2', mode: 'llm', ...fields } })
+      checkPublication(article)
+      const reason = findAll(article.props.children[2], n => n.props?.className === 'ca-jc-reason-text')[0]
+      assert.equal(typeof reason.props.children, 'string')
+      assert.ok(reason.props.children)
+      if (fields.reason || fields.caution) assert.equal(reason.props.children, fields.reason || fields.caution)
+    }
+    const aiCard = renderDiscoveryCard({}, { aiReason: '推荐理由' })
+    checkPublication(aiCard)
+    const aiSummary = aiCard.props.children[2].props.children
+    assert.equal(aiSummary.props.children[0].props.className, 'ca-job-ai-mark')
+    assert.equal(aiSummary.props.children[1].props.children, '推荐理由')
+    let checkedId
+    const unassessed = renderDiscoveryCard({}, { onRecheckMatch: item => { checkedId = item.id } })
+    checkPublication(unassessed)
+    const [message, checkButton] = unassessed.props.children[2].props.children.props.children
+    assert.match(message.props.children, /还没帮你看过这个岗位|Not reviewed yet/)
+    assert.equal(checkButton.type, 'button')
+    checkButton.props.onClick({ stopPropagation() {} })
+    assert.equal(checkedId, 'discovery')
+    assert.match(checkPublication(renderDiscoveryCard({ publishedAt: '2026-12-06' }), '2026-12-06'), /^(今天发布|Posted today)$/)
+    for (const publishedAt of [undefined, '2026-02-30']) {
+      const undated = renderDiscoveryCard({ publishedAt })
+      assert.equal(undated.props.children.length, 5)
+      checkCardAvatar(undated)
+      assert.equal(publicationNodes(undated).length, 0)
+      assert.equal(findAll(undated, n => n.props?.['aria-describedby']).length, 0)
+      assert.match(JSON.stringify(undated.props.children[2]), /还没帮你看过这个岗位|Not reviewed yet/)
+    }
+    // A date should not create a facts row when the source has no label.
+    const provider = ReactShim.__withFrame('date-only', () => I18nProvider({ children: {
+      type: JobCard, props: { item: { id: 'date-only', publishedAt: '2026-12-03' }, config: { timezone: 'Asia/Shanghai' }, act: noopAct },
+    } }))
+    const tr = provider.props.value
+    provider.props.value = { ...tr, t: (key, params) => key === 'provider.manual' ? '' : tr.t(key, params) }
+    const dateOnly = renderTree(provider)
+    checkPublication(dateOnly)
+    assert.equal(dateOnly.props.children[3].props['aria-hidden'], 'true')
+    assert.equal(findAll(dateOnly.props.children[3], n => n.props?.className?.includes('ca-jc-fact-chip')).length, 0)
+
+    const detailDates = publishedAt => {
+      ReactShim.__reset()
+      const detail = renderTree({ type: I18nProvider, props: { children: {
+        type: JobDetailSheet, props: {
+          job: { id: 'detail', title: 'Engineer', provider: 'manual', publishedAt },
+          state: { config: { timezone: 'Asia/Shanghai' } }, act: noopAct,
+        },
+      } } })
+      const dates = findAll(detail, n => n.props?.className === 'ca-detail-publication')
+      assert.equal(calendarLeaves(detail).length, dates.length)
+      return dates
+    }
+    const [instant] = detailDates('2026-12-02T18:00:00Z')
+    assert.equal(instant.type, 'time')
+    assert.equal(instant.props.dateTime, '2026-12-02T18:00:00.000Z')
+    const checkCalendar = (date, day, fresh) => {
+      const leaves = calendarLeaves(date)
+      assert.equal(leaves.length, 1)
+      const [leaf] = leaves
+      assert.equal(leaf.props['aria-hidden'], 'true', 'the calendar should not be read twice')
+      assert.equal(leaf.props['data-fresh'], fresh)
+      assert.match(leaf.props.children[0].props.children, /^(12月|Dec)$/)
+      assert.equal(leaf.props.children[1].props.children, day)
+    }
+    checkCalendar(instant, 3, true)
+    const display = node => findAll(node, n => n.props?.className === 'ca-publication-exact')[0].props.children
+    assert.match(display(instant)[0], /2026年12月3日|December 3, 2026/)
+    assert.equal(display(instant)[1].props.children, '02:00 (Asia/Shanghai)')
+    const [dayOnly] = detailDates('2026-12-03')
+    assert.equal(dayOnly.props.dateTime, '2026-12-03')
+    assert.equal(display(dayOnly)[0], display(instant)[0])
+    assert.equal(display(dayOnly)[1], false, 'date-only sources must not imply midnight')
+    checkCalendar(dayOnly, 3, true)
+    for (const [day, fresh] of [[6, true], [5, true], [4, true], [2, false], [7, true], [8, false]]) {
+      const [date] = detailDates('2026-12-0' + day)
+      checkCalendar(date, day, fresh)
+    }
+    assert.equal(detailDates(undefined).length, 0)
+    assert.equal(detailDates('2026-02-30').length, 0)
+    clock.mock.restore()
 
     ReactShim.__reset()
     const jnTree = renderTree({
@@ -1646,7 +1778,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       onSelect: () => {},
     }
     const renderSkipCard = () => renderTree({ type: I18nProvider, props: { children: { type: JobCard, props: skipCardProps } } })
-    assert.equal(findAll(renderSkipCard(), n => n.props?.className === 'ca-job-publication').length, 0)
+    assert.equal(publicationNodes(renderSkipCard()).length, 0)
     const skipTreeBefore = renderSkipCard()
     const cautionBtn = findAll(skipTreeBefore, n => n.type === 'button' && String(n.props?.className || '').includes('ca-jc-fact-chip'))[0]
     assert.ok(cautionBtn, 'Evaluated caution chip must render as clickable button')

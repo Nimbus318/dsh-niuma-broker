@@ -756,11 +756,43 @@
   gap: 12px;
   align-items: stretch;
 }
+.ca-job-list-date-heading {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 2px;
+  color: var(--ca-muted);
+  font-size: 12px;
+  font-weight: 520;
+  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+}
+.ca-job-list-date-heading:not(:first-child) {
+  margin-top: 6px;
+}
+.ca-job-list-date-heading > span:not(:last-child) {
+  color: var(--ca-ink-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+.ca-job-list-date-heading[data-kind="today"] > span:first-child {
+  color: color-mix(in srgb, var(--ca-publication) 78%, var(--ca-ink));
+}
+.ca-job-list-date-heading > span + span {
+  font-weight: 400;
+}
+.ca-job-list-date-heading::after {
+  content: '';
+  flex: 1;
+  margin-inline-start: 4px;
+  border-top: 1px solid var(--ca-line);
+}
 .ca-job-card {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   height: 100%;
   padding: 14px 16px 12px;
   border-radius: 14px;
@@ -801,34 +833,67 @@
   color: var(--ca-muted);
 }
 .ca-jc-eyebrow {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: 9px;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-.ca-jc-eyebrow-left {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  flex: 1;
-  font-size: 12px;
-  color: var(--ca-muted);
 }
 .ca-jc-avatar {
-  border-radius: 6px;
+  grid-row: 1 / 3;
 }
-.ca-jc-company-text {
+@media (prefers-reduced-motion: reduce) {
+  .ca-job-card { transition: none; }
+  .ca-job-card:hover, .ca-job-card:active { transform: none; }
+}
+.ca-jc-company,
+.ca-jc-meta {
+  display: flex;
+  align-items: center;
   min-width: 0;
+  gap: 7px;
+  line-height: 17px;
+}
+.ca-jc-company {
+  color: var(--ca-ink);
+  font-size: 12.5px;
+  font-weight: 560;
+}
+.ca-jc-company-text,
+.ca-jc-location {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ca-jc-status {
+.ca-jc-meta {
+  grid-column: 2 / -1;
+  font-size: 11.5px;
+  color: var(--ca-muted);
+}
+.ca-jc-publication {
   position: relative;
   z-index: 2;
   flex: none;
+  cursor: help;
+  text-autospace: normal;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ca-jc-location + .ca-jc-publication::before {
+  content: '';
+  display: inline-block;
+  height: .8em;
+  border-inline-start: 1px solid var(--ca-line-strong);
+  margin-inline-end: 7px;
+  vertical-align: -.02em;
+}
+.ca-jc-publication[data-today="true"] {
+  color: color-mix(in srgb, var(--ca-publication) 78%, var(--ca-ink));
+  font-weight: 540;
+}
+.ca-jc-status {
+  grid-area: 1 / 3;
+  position: relative;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -908,8 +973,8 @@
   z-index: 3;
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: nowrap;
+  gap: 4px 6px;
+  flex-wrap: wrap;
   min-width: 0;
   min-height: 24px;
   overflow: hidden;
@@ -962,18 +1027,33 @@ button.ca-jc-fact-chip.is-warn:hover {
   color: #9a5408;
 }
 .ca-jc-fact-chip.is-good {
-  background: color-mix(in srgb, var(--ca-success) 8%, transparent);
-  border-color: color-mix(in srgb, var(--ca-success) 22%, transparent);
-  color: var(--ca-success);
+  background: transparent;
+  border: 0;
+  padding-inline: 2px;
+  color: var(--ca-muted);
+}
+.ca-jc-fact-chip.is-good::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 5px;
+  margin: 0 5px 3px 1px;
+  border: solid var(--ca-success);
+  border-width: 0 0 1.5px 1.5px;
+  transform: rotate(-47deg);
 }
 .ca-jc-fact-chip.is-info {
   background: color-mix(in srgb, var(--ca-blue) 8%, transparent);
   border-color: color-mix(in srgb, var(--ca-blue) 22%, transparent);
   color: var(--ca-blue);
 }
-.ca-jc-fact-chip.is-salary {
-  flex: 0 0 auto;
-  max-width: 210px;
+@container ca-page (max-width: 370px) {
+  .ca-job-card { padding-inline: 12px; }
+  .ca-jc-actions button { padding-inline: 6px; }
+  .ca-jc-facts { column-gap: 4px; }
+  .ca-jc-fact-chip { padding-inline: 4px; font-size: 11px; }
+  .ca-jc-fact-chip.is-good { padding-inline: 0; }
+  .ca-jc-fact-chip.is-good::before { width: 8px; margin-inline: 0 3px; }
 }
 [data-ds-dark-theme] .ca-jc-fact-chip.is-warn {
   background: rgba(251, 191, 36, 0.1);
@@ -1029,25 +1109,62 @@ button.ca-jc-fact-chip.is-warn:hover {
   margin: 0;
   width: 100%;
 }
-.ca-page input.ca-jobs-search {
-  width: 240px;
-  min-width: 140px;
-  max-width: 100%;
-  flex: 0 1 240px;
-  height: 30px !important;
-  min-height: 30px !important;
-  padding: 0 11px !important;
-  border-radius: 8px !important;
-  background: var(--ca-bg);
-  font-size: 12px !important;
-}
-
 /* JobDetailSheet Workspace */
-.ca-job-publication {
-  margin: 0;
+.ca-detail-byline {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 10px;
+}
+.ca-calendar-leaf {
+  color: var(--ca-muted);
+  display: grid;
+  flex: none;
+  width: 32px;
+  height: 34px;
+  grid-template-rows: 12px 1fr;
+  align-items: center;
+  text-align: center;
+  line-height: 1;
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--ca-bg);
+  box-shadow: inset 0 0 0 1px var(--ca-line), 0 1px 2px var(--ca-line-subtle);
+}
+.ca-calendar-leaf[data-fresh="true"] {
+  color: var(--ca-publication);
+}
+.ca-calendar-leaf > span {
+  font-size: 9px;
+  font-weight: 650;
+  text-transform: uppercase;
+  line-height: 12px;
+  background: color-mix(in srgb, currentColor 12%, var(--ca-bg));
+  color: color-mix(in srgb, currentColor 80%, var(--ca-ink));
+}
+.ca-calendar-leaf > strong {
+  color: var(--ca-ink);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -.035em;
+  font-variant-numeric: tabular-nums;
+}
+.ca-detail-publication {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   color: var(--ca-muted);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+}
+.ca-publication-label {
+  font-weight: 560;
+  color: var(--ca-ink-2);
+}
+.ca-publication-exact {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
 }
 
 .ca-job-detail-body { gap: 16px; }
@@ -2181,14 +2298,13 @@ button.ca-jc-fact-chip.is-warn:hover {
 .ca-beacon-ping,
 .ca-watch-err-pill,
 .ca-watch-source-err,
-.ca-watch-term-pill,
-.ca-page input.ca-jobs-search {
+.ca-watch-term-pill {
   corner-shape: round;
 }
 
 .ca-jc-comp-pill {
   flex: none;
-  max-width: 156px;
+  max-width: min(156px, 48%);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

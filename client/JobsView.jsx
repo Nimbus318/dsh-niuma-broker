@@ -1,4 +1,5 @@
 import { JOB_CATEGORIES, selectJobCategoryView } from '../src/job-categories.mjs'
+import { normalizePublishedAt, publicationDateText, publicationGroupKey, sortByPublicationDay } from '../src/job-publication.mjs'
 import JobsCategoryFilter from './JobsCategoryFilter.jsx'
 import React from 'react'
 import { DEFAULT_TRIAGE_BATCH_LIMIT, matchesJobFilter, reconcileJobSources, resolveDefaultHiringScope, selectActiveJobOpportunities, selectFilteredTriageJobs, selectGoalLocationJobs, TRIAGE_PROGRESS_CELLS } from '../src/job-view-scope.mjs'
@@ -26,6 +27,21 @@ import { triggerWorkbenchJobsSend } from './dsh-native-bridge.jsx'
 import { readProfileLocal, writeProfileLocal } from './profile-storage.js'
 import { usePersistedDraft } from './draft-hooks.jsx'
 import { useRiseList } from './Motion.jsx'
+import { handleRadioGroupKeyDown } from './radio-group.js'
+
+function renderDateHeading({ kind, day, ageDays }, locale, t) {
+  const date = day && new Date(day).toLocaleDateString(locale === 'en' ? 'en-US' : 'zh-CN', {
+    month: 'short', day: 'numeric', timeZone: 'UTC',
+  })
+  const label = kind === 'day' ? date : t(`jobs.sortGroup.${kind}`)
+  const caption = kind === 'day' ? t('jobs.publishedDaysAgo', { days: ageDays }) : date
+  return (
+    <h2 className="ca-job-list-date-heading" data-kind={kind}>
+      <span>{label}</span>
+      {caption && <span>{caption}</span>}
+    </h2>
+  )
+}
 
 function AddJob({ act, busy, onDone }) {
   const { t } = useI18n()
@@ -517,6 +533,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
   const [keywordFilter, setKeywordFilter] = React.useState('')
   const [aiFilter, setAiFilter] = React.useState(null) // { label, ids, reasons } | null
   const [query, setQuery] = React.useState('')
+  const [sortByNewest, setSortByNewest] = React.useState(false)
   const [categorySelection, setCategorySelection] = React.useState([])
   const [showUnknownCategories, setShowUnknownCategories] = React.useState(false)
   const [purgingLegacy, setPurgingLegacy] = React.useState(false)
@@ -539,6 +556,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     setDismissedReceiptAt(readProfileLocal(TRIAGE_RECEIPT_DISMISSED_KEY) || '')
     setViewOverride(readProfileLocal(JOBS_VIEW_MODE_KEY) || '')
     setAutoDefaultMode('')
+    setSortByNewest(false)
     setCategorySelection([])
     setShowUnknownCategories(false)
     setShowDismissed(false)
@@ -613,6 +631,8 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
 
   const selectViewMode = React.useCallback((next, { persist = true } = {}) => {
     setViewOverride(next)
+    setSortByNewest(false)
+    setExtraVisible(0)
     setCategorySelection([])
     setShowUnknownCategories(false)
     if (next !== 'all') setShowDismissed(false)
@@ -745,6 +765,8 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
 
   const openBoards = (tab = 'curated') => setBoardsTab(tab || 'curated')
   const clearRefineFilters = React.useCallback(() => {
+    setSortByNewest(false)
+    setExtraVisible(0)
     setCategorySelection([])
     setShowUnknownCategories(false)
     setStageFilter('all')
@@ -874,10 +896,33 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     || Boolean(aiFilter)
     || Boolean(query.trim())
   ))
+  const hasListSearch = scopeBase.length > 3 || Boolean(query.trim())
+  const hasDatedInView = React.useMemo(
+    () => categoryView.triageJobs.some(item => normalizePublishedAt(item.publishedAt)),
+    [categoryView.triageJobs],
+  )
+  const showNewestSort = viewMode === 'all' && !inDismissedMode && hasDatedInView && !aiOrderMap
+  const newestActive = showNewestSort && sortByNewest
+  const sortOrder = newestActive ? 'newest' : 'default'
+  const today = newestActive ? publicationDateText(Date.now(), { timeZone: config.timezone }) : ''
+  const changeSort = order => {
+    if (order === sortOrder) return
+    setSortByNewest(order === 'newest')
+    setExtraVisible(0)
+  }
+  // Only the paginated lists change order. Batch evaluation keeps the recommendation order.
+  const display = React.useMemo(() => {
+    if (!newestActive) return categoryView
+    const options = { timeZone: config.timezone, today }
+    return {
+      jobs: sortByPublicationDay(categoryView.jobs, options),
+      unknownJobs: showUnknownCategories ? sortByPublicationDay(categoryView.unknownJobs, options) : [],
+    }
+  }, [categoryView, showUnknownCategories, newestActive, config.timezone, today])
   const DEFAULT_JOB_LIMIT = isNarrowed ? 30 : 16
   const visibleLimit = DEFAULT_JOB_LIMIT + extraVisible
-  const visibleJobs = categoryView.jobs.slice(0, visibleLimit)
-  const visibleUnknownJobs = showUnknownCategories ? categoryView.unknownJobs.slice(0, visibleLimit) : []
+  const visibleJobs = display.jobs.slice(0, visibleLimit)
+  const visibleUnknownJobs = showUnknownCategories ? display.unknownJobs.slice(0, visibleLimit) : []
   const hiddenJobCount = Math.max(0, categoryView.jobs.length - visibleJobs.length) + (showUnknownCategories ? Math.max(0, categoryView.unknownJobs.length - visibleUnknownJobs.length) : 0)
 
   const handleNextSpotlightBatch = React.useCallback(() => {
@@ -1358,9 +1403,39 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
             onAddToChat={(inSidebar || onStartSession) ? addJobToChat : null}
           />
         ) : (() => {
-          const hasListSearch = scopeBase.length > 3 || Boolean(query.trim())
           const hasListRight = viewMode === 'all' && !inDismissedMode && ((triage?.legacyCount || 0) > 0 || dismissedOpportunities.length > 0 || pinnedOpportunities.length > 0)
-          const showListBar = opportunities.length > 0 && (inDismissedMode || hasListSearch || externalFilterCount > 0 || hasListRight)
+          const showListBar = opportunities.length > 0 && (inDismissedMode || hasListSearch || showNewestSort || externalFilterCount > 0 || hasListRight)
+          const renderJobCard = item => (
+            <JobCard
+              item={item}
+              config={config}
+              personalSync={state.personalSync}
+              activeOperations={state.activeOperations}
+              basisResume={triage?.basisResume || null}
+              aiReason={aiFilter?.reasons?.[item.id] || ''}
+              busy={busy}
+              act={act}
+              onSelect={onOpenJob}
+              onResume={onResume}
+              onTailorJob={onTailorJob}
+              onRecheckMatch={recheckSingleJob}
+              onAddToChat={(inSidebar || onStartSession) ? () => addJobToChat(item) : null}
+            />
+          )
+          const renderJobList = items => {
+            let previous
+            return items.map(item => {
+              const group = newestActive && publicationGroupKey(item.publishedAt, { now: today, timeZone: config.timezone })
+              const startsGroup = group && (group.kind !== previous?.kind || group.day !== previous?.day)
+              previous = group
+              return (
+                <React.Fragment key={item.id}>
+                  {startsGroup && renderDateHeading(group, locale, t)}
+                  {renderJobCard(item)}
+                </React.Fragment>
+              )
+            })
+          }
           return (
           <div className="ca-jobs-list-shell">
             <JobsCategoryFilter view={categoryView} selected={categorySelection} onChange={changeCategories} />
@@ -1375,15 +1450,51 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                       </button>
                     </span>
                   )}
-                  {hasListSearch && (
-                    <input
-                      className="ca-jobs-search"
-                      type="search"
-                      value={query}
-                      onChange={e => setQuery(e.target.value)}
-                      placeholder={t('jobs.searchPlaceholder')}
-                      aria-label={t('jobs.searchAria')}
-                    />
+                  {(hasListSearch || showNewestSort) && (
+                    <div className="ca-jobs-search-group">
+                      {hasListSearch && (
+                        <label className="ca-jobs-search-field">
+                          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                            <circle cx="6.75" cy="6.75" r="4.75" />
+                            <path d="m10.5 10.5 3.5 3.5" strokeLinecap="round" />
+                          </svg>
+                          <input
+                            className="ca-jobs-search"
+                            type="search"
+                            value={query}
+                            onChange={e => setQuery(e.target.value)}
+                            placeholder={t('jobs.searchPlaceholder')}
+                            aria-label={t('jobs.searchAria')}
+                          />
+                        </label>
+                      )}
+                      {showNewestSort && (
+                        <div
+                          className="ca-jobs-order"
+                          role="radiogroup"
+                          aria-label={t('jobs.sortOrderAria')}
+                          onKeyDown={event => handleRadioGroupKeyDown(event, sortOrder, changeSort)}
+                        >
+                          {['default', 'newest'].map(order => (
+                            <button
+                              key={order}
+                              value={order}
+                              type="button"
+                              role="radio"
+                              aria-checked={sortOrder === order}
+                              tabIndex={sortOrder === order ? 0 : -1}
+                              title={t(order === 'newest' ? 'jobs.sortNewestHint' : 'jobs.sortRecommendedHint')}
+                              onClick={() => changeSort(order)}
+                            >
+                              <svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+                                <path d="M1.5 3h11M1.5 7h7M1.5 11h3" />
+                              </svg>
+                              {t(order === 'newest' ? 'jobs.sortNewest' : 'jobs.sortRecommended')}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   )}
                   {companyFilter && (
                     <button type="button" className="ca-filter-chip" title={companyFilter.label} onClick={() => setCompanyFilter(null)}>
@@ -1430,7 +1541,10 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                       <button
                         type="button"
                         className="ca-text-button"
-                        onClick={() => setShowDismissed(true)}
+                        onClick={() => {
+                          setSortByNewest(false)
+                          setShowDismissed(true)
+                        }}
                       >
                         {t('jobs.showDismissedLink', { count: dismissedOpportunities.length })}
                       </button>
@@ -1441,25 +1555,8 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
             )}
 
             {visibleJobs.length || categoryView.unknownJobs.length ? <>
-              <div className="ca-job-list" ref={listRef}>
-                {visibleJobs.map(item => (
-                  <JobCard
-                    key={item.id}
-                    item={item}
-                    config={config}
-                    personalSync={state.personalSync}
-                    activeOperations={state.activeOperations}
-                    basisResume={triage?.basisResume || null}
-                    aiReason={aiFilter?.reasons?.[item.id] || ''}
-                    busy={busy}
-                    act={act}
-                    onSelect={onOpenJob}
-                    onResume={onResume}
-                    onTailorJob={onTailorJob}
-                    onRecheckMatch={recheckSingleJob}
-                    onAddToChat={(inSidebar || onStartSession) ? () => addJobToChat(item) : null}
-                  />
-                ))}
+              <div className="ca-job-list" ref={listRef} data-sort={sortOrder}>
+                {renderJobList(visibleJobs)}
               </div>
               {(hiddenJobCount > 0 || extraVisible > 0) && (
                 <div className="ca-job-list-more">
@@ -1480,26 +1577,11 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                   onClick={() => setShowUnknownCategories(value => !value)}>
                   {t(showUnknownCategories ? 'jobs.categoryUnknownHide' : 'jobs.categoryUnknownShow', { count: categoryView.unknownJobs.length })}
                 </button>
-                {showUnknownCategories && <div className="ca-job-list">
-                {visibleUnknownJobs.map(item => (
-                  <JobCard
-                    key={item.id}
-                    item={item}
-                    config={config}
-                    personalSync={state.personalSync}
-                    activeOperations={state.activeOperations}
-                    basisResume={triage?.basisResume || null}
-                    aiReason={aiFilter?.reasons?.[item.id] || ''}
-                    busy={busy}
-                    act={act}
-                    onSelect={onOpenJob}
-                    onResume={onResume}
-                    onTailorJob={onTailorJob}
-                    onRecheckMatch={recheckSingleJob}
-                    onAddToChat={(inSidebar || onStartSession) ? () => addJobToChat(item) : null}
-                  />
-                ))}
-                </div>}
+                {showUnknownCategories && (
+                  <div className="ca-job-list" data-sort={sortOrder}>
+                    {renderJobList(visibleUnknownJobs)}
+                  </div>
+                )}
               </div>}
             </> : (() => {
               const scopeReasonLabel = viewMode === 'pinned'
