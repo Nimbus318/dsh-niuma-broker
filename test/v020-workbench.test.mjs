@@ -264,6 +264,7 @@ test('career_broker_propose_progress enforces sendToModel, validates milestone f
   const stAfterStage = await callGet('state')
   assert.equal(stAfterStage.data.opportunities[0].stage, 'discovered')
   assert.equal(stAfterStage.data.intakes.length, 1)
+  assert.equal(stAfterStage.data.intakes[0].status, 'pending')
 
   const confirmed = await callPost('action', { action: 'accept-intake', id: staged.intakeId })
   assert.equal(confirmed.status, 200)
@@ -497,19 +498,20 @@ test('v0.2.0 Regressions: commit() version bump, picker resume query filter, en 
   assert.equal(stagedCount, 0, 'Aborted propose_resume_edits must NEVER stage proposal into sidebar')
 })
 
-test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades cleanly on minimal ctx', async t => {
-  const esbuild = await import('esbuild')
+async function bundleBridgeModuleForTest(t, css = '.ca-sb-turn-cards{display:flex}') {
+  const { build } = await import('esbuild')
+  const { fileURLToPath, pathToFileURL } = await import('node:url')
   const buildDir = await mkdtemp(join(tmpdir(), 'niuma-bridge-test-'))
   t.after(() => rm(buildDir, { recursive: true, force: true }))
   const outFile = join(buildDir, 'bridge.mjs')
-  await esbuild.build({
-    entryPoints: [join(process.cwd(), 'client/dsh-native-bridge.jsx')],
+  await build({
+    entryPoints: [fileURLToPath(new URL('../client/dsh-native-bridge.jsx', import.meta.url))],
     bundle: true,
     format: 'esm',
     platform: 'browser',
     outfile: outFile,
     loader: { '.svg': 'dataurl' },
-    define: { __CAREER_AGENT_CSS__: JSON.stringify('.ca-sb-turn-cards{display:flex}') },
+    define: { __CAREER_AGENT_CSS__: JSON.stringify(css) },
     plugins: [{
       name: 'mock-host-libs',
       setup(b) {
@@ -568,15 +570,17 @@ test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades clean
       },
     }],
   })
+  return import(pathToFileURL(outFile).href)
+}
 
-  const { pathToFileURL } = await import('node:url')
+test('v0.2.0 client DSH native bridge matches 0.2.3 contracts and degrades cleanly on minimal ctx', async t => {
   const {
     installDshNativeBridge,
     formatJobMention,
     formatResumeMention,
     parseWorkbenchMentions,
     summarizeTurnArtifacts,
-  } = await import(pathToFileURL(outFile).href)
+  } = await bundleBridgeModuleForTest(t)
 
   // Mention grammar round-trips cleanly via canonical bridge exports
   const jmStr = formatJobMention({ id: 'job-123', company: 'Acme [AI]', title: 'Senior Infra (GPU)' })
@@ -988,10 +992,10 @@ test('Round 1 regressions: jd-highlight intel normalization, editor/export contr
   assert.doesNotMatch(bridgeSrc, /dsh:floating-chat-expand/)
   assert.match(bridgeSrc, /requestDraftInitialization/)
   assert.match(bridgeSrc, /navBySession/)
-  assert.match(bridgeSrc, /else if \(freshRefs\.length === 0 && !quote\) return false/)
+  assert.match(bridgeSrc, /if \(hasOpaqueRefs\) return false/)
   assert.match(bridgeSrc, /resetSelection:\s*true/)
   assert.match(bridgeSrc, /summarizeTurnArtifacts/)
-  assert.match(bridgeSrc, /const effectivePrompt = \(!hasAddRefs && freshRefs\.length > 0\)/)
+  assert.match(bridgeSrc, /const inlineRefs = \(!hasAddRefs && freshRefs\.length > 0\)/)
   assert.match(bridgeSrc, /isForeground/)
   assert.match(bridgeSrc, /data-niuma-spotlight/)
   assert.match(bridgeSrc, /querySelectorAll/)
@@ -2059,6 +2063,446 @@ test('client bridge & index: TurnArtifacts skips insights hijack, structured { p
   sessionDrafts.set('sess-B', sessionDrafts.get('sess-B').replace('可落地的', '可行的'))
   globalThis.window.dispatchEvent({ type: 'niuma:source-forgotten', detail: { sourceId: 'src-tailor' } })
   assert.equal(sessionDrafts.get('sess-B'), '目标岗位\n周五约 HR', 'Short handwritten lines must survive when edited seeded prompt is scrubbed')
+})
+
+test('legacy host insertIntoSession preserves unsent drafts across refs, prompts, blocked responses, opaque occurrences, quotes, and replaceSeeded', async t => {
+  const { installDshNativeBridge, triggerWorkbenchJobsSend, triggerWorkbenchJobQuote, sendPromptFromBridge } = await bundleBridgeModuleForTest(t, '.ca-sb-turn-cards{}')
+
+  const savedWindow = globalThis.window
+  const savedDocument = globalThis.document
+  t.after(() => {
+    if (savedWindow === undefined) delete globalThis.window
+    else globalThis.window = savedWindow
+    if (savedDocument === undefined) delete globalThis.document
+    else globalThis.document = savedDocument
+  })
+
+  globalThis.window = {
+    location: { origin: 'http://localhost', href: 'http://localhost/' },
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {},
+    setTimeout,
+    clearTimeout,
+  }
+  globalThis.document = {
+    head: { querySelector: () => null, appendChild() {}, removeChild() {} },
+    createElement: () => ({ textContent: '', setAttribute() {}, remove() {} }),
+  }
+
+  let draftText = '我的未发送草稿'
+  let occurrences = []
+  let readableSnap = true
+  let blockInit = false
+  let useInitApi = false
+  let addRefsFails = false
+  let hasAddRefsApi = false
+  const listeners = new Map()
+  const initModes = []
+  const startedPayloads = []
+
+  globalThis.window.addEventListener = (type, fn) => {
+    const arr = listeners.get(type) || []
+    arr.push(fn)
+    listeners.set(type, arr)
+  }
+  globalThis.window.removeEventListener = (type, fn) => {
+    listeners.set(type, (listeners.get(type) || []).filter(f => f !== fn))
+  }
+  globalThis.window.dispatchEvent = evt => {
+    for (const fn of listeners.get(evt?.type) || []) fn(evt)
+  }
+
+  const legacyServices = {
+    sidebarRight: { mounted: { getSnapshot: () => 'sess-legacy' }, openTab() {} },
+    layout: { selectPanel() {} },
+    uiWorkspace: {
+      startSession: (_id, opts) => {
+        startedPayloads.push(opts)
+        return 'sess-new'
+      },
+    },
+    sessions: {
+      binding: sid => ({ ctx: { sid } }),
+      list: () => [{ id: 'sess-legacy' }],
+    },
+    conversation: {
+      input: {
+        get requestDraftInitialization() {
+          return useInitApi
+            ? (_b, opts) => {
+              initModes.push(opts.whenDraftExists)
+              if (blockInit) return 'blocked'
+              draftText = opts.whenDraftExists === 'append' && draftText ? `${draftText}\n${opts.prompt}` : opts.prompt
+              return 'initialized'
+            }
+            : undefined
+        },
+        for: () => ({
+          get state() {
+            return readableSnap ? { getSnapshot: () => ({ draft: draftText, occurrences }) } : undefined
+          },
+          get addReferences() {
+            return hasAddRefsApi ? () => !addRefsFails : undefined
+          },
+          setDraft: v => { draftText = v },
+          canInsertReferences: () => true,
+          focus() {},
+        }),
+      },
+    },
+    sidebarRightTabs: { register: () => () => {} },
+    slots: { inject: (_s, f) => f(), register: () => () => {} },
+    inputTriggers: { registerSource: () => () => {} },
+    uiConversation: { userText: { register: () => () => {} }, events: { register: () => () => {} } },
+  }
+
+  const cleanup = installDshNativeBridge({ get: k => legacyServices[k] ?? null, inject: (_d, fn) => fn(legacyServices), slots: legacyServices.slots })
+  t.after(() => { try { cleanup?.() } catch {} })
+
+  // 1) References-only send on legacy host appends cleanly instead of overwriting unsent draft
+  const job1 = { id: 'j1', company: 'Acme', title: 'Infra' }
+  assert.equal(triggerWorkbenchJobsSend([job1]), true)
+  assert.match(draftText, /^我的未发送草稿\n@\[Acme · Infra\]\(niuma-job:j1\)/)
+
+  // 2) Duplicate reference-only send with existing draft does not duplicate or overwrite
+  const beforeDup = draftText
+  assert.equal(triggerWorkbenchJobsSend([job1]), true)
+  assert.equal(draftText, beforeDup)
+
+  // 3) Prompt + ref on legacy host preserves existing draft, adds ref AND prompt
+  draftText = '我的未发送草稿'
+  assert.equal(sendPromptFromBridge({ prompt: '分析这两个岗', jobs: [{ id: 'j2', company: 'Beta', title: 'ML' }] }), true)
+  assert.equal(draftText, '我的未发送草稿\n@[Beta · ML](niuma-job:j2)\n分析这两个岗')
+
+  // 4) Native requestDraftInitialization returning 'blocked' never bypasses into setDraft
+  draftText = '保留这个草稿'
+  useInitApi = true
+  blockInit = true
+  assert.equal(sendPromptFromBridge({ prompt: '不能覆盖', jobs: [{ id: 'j3', company: 'Gamma', title: 'SRE' }] }), true)
+  assert.equal(draftText, '保留这个草稿', 'Blocked native initialization must fall back to startSession, never overwrite active draft')
+  assert.equal(startedPayloads.length, 1)
+  useInitApi = false
+  blockInit = false
+
+  // 5) Opaque structured occurrences missing from snap.draft abort setDraft and fall back to startSession
+  draftText = '纯文字'
+  occurrences = [{ ref: '@[Delta · AI](niuma-job:j4)' }]
+  assert.equal(sendPromptFromBridge({ prompt: '保留芯片', jobs: [{ id: 'j5', company: 'Eps', title: 'Perf' }] }), true)
+  assert.equal(draftText, '纯文字', 'Raw setDraft must never drop opaque structured occurrences')
+  assert.equal(startedPayloads.length, 2)
+  occurrences = []
+
+  // 6) replaceSeeded replaces only exact untouched plugin-owned raw draft, and appends once user edits whitespace
+  draftText = ''
+  assert.equal(sendPromptFromBridge({ prompt: '种子建议 A', replaceSeeded: true }), true)
+  assert.equal(draftText, '种子建议 A')
+  assert.equal(sendPromptFromBridge({ prompt: '种子建议 B', replaceSeeded: true }), true)
+  assert.equal(draftText, '种子建议 B')
+  draftText = '种子建议 B '
+  assert.equal(sendPromptFromBridge({ prompt: '补充建议 C', replaceSeeded: true }), true)
+  assert.equal(draftText, '种子建议 B \n补充建议 C')
+
+  // 7) Legacy setDraft-only host preserves JD quote text cleanly (never silently drops quote)
+  draftText = '我的对比笔记'
+  assert.equal(triggerWorkbenchJobQuote({ id: 'j6', company: 'Zeta', title: 'Kernel' }, '要求熟悉 CUDA Graph'), true)
+  assert.equal(draftText, '我的对比笔记\n@[Zeta · Kernel](niuma-job:j6)\n「要求熟悉 CUDA Graph」')
+
+  // 8) Reference-only insertion never becomes replaceable by a later replaceSeeded starter
+  draftText = ''
+  assert.equal(triggerWorkbenchJobsSend([{ id: 'j7', company: 'Theta', title: 'ML' }]), true)
+  assert.equal(sendPromptFromBridge({ prompt: '简历优化起点', replaceSeeded: true }), true)
+  assert.equal(draftText, '@[Theta · ML](niuma-job:j7) \n简历优化起点', 'Reference-only draft must append starter rather than getting replaced')
+
+  // 9) Partial failure (prompt written, addReferences() fails) degrades chip inline without double-delivering startSession AND scrubs cleanly on forget
+  draftText = ''
+  useInitApi = true
+  hasAddRefsApi = true
+  addRefsFails = true
+  const startCountBeforePartial = startedPayloads.length
+  assert.equal(sendPromptFromBridge({ prompt: '基于保密工作记录优化这段经历', jobs: [{ id: 'j8', company: 'Iota', title: 'Sys' }], sourceIds: ['src-partial'] }), true)
+  assert.equal(startedPayloads.length, startCountBeforePartial, 'Partial addReferences failure after prompt write must never double-deliver startSession')
+  assert.match(draftText, /基于保密工作记录优化这段经历/)
+  assert.match(draftText, /@\[Iota · Sys\]\(niuma-job:j8\)/)
+  globalThis.window.dispatchEvent({ type: 'niuma:source-forgotten', detail: { sourceId: 'src-partial' } })
+  assert.equal(draftText, '', 'Prompt and inline-degraded chip written before source-forgotten must be scrubbed')
+  hasAddRefsApi = false
+  addRefsFails = false
+
+  // 10) Native host preserves structured job chips across empty+chip -> replaceSeeded and seed+chip -> replaceSeeded
+  useInitApi = true
+  hasAddRefsApi = true
+  let structuredRefs = []
+  const origFor = legacyServices.conversation.input.for
+  const origInit = legacyServices.conversation.input.requestDraftInitialization
+  legacyServices.conversation.input = {
+    requestDraftInitialization: (b, opts) => {
+      initModes.push(opts.whenDraftExists)
+      if (opts.whenDraftExists === 'replace') structuredRefs = []
+      draftText = opts.whenDraftExists === 'append' && draftText ? `${draftText}\n${opts.prompt}` : opts.prompt
+      return 'initialized'
+    },
+    for: () => ({
+      ...origFor(),
+      get state() {
+        return readableSnap ? { getSnapshot: () => ({ draft: draftText, occurrences: [...structuredRefs] }) } : undefined
+      },
+      addReferences: refs => {
+        if (addRefsFails) return false
+        structuredRefs.push(...refs)
+        return true
+      },
+    }),
+  }
+  draftText = ''
+  structuredRefs = []
+  assert.equal(triggerWorkbenchJobsSend([{ id: 'j9', company: 'Kappa', title: 'Chip' }]), true)
+  assert.equal(structuredRefs.length, 1)
+  assert.equal(sendPromptFromBridge({ prompt: '新起点 X', replaceSeeded: true }), true)
+  assert.equal(structuredRefs.length, 1, 'Structured chip from empty draft must survive replaceSeeded')
+
+  draftText = ''
+  structuredRefs = []
+  assert.equal(sendPromptFromBridge({ prompt: '起点 Y', replaceSeeded: true }), true)
+  assert.equal(triggerWorkbenchJobsSend([{ id: 'j10', company: 'Lambda', title: 'Chip2' }]), true)
+  assert.equal(sendPromptFromBridge({ prompt: '起点 Z', replaceSeeded: true }), true)
+  assert.equal(structuredRefs.length, 1, 'Structured chip appended after owned seed must survive replaceSeeded')
+
+  // Owned starter+chip from ResumeWorkbench still replaces cleanly with another starter
+  // including real-DSH behavior where addReferences inlines chip text into snap.draft
+  let inlineChipIntoDraft = false
+  legacyServices.conversation.input = {
+    requestDraftInitialization: (b, opts) => {
+      initModes.push(opts.whenDraftExists)
+      if (opts.whenDraftExists === 'replace') structuredRefs = []
+      draftText = opts.whenDraftExists === 'append' && draftText ? `${draftText}\n${opts.prompt}` : opts.prompt
+      return 'initialized'
+    },
+    for: () => ({
+      ...origFor(),
+      get state() {
+        return readableSnap ? { getSnapshot: () => ({ draft: draftText, occurrences: [...structuredRefs] }) } : undefined
+      },
+      addReferences: refs => {
+        if (addRefsFails) return false
+        structuredRefs.push(...refs)
+        if (inlineChipIntoDraft) {
+          draftText = `${draftText ? `${draftText} ` : ''}${refs.map(r => r.ref).join(' ')} `
+        }
+        return true
+      },
+    }),
+  }
+  for (const inlineMode of [false, true]) {
+    inlineChipIntoDraft = inlineMode
+    draftText = ''
+    structuredRefs = []
+    assert.equal(sendPromptFromBridge({ prompt: '模板一', job: { id: 'j11', company: 'Mu', title: 'Old' }, replaceSeeded: true }), true)
+    assert.equal(structuredRefs.length, 1)
+    assert.equal(sendPromptFromBridge({ prompt: '模板二', job: { id: 'j12', company: 'Nu', title: 'New' }, replaceSeeded: true }), true)
+    assert.equal(draftText, inlineMode ? '模板二 @[Nu · New](niuma-job:j12) ' : '模板二')
+    assert.deepEqual(structuredRefs.map(r => r.label), ['Nu · New'])
+    assert.equal(sendPromptFromBridge({ prompt: '模板三', job: { id: 'j12', company: 'Nu', title: 'New' }, replaceSeeded: true }), true)
+    assert.equal(draftText, inlineMode ? '模板三 @[Nu · New](niuma-job:j12) ' : '模板三')
+    assert.deepEqual(structuredRefs.map(r => r.label), ['Nu · New'])
+    assert.equal(sendPromptFromBridge({ prompt: '模板三', job: { id: 'j12', company: 'Nu', title: 'New' }, replaceSeeded: true }), true)
+    assert.equal(draftText, inlineMode ? '模板三 @[Nu · New](niuma-job:j12) ' : '模板三')
+    assert.deepEqual(structuredRefs.map(r => r.label), ['Nu · New'])
+  }
+  inlineChipIntoDraft = false
+  assert.equal(Boolean(origInit), true)
+
+  // Deferred snapshot flush: both seed #1 AND replacement seed #2 lag on post-write reads while still retaining chip & ownership
+  let snapReads = 0
+  let staleSnapshot = { draft: '', occurrences: [] }
+  legacyServices.conversation.input = {
+    requestDraftInitialization: (b, opts) => {
+      if (opts.whenDraftExists === 'replace') structuredRefs = []
+      draftText = opts.whenDraftExists === 'append' && draftText ? `${draftText}\n${opts.prompt}` : opts.prompt
+      return 'initialized'
+    },
+    for: () => ({
+      ...origFor(),
+      get state() {
+        return {
+          getSnapshot: () => {
+            snapReads += 1
+            if (snapReads <= 2) return staleSnapshot
+            return { draft: draftText, occurrences: [...structuredRefs] }
+          },
+        }
+      },
+      addReferences: refs => {
+        structuredRefs.push(...refs)
+        draftText = `${draftText ? `${draftText} ` : ''}${refs.map(r => r.ref).join(' ')} `
+        return true
+      },
+    }),
+  }
+  draftText = ''
+  structuredRefs = []
+  snapReads = 0
+  staleSnapshot = { draft: '', occurrences: [] }
+  assert.equal(sendPromptFromBridge({ prompt: '延迟模板一', job: { id: 'j13', company: 'Xi', title: 'Eng' }, replaceSeeded: true }), true)
+  // Now during seed #2 replace, snapshot lags behind seed #2 and keeps returning seed #1's snapshot (with j13)!
+  snapReads = 0
+  staleSnapshot = { draft: draftText, occurrences: [...structuredRefs] }
+  assert.equal(sendPromptFromBridge({ prompt: '延迟模板二', job: { id: 'j13', company: 'Xi', title: 'Eng' }, replaceSeeded: true }), true)
+  assert.equal(draftText, '延迟模板二 @[Xi · Eng](niuma-job:j13) ')
+  assert.deepEqual(structuredRefs.map(r => r.label), ['Xi · Eng'])
+  // Seed #3 after catching up still recognizes ownership and replaces cleanly
+  assert.equal(sendPromptFromBridge({ prompt: '延迟模板三', job: { id: 'j13', company: 'Xi', title: 'Eng' }, replaceSeeded: true }), true)
+  assert.equal(draftText, '延迟模板三 @[Xi · Eng](niuma-job:j13) ')
+  assert.deepEqual(structuredRefs.map(r => r.label), ['Xi · Eng'])
+
+  // setDraft + addReferences host (no requestDraftInitialization): any opaque chip routes replaceSeeded safely to startSession without losing or duplicating chips, and failed insertQuote falls back before mutating addReferences (preserving both opaque chips and quote text)
+  draftText = ''
+  structuredRefs = []
+  let setDraftQuoteSnapshot = { draft: '', occurrences: [] }
+  legacyServices.conversation.input = {
+    for: () => ({
+      ...origFor(),
+      get state() {
+        return { getSnapshot: () => ({ draft: draftText, occurrences: [...structuredRefs] }) }
+      },
+      setDraft: v => { draftText = v; structuredRefs = [] },
+      addReferences: refs => {
+        structuredRefs.push(...refs)
+        return true
+      },
+    }),
+  }
+  const startCountOpaqueSetDraft = startedPayloads.length
+  assert.equal(sendPromptFromBridge({ prompt: '旧方案', job: { id: 'j14', company: 'Omicron', title: 'Sys' }, replaceSeeded: true }), true)
+  assert.equal(sendPromptFromBridge({ prompt: '新方案', job: { id: 'j14', company: 'Omicron', title: 'Sys' }, replaceSeeded: true }), true)
+  assert.equal(startedPayloads.length, startCountOpaqueSetDraft + 1, 'Opaque chip on setDraft-only host must route to startSession instead of risking chip loss or duplication')
+  assert.deepEqual(structuredRefs.map(r => r.label), ['Omicron · Sys'])
+
+  draftText = '我的未发笔记'
+  structuredRefs = [{ ref: '@[My resume](niuma-resume:r1)', label: 'My resume' }]
+  setDraftQuoteSnapshot = { draft: draftText, occurrences: [...structuredRefs] }
+  legacyServices.conversation.input = {
+    for: () => ({
+      ...origFor(),
+      get state() {
+        return { getSnapshot: () => setDraftQuoteSnapshot }
+      },
+      setDraft: v => { draftText = v; structuredRefs = [] },
+      addReferences: refs => { structuredRefs.push(...refs); return true },
+      insertQuote: () => false,
+    }),
+  }
+  const startCountFailedQuote = startedPayloads.length
+  assert.equal(triggerWorkbenchJobQuote({ id: 'j16', company: 'Rho', title: 'CUDA' }, '精通 Kernel'), true)
+  assert.equal(startedPayloads.length, startCountFailedQuote + 1, 'Failed insertQuote before addReferences falls back cleanly to startSession')
+  assert.deepEqual(structuredRefs.map(r => r.ref), ['@[My resume](niuma-resume:r1)'], 'Failed insertQuote fallback must preserve existing opaque user chips without adding half-inserted job chip')
+  assert.match(startedPayloads.at(-1).prompt, /精通 Kernel/, 'Fallback startSession must still carry the quoted JD text')
+
+  // Lagging snapshot on setDraft + addReferences + insertQuote:
+  // (a) succeeded insertQuote never gets overwritten by stale setDraft fallback when addReferences fails;
+  // (b) failed addReferences + failed insertQuote with prompt preserves BOTH inline ref and inline quote together.
+  let insertedQuotes = []
+  let setDraftCallCount = 0
+  let quoteSucceedsMock = true
+  draftText = '笔记'
+  structuredRefs = []
+  const staleLagSnap = { draft: '笔记', occurrences: [] }
+  legacyServices.conversation.input = {
+    for: () => ({
+      ...origFor(),
+      get state() {
+        return { getSnapshot: () => staleLagSnap }
+      },
+      setDraft: v => {
+        setDraftCallCount += 1
+        draftText = v
+        structuredRefs = []
+        insertedQuotes = []
+      },
+      addReferences: () => false,
+      insertQuote: text => {
+        if (!quoteSucceedsMock) return false
+        insertedQuotes.push(text)
+        return true
+      },
+    }),
+  }
+  assert.equal(triggerWorkbenchJobQuote({ id: 'j17', company: 'Sigma', title: 'AI' }, '核心调度', { prompt: '分析' }), true)
+  assert.equal(setDraftCallCount, 1, 'Fallback setDraft must not run again after insertQuote succeeded under lagging snapshot')
+  assert.deepEqual(insertedQuotes, ['核心调度'])
+
+  quoteSucceedsMock = false
+  setDraftCallCount = 0
+  insertedQuotes = []
+  draftText = '笔记'
+  assert.equal(triggerWorkbenchJobQuote({ id: 'j17', company: 'Sigma', title: 'AI' }, '核心调度', { prompt: '分析' }), true)
+  assert.match(draftText, /^笔记\n分析\n@\[Sigma · AI\]\(niuma-job:j17\)\n「核心调度」$/)
+
+  // (c) Initial setDraft aborts cleanly when structured quotes exist in snapshot, and stale pre-write substring prefix does not fool fallback baseDraft
+  insertedQuotes = ['已有结构化引用']
+  draftText = '笔记'
+  const startCountStructuredQuote = startedPayloads.length
+  let quoteGuardSnap = { draft: '笔记', quotes: [...insertedQuotes], occurrences: [] }
+  legacyServices.conversation.input = {
+    for: () => ({
+      ...origFor(),
+      get state() {
+        return { getSnapshot: () => quoteGuardSnap }
+      },
+      setDraft: v => { draftText = v; insertedQuotes = [] },
+    }),
+  }
+  assert.equal(sendPromptFromBridge({ prompt: '追加分析' }), true)
+  assert.equal(startedPayloads.length, startCountStructuredQuote + 1, 'Structured snapshot quotes must not be flattened by initial setDraft')
+  assert.deepEqual(insertedQuotes, ['已有结构化引用'])
+
+  draftText = ''
+  let lagSubstrDraft = ''
+  legacyServices.conversation.input = {
+    for: () => ({
+      ...origFor(),
+      get state() {
+        return { getSnapshot: () => ({ draft: lagSubstrDraft, occurrences: [] }) }
+      },
+      setDraft: v => { draftText = v },
+      addReferences: () => false,
+    }),
+  }
+  assert.equal(sendPromptFromBridge({ prompt: '只分析旧岗位', replaceSeeded: true }), true)
+  lagSubstrDraft = '只分析旧岗位'
+  assert.equal(sendPromptFromBridge({ prompt: '分析', job: { id: 'j18', company: 'Tau', title: 'LLM' }, replaceSeeded: true }), true)
+  assert.equal(draftText, '分析\n@[Tau · LLM](niuma-job:j18)', 'Stale pre-write draft containing replacement substring must not clobber writtenDraftFallback')
+  lagSubstrDraft = draftText
+  assert.equal(sendPromptFromBridge({ prompt: '下一模板', job: { id: 'j19', company: 'Nova', title: 'SRE' }, replaceSeeded: true }), true)
+  assert.equal(draftText, '下一模板\n@[Nova · SRE](niuma-job:j19)', 'Subsequent replaceSeeded after lagging degraded-ref fallback must replace cleanly without stacking old job')
+
+  // Restore requestDraftInitialization wrapper for test 11
+  legacyServices.conversation.input = {
+    requestDraftInitialization: (b, opts) => {
+      initModes.push(opts.whenDraftExists)
+      if (opts.whenDraftExists === 'replace') structuredRefs = []
+      draftText = opts.whenDraftExists === 'append' && draftText ? `${draftText}\n${opts.prompt}` : opts.prompt
+      return 'initialized'
+    },
+    for: () => ({
+      ...origFor(),
+      get state() {
+        return readableSnap ? { getSnapshot: () => ({ draft: draftText, occurrences: [...structuredRefs] }) } : undefined
+      },
+      addReferences: refs => {
+        structuredRefs.push(...refs)
+        return true
+      },
+    }),
+  }
+
+  // 11) Unreadable snapshot forces whenDraftExists: 'append' on native host (never 'replace')
+  readableSnap = false
+  draftText = '不可读的已有草稿'
+  initModes.length = 0
+  assert.equal(sendPromptFromBridge({ prompt: '安全追加' }), true)
+  assert.deepEqual(initModes, ['append'])
+  assert.equal(draftText, '不可读的已有草稿\n安全追加')
 })
 
 test('v0.2.0 upgrade eligibility distinguishes fresh installs from pre-v0.2.0 profiles across mutations', async t => {

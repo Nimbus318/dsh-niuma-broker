@@ -2036,6 +2036,13 @@ button.ca-jc-fact-chip.is-warn:hover {
   border: 0.5px solid var(--ca-line);
   background: var(--ca-layer);
 }
+.ca-model-share-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 0.5px solid var(--ca-line-subtle);
+}
 .ca-adv-chevron {
   color: var(--ca-subtle);
   flex: none;

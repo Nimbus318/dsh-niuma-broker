@@ -15,8 +15,8 @@ import {
 } from './profile-storage.js'
 import { localeMeta, translate } from '../src/i18n/index.mjs'
 import {
-  buildAutoIntelTogglePatch, buildBoardsTogglePatch, buildScopeSavePatch,
-  buildSessionsTogglePatch, deriveAutomationFlags,
+  buildAutoIntelTogglePatch, buildBoardsTogglePatch, buildModelSharingPatch,
+  buildScopeSavePatch, buildSessionsTogglePatch, deriveAutomationFlags,
 } from '../src/automation-toggles.mjs'
 
 const prefix = 'workspace:'
@@ -481,6 +481,13 @@ function DrawerContent({ state, busy, act, error, focusSection = '' }) {
     }, nextOn ? t('sources.toastAutoIntelOn') : t('sources.toastAutoIntelOff'))
   }
 
+  const toggleModelSharing = async nextOn => {
+    if (busy) return
+    await act('configure', {
+      config: buildModelSharingPatch(state, nextOn),
+    }, nextOn ? t('sources.toastModelSharingOn') : t('sources.toastModelSharingOff'))
+  }
+
   const saveScope = async event => {
     event.preventDefault()
     if (busy || !validScope) return
@@ -709,11 +716,13 @@ function DrawerContent({ state, busy, act, error, focusSection = '' }) {
       />
 
       <AutoAnalysisModelCard
+        sendToModel={config.sendToModel === true}
         mainModel={mainModelValue}
         reasoningEffort={reasoningEffortValue}
         defaultSystemRow={defaultSystemRow}
         models={models}
         busy={busy}
+        onChangeSharing={toggleModelSharing}
         onChangeMain={updateMainModel}
         onChangeReasoning={updateReasoningEffort}
         sectionRef={modelSectionRef}
@@ -894,11 +903,13 @@ export function ReasoningEffortMenu({ value, reasoning, disabled, onChange, plac
 }
 
 function AutoAnalysisModelCard({
+  sendToModel = false,
   mainModel = '',
   reasoningEffort = '',
   defaultSystemRow = null,
   models = { rows: [], pending: false },
   busy,
+  onChangeSharing,
   onChangeMain,
   onChangeReasoning,
   sectionRef = null,
@@ -921,6 +932,18 @@ function AutoAnalysisModelCard({
     aria-label={t('sources.backgroundModelTitle')}
     onPointerDown={() => onInteract?.()}
   >
+    <div className="ca-model-share-row">
+      <div className="ca-sheet-row-text">
+        <strong>{t('sources.modelSharingTitle')}</strong>
+        <small>{t('sources.modelSharingDesc')}</small>
+      </div>
+      <Switch
+        label={t('sources.modelSharingTitle')}
+        checked={sendToModel}
+        disabled={!!busy}
+        onChange={onChangeSharing}
+      />
+    </div>
     <div className="ca-lang-label-group">
       <strong className="ca-lang-label">{t('sources.backgroundModelTitle')}</strong>
       <InfoTip text={t('sources.backgroundModelNote')} question={false} />
