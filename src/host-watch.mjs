@@ -1,6 +1,6 @@
 import { normalizePublishedAt } from './job-publication.mjs'
 import { createHash } from 'node:crypto'
-import { boardSourceId, canProbeDomesticClosure, collectOpportunities, MAX_SOURCES, mergeListedSalary, probeDomesticOpportunityStatuses, validateBoardSource } from './opportunities.mjs'
+import { boardSourceId, canProbeDomesticClosure, collectOpportunities, invalidateOpportunityEvaluations, MAX_SOURCES, mergeListedSalary, probeDomesticOpportunityStatuses, validateBoardSource } from './opportunities.mjs'
 import {
   extractEvidence, isLowSignalEpisode, modelRoute, observedInputs,
   resolveSessionProjects, SESSION_SOURCE, WORKSPACE_SCOPE_PREFIX,
@@ -63,6 +63,7 @@ export function createHostWatch(deps) {
     MAX_RECORDINGS,
     defaultHistoryDays,
     canIngest,
+    isEvidenceGranted = null,
     invalidate,
     exclusive,
     commit,
@@ -325,7 +326,7 @@ export function createHostWatch(deps) {
       goal: config.goal,
       searchTerms: config.searchTerms,
       targetCities: config.targetCities,
-      evidence: core?.evidence ?? [],
+      evidence: (core?.evidence ?? []).filter(item => !isEvidenceGranted || isEvidenceGranted(core, item)),
       feedback: control.jobFeedback ?? {},
     })
     // 100% filtered user-owned queries (excluding avoidHints, cities, channels, and company names).
@@ -579,17 +580,18 @@ export function createHostWatch(deps) {
                 .map(source => [boardSourceId(source), source])).values()].slice(0, MAX_SOURCES)
               const merged = mergeBoards(next, board.value)
               newJobsCount = merged.newCount
-              if (merged.jdChanged) triage.resetCooldown()
+              if (merged.matchInvalidated) triage.resetCooldown()
               if ((board.value.opportunities?.length ?? 0) > 0) {
                 const activeBoardSet = new Set(next.config.boards.map(boardSourceId))
                 const activeOpps = next.opportunities.filter(o => o && !o.closedAt && (o.provider === 'manual' || o.oneOff === true || activeBoardSet.has(o.sourceId)))
+                const grantedEvidence = (core.evidence ?? []).filter(item => !isEvidenceGranted || isEvidenceGranted(core, item))
                 const patrolProfile = buildPatrolSearchProfile({
                   resumeText: snapshotResumeText,
                   intent: next.intent ?? next.config.intent ?? null,
                   goal: next.config.goal,
                   searchTerms: next.config.searchTerms,
                   targetCities: next.config.targetCities,
-                  evidence: core.evidence,
+                  evidence: grantedEvidence,
                   feedback: next.jobFeedback ?? {},
                 })
                 const enriched = enrichMarketOpportunities({
@@ -601,7 +603,7 @@ export function createHostWatch(deps) {
                   locale: loc,
                   currentModel: snapshotCurrentModel,
                 })
-                const shareableEvidence = (core.evidence ?? []).filter(isShareableEvidence)
+                const shareableEvidence = grantedEvidence.filter(isShareableEvidence)
                 const watchResults = board.value.results ?? next.watch?.results ?? []
                 const nowIso = new Date().toISOString()
                 const targetSnap = analyzeMarketCorpus({
@@ -743,7 +745,8 @@ export function createHostWatch(deps) {
               let willRefresh = false
               if (!getMarketInsightRun() && cooldownOk && hasProvider) {
                 const { activeBoards, resumeText, basisResume, visibleJobs } = await buildMarketSnapshotContext(core, loc)
-                const shareableEvidence = (core.evidence ?? []).filter(isShareableEvidence)
+                const shareableEvidence = (core.evidence ?? [])
+                  .filter(item => isShareableEvidence(item) && (!isEvidenceGranted || isEvidenceGranted(core, item)))
                 const targetCheckAnalysis = analyzeMarketCorpus({
                   opportunities: visibleJobs,
                   allRawOpportunities: postCommitControl.opportunities,
@@ -919,6 +922,7 @@ export function mergeBoards(next, board) {
   const now = new Date().toISOString()
   const nowMs = Date.parse(now)
   let jdChanged = false
+  let matchInvalidated = false
   for (const job of next.opportunities) {
     const current = seen.get(job.id)
     if (current) {
@@ -947,7 +951,7 @@ export function mergeBoards(next, board) {
       }
       if ((merged.jd || '') !== (job.jd || '') || Boolean(merged.jdPreview) !== Boolean(job.jdPreview)) {
         jdChanged = true
-        if (next.jobMatches?.[job.id]) delete next.jobMatches[job.id]
+        if (invalidateOpportunityEvaluations(next, job.id)) matchInvalidated = true
       }
       seen.set(job.id, merged)
     } else if (closureProbes?.[job.id] === 'open') {
@@ -983,5 +987,5 @@ export function mergeBoards(next, board) {
     const protectedNoteIds = new Set(retained.map(o => o.id))
     next.jobNotes = pruneJobNotes(next.jobNotes, protectedNoteIds)
   }
-  return { newCount, jdChanged }
+  return { newCount, jdChanged, matchInvalidated }
 }

@@ -242,6 +242,7 @@ export function createHostDiscovery(deps) {
     modelText,
     shortModelName,
     extractReadableExcerpt,
+    isEvidenceGranted = null,
   } = deps
 
   async function isPublicDnsHost(hostname) {
@@ -377,7 +378,7 @@ export function createHostDiscovery(deps) {
       resumeText: primaryResumeText,
       goal,
       searchTerms: hasCustomKeywords ? cleanKeywords : latestControl.config.searchTerms,
-      evidence: core ? core.evidence : [],
+      evidence: core ? (core.evidence ?? []).filter(item => !isEvidenceGranted || isEvidenceGranted(core, item)) : [],
       feedback: hasCustomKeywords ? {} : (latestControl.jobFeedback ?? {}),
     })
     if (effectiveScope === 'campus' || rawScope === 'both') {
@@ -567,9 +568,9 @@ ${uiLanguageDirective(loc)}`, {
       : (control.config.boards ?? []).map(b => b.company || b.slug).filter(Boolean)
     const baseRow = resumeFor(core.resumes, undefined, core.defaultMasterTrackId)
     const resumeText = baseRow ? (await store.exportResume(baseRow.id).catch(() => '')).slice(0, 3200) : ''
-    // Strict privacy boundary: NEVER send private (`shareable !== true`) or pending/unapproved evidence to the model.
+    // Strict privacy & authorization boundary: NEVER send private (`shareable !== true`), unapproved, or revoked/ungranted evidence to the model.
     const usedEvidence = (core.evidence ?? [])
-      .filter(isShareableEvidence)
+      .filter(e => isShareableEvidence(e) && (!isEvidenceGranted || isEvidenceGranted(core, e)))
       .slice(-10)
     const evidenceItems = usedEvidence.map(e => ({ title: e.title, summary: e.summary }))
     const latestControl = getControl()
@@ -784,7 +785,7 @@ ${uiLanguageDirective(loc)}`, {
                   ? toCommit
                   : toCommit.map(job => ({ ...job, oneOff: true }))
                 const merged = mergeBoards(next, { ...collected, results: [], opportunities: tagged })
-                if (merged.jdChanged) triage.resetCooldown()
+                if (merged.matchInvalidated) triage.resetCooldown()
               })
               publish('opportunities.updated', { count: toCommit.length })
             })

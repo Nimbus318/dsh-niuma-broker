@@ -75,7 +75,7 @@ export function createHostAiActions(deps) {
       resumeText,
       intent: control.intent ?? control.config.intent ?? null,
       goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
-      evidence: core.evidence,
+      evidence: (core.evidence ?? []).filter(item => isEvidenceGranted(core, item)),
       feedback: control.jobFeedback ?? {},
     })
     const terms = (control.config.searchTerms ?? [])
@@ -132,10 +132,10 @@ export function createHostAiActions(deps) {
         }
         if (auto && !boardsPatrolOn) return { skipped: true, reason: 'disabled' }
         const { activeBoards, resumeDoc, resumeText, basisResume, visibleJobs } = await buildMarketSnapshotContext(core, loc)
-        // Strict privacy boundary: NEVER send private (`shareable !== true`) or revoked/ungranted evidence to the model.
-        const shareableEvidence = (core.evidence ?? []).filter(e => isShareableEvidence(e) && canIngest({ ...core, mode: 'observe' }, e.sourceId, e.projectId))
+        // Strict privacy & source authorization boundary: NEVER send private or revoked/ungranted evidence to the model.
+        const shareableEvidence = (core.evidence ?? []).filter(e => isShareableEvidence(e) && isEvidenceGranted(core, e))
         const shareableEvIds = new Set(shareableEvidence.map(e => e.id))
-        const shareableReflections = (core.reflections ?? []).filter(r => isShareableReflection(r, shareableEvIds) && (!r.sourceId || canIngest({ ...core, mode: 'observe' }, r.sourceId, r.projectId)))
+        const shareableReflections = (core.reflections ?? []).filter(r => isShareableReflection(r, shareableEvIds) && isEvidenceGranted(core, r))
         const analysis = analyzeMarketCorpus({
           opportunities: visibleJobs,
           allRawOpportunities: control.opportunities,
@@ -364,15 +364,15 @@ export function createHostAiActions(deps) {
         const baseRow = resumeFor(core.resumes, id, core.defaultMasterTrackId)
         const baseId = baseRow?.id
         const resumeText = baseId ? (await store.exportResume(baseId).catch(() => '')).slice(0, 8000) : ''
-        // Strict privacy boundary: NEVER send private (`shareable === false`) or pending/unapproved evidence/reflections to the model!
+        // Strict privacy & source authorization boundary: NEVER send private, unapproved, or revoked/ungranted evidence to the model.
         const approvedShareableEvidence = (core.evidence ?? [])
-          .filter(e => e.status === 'approved' && e.shareable === true)
+          .filter(e => isShareableEvidence(e) && isEvidenceGranted(core, e))
         const shareableEvIds = new Set(approvedShareableEvidence.map(e => e.id))
         const usedEvidence = approvedShareableEvidence.slice(-12)
         const evidenceHighlights = usedEvidence
           .map(e => ({ title: e.title, text: e.text?.slice(0, 300), impact: e.impact?.slice(0, 160) }))
         const approvedReflections = (core.reflections ?? [])
-          .filter(r => isShareableReflection(r, shareableEvIds))
+          .filter(r => isShareableReflection(r, shareableEvIds) && isEvidenceGranted(core, r))
         const usedReflections = approvedReflections.slice(-6)
         const reflectionHighlights = usedReflections
           .map(r => ({ dimension: r.dimension, text: r.text?.slice(0, 220) }))
@@ -398,6 +398,8 @@ export function createHostAiActions(deps) {
           if (auto) return null
           throw new Error(isEn ? 'Career settings changed; please re-analyze.' : '求职设置已变化，请重新拆解。')
         }
+        const analyzedJd = String(job.jd || '')
+        const analyzedPreview = Boolean(job.jdPreview)
         const config = llmCallConfig(control.config, resolvedModel, { sendToModel: true })
         tracker.update('verdict', {
           model: shortModelName(resolvedModel),
@@ -456,12 +458,23 @@ export function createHostAiActions(deps) {
         tracker.update('saving', { detail: isEn ? 'Saving role intel notes…' : '正在更新岗位私房拆解…' })
         const saved = await exclusive(async () => {
           if (isClosed() || atRevision !== getRevision()) throw new Error(isEn ? 'Career settings changed; please re-analyze.' : '求职设置已变化，请重新拆解。')
+          let staleJd = false
           await commit(next => {
+            const liveJob = next.opportunities?.find(o => o?.id === id)
+            if (!liveJob || liveJob.closedAt || String(liveJob.jd || '') !== analyzedJd || Boolean(liveJob.jdPreview) !== analyzedPreview) {
+              staleJd = true
+              return
+            }
             next.intels = [...(next.intels ?? []).filter(row => row.opportunityId !== id), intel]
           }, { touchInspector: false })
+          if (staleJd) {
+            if (auto) return null
+            throw new Error(isEn ? 'Job description changed; please re-analyze.' : '岗位描述已变化，请重新拆解。')
+          }
           publish('opportunity.intel', { opportunityId: id })
           return intel
         })
+        if (!saved) return null
         tracker.update('ready', { detail: isEn ? 'Role breakdown complete' : '已完成岗位深度拆解' })
         return saved
       } catch (error) {
@@ -502,7 +515,7 @@ export function createHostAiActions(deps) {
       const baseId = resumeFor(core.resumes, id, core.defaultMasterTrackId)?.id
       const resumeText = baseId ? (await store.exportResume(baseId).catch(() => '')).slice(0, 6000) : ''
       const evidenceSummary = (core.evidence ?? [])
-        .filter(isShareableEvidence)
+        .filter(e => isShareableEvidence(e) && isEvidenceGranted(core, e))
         .slice(-8)
         .map(e => `${e.title}: ${(e.text || '').slice(0, 180)}`)
         .join('\n')
@@ -510,6 +523,8 @@ export function createHostAiActions(deps) {
       const topicLabel = term
       const probeKey = `${id}::${topicLabel.toLowerCase()}`
       const atRevision = getRevision()
+      const analyzedJd = String(job.jd || '')
+      const analyzedPreview = Boolean(job.jdPreview)
       const config = llmCallConfig(control.config, resolvedModel, { sendToModel: true })
 
       tracker.update('analyzing', {
@@ -567,7 +582,13 @@ ${uiLanguageDirective(loc)}`, {
       const saved = await exclusive(async () => {
         if (isClosed() || atRevision !== getRevision()) throw new Error(isEn ? 'State changed; please try again.' : '状态已变化，请重试。')
         let committedRecord = record
+        let staleJd = false
         await commit(next => {
+          const liveJob = next.opportunities?.find(o => o?.id === id)
+          if (!liveJob || liveJob.closedAt || String(liveJob.jd || '') !== analyzedJd || Boolean(liveJob.jdPreview) !== analyzedPreview) {
+            staleJd = true
+            return
+          }
           const priorMessages = Array.isArray(next.jdProbes?.[probeKey]?.messages)
             ? next.jdProbes[probeKey].messages
             : []
@@ -577,6 +598,7 @@ ${uiLanguageDirective(loc)}`, {
           if (keys.length > 60) delete nextMap[keys[0]]
           next.jdProbes = nextMap
         }, { touchInspector: false })
+        if (staleJd) throw new Error(isEn ? 'Job description changed; please try again.' : '岗位描述已变化，请重新查看。')
         return committedRecord
       })
       tracker.update('ready', { detail: isEn ? 'Quick brief ready' : '技术速查已就绪' })

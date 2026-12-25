@@ -3084,3 +3084,442 @@ test('concurrent applyResumeProposal from two host inspectors on an autosaved dr
     assert.equal((await inspectorA.buildResumeSnapshot(draft.id)).pendingProposal, null)
   }
 })
+
+test('dynamic workspace scope and revoked manual source obey single authorization source across tools, chat, discovery, job-intel, and jd-probe', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-dyn-auth-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const harness = createFetchHarness()
+  const registeredTools = new Map()
+  const effects = []
+  const capturedPrompts = []
+  const workspaceRegistry = new Map([['ws-core', { id: 'ws-core', name: 'Core', sessionIds: ['sess-dyn-1'] }]])
+  const { ProfileStore } = await import('../src/profile-store.mjs')
+  const preStore = new ProfileStore({ dir: join(dir, 'career-broker') })
+  await preStore.init()
+  const dynEvId = 'ev-dyn-1'
+  const manGrantedId = 'ev-man-granted'
+  const manNarrowedOutId = 'ev-man-narrowed-out'
+  const manLegacyNoProjId = 'ev-man-legacy-noproj'
+  await preStore.transact(st => {
+    st.career.mode = 'observe'
+    st.career.sources = [
+      { id: 'dsh-session', kind: 'chat', name: 'DSH 会话', enabled: true, projects: ['workspace:ws-core'] },
+      { id: 'manual', kind: 'manual', name: 'Manual', enabled: true, projects: ['proj-keep'] },
+    ]
+    st.career.evidence = [
+      {
+        id: dynEvId,
+        sourceId: 'dsh-session',
+        projectId: 'sess-dyn-1',
+        title: 'DYNAMIC_WORKSPACE_EVIDENCE_OK',
+        text: 'Optimized CUDA Graph scheduling in dynamic workspace.',
+        status: 'approved',
+        shareable: true,
+        createdAt: '2026-12-01T10:00:00.000Z',
+      },
+      {
+        id: manGrantedId,
+        sourceId: 'manual',
+        projectId: 'proj-keep',
+        title: 'GRANTED_MANUAL_KEEP',
+        text: 'Kept manual achievement with TritonKernel.',
+        status: 'approved',
+        shareable: true,
+        createdAt: '2026-12-01T10:30:00.000Z',
+      },
+      {
+        id: manNarrowedOutId,
+        sourceId: 'manual',
+        projectId: 'proj-dropped',
+        title: 'NARROWED_OUT_MANUAL_SECRET',
+        text: 'Removed project achievement with RevokedZebra.',
+        status: 'approved',
+        shareable: true,
+        createdAt: '2026-12-01T11:00:00.000Z',
+      },
+      {
+        id: manLegacyNoProjId,
+        sourceId: 'manual',
+        title: 'LEGACY_NO_PROJECT_MANUAL',
+        text: 'Legacy entry lacking projectId while manual is project-scoped.',
+        status: 'approved',
+        shareable: true,
+        createdAt: '2026-12-01T11:05:00.000Z',
+      },
+    ]
+    return st
+  })
+
+  const ctx = {
+    profileContext: { dir },
+    connection: harness.connection,
+    workspaceRegistry,
+    web: {
+      search: async () => ({
+        sources: [{ title: 'Roles', url: 'https://unknowncorp.example/jobs', snippet: 'Infra Engineer' }],
+      }),
+    },
+    sessionQuery: {
+      listSessions: async () => [],
+      readTitleSnapshots: async () => [],
+      readSession: async () => ({ events: [] }),
+    },
+    llm: {
+      listProviders: () => [{ id: 'mock', name: 'Mock' }],
+      listModels: async () => [{ provider: 'mock', id: 'fast', label: 'Fast' }],
+      prepareCall: async () => ({
+        model: { provider: 'mock', id: 'fast' },
+        async *stream(req) {
+          capturedPrompts.push(JSON.stringify(req))
+          const userMsg = req.messages?.[0]?.content?.[0]?.text || ''
+          if (req.system && String(req.system).includes('resume')) {
+            yield { type: 'text-delta', text: 'Reviewed.' }
+          } else if (userMsg.includes('"term"')) {
+            yield {
+              type: 'text-delta',
+              text: JSON.stringify({
+                summary: 'CUDA 核心调优速查',
+                whyItMatters: '核心门槛',
+                bridgeToYou: '可迁移',
+                interviewQuestions: ['如何压低延迟？'],
+                studyTip: '复习流式执行',
+              }),
+            }
+          } else if (userMsg.includes('"workEvidence"')) {
+            yield {
+              type: 'text-delta',
+              text: JSON.stringify({ directions: [{ label: 'Infra', query: 'CUDA', reason: 'Fit' }], keywords: ['CUDA'] }),
+            }
+          } else if (userMsg.includes('"newEvidence"')) {
+            yield {
+              type: 'text-delta',
+              text: JSON.stringify({
+                markdown: '# 林予安\n\n## 工作经历\n- 负责 CUDA 推理引擎调度优化。\n- Kept manual achievement with TritonKernel.\n',
+                summary: '合并授权成果',
+                placements: [],
+              }),
+            }
+          } else if (userMsg.includes('"results"')) {
+            yield { type: 'text-delta', text: JSON.stringify({ jobs: [] }) }
+          } else {
+            yield {
+              type: 'text-delta',
+              text: JSON.stringify({
+                roleRealism: '偏核心推理平台',
+                verdict: '',
+                insights: [],
+                riskNotes: [],
+                diligence: [],
+              }),
+            }
+          }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }),
+    },
+    tools: {
+      register(def) {
+        registeredTools.set(def.name, def)
+        return () => registeredTools.delete(def.name)
+      },
+    },
+    emit() {},
+    on() { return () => {} },
+    provide() {},
+    get(key) {
+      if (key === 'tools') return ctx.tools
+      if (key === 'workspaceRegistry') return ctx.workspaceRegistry
+      if (key === 'web') return ctx.web
+      return null
+    },
+    effect(fn) {
+      const dispose = fn()
+      if (typeof dispose === 'function') effects.push(dispose)
+      return dispose
+    },
+  }
+
+  await apply(ctx)
+  t.after(async () => {
+    for (const fn of effects.splice(0)) await fn()
+  })
+
+  const callPost = async (body, path = 'action') => {
+    const res = await harness.dispatch(`/api/career-agent/${path}`, {
+      method: 'POST',
+      headers: { 'x-career-agent': '1' },
+      body: JSON.stringify(body),
+    })
+    return { status: res.status, text: await res.text() }
+  }
+  const parseJson = res => JSON.parse(res.text)
+
+  await callPost({
+    action: 'configure',
+    config: { sendToModel: true, model: 'mock:fast' },
+  })
+
+  const imp = parseJson(await callPost({
+    action: 'resume-import',
+    title: '动态授权简历',
+    text: '# 林予安\n\n## 工作经历\n- 负责 CUDA 推理引擎调度优化。\n',
+  }))
+  await callPost({ action: 'resume-review', id: imp.result.id, decision: 'approve' })
+
+  const jobRes = parseJson(await callPost({
+    action: 'job-add',
+    job: {
+      company: 'TensorCo',
+      title: 'CUDA Infra Engineer',
+      location: 'Shanghai',
+      url: 'https://tensorco.example.com/jobs/1',
+      jd: '负责 CUDA 图调度与高性能推理优化，要求熟练掌握 GPU 内核和容器调优。',
+    },
+  }))
+  const jobId = jobRes.result.id
+
+  const inspectOut = JSON.parse(await registeredTools.get('career_broker_inspect_resume').execute({ resumeId: imp.result.id }))
+  assert.ok(inspectOut.shareableEvidence.some(e => e.id === dynEvId), 'Dynamic workspace evidence must be visible in inspect_resume')
+  assert.ok(inspectOut.shareableEvidence.some(e => e.id === manGrantedId), 'Granted manual project must be visible')
+  assert.equal(inspectOut.shareableEvidence.some(e => e.id === manNarrowedOutId), false, 'Narrowed-out manual project must be omitted from inspect_resume')
+  assert.equal(inspectOut.shareableEvidence.some(e => e.id === manLegacyNoProjId), false, 'Legacy entry without projectId must be omitted when manual is project-scoped')
+
+  const proposeDyn = JSON.parse(await registeredTools.get('career_broker_propose_resume_edits').execute({
+    resumeId: inspectOut.resumeId,
+    baseHash: inspectOut.baseHash,
+    edits: [{
+      originalLine: '- 负责 CUDA 推理引擎调度优化。',
+      proposedLine: '主导 CUDA 推理引擎调度与性能调优。',
+      evidenceId: dynEvId,
+    }],
+  }))
+  assert.equal(proposeDyn.acceptedCount, 1)
+
+  const proposeNarrowedOut = JSON.parse(await registeredTools.get('career_broker_propose_resume_edits').execute({
+    resumeId: inspectOut.resumeId,
+    baseHash: inspectOut.baseHash,
+    edits: [{
+      originalLine: '- 负责 CUDA 推理引擎调度优化。',
+      proposedLine: '优化 CUDA 推理引擎与容器性能。',
+      evidenceId: manNarrowedOutId,
+    }],
+  }))
+  assert.equal(proposeNarrowedOut.acceptedCount, 0)
+
+  await callPost({ action: 'job-intel', id: jobId })
+  await callPost({ action: 'jd-probe', id: jobId, term: 'CUDA' })
+  await callPost({ markdown: '# 林予安\n\n## 工作经历\n- 负责 CUDA 推理引擎调度优化。', message: '帮我看下', locale: 'zh' }, 'resume-chat')
+  await callPost({ force: true, explicitInteractive: true }, 'suggest-directions')
+  await callPost({ action: 'company-search-jobs', company: 'UnknownZebraCo', careersUrl: 'https://unknowncorp.example/jobs' })
+
+  assert.equal(capturedPrompts.length, 5)
+  for (const promptText of capturedPrompts.slice(0, 4)) {
+    assert.match(promptText, /DYNAMIC_WORKSPACE_EVIDENCE_OK/)
+    assert.match(promptText, /GRANTED_MANUAL_KEEP/)
+    assert.doesNotMatch(promptText, /NARROWED_OUT_MANUAL_SECRET|RevokedZebra/)
+  }
+  assert.match(capturedPrompts[4], /TritonKernel/)
+  assert.doesNotMatch(capturedPrompts[4], /RevokedZebra/)
+
+  const genRes = parseJson(await callPost({ action: 'resume-generate', baseId: imp.result.id }))
+  assert.ok(genRes.result?.id, 'resume-generate must succeed using only granted manual project + dynamic workspace evidence')
+  assert.doesNotMatch(JSON.stringify(genRes.result), /NARROWED_OUT_MANUAL_SECRET|RevokedZebra|LEGACY_NO_PROJECT_MANUAL/)
+
+  // Removing the session from dynamic workspace must immediately block resume-chat & suggest-directions
+  capturedPrompts.length = 0
+  workspaceRegistry.set('ws-core', { id: 'ws-core', name: 'Core', sessionIds: [] })
+  await callPost({ markdown: '# 林予安\n\n## 工作经历\n- 负责 CUDA 推理引擎调度优化。', message: '再帮我看下', locale: 'zh' }, 'resume-chat')
+  await callPost({ force: true, explicitInteractive: true }, 'suggest-directions')
+  assert.equal(capturedPrompts.length, 2)
+  for (const promptText of capturedPrompts) {
+    assert.doesNotMatch(promptText, /DYNAMIC_WORKSPACE_EVIDENCE_OK/)
+    assert.doesNotMatch(promptText, /NARROWED_OUT_MANUAL_SECRET|RevokedZebra/)
+  }
+})
+
+test('in-flight job-intel and jd-probe reject stale writes when JD changes before commit', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-stale-inflight-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const harness = createFetchHarness()
+  const effects = []
+  let gateResolve = null
+
+  const ctx = {
+    profileContext: { dir },
+    connection: harness.connection,
+    sessionQuery: { listSessions: async () => [], readTitleSnapshots: async () => [], readSession: async () => ({ events: [] }) },
+    llm: {
+      listProviders: () => [{ id: 'mock', name: 'Mock' }],
+      listModels: async () => [{ provider: 'mock', id: 'fast', label: 'Fast' }],
+      prepareCall: async () => ({
+        model: { provider: 'mock', id: 'fast' },
+        async *stream(req) {
+          await new Promise(resolve => { gateResolve = resolve })
+          const text = req.messages?.[0]?.content?.[0]?.text || ''
+          yield {
+            type: 'text-delta',
+            text: text.includes('"term"')
+              ? JSON.stringify({ summary: '旧版速查', whyItMatters: 'Old', bridgeToYou: 'Old', interviewQuestions: ['Old?'], studyTip: 'Old' })
+              : JSON.stringify({ roleRealism: '旧版拆解', verdict: '', insights: [], riskNotes: [], diligence: [] }),
+          }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }),
+    },
+    emit() {},
+    on() { return () => {} },
+    provide() {},
+    get() { return null },
+    effect(fn) {
+      const dispose = fn()
+      if (typeof dispose === 'function') effects.push(dispose)
+      return dispose
+    },
+  }
+
+  await apply(ctx)
+  t.after(async () => {
+    for (const fn of effects.splice(0)) await fn()
+  })
+
+  const callPost = async body => {
+    const res = await harness.dispatch('/api/career-agent/action', {
+      method: 'POST',
+      headers: { 'x-career-agent': '1' },
+      body: JSON.stringify(body),
+    })
+    return { status: res.status, data: await res.json() }
+  }
+  const callGet = async path => {
+    const res = await harness.dispatch(`/api/career-agent/${path}`, { method: 'GET' })
+    return { status: res.status, data: await res.json() }
+  }
+
+  await callPost({ action: 'configure', config: { sendToModel: true, model: 'mock:fast' } })
+  const jobRes = await callPost({
+    action: 'job-add',
+    job: {
+      company: 'InflightCo',
+      title: 'Kernel Engineer',
+      url: 'https://inflight.example.com/jobs/1',
+      jd: '旧版 JD：Linux 网络协议栈维护。',
+    },
+  })
+  const jobId = jobRes.data.result.id
+
+  const inflightIntel = callPost({ action: 'job-intel', id: jobId })
+  while (!gateResolve) await new Promise(r => setTimeout(r, 5))
+  await callPost({
+    action: 'job-add',
+    job: {
+      company: 'InflightCo',
+      title: 'Kernel Engineer',
+      url: 'https://inflight.example.com/jobs/1',
+      jd: '新版 JD：RDMA 与高性能分布式传输研发。',
+    },
+  })
+  const releaseIntel = gateResolve
+  gateResolve = null
+  releaseIntel()
+  const intelRes = await inflightIntel
+  assert.equal(intelRes.status, 400)
+
+  const inflightProbe = callPost({ action: 'jd-probe', id: jobId, term: 'RDMA' })
+  while (!gateResolve) await new Promise(r => setTimeout(r, 5))
+  await callPost({
+    action: 'job-add',
+    job: {
+      company: 'InflightCo',
+      title: 'Kernel Engineer',
+      url: 'https://inflight.example.com/jobs/1',
+      jd: '第三版 JD：GPU P2P Direct RDMA 内核调优。',
+    },
+  })
+  const releaseProbe = gateResolve
+  gateResolve = null
+  releaseProbe()
+  const probeRes = await inflightProbe
+  assert.equal(probeRes.status, 400)
+
+  const stateRes = await callGet('state')
+  const liveJob = stateRes.data.opportunities.find(o => o.id === jobId)
+  assert.equal(liveJob.intel, null)
+  assert.deepEqual(liveJob.probes, [])
+})
+
+test('JD update invalidates stale intels and jdProbes alongside jobMatches while preserving untouched jobs', async () => {
+  const { mergeBoards } = await import('../src/host-watch.mjs')
+
+  const state = {
+    config: { boards: [{ provider: 'greenhouse', slug: 'acme' }], searchTerms: [] },
+    opportunities: [
+      {
+        id: 'greenhouse:acme:1',
+        sourceId: 'greenhouse:acme',
+        provider: 'greenhouse',
+        company: 'Acme',
+        title: 'GPU Engineer',
+        jd: '旧版 JD 描述，偏基础监控维护。',
+        firstSeenAt: '2026-12-01T00:00:00.000Z',
+        verifiedAt: '2026-12-01T00:00:00.000Z',
+      },
+      {
+        id: 'greenhouse:acme:2',
+        sourceId: 'greenhouse:acme',
+        provider: 'greenhouse',
+        company: 'Acme',
+        title: 'Unchanged Role',
+        jd: '完全未变的岗位 JD 正文。',
+        firstSeenAt: '2026-12-01T00:00:00.000Z',
+        verifiedAt: '2026-12-01T00:00:00.000Z',
+      },
+    ],
+    jobMatches: {
+      'greenhouse:acme:2': { tier: 'good', fingerprint: 'fp' },
+    },
+    intels: [
+      { opportunityId: 'greenhouse:acme:1', roleRealism: '旧版拆解结论' },
+      { opportunityId: 'greenhouse:acme:2', roleRealism: '保留的拆解结论' },
+    ],
+    jdProbes: {
+      'greenhouse:acme:1::prometheus': { key: 'greenhouse:acme:1::prometheus', opportunityId: 'greenhouse:acme:1', summary: '旧版速查' },
+      'greenhouse:acme:2::cuda': { key: 'greenhouse:acme:2::cuda', opportunityId: 'greenhouse:acme:2', summary: '保留的速查' },
+    },
+    receipts: [],
+    jobFeedback: {},
+    jobNotes: {},
+  }
+
+  const res = mergeBoards(state, {
+    results: [{ sourceId: 'greenhouse:acme', status: 'ok', count: 2, complete: true }],
+    opportunities: [
+      {
+        id: 'greenhouse:acme:1',
+        sourceId: 'greenhouse:acme',
+        provider: 'greenhouse',
+        company: 'Acme',
+        title: 'GPU Engineer',
+        jd: '新版 JD 描述：改为千卡 vLLM 推理引擎调优。',
+        firstSeenAt: '2026-12-02T00:00:00.000Z',
+        verifiedAt: '2026-12-02T00:00:00.000Z',
+      },
+      {
+        id: 'greenhouse:acme:2',
+        sourceId: 'greenhouse:acme',
+        provider: 'greenhouse',
+        company: 'Acme',
+        title: 'Unchanged Role',
+        jd: '完全未变的岗位 JD 正文。',
+        firstSeenAt: '2026-12-02T00:00:00.000Z',
+        verifiedAt: '2026-12-02T00:00:00.000Z',
+      },
+    ],
+  })
+
+  assert.equal(res.jdChanged, true)
+  assert.equal(res.matchInvalidated, false, 'Empty jobMatches for changed job must not falsely report matchInvalidated')
+  assert.equal(state.intels.some(r => r.opportunityId === 'greenhouse:acme:1'), false, 'Changed JD must clear stale intels even when jobMatches had no entry')
+  assert.equal(state.jdProbes['greenhouse:acme:1::prometheus'], undefined, 'Changed JD must clear stale jdProbes')
+  assert.equal(state.intels.some(r => r.opportunityId === 'greenhouse:acme:2'), true, 'Unchanged JD must keep intels')
+  assert.ok(state.jdProbes['greenhouse:acme:2::cuda'], 'Unchanged JD must keep jdProbes')
+})

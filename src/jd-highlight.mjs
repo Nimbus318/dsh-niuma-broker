@@ -160,12 +160,18 @@ function isNearDuplicateCopy(a, b) {
   return overlap / (ba.size + bb.size - overlap) >= 0.72
 }
 
-function stripGapNegativeClauses(text) {
+/** Strip negative/unacquired skill clauses so negated mentions are not treated as resume strengths. */
+export function stripGapNegativeClauses(text, { capabilityOnly = false } = {}) {
   if (!text) return ''
-  return String(text || '')
-    .replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}/giu, ' ')
-    .replace(/(?:缺少|缺乏|暂缺|暂无|尚缺|尚未取得|暂未取得|未取得|未获得|未持有|未掌握|未接触|不具备|没有|无相关|不考虑|不要)[^。；;！!？?\r\n，,但]*/gu, ' ')
-    .replace(/\b(?:no\s+experience(?:\s+(?:with|in))?|without|lacks?|missing|not?\s+(?:interested|looking|open)|no\s+(?!\d))[\s\S]*?(?=\.(?:\s|$)|[;!?\r\n]|\b(?:but|however|though|yet)\b|$)/giu, ' ')
+  const cleaned = String(text || '').replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}/giu, ' ')
+  if (capabilityOnly) {
+    return cleaned
+      .replace(/(?:缺少|缺乏|暂缺|暂无|尚缺|尚未取得|暂未取得|未取得|未获得|未持有|未掌握|未接触|未用过|没用过|从未(?:使用|接触)|不具备|无相关|没有(?:(?!的情况下|的前提下|[，,。；;！!？?\r\n]).){0,12}?(?:经验|经历|用过|使用过|接触过|掌握|学过|做过))(?:(?!的情况下|的前提下)[^。；;！!？?\r\n，,但])*/gu, ' ')
+      .replace(/\b(?:(?:no|without)\s+(?:(?:any|prior|hands-on)\s+)?(?:experience|background|knowledge|exposure|familiarity|skills?)(?:\s+(?:with|in|of))?|(?:never|haven't|hasn't)\s+(?:used|worked(?:\s+with)?|touched|learned|acquired)|lacks?\s+(?:experience|knowledge|familiarity|skills?)(?:\s+(?:with|in|of))?|unfamiliar\s+with)[\s\S]*?(?=\.(?:\s|$)|[;!?\r\n]|\b(?:but|however|though|yet)\b|,(?=\s+(?:I|we|they|my|our|instead|currently|recently|actually|having|built|developed|worked|migrated|shipped|delivered|led|designed|created)\b)|$)/giu, ' ')
+  }
+  return cleaned
+    .replace(/(?:缺少|缺乏|暂缺|暂无|尚缺|尚未取得|暂未取得|未取得|未获得|未持有|未掌握|未接触|未用过|没用过|从未(?:使用|接触)|不具备|没有|无相关|不考虑|不要)[^。；;！!？?\r\n，,但]*/gu, ' ')
+    .replace(/\b(?:no\s+experience(?:\s+(?:with|in))?|without|lacks?|missing|not?\s+(?:interested|looking|open)|(?:never|haven't|hasn't)\s+(?:used|worked(?:\s+with)?|touched|learned)|no\s+(?!\d))[\s\S]*?(?=\.(?:\s|$)|[;!?\r\n]|\b(?:but|however|though|yet)\b|$)/giu, ' ')
 }
 
 function extractDynamicAsciiTerms(text, { allowLowercase = false } = {}) {

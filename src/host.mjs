@@ -25,7 +25,7 @@ import { applyIntentPatch, intentTargetCitiesForConfig } from './search-intent.m
 import { organizeResumeVersions } from './resume-versions.mjs'
 import {
   boardSourceId, canFetchOpportunityDetail, createInterviewIcs, extractSalaryHint, fetchOpportunityDetail,
-  interviewGroupKey, MAX_SOURCES, mergeListedSalary, projectOpportunityStage,
+  interviewGroupKey, invalidateOpportunityEvaluations, MAX_SOURCES, mergeListedSalary, projectOpportunityStage,
   resolveOpportunityDetailTarget, validateBoardSource, validateReceipt,
 } from './opportunities.mjs'
 import {
@@ -461,7 +461,11 @@ export async function apply(ctx) {
 
   function isEvidenceGranted(coreObj, item) {
     if (!item?.sourceId) return true
-    if (item.sourceId === 'manual') return !(coreObj.sources ?? []).some(s => s?.id === 'manual' && s.revokedAt)
+    if (item.sourceId === 'manual') {
+      const manualSource = (coreObj?.sources ?? []).find(s => s?.id === 'manual')
+      if (!manualSource || manualSource.revokedAt) return false
+      if (!Array.isArray(manualSource.projects)) return true
+    }
     return canIngest({ ...coreObj, mode: 'observe' }, item.sourceId, item.projectId)
   }
 
@@ -533,6 +537,7 @@ export async function apply(ctx) {
     resumeFor,
     indexByOpportunity,
     boardSourceId,
+    isEvidenceGranted,
   })
 
   const {
@@ -590,6 +595,7 @@ export async function apply(ctx) {
     modelText,
     shortModelName,
     extractReadableExcerpt,
+    isEvidenceGranted,
   })
 
   const resumeActions = createHostResumeActions({
@@ -611,7 +617,7 @@ export async function apply(ctx) {
     activityIdPattern,
     ensureOpportunityJd: (...args) => ensureOpportunityJd(...args),
     recentChatProvenance,
-    canIngest,
+    isEvidenceGranted,
     isGeneralResume,
     resumeFor,
     picked,
@@ -621,6 +627,7 @@ export async function apply(ctx) {
     modelText,
     shortModelName,
     extractReadableExcerpt,
+    isEvidenceGranted,
   })
 
   const aiActions = createHostAiActions({
@@ -685,6 +692,7 @@ export async function apply(ctx) {
     MAX_RECORDINGS,
     defaultHistoryDays: DEFAULT_CONFIG.historyDays,
     canIngest,
+    isEvidenceGranted,
     invalidate,
     exclusive,
     commit,
@@ -721,6 +729,7 @@ export async function apply(ctx) {
     picked,
     string,
     modelText,
+    isEvidenceGranted,
   })
 
   let inspectorMatchCtx = null
@@ -740,7 +749,7 @@ export async function apply(ctx) {
       goal: control.config.goal,
       searchTerms: control.config.searchTerms,
       targetCities: control.config.targetCities,
-      evidence: core.evidence,
+      evidence: (core.evidence ?? []).filter(item => isEvidenceGranted(core, item)),
       feedback: control.jobFeedback ?? {},
     })
     return { core, primaryResume, basisResume, primaryResumeText, stateCurrentModel, patrolProfile }
@@ -772,6 +781,7 @@ export async function apply(ctx) {
     publish,
     canExportPdf: () => Boolean(findLocalPdfBrowser()),
     resolveJobMatch: resolveInspectorJobMatch,
+    isEvidenceGranted,
   })
   inspector.prepareMatchContext = loc => ensureInspectorMatchContext(null, loc)
 
@@ -817,7 +827,7 @@ export async function apply(ctx) {
         resumeText: primaryResumeText,
         goal: control.config.goal,
         searchTerms: control.config.searchTerms,
-        evidence: core.evidence,
+        evidence: (core.evidence ?? []).filter(item => isEvidenceGranted(core, item)),
         timezone: core.preferences?.timezone || control.config.timezone,
         locale,
       })
@@ -1115,7 +1125,7 @@ export async function apply(ctx) {
         resumeText: primary?.status === 'approved' && typeof primary.text === 'string' ? primary.text.slice(0, 4000) : '',
         intent: control.intent ?? control.config.intent ?? null,
         goal: control.config.goal, searchTerms: control.config.searchTerms, targetCities: control.config.targetCities,
-        evidence: core.evidence,
+        evidence: (core.evidence ?? []).filter(item => isEvidenceGranted(core, item)),
         feedback: control.jobFeedback ?? {},
       })
       canonicalFp = preProfile.fingerprint || ''
@@ -1423,9 +1433,8 @@ export async function apply(ctx) {
       const { job, prior } = buildManualOpportunityRecord(raw, next.opportunities)
       outcome = { job, updated: Boolean(prior) }
       next.opportunities = [...next.opportunities.filter(item => item.id !== job.id), job]
-      if (prior && prior.jd !== job.jd && next.jobMatches?.[job.id]) {
-        delete next.jobMatches[job.id]
-        triage.resetCooldown()
+      if (prior && (prior.jd !== job.jd || Boolean(prior.jdPreview) !== Boolean(job.jdPreview))) {
+        if (invalidateOpportunityEvaluations(next, job.id)) triage.resetCooldown()
       }
     })
     publish('opportunity.added', { opportunityId: outcome.job.id, updated: outcome.updated })
@@ -1459,9 +1468,8 @@ export async function apply(ctx) {
         outcomes.push({ job, updated: Boolean(prior) })
         if (prior) {
           updatedCount += 1
-          if (prior.jd !== job.jd && next.jobMatches?.[job.id]) {
-            delete next.jobMatches[job.id]
-            jdChanged = true
+          if (prior.jd !== job.jd || Boolean(prior.jdPreview) !== Boolean(job.jdPreview)) {
+            if (invalidateOpportunityEvaluations(next, job.id)) jdChanged = true
           }
         } else {
           addedCount += 1
@@ -1598,10 +1606,7 @@ export async function apply(ctx) {
                 if (prevJd !== jd || prevPreview !== nextPreview) {
                   changed = true
                   jdChanged = true
-                  if (next.jobMatches?.[id]) {
-                    delete next.jobMatches[id]
-                    triage.resetCooldown()
-                  }
+                  if (invalidateOpportunityEvaluations(next, id)) triage.resetCooldown()
                 }
               }
               if (!row.listedSalary && detailSalary) {
@@ -2327,9 +2332,8 @@ export async function apply(ctx) {
               outcomes.push({ job, updated: Boolean(prior) })
               if (prior) {
                 updatedCount += 1
-                if (prior.jd !== job.jd && next.jobMatches?.[job.id]) {
-                  delete next.jobMatches[job.id]
-                  jdChanged = true
+                if (prior.jd !== job.jd || Boolean(prior.jdPreview) !== Boolean(job.jdPreview)) {
+                  if (invalidateOpportunityEvaluations(next, job.id)) jdChanged = true
                 }
               } else {
                 addedCount += 1
@@ -2729,7 +2733,8 @@ export async function apply(ctx) {
       isSendToModelAllowed: () => !closed && control.config.sendToModel === true && pendingSendToModelOff === 0,
       getGateEpoch: () => revision, store, inspector,
       proposeProgress: (args, loc) => proposeProgressIntake(args, loc),
-      readMarketInsights: async opts => readMarketInsightsFromHost({ ...opts, core: await store.summary(), control, buildMarketSnapshotContext: (...args) => aiActions.buildMarketSnapshotContext(...args), analyzeMarketCorpus, canIngest }),
+      readMarketInsights: async opts => readMarketInsightsFromHost({ ...opts, core: await store.summary(), control, buildMarketSnapshotContext: (...args) => aiActions.buildMarketSnapshotContext(...args), analyzeMarketCorpus, isEvidenceGranted }),
+      isEvidenceGranted,
       getLocale: () => activeLocale(),
     })
     const runBackgroundLoop = () => {

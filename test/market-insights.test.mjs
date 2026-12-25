@@ -14,6 +14,7 @@ import {
   computeInsightsDefinitionKey,
   extractDynamicJdTerms,
   extractJobMarketFeatures,
+  extractPersonalSkillCoverage,
   normalizeMarketInsightReport,
   recordMarketHistorySnapshot,
   resolvePrimaryCity,
@@ -3154,4 +3155,55 @@ test('companyTrackMatrix sorts both tracks and companies descending so hottest c
     'Heatmap rows must be sorted descending by matrix volume',
   )
   assert.equal(m.cells[0][0].count, m.maxCell, 'Hottest cell must anchor at top-left [0][0]')
+})
+
+test('extractPersonalSkillCoverage and dynamic/AI skill scoring strip explicit negations while keeping normal without/no prose', () => {
+  const cov = extractPersonalSkillCoverage({
+    resumeText: [
+      'Never used Python. Migrated billing to Go without downtime using Kubernetes.',
+      'Without prior experience in React, I built the service in Go.',
+      'Delivered streaming pipelines with no data loss in PyTorch.',
+      '在没有 Python 经验的情况下使用 Rust 完成迁移。没有事故，使用 Go 重构。',
+    ].join(' '),
+    evidence: [
+      {
+        id: 'ev-neg',
+        status: 'approved',
+        shareable: true,
+        title: '推理服务重构',
+        text: '未用过 TypeScript，在没有历史包袱的情况下用 PyTorch 改造。',
+      },
+    ],
+  })
+  assert.equal(cov.resumeSkills.has('python'), false)
+  assert.equal(cov.resumeSkills.has('typescript_react'), false)
+  assert.equal(cov.resumeSkills.has('golang'), true)
+  assert.equal(cov.resumeSkills.has('kubernetes'), true)
+  assert.equal(cov.resumeSkills.has('pytorch'), true)
+  assert.equal(cov.resumeSkills.has('rust'), true)
+  assert.equal(cov.evidenceSkillMap.has('typescript_react'), false)
+  assert.equal(cov.evidenceSkillMap.has('pytorch'), true)
+
+  const corpus = analyzeMarketCorpus({
+    opportunities: [
+      { id: 'fin-1', company: 'FinA', title: 'Senior Finance Controller', jd: 'Requirements: proficient in CPA and familiar with SAP ERP.' },
+      { id: 'fin-2', company: 'FinB', title: 'Finance Systems Lead', jd: 'Requirements: proficient in CPA, familiar with SAP. Scope covers vendor audit.' },
+      { id: 'fin-3', company: 'FinC', title: 'Accounting Director', jd: 'Requirements: CPA certification, experience with SAP. Scope covers vendor audit.' },
+    ],
+    resumeText: 'Without prior experience in CPA or Vendor Audit.',
+    evidence: [
+      { id: 'ev-sap', status: 'approved', shareable: true, title: 'ERP Migration', text: '从未使用 SAP，主导内部审计对账自动化。' },
+    ],
+    scope: 'all',
+    locale: 'en',
+    aiReport: {
+      hotTrends: [{ title: 'Governance', skills: ['Vendor Audit'] }],
+    },
+  })
+  const cpa = corpus.topSkills.find(s => s.id === 'dyn:cpa')
+  const sap = corpus.topSkills.find(s => s.id === 'dyn:sap')
+  const va = corpus.topSkills.find(s => s.id === 'ai:vendor audit')
+  assert.equal(cpa?.coverage, 'gap')
+  assert.equal(sap?.coverage, 'gap')
+  assert.equal(va?.coverage, 'gap')
 })

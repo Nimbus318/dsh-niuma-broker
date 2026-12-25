@@ -151,6 +151,7 @@ export function createHostInspector({
   publish,
   canExportPdf = () => false,
   resolveJobMatch = null,
+  isEvidenceGranted = null,
 }) {
   const state = {
     version: 1,
@@ -741,7 +742,7 @@ export function createHostInspector({
       let resolvedEvidence = null
       if (evidenceId) {
         const ev = evidenceById.get(evidenceId)
-        if (!ev || !isShareableEvidence(ev) || (rawSources && !isItemSourceAuthorized(ev, rawSources))) {
+        if (!ev || !isShareableEvidence(ev) || !isItemSourceAuthorized(ev, rawSources, null, core, isEvidenceGranted)) {
           rejected.push({ originalLine: matchedLine, proposedLine: nextInputRaw, reason: '引用的成果证据未批准或未授权对外使用。' })
           continue
         }

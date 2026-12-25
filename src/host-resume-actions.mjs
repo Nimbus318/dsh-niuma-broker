@@ -34,7 +34,7 @@ export function createHostResumeActions(deps) {
     activityIdPattern,
     ensureOpportunityJd,
     recentChatProvenance,
-    canIngest,
+    isEvidenceGranted,
     isGeneralResume,
     resumeFor,
     picked,
@@ -48,28 +48,14 @@ export function createHostResumeActions(deps) {
 
   async function generateResume(preferredEvidenceId, options = {}) {
     const control = getControl()
-    let core = await store.summary()
-    const manualApprovedProjects = [...new Set(
-      core.evidence
-        .filter(row => row.status === 'approved' && row.shareable && row.sourceId === 'manual' && row.projectId)
-        .map(row => row.projectId),
-    )]
-    if (manualApprovedProjects.length > 0) {
-      const manualEntry = core.sources.find(s => s.id === 'manual')
-      const missingProjects = manualApprovedProjects.filter(p => !canIngest({ ...core, mode: 'observe' }, 'manual', p))
-      if (missingProjects.length > 0 && !manualEntry?.revokedAt) {
-        const merged = [...new Set([...(manualEntry?.projects ?? []), ...missingProjects])]
-        await store.authorizeSource({ id: 'manual', projects: merged })
-        core = await store.summary()
-      }
-    }
+    const core = await store.summary()
     const requestedBase = typeof options?.baseId === 'string' && options.baseId.trim()
       ? core.resumes.find(row => row.id === options.baseId.trim() && row.status === 'approved' && isGeneralResume(row))
       : null
     const base = requestedBase || resumeFor(core.resumes, undefined, core.defaultMasterTrackId)
     const included = resumeEvidenceIds(core.resumes, base?.id)
     const eligible = core.evidence.filter(row => row.status === 'approved' && row.shareable
-      && !included.has(row.id) && canIngest({ ...core, mode: 'observe' }, row.sourceId, row.projectId))
+      && !included.has(row.id) && isEvidenceGranted(core, row))
     if (!eligible.length && base && included.size) return base
     if (!eligible.length) throw new Error('请先批准可公开的经历证据。')
     const preferred = eligible.find(row => row.id === preferredEvidenceId)

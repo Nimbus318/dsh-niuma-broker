@@ -99,6 +99,7 @@ export function createHostPostRouteHandler(deps) {
     picked,
     string,
     modelText,
+    isEvidenceGranted = null,
   } = deps
 
   return async function handlePostRoute({ slug, request, body, reqLocale, isEn }) {
@@ -288,7 +289,9 @@ export function createHostPostRouteHandler(deps) {
         })
       }
       const control = getControl()
-      const shareableEvidence = (core.evidence ?? []).filter(isShareableEvidence)
+      const shareableEvidence = (core.evidence ?? []).filter(
+        e => isShareableEvidence(e) && (!isEvidenceGranted || isEvidenceGranted(core, e)),
+      )
       const injectedEvidence = shareableEvidence.slice(-20)
       const activeJobs = (control.opportunities ?? []).filter(job => job && !job.closedAt)
       const attachedJobId = typeof body?.attachedJobId === 'string' ? body.attachedJobId.trim().slice(0, 120) : ''

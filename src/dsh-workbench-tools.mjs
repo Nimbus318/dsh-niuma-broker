@@ -9,13 +9,21 @@ function matchesInsightsTopic(text, topicLower) {
   return String(text || '').toLowerCase().includes(topicLower)
 }
 
-export function isItemSourceAuthorized(item, sources, canIngest = null, core = null) {
+export function isItemSourceAuthorized(item, sources, canIngest = null, core = null, isEvidenceGranted = null) {
   if (!item) return false
+  if (typeof isEvidenceGranted === 'function' && core) {
+    return isEvidenceGranted(core, item)
+  }
   if (!item.sourceId) return true
   if (typeof canIngest === 'function' && core) {
     return canIngest({ ...core, mode: 'observe' }, item.sourceId, item.projectId)
   }
   if (!Array.isArray(sources)) return true
+  if (item.sourceId === 'manual') {
+    const manualSource = sources.find(s => s?.id === 'manual')
+    if (!manualSource || manualSource.revokedAt) return false
+    if (!Array.isArray(manualSource.projects)) return true
+  }
   return sources.some(s => s && !s.revokedAt && s.id === item.sourceId
     && Array.isArray(s.projects) && (s.projects.includes('*') || s.projects.includes(item.projectId)))
 }
@@ -290,7 +298,7 @@ export async function readMarketInsightsFromHost({
   control,
   buildMarketSnapshotContext,
   analyzeMarketCorpus,
-  canIngest = null,
+  isEvidenceGranted = null,
   scope = 'target',
   focus = 'overview',
   locale = 'zh',
@@ -301,11 +309,11 @@ export async function readMarketInsightsFromHost({
   const { activeBoards, resumeText, basisResume, visibleJobs } = await buildMarketSnapshotContext(core, loc)
   const rawSources = Array.isArray(core?.sources) ? core.sources : null
   const shareableEvidence = (core?.evidence ?? []).filter(
-    e => isShareableEvidence(e) && isItemSourceAuthorized(e, rawSources, canIngest, core),
+    e => isShareableEvidence(e) && isItemSourceAuthorized(e, rawSources, null, core, isEvidenceGranted),
   )
   const shareableEvIds = new Set(shareableEvidence.map(e => e.id).filter(Boolean))
   const shareableReflections = (core?.reflections ?? []).filter(
-    r => isShareableReflection(r, shareableEvIds) && isItemSourceAuthorized(r, rawSources, canIngest, core),
+    r => isShareableReflection(r, shareableEvIds) && isItemSourceAuthorized(r, rawSources, null, core, isEvidenceGranted),
   )
   const runCorpus = targetScope => analyzeMarketCorpus({
     opportunities: visibleJobs,
@@ -366,6 +374,7 @@ export function registerWorkbenchDshTools({
   inspector,
   proposeProgress,
   readMarketInsights = null,
+  isEvidenceGranted = null,
   getLocale = () => 'zh',
 }) {
   const toolsSvc = optionalService?.('tools')
@@ -752,7 +761,7 @@ export function registerWorkbenchDshTools({
       assertGateUnchanged(gateEpoch)
       const rawSources = Array.isArray(core?.sources) ? core.sources : null
       const shareableEvidence = (core.evidence ?? [])
-        .filter(e => isShareableEvidence(e) && (!rawSources || isItemSourceAuthorized(e, rawSources)))
+        .filter(e => isShareableEvidence(e) && isItemSourceAuthorized(e, rawSources, null, core, isEvidenceGranted))
         .slice(-24)
         .map(ev => ({
           id: ev.id,

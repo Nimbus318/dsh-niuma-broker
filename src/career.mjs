@@ -111,7 +111,7 @@ const scopedProjects = Symbol('scopedProjects');
 function isAuthorized(state, sourceId, projectId) {
   return state.sources.some((source) => source.id === sourceId && !source.revokedAt &&
     (state[scopedProjects]?.get(sourceId)?.has(projectId) ||
-      source.projects.includes(projectId) || source.projects.includes('*')));
+      (Array.isArray(source.projects) && (source.projects.includes(projectId) || source.projects.includes('*')))));
 }
 
 function findRecord(records, id, label) {

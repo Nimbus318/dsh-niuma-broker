@@ -155,6 +155,7 @@ export function createHostTriageController(deps) {
     resumeFor,
     indexByOpportunity,
     boardSourceId,
+    isEvidenceGranted = null,
   } = deps
 
   let triageRun = null
@@ -300,7 +301,7 @@ export function createHostTriageController(deps) {
       goal: preRouteControl.config.goal,
       searchTerms: preRouteControl.config.searchTerms,
       targetCities: preRouteControl.config.targetCities,
-      evidence: core.evidence,
+      evidence: (core.evidence ?? []).filter(item => !isEvidenceGranted || isEvidenceGranted(core, item)),
       feedback: preRouteControl.jobFeedback ?? {},
     })
     const fastRoute = (typeof getControl().config.model === 'string' && getControl().config.model.trim())
@@ -555,7 +556,7 @@ export function createHostTriageController(deps) {
           goal: preRouteControl.config.goal,
           searchTerms: preRouteControl.config.searchTerms,
           targetCities: preRouteControl.config.targetCities,
-          evidence: core.evidence,
+          evidence: (core.evidence ?? []).filter(item => !isEvidenceGranted || isEvidenceGranted(core, item)),
           feedback: preRouteControl.jobFeedback ?? {},
         })
         if (disclosedConfirmation) {

@@ -129,6 +129,47 @@ function unitMultiplier(unitRaw) {
   return { kind: 'plain', factor: 1 }
 }
 
+const NEG_DIRECTION_RE = /\b(?:reduc(?:ed?|es|ing|tions?)|decreas(?:ed?|es|ing)|cut|cuts|cutting|lower(?:ed|s|ing)?|drop(?:ped|s|ping)?|declin(?:ed?|es|ing)|slash(?:ed|es|ing)?|shrank|shrink(?:ing)?)\b|(?:降低|减少|下降|缩短|削减|压低|节省|省下|下滑|缩减)/iu
+const POS_DIRECTION_RE = /\b(?:increas(?:ed?|es|ing)|rais(?:ed?|es|ing)|grow(?:n|s|ing)?|grew|growth|boost(?:ed|s|ing)?|elevat(?:ed?|es|ing)|spik(?:ed|es|ing)?|worsen(?:ed|s|ing)?|doubled|tripled)\b|(?:增加了?|升高了?|上升了?|增长了?|提升了?|提高了?|恶化|飙升)/iu
+
+function directionalMatches(snippet, re, polarity) {
+  const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`)
+  return [...String(snippet || '').matchAll(g)].map(m => ({
+    polarity,
+    index: m.index ?? 0,
+    end: (m.index ?? 0) + m[0].length,
+  }))
+}
+
+function clausePolarity(text, startIdx, endIdx) {
+  const s = String(text || '')
+  const leftRaw = s.slice(Math.max(0, startIdx - 72), startIdx)
+  const rightRaw = s.slice(endIdx, Math.min(s.length, endIdx + 36))
+
+  const leftBreakRe = /(?:[\r\n;；—–]|，|(?<!\d),|,(?!\d{3}(?!\d))|的前提下|的情况下|\b(?:while|whereas|and|but|plus)\b|(?:并|同时|以及|且|但))/giu
+  let lastLeftBreak = -1
+  for (const m of leftRaw.matchAll(leftBreakRe)) {
+    lastLeftBreak = (m.index ?? 0) + m[0].length
+  }
+  const left = (lastLeftBreak >= 0 ? leftRaw.slice(lastLeftBreak) : leftRaw) + s.slice(startIdx, endIdx)
+
+  const rightBreakRe = /(?:[\r\n;；—–]|[，]|(?<!\d),|,(?!\d{3}(?!\d))|\.(?=\s|$)|\b(?:at|with|without|for|to|while|whereas|and|but)\b|(?:并|同时|以及|且|但))/iu
+  const rightBreak = rightBreakRe.exec(rightRaw)
+  const right = rightBreak ? rightRaw.slice(0, rightBreak.index) : rightRaw
+
+  const leftHits = [
+    ...directionalMatches(left, NEG_DIRECTION_RE, 'neg'),
+    ...directionalMatches(left, POS_DIRECTION_RE, 'pos'),
+  ].sort((a, b) => a.end - b.end)
+  if (leftHits.length > 0) return leftHits[leftHits.length - 1].polarity
+
+  const rightHits = [
+    ...directionalMatches(right, NEG_DIRECTION_RE, 'neg'),
+    ...directionalMatches(right, POS_DIRECTION_RE, 'pos'),
+  ].sort((a, b) => a.index - b.index)
+  return rightHits.length > 0 ? rightHits[0].polarity : ''
+}
+
 function clauseWindowAround(text, startIdx, endIdx) {
   const s = String(text || '')
   const leftBound = Math.max(0, startIdx - 96)
@@ -136,15 +177,15 @@ function clauseWindowAround(text, startIdx, endIdx) {
   let left = s.slice(leftBound, startIdx)
   let right = s.slice(endIdx, rightBound)
 
-  // Clip at nearest strong clause boundary so sibling clauses don't cross-contaminate metric subjects.
-  const leftBreakRe = /(?:[;；—–]|\b(?:while|whereas|and|but|plus)\b|[，,]\s*(?:并|同时|以及|且|将|把|使|让|leading|while|with)|(?:并|同时|以及))/giu
+  // Clip at nearest strong clause, comma (excluding numeric thousands), or line boundary so sibling clauses don't cross-contaminate metric subjects.
+  const leftBreakRe = /(?:[\r\n;；—–]|，|(?<!\d),|,(?!\d{3}(?!\d))|\b(?:while|whereas|and|but|plus)\b|(?:并|同时|以及|且|将|把|使|让))/giu
   let lastLeftBreak = -1
   for (const m of left.matchAll(leftBreakRe)) {
     lastLeftBreak = (m.index ?? 0) + m[0].length
   }
   if (lastLeftBreak >= 0) left = left.slice(lastLeftBreak)
 
-  const rightBreakRe = /(?:[;；—–]|\b(?:while|whereas|and|but)\b|[，,]\s*(?:并|同时|以及|且|while|and)|(?:并|同时|以及))/iu
+  const rightBreakRe = /(?:[\r\n;；—–]|，|(?<!\d),|,(?!\d{3}(?!\d))|\b(?:while|whereas|and|but)\b|(?:并|同时|以及|且))/iu
   const rightBreak = rightBreakRe.exec(right)
   if (rightBreak) right = right.slice(0, rightBreak.index)
 
@@ -327,20 +368,56 @@ export function extractNumericClaims(text) {
   const clean = String(text || '')
   const claims = []
 
+  // 0. Compound calendar dates ("2026-03-09", "2026.03", "2026年3月") & explicit calendar years ("2026 年", "in 2026", "(2023 – 2025)").
+  // Masked out in-place (preserving offsets) so day numbers or calendar years cannot masquerade as performance metrics or adjacent months.
+  let masked = clean.replace(
+    /(?<![A-Za-z0-9_.])((?:19|20)\d{2})([./年-])(\d{1,2})(?:\2(\d{1,2})日?|月(?:(\d{1,2})日)?)?(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?(?![A-Za-z0-9_.%％])/gu,
+    (match, yStr, sep, mStr, d1, d2) => {
+      if (sep === '.' && !/^(?:0[1-9]|1[0-2])$/.test(mStr)) return match
+      const mNum = Number(mStr)
+      const dStr = d1 || d2 || ''
+      const dNum = dStr ? Number(dStr) : 0
+      if (mNum < 1 || mNum > 12 || (dStr && (dNum < 1 || dNum > 31))) return match
+      const yNum = Number(yStr)
+      const ymVal = yNum * 100 + mNum
+      claims.push(
+        { raw: yStr, numVal: yNum, kind: 'date', canonical: yNum, normalizedDigits: yStr, index: 0, endIndex: 0, domains: new Set(), polarity: '' },
+        { raw: `${yStr}.${String(mNum).padStart(2, '0')}`, numVal: ymVal, kind: 'date', canonical: ymVal, normalizedDigits: String(ymVal), index: 0, endIndex: 0, domains: new Set(), polarity: '' },
+      )
+      if (dStr) {
+        const ymdVal = ymVal * 100 + dNum
+        claims.push({ raw: match, numVal: ymdVal, kind: 'date', canonical: ymdVal, normalizedDigits: String(ymdVal), index: 0, endIndex: 0, domains: new Set(), polarity: '' })
+      }
+      return ' '.repeat(match.length)
+    },
+  )
+
+  masked = masked.replace(/(?<![A-Za-z0-9_.])((?:19|20)\d{2})(?![A-Za-z0-9_%％]|\.\d)/gu, (match, yStr, offset) => {
+    const before = masked.slice(Math.max(0, offset - 16), offset)
+    const after = masked.slice(offset + match.length, offset + match.length + 12)
+    const looksLikeYear = /^\s*(?:年|[–—-]\s*(?:(?:19|20)\d{2}|至今|present|now)|[)）\]])/.test(after)
+      || /(?:[（(\[]\s*|[\u2013\u2014-]\s*|\b(?:in|since|from|until|by|during|year)\s+)$/i.test(before)
+    if (!looksLikeYear) return match
+    const yNum = Number(yStr)
+    claims.push({ raw: yStr, numVal: yNum, kind: 'date', canonical: yNum, normalizedDigits: yStr, index: 0, endIndex: 0, domains: new Set(), polarity: '' })
+    return ' '.repeat(match.length)
+  })
+
   // 1. Arabic numerals with optional commas, decimals, and trailing unit
-  const numRe = /(?<![A-Za-z0-9_])(\d+(?:,\d{3})*(?:\.\d+)?)\s*(%|％|percent\b|percentage\b|pct\b|ms\b|milliseconds?\b|secs?\b|seconds?\b|mins?\b|minutes?\b|hrs?\b|hours?\b|tb\b|gb\b|mb\b|kb\b|million\b|billion\b|times\b|[kKwWmMbBsShHxX]\b|毫秒|分钟|小时|百万|十亿|千|万|亿|秒|分|倍)?/gu
-  for (const match of clean.matchAll(numRe)) {
+  const numRe = /(?<![A-Za-z0-9_])(\d+(?:,\d{3})*(?:\.\d+)?)\s*(%|％|percent\b|percentage\b|pct\b|ms\b|milliseconds?\b|secs?\b|seconds?\b|mins?\b|minutes?\b|hrs?\b|hours?\b|tb\b|gb\b|mb\b|kb\b|million\b|billion\b|times\b|[kwmbshx]\b|毫秒|分钟|小时|百万|十亿|千|万|亿|秒|分|倍)?/giu
+  for (const match of masked.matchAll(numRe)) {
     const rawNum = match[1]
     const rawUnit = match[2] || ''
     // Ignore version-like identifiers embedded inside tech tokens like P99, H800, HTTP2, Python3, S3, K8s
     const startIdx = match.index ?? 0
-    const prevChar = startIdx > 0 ? clean[startIdx - 1] : ''
+    const prevChar = startIdx > 0 ? masked[startIdx - 1] : ''
     if (/[A-Za-z]/.test(prevChar)) continue
     const numVal = Number(rawNum.replace(/,/g, ''))
     if (!Number.isFinite(numVal)) continue
     const { kind, factor } = unitMultiplier(rawUnit)
     const canonical = Math.round(numVal * factor * 1_000_000) / 1_000_000
     const endIdx = startIdx + match[0].length
+    const clause = clauseWindowAround(masked, startIdx, endIdx)
     claims.push({
       raw: match[0].trim(),
       numVal,
@@ -349,17 +426,19 @@ export function extractNumericClaims(text) {
       normalizedDigits: rawNum.replace(/,/g, ''),
       index: startIdx,
       endIndex: endIdx,
-      domains: extractMetricDomains(clauseWindowAround(clean, startIdx, endIdx)),
+      domains: extractMetricDomains(clause),
+      polarity: clausePolarity(masked, startIdx, endIdx),
     })
   }
 
   // 2. Chinese written percentages ("百分之七十三") and multiplier/scale phrases ("千卡", "万级", "三倍", "五十人")
   const zhPctRe = /百分之([一二两三四五六七八九十百点零〇]+)/gu
-  for (const match of clean.matchAll(zhPctRe)) {
+  for (const match of masked.matchAll(zhPctRe)) {
     const parsed = parseZhSimpleNumber(match[1])
     if (parsed !== null) {
       const startIdx = match.index ?? 0
       const endIdx = startIdx + match[0].length
+      const clause = clauseWindowAround(masked, startIdx, endIdx)
       claims.push({
         raw: match[0],
         numVal: parsed,
@@ -368,12 +447,13 @@ export function extractNumericClaims(text) {
         normalizedDigits: String(parsed),
         index: startIdx,
         endIndex: endIdx,
-        domains: extractMetricDomains(clauseWindowAround(clean, startIdx, endIdx)),
+        domains: extractMetricDomains(clause),
+        polarity: clausePolarity(masked, startIdx, endIdx),
       })
     }
   }
   const zhScaleRe = /([一二两三四五六七八九十百千万亿]+)\s*(倍|人|名|个|家|台|卡|次|年|月|天|小时|分钟|秒|万|千|亿|级)/gu
-  for (const match of clean.matchAll(zhScaleRe)) {
+  for (const match of masked.matchAll(zhScaleRe)) {
     const rawZh = match[1]
     const unit = match[2]
     if ((rawZh === '一' || rawZh === '两') && (unit === '个' || unit === '次' || unit === '家' || unit === '种')) continue
@@ -383,6 +463,7 @@ export function extractNumericClaims(text) {
       const canonical = Math.round(parsed * factor * 1_000_000) / 1_000_000
       const startIdx = match.index ?? 0
       const endIdx = startIdx + match[0].length
+      const clause = clauseWindowAround(masked, startIdx, endIdx)
       claims.push({
         raw: match[0],
         numVal: parsed,
@@ -391,16 +472,19 @@ export function extractNumericClaims(text) {
         normalizedDigits: String(parsed),
         index: startIdx,
         endIndex: endIdx,
-        domains: extractMetricDomains(clauseWindowAround(clean, startIdx, endIdx)),
+        domains: extractMetricDomains(clause),
+        polarity: clausePolarity(masked, startIdx, endIdx),
       })
     }
   }
 
   // 3. Written-out English numbers ("forty-five percent", "two hundred fifty engineers", "three times", "ninety-nine point nine percent")
-  for (const enClaim of extractEnglishWordNumbers(clean)) {
+  for (const enClaim of extractEnglishWordNumbers(masked)) {
+    const clause = clauseWindowAround(masked, enClaim.index, enClaim.endIndex)
     claims.push({
       ...enClaim,
-      domains: extractMetricDomains(clauseWindowAround(clean, enClaim.index, enClaim.endIndex)),
+      domains: extractMetricDomains(clause),
+      polarity: clausePolarity(masked, enClaim.index, enClaim.endIndex),
     })
   }
 
@@ -415,17 +499,11 @@ export function extractNumericClaims(text) {
 }
 
 function claimMatchesNumeric(claim, src) {
-  if (src.normalizedDigits === claim.normalizedDigits && (src.kind === claim.kind || src.kind === 'plain' || claim.kind === 'plain')) {
-    return true
+  if (claim.kind === 'date' || src.kind === 'date') {
+    return claim.kind === 'date' && src.kind === 'date' && src.canonical === claim.canonical
   }
-  if (src.kind === claim.kind && Math.abs(src.canonical - claim.canonical) <= Math.max(1e-6, Math.abs(src.canonical) * 1e-4)) {
-    return true
-  }
-  // Plain number <-> scaled count equivalence (e.g. "10,000" <-> "10k" <-> "1万")
-  if ((src.kind === 'plain' || src.kind === 'count') && (claim.kind === 'plain' || claim.kind === 'count')) {
-    if (Math.abs(src.canonical - claim.canonical) <= Math.max(1e-6, Math.abs(src.canonical) * 1e-4)) {
-      return true
-    }
+  if (src.kind === claim.kind || src.kind === 'plain' || claim.kind === 'plain') {
+    return Math.abs(src.canonical - claim.canonical) <= Math.max(1e-6, Math.abs(src.canonical) * 1e-4)
   }
   return false
 }
@@ -448,6 +526,80 @@ function claimSemanticCompatible(claim, src, origLineDomains) {
   return [...nextDomains].every(d => origLineDomains.has(d))
 }
 
+function evaluateLineClaims(candidateText, srcClaims, origLineDomains, { checkDirection = false } = {}) {
+  const nextMetrics = extractNumericClaims(candidateText)
+  const unverified = []
+  const relabeled = []
+  const flipped = []
+  for (const claim of nextMetrics.claims) {
+    const numericMatches = srcClaims.filter(src => claimMatchesNumeric(claim, src))
+    if (!numericMatches.length) {
+      unverified.push(claim.raw)
+      continue
+    }
+    const semanticMatches = numericMatches.filter(src => claimSemanticCompatible(claim, src, src.lineDomains ?? origLineDomains))
+    if (!semanticMatches.length) {
+      relabeled.push(claim.raw)
+      continue
+    }
+    if (checkDirection && claim.polarity) {
+      const compatibleDir = semanticMatches.some(src => !src.polarity || src.polarity === claim.polarity)
+      if (!compatibleDir) flipped.push(claim.raw)
+    }
+  }
+  return { unverified, relabeled, flipped }
+}
+
+/** Validate merged or rebased resume markdown against base and approved source fact pools. */
+export function verifyMergedMarkdownFacts(baseMarkdown, candidateMarkdown, allowedSourceTexts = []) {
+  const normalizeLine = line => String(line || '')
+    .replace(/^\s*#{1,6}\s+/, '')
+    .replace(BULLET_PREFIX_RE, '$2')
+    .replace(/[*_`~]/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+  const baseLines = new Set()
+  const srcClaims = []
+  const srcLineDomains = new Set()
+  const allowedContacts = new Set()
+  const contactTokenRe = /(?:https?:\/\/\S+|[\w.%+-]+@[\w.-]+\.[a-z]{2,}|\+?\d[\d\s().-]{6,}\d)/giu
+
+  const collectSource = (raw, recordBaseLines = false) => {
+    for (const rawLine of String(raw || '').replace(/\r\n?/gu, '\n').split('\n')) {
+      const trimmed = rawLine.trim()
+      if (!trimmed) continue
+      const norm = normalizeLine(trimmed)
+      if (recordBaseLines && norm) baseLines.add(norm)
+      for (const m of norm.matchAll(contactTokenRe)) allowedContacts.add(m[0].toLowerCase())
+      const extracted = extractNumericClaims(norm)
+      for (const d of extracted.lineDomains) srcLineDomains.add(d)
+      for (const c of extracted.claims) srcClaims.push({ ...c, lineDomains: extracted.lineDomains })
+    }
+  }
+  collectSource(baseMarkdown, true)
+  for (const src of (Array.isArray(allowedSourceTexts) ? allowedSourceTexts : [])) {
+    collectSource(src, false)
+  }
+
+  for (const rawLine of String(candidateMarkdown || '').replace(/\r\n?/gu, '\n').split('\n')) {
+    const trimmed = rawLine.trim()
+    if (!trimmed || /^(?:[-*_]\s*){3,}$|^```|^~~~/.test(trimmed)) continue
+    const norm = normalizeLine(trimmed)
+    if (!norm || baseLines.has(norm)) continue
+    if (PROTECTED_CONTACT_RE.test(norm)) {
+      const tokens = [...norm.matchAll(contactTokenRe)].map(m => m[0].toLowerCase())
+      if (tokens.length === 0 || tokens.some(tok => !allowedContacts.has(tok))) {
+        return false
+      }
+    }
+    const { unverified, relabeled, flipped } = evaluateLineClaims(norm, srcClaims, srcLineDomains, { checkDirection: true })
+    if (unverified.length > 0 || relabeled.length > 0 || flipped.length > 0) {
+      return false
+    }
+  }
+  return true
+}
+
 /**
  * Validates a single rewritten resume bullet/line against its original source line.
  * Enforces:
@@ -456,7 +608,7 @@ function claimSemanticCompatible(claim, src, origLineDomains) {
  * 3. Zero newly fabricated numbers, written-out English/Chinese numbers, percentages, headcounts, or scales
  *    (while allowing equivalent legal unit rewrites).
  * 4. Semantic metric subject anchoring (blocks relabeling e.g. "dispatch errors by 45%" -> "infrastructure cost by 45%").
- * 5. Language preservation unless explicit translation was requested.
+ * 5. Metric direction preservation and language preservation unless explicit translation was requested.
  */
 export function validateResumeEditLine({
   original,
@@ -496,22 +648,9 @@ export function validateResumeEditLine({
     }
   }
 
-  // Fact, numeric & semantic metric subject verification (allowing mathematically equivalent unit conversions)
+  // Fact, numeric, semantic subject & direction verification (allowing mathematically equivalent unit conversions)
   const origMetrics = extractNumericClaims(origRaw)
-  const nextMetrics = extractNumericClaims(text)
-  const unverified = []
-  const relabeled = []
-  for (const claim of nextMetrics.claims) {
-    const numericMatches = origMetrics.claims.filter(src => claimMatchesNumeric(claim, src))
-    if (!numericMatches.length) {
-      unverified.push(claim.raw)
-      continue
-    }
-    const semanticOk = numericMatches.some(src => claimSemanticCompatible(claim, src, origMetrics.lineDomains))
-    if (!semanticOk) {
-      relabeled.push(claim.raw)
-    }
-  }
+  const { unverified, relabeled, flipped } = evaluateLineClaims(text, origMetrics.claims, origMetrics.lineDomains, { checkDirection: true })
   if (unverified.length > 0) {
     const sample = [...new Set(unverified)].slice(0, 5).join(', ')
     return {
@@ -532,6 +671,17 @@ export function validateResumeEditLine({
       reason: isEn
         ? `Rejected relabeled metric claim (${sample}): the modified metric subject does not match the original bullet.`
         : `模型建议将原句指标（${sample}）偷换到了原句之外的不同对象上，已拦截。`,
+    }
+  }
+  if (flipped.length > 0) {
+    const sample = [...new Set(flipped)].slice(0, 5).join(', ')
+    return {
+      ok: false,
+      code: 'metric_direction',
+      details: [...new Set(flipped)],
+      reason: isEn
+        ? `Rejected reversed metric direction (${sample}) compared to the original bullet.`
+        : `模型建议将原句指标的变化方向（${sample}）写反了，已拦截。`,
     }
   }
 
