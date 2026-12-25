@@ -246,7 +246,15 @@ test('inspector + DSH tools roundtrip career_broker_note_job_fact & privacy non-
     assert.equal(cmpJson.summary[1].comp.jd, '30-50K·15薪')
     assert.equal(cmpJson.summary[1].comp.jdAnnualCash, '45–75 万/年现金')
     assert.equal(cmpJson.summary[1].comp.mineAnnualCash, undefined)
-    assert.ok(control.jobNotes['job-a'].askedAt.comp, 'Comparing must stamp askedAt cooldown')
+    assert.equal(control.jobNotes['job-a']?.askedAt?.comp, undefined, 'Comparing must not prematurely stamp askedAt cooldown before a question is confirmed')
+
+    // Running compare_jobs twice consecutively across multi-slot jobs keeps askable intact
+    const cmpSecond = JSON.parse(await compareTool.execute({ jobIds: ['job-a', 'job-b'], criteria: '方向 · 薪资' }))
+    assert.deepEqual(cmpSecond.summary[0].askable, ['comp', 'place'])
+
+    // Direct recordComparisonAsked still writes 7d cooldown cleanly without creating a user note shell
+    assert.equal(await inspector.recordComparisonAsked({ 'job-a': ['comp'] }), true)
+    assert.ok(control.jobNotes['job-a'].askedAt.comp, 'Explicit recordComparisonAsked stamps askedAt cooldown')
     assert.equal(hasUserJobNote(control.jobNotes['job-a']), false, 'askedAt-only shell is NOT a user note')
 
     const noteTool = registered.get('career_broker_note_job_fact')

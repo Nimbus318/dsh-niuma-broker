@@ -80,6 +80,16 @@ export function buildAutoIntelTogglePatch(state, nextOn) {
   }
 }
 
+export function buildModelSharingPatch(state, nextOn) {
+  const { running, boardsOn, hasInterviewRecording } = deriveAutomationFlags(state)
+  return {
+    sendToModel: Boolean(nextOn),
+    watchSessions: false,
+    autoJobIntel: false,
+    ...(!nextOn && running && !boardsOn && !hasInterviewRecording ? { mode: 'off' } : {}),
+  }
+}
+
 export function buildScopeSavePatch(state, { projects = [], hasSource = false } = {}) {
   const { boardsOn, autoIntelOn, hasInterviewRecording } = deriveAutomationFlags(state)
   if (hasSource) return { projects }

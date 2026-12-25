@@ -9,6 +9,7 @@ import { translate } from '../src/i18n/index.mjs'
 import {
   buildAutoIntelTogglePatch,
   buildBoardsTogglePatch,
+  buildModelSharingPatch,
   buildScopeSavePatch,
   buildSessionsTogglePatch,
   formatBoardScanToast,
@@ -112,9 +113,50 @@ test('board patrol, sessions, and auto-intel toggle patches keep sendToModel and
     buildSessionsTogglePatch(sessionsOnly, false),
     buildAutoIntelTogglePatch(autoIntelOnly, false),
     buildScopeSavePatch(sessionsOnly, { projects: [], hasSource: false }),
+    buildModelSharingPatch(idleState, true),
   ]) {
     assert.equal(Object.hasOwn(patch, 'tabAutocomplete'), false)
   }
+
+  // Independent model-sharing switch transitions cleanly across idle, patrol, dependent automations, and recordings
+  assert.deepEqual(buildModelSharingPatch(idleState, true), {
+    sendToModel: true,
+    watchSessions: false,
+    autoJobIntel: false,
+  })
+  assert.deepEqual(buildModelSharingPatch({
+    ...idleState,
+    mode: 'search',
+    config: { ...idleState.config, mode: 'search', sendToModel: false },
+  }, true), {
+    sendToModel: true,
+    watchSessions: false,
+    autoJobIntel: false,
+  })
+  assert.deepEqual(buildModelSharingPatch({
+    mode: 'observe',
+    config: { ...idleState.config, mode: 'observe', sendToModel: true, watchSessions: true, autoJobIntel: true },
+  }, false), {
+    sendToModel: false,
+    watchSessions: false,
+    autoJobIntel: false,
+    mode: 'off',
+  })
+  assert.deepEqual(buildModelSharingPatch(patrolAndAutoIntel, false), {
+    sendToModel: false,
+    watchSessions: false,
+    autoJobIntel: false,
+  })
+  const recordingOnly = {
+    mode: 'observe',
+    config: { ...idleState.config, mode: 'observe', sendToModel: true },
+    recordings: { sources: [{ id: 'plaud', enabled: true, available: true, interview: true }] },
+  }
+  assert.deepEqual(buildModelSharingPatch(recordingOnly, false), {
+    sendToModel: false,
+    watchSessions: false,
+    autoJobIntel: false,
+  })
 })
 
 test('formatBoardScanToast produces clear zh and en scan summaries for all insight states', () => {

@@ -414,10 +414,11 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       import JobsSpotlightDeck from ${JSON.stringify(join(ROOT, 'client', 'JobsSpotlightDeck.jsx'))};
       import { AnnotatedJd } from ${JSON.stringify(join(ROOT, 'client', 'JobJdWorkbench.jsx'))};
       import MarketInsights from ${JSON.stringify(join(ROOT, 'client', 'MarketInsights.jsx'))};
+      import Sources from ${JSON.stringify(join(ROOT, 'client', 'Sources.jsx'))};
       import LocalTemplatePaper from ${JSON.stringify(join(ROOT, 'client', 'LocalTemplatePaper.jsx'))};
       import { I18nProvider } from ${JSON.stringify(join(ROOT, 'client', 'i18n.jsx'))};
       import * as ReactShim from 'react';
-      export { apply, Evidence, LibrarySheet, Jobs, GoalEditorPanel, JobCard, JobDetailSheet, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, LocalTemplatePaper, I18nProvider, ReactShim };
+      export { apply, Evidence, LibrarySheet, Jobs, GoalEditorPanel, JobCard, JobDetailSheet, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, Sources, LocalTemplatePaper, I18nProvider, ReactShim };
     `
 
     await esbuild({
@@ -462,7 +463,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     setGlobal('sessionStorage', { getItem: () => null, setItem() {}, removeItem() {} })
     setGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} })
 
-    const { apply, Evidence, LibrarySheet, Jobs, GoalEditorPanel, JobCard, JobDetailSheet, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, LocalTemplatePaper, I18nProvider, ReactShim } = await import(tempOut)
+    const { apply, Evidence, LibrarySheet, Jobs, GoalEditorPanel, JobCard, JobDetailSheet, JobNotesSection, JobsSpotlightDeck, AnnotatedJd, MarketInsights, Sources, LocalTemplatePaper, I18nProvider, ReactShim } = await import(tempOut)
 
     const renderTree = (el, keyPath = '0') => {
       if (!el || typeof el !== 'object') return el
@@ -1308,6 +1309,41 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     lockedCtas[0].props.onClick()
     assert.equal(routedSourcesTarget, 'model', 'Locked Chat CTA routes to onSources("model")')
     assert.equal(startedPayload, null, 'Locked Chat CTA never calls onStartSession')
+
+    // Sources opened with focusSection="model" exposes an explicit Switch for sendToModel inside AutoAnalysisModelCard
+    ReactShim.__reset()
+    const sourceActions = []
+    const sourcesTree = renderTree({
+      type: I18nProvider,
+      props: {
+        children: {
+          type: Sources,
+          props: {
+            state: {
+              profileKey: 'smoke-profile',
+              mode: 'off',
+              config: { mode: 'off', sendToModel: false, autoJobIntel: false, boards: [], sources: [] },
+              recordings: { sources: [] },
+            },
+            act: async (action, payload) => { sourceActions.push({ action, payload }); return { ok: true } },
+            busy: '',
+            focusSection: 'model',
+            onClose: () => {},
+          },
+        },
+      },
+    })
+    const modelCard = findAll(sourcesTree, n => n.props?.['data-surface'] === 'analysis-model-setting')[0]
+    assert.ok(modelCard, 'AutoAnalysisModelCard must render')
+    assert.match(String(modelCard.props?.className || ''), /is-spotlight/)
+    const shareSwitch = findAll(modelCard, n => n.type === 'Switch')[0]
+    assert.ok(shareSwitch, 'AutoAnalysisModelCard must include explicit Switch for model data sharing')
+    assert.equal(shareSwitch.props.checked, false)
+    await shareSwitch.props.onChange(true)
+    assert.deepEqual(sourceActions[0], {
+      action: 'configure',
+      payload: { config: { sendToModel: true, watchSessions: false, autoJobIntel: false } },
+    })
 
     ReactShim.__reset()
     const insTree = renderTree({ type: I18nProvider, props: { children: { type: MarketInsights, props: buildMatureProps(true) } } })

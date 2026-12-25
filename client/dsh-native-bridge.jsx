@@ -474,71 +474,172 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
       return true
     }
 
-    const snap = input.state?.getSnapshot?.()
-    const existingDraftStr = String(snap?.draft || '')
-
-    let freshRefs = []
-    if (references.length > 0) {
-      if (typeof input.canInsertReferences === 'function' && !input.canInsertReferences()) return false
-      const existingRefs = new Set()
+    const readRefSet = snap => {
+      const refs = new Set()
       if (typeof input.getReferences === 'function') {
         for (const r of (input.getReferences() || [])) {
-          if (r?.ref) existingRefs.add(r.ref)
+          if (r?.ref) refs.add(r.ref)
         }
       }
       if (Array.isArray(snap?.occurrences)) {
         for (const occ of snap.occurrences) {
-          if (occ?.ref) existingRefs.add(occ.ref)
-          if (occ?.clipboardText) existingRefs.add(occ.clipboardText)
+          if (occ?.ref) refs.add(occ.ref)
+          if (occ?.clipboardText) refs.add(occ.clipboardText)
         }
       }
-      const seenIncoming = new Set()
-      freshRefs = references.filter(r => {
-        if (!r?.ref || seenIncoming.has(r.ref)) return false
-        seenIncoming.add(r.ref)
-        if (existingRefs.has(r.ref) || existingDraftStr.includes(r.ref)) return false
-        return true
-      })
+      return refs
     }
+    const initSnap = typeof input.state?.getSnapshot === 'function' ? input.state.getSnapshot() : undefined
+    const hasReadableDraft = Boolean(initSnap && typeof initSnap.draft === 'string')
+    const existingDraftStr = hasReadableDraft ? initSnap.draft : ''
+    const existingRefs = readRefSet(initSnap)
 
-    let ok = references.length > 0 && freshRefs.length === 0
+    const stripSeededText = (text, refsSet) => {
+      let s = String(text || '')
+      if (!refsSet || refsSet.size === 0) return s
+      for (const ref of refsSet) {
+        if (ref) s = s.replaceAll(ref, '')
+      }
+      return s.replace(/\s+/gu, ' ').trim()
+    }
+    const ownedSeed = lastSeededPromptBySession.get(sessionId)
+    const ownSeedMatchesRefs = Boolean(
+      ownedSeed
+      && [...existingRefs].every(ref => existingDraftStr.includes(ref) || ownedSeed.refs.has(ref)),
+    )
+    const isReplacingOwned = Boolean(
+      replaceSeeded
+      && hasReadableDraft
+      && existingDraftStr
+      && ownedSeed
+      && stripSeededText(existingDraftStr, ownedSeed.refs) === stripSeededText(ownedSeed.text, ownedSeed.refs)
+      && ownSeedMatchesRefs,
+    )
+
+    const hasExistingRef = r => existingRefs.has(r.ref) || existingDraftStr.includes(r.ref)
+    const uniqueIncoming = []
+    if (references.length > 0) {
+      if (typeof input.canInsertReferences === 'function' && !input.canInsertReferences()) return false
+      const seenIncoming = new Set()
+      for (const r of references) {
+        if (!r?.ref || seenIncoming.has(r.ref)) continue
+        seenIncoming.add(r.ref)
+        uniqueIncoming.push(r)
+      }
+    }
+    let freshRefs = isReplacingOwned
+      ? uniqueIncoming
+      : uniqueIncoming.filter(r => !hasExistingRef(r))
+
     const hasAddRefs = typeof input.addReferences === 'function'
+    const refsAlreadyPresent = references.length > 0 && freshRefs.length === 0
     const bodyPrompt = String(prompt || '').trim()
-    if (bodyPrompt) {
-      const effectivePrompt = (!hasAddRefs && freshRefs.length > 0)
-        ? [freshRefs.map(r => r.ref).join(' '), bodyPrompt].filter(Boolean).join('\n')
-        : bodyPrompt
-      const existingDraft = existingDraftStr.trim()
-      const normExisting = normDraft(existingDraft)
-      const normIncoming = normDraft(effectivePrompt)
-      const isDuplicate = Boolean(normIncoming && normExisting === normIncoming)
-      const isReplacingOwned = Boolean(replaceSeeded && normExisting && lastSeededPromptBySession.get(sessionId) === normExisting)
+    const cleanQuote = String(quote?.text || '').trim()
+    const quoteAlreadyPresent = Boolean(cleanQuote && hasReadableDraft && existingDraftStr.includes(cleanQuote))
+    const canRichQuote = typeof input.insertQuote === 'function'
+      || (typeof input.captureInsertion === 'function' && typeof input.insertText === 'function')
+    const inlineQuote = (cleanQuote && !quoteAlreadyPresent && !canRichQuote) ? `「${cleanQuote}」` : ''
+    const inlineRefs = (!hasAddRefs && freshRefs.length > 0) ? freshRefs.map(r => r.ref).join(' ') : ''
+    const inlineParts = [inlineRefs, inlineQuote, bodyPrompt].filter(Boolean)
+    const incomingText = (inlineRefs && !inlineQuote && !bodyPrompt)
+      ? `${inlineRefs} `
+      : inlineParts.join('\n')
+
+    let textOk = false
+    let wroteText = false
+    let wroteViaSetDraft = false
+    let writtenDraftFallback = ''
+    const normExisting = normDraft(existingDraftStr)
+    const isBoxEmpty = Boolean(hasReadableDraft && !normExisting && existingRefs.size === 0)
+    const ownSeedAfterWrite = Boolean(bodyPrompt && !inlineQuote && !cleanQuote && (isReplacingOwned || isBoxEmpty))
+    if (incomingText) {
+      const normIncoming = normDraft(incomingText)
+      const incomingRefSet = new Set(uniqueIncoming.map(r => r.ref))
+      const allRefsMatch = uniqueIncoming.every(hasExistingRef)
+        && (!isReplacingOwned || ![...(ownedSeed?.refs || [])].some(r => !incomingRefSet.has(r)))
+      const isDuplicate = Boolean(
+        hasReadableDraft
+        && normIncoming
+        && normExisting === normIncoming
+        && (!isReplacingOwned || allRefsMatch),
+      )
       if (isDuplicate) {
-        ok = true
+        textOk = true
+        if (isReplacingOwned && hasAddRefs) freshRefs = []
       } else if (typeof uiConv.input.requestDraftInitialization === 'function') {
         try {
           const res = uiConv.input.requestDraftInitialization(binding, {
-            prompt: effectivePrompt,
-            whenDraftExists: (isReplacingOwned || !normExisting) ? 'replace' : 'append',
+            prompt: incomingText,
+            whenDraftExists: (isReplacingOwned || isBoxEmpty) ? 'replace' : 'append',
           })
           if (res !== 'blocked') {
-            ok = true
-            lastSeededPromptBySession.set(sessionId, normIncoming)
-          } else if (freshRefs.length === 0 && !quote) return false
+            textOk = true
+            wroteText = true
+          } else {
+            return false
+          }
         } catch {
-          if (freshRefs.length === 0 && !quote) return false
+          return false
         }
-      } else if (typeof input.setDraft === 'function' && (isReplacingOwned || !normExisting)) {
+      } else if (typeof input.setDraft === 'function' && hasReadableDraft) {
+        // Avoid flattening structured chips or quotes if they live outside snap.draft.
+        const hasOpaqueRefs = [...existingRefs].some(ref => !existingDraftStr.includes(ref))
+          || (Array.isArray(initSnap?.quotes) && initSnap.quotes.length > 0)
+        if (hasOpaqueRefs) return false
         try {
-          input.setDraft(effectivePrompt)
-          ok = true
-          lastSeededPromptBySession.set(sessionId, normIncoming)
+          const nextDraft = (isReplacingOwned || isBoxEmpty)
+            ? incomingText
+            : `${existingDraftStr}${existingDraftStr.endsWith('\n') ? '' : '\n'}${incomingText}`
+          input.setDraft(nextDraft)
+          textOk = true
+          wroteText = true
+          wroteViaSetDraft = true
+          writtenDraftFallback = nextDraft
+        } catch {
+          return false
+        }
+      } else {
+        return false
+      }
+    }
+
+    let wroteQuote = false
+    let quoteAdded = quoteAlreadyPresent || Boolean(inlineQuote && textOk)
+    const tryRichQuote = () => {
+      if (!cleanQuote || quoteAdded) return
+      if (typeof input.insertQuote === 'function') {
+        try {
+          const summaryObj = typeof quote.summary === 'object' && quote.summary
+            ? quote.summary
+            : quote.summary
+              ? { label: quote.label || 'JD', title: quote.summary, body: quote.body || quote.text }
+              : undefined
+          if (input.insertQuote(quote.text, summaryObj)) {
+            quoteAdded = true
+            wroteQuote = true
+            return
+          }
+        } catch {}
+      }
+      if (typeof input.captureInsertion === 'function' && typeof input.insertText === 'function') {
+        try {
+          const span = input.captureInsertion()
+          if (input.insertText(`${quote.text} `, span)) {
+            quoteAdded = true
+            wroteQuote = true
+          }
         } catch {}
       }
     }
 
+    // Without requestDraftInitialization, abort cleanly before mutating addReferences if rich quote fails.
+    if (cleanQuote && !quoteAdded && canRichQuote && !wroteText && hasAddRefs && typeof uiConv.input.requestDraftInitialization !== 'function') {
+      tryRichQuote()
+      if (!quoteAdded) return false
+    }
+
     // Add structured chips and quotes AFTER requestDraftInitialization so 'replace' never wipes them out.
-    let refsAdded = ok && references.length > 0 && freshRefs.length === 0
+    let refsAdded = false
     if (freshRefs.length > 0 && hasAddRefs) {
       try {
         refsAdded = Boolean(input.addReferences(freshRefs.map(ref => ({
@@ -550,36 +651,108 @@ export function installDshNativeBridge(ctx, { renderFullWorkbench, onOpenMainJob
         }))))
       } catch {}
     }
-    if (refsAdded) ok = true
 
-    const cleanQuote = String(quote?.text || '').trim()
-    let quoteAdded = Boolean(cleanQuote && existingDraftStr.includes(cleanQuote))
-    if (quote && !quoteAdded && typeof input.insertQuote === 'function') {
-      try {
-        const summaryObj = typeof quote.summary === 'object' && quote.summary
-          ? quote.summary
-          : quote.summary
-            ? { label: quote.label || 'JD', title: quote.summary, body: quote.body || quote.text }
-            : undefined
-        if (input.insertQuote(quote.text, summaryObj)) quoteAdded = true
-      } catch {}
-    }
-    if (quote && !quoteAdded && typeof input.captureInsertion === 'function' && typeof input.insertText === 'function') {
-      try {
-        const span = input.captureInsertion()
-        if (input.insertText(`${quote.text} `, span)) quoteAdded = true
-      } catch {}
-    }
-    if (quoteAdded) ok = true
-    if (!ok && freshRefs.length > 0 && typeof input.setDraft === 'function') {
-      try {
-        input.setDraft(`${freshRefs.map(r => r.ref).join(' ')} `)
-        ok = true
-      } catch {}
+    tryRichQuote()
+
+    let inlineDegradedRefs = false
+    let inlineDegradedQuote = false
+    const degradedRefsText = freshRefs.map(r => r.ref).join(' ')
+    const degradedQuoteText = cleanQuote ? `「${cleanQuote}」` : ''
+    const didMutate = wroteText || refsAdded || wroteQuote
+    if (didMutate) {
+      const needRefsFallback = freshRefs.length > 0 && hasAddRefs && !refsAdded
+      const needQuoteFallback = Boolean(cleanQuote && !quoteAdded)
+      const pendingParts = [
+        needRefsFallback ? degradedRefsText : '',
+        needQuoteFallback ? degradedQuoteText : '',
+      ].filter(Boolean)
+      if (pendingParts.length > 0) {
+        const addedRefsThisCall = refsAdded ? freshRefs.map(r => r.ref) : []
+        const writeAppendFallback = extraText => {
+          if (!extraText) return false
+          if (typeof uiConv.input.requestDraftInitialization === 'function') {
+            try {
+              return uiConv.input.requestDraftInitialization(binding, {
+                prompt: extraText,
+                whenDraftExists: 'append',
+              }) !== 'blocked'
+            } catch {
+              return false
+            }
+          }
+          if (typeof input.setDraft === 'function' && hasReadableDraft) {
+            try {
+              const curSnap = input.state?.getSnapshot?.()
+              const cur = typeof curSnap?.draft === 'string' ? curSnap.draft : ''
+              const curHasWritten = Boolean(
+                cur
+                && writtenDraftFallback
+                && (cur !== existingDraftStr || existingDraftStr === writtenDraftFallback)
+                && cur.startsWith(writtenDraftFallback)
+                && addedRefsThisCall.every(ref => cur.includes(ref)),
+              )
+              const baseDraft = wroteViaSetDraft ? (curHasWritten ? cur : writtenDraftFallback) : cur
+              if (baseDraft.includes(extraText)) return true
+              const curRefs = readRefSet(curSnap)
+              if (
+                wroteQuote
+                || (Array.isArray(curSnap?.quotes) && curSnap.quotes.length > 0)
+                || [...curRefs, ...addedRefsThisCall].some(ref => !baseDraft.includes(ref))
+              ) {
+                return false
+              }
+              const nextDraft = baseDraft ? `${baseDraft}${baseDraft.endsWith('\n') ? '' : '\n'}${extraText}` : extraText
+              input.setDraft(nextDraft)
+              wroteViaSetDraft = true
+              writtenDraftFallback = nextDraft
+              return true
+            } catch {
+              return false
+            }
+          }
+          return false
+        }
+        if (writeAppendFallback(pendingParts.join('\n'))) {
+          if (needRefsFallback) {
+            refsAdded = true
+            inlineDegradedRefs = true
+          }
+          if (needQuoteFallback) {
+            quoteAdded = true
+            inlineDegradedQuote = true
+          }
+        }
+      }
     }
 
-    if (ok && bodyPrompt && Array.isArray(sourceIds) && sourceIds.length > 0) {
-      trackSeededDraft(sessionId, bodyPrompt, sourceIds)
+    const trackedSegments = []
+    if (textOk && bodyPrompt) trackedSegments.push(bodyPrompt)
+    if (inlineDegradedRefs && degradedRefsText) trackedSegments.push(degradedRefsText)
+    if (inlineDegradedQuote && degradedQuoteText) trackedSegments.push(degradedQuoteText)
+    if (trackedSegments.length > 0 && Array.isArray(sourceIds) && sourceIds.length > 0) {
+      trackSeededDraft(sessionId, trackedSegments.join('\n'), sourceIds)
+    }
+    const ok = didMutate || (
+      (!incomingText || textOk)
+      && (freshRefs.length === 0 || !hasAddRefs || refsAdded)
+      && (!cleanQuote || quoteAdded)
+      && (textOk || refsAdded || quoteAdded || (refsAlreadyPresent && !incomingText && !cleanQuote))
+    )
+    if (ok && ownSeedAfterWrite) {
+      // Accept postDraft only when it reflects fallbackSeedText (protects against deferred snapshot updates & degraded inline refs).
+      const fallbackSeedText = (wroteViaSetDraft && writtenDraftFallback)
+        ? writtenDraftFallback
+        : (inlineDegradedRefs && degradedRefsText ? `${incomingText}\n${degradedRefsText}` : incomingText)
+      const postDraft = typeof input.state?.getSnapshot === 'function' ? input.state.getSnapshot()?.draft : undefined
+      const postDraftApplied = typeof postDraft === 'string'
+        && (!existingDraftStr || postDraft !== existingDraftStr || existingDraftStr === fallbackSeedText)
+        && (!fallbackSeedText || normDraft(postDraft).startsWith(normDraft(fallbackSeedText)))
+      lastSeededPromptBySession.set(sessionId, {
+        text: postDraftApplied ? postDraft : fallbackSeedText,
+        refs: new Set((hasAddRefs && !inlineDegradedRefs) ? uniqueIncoming.map(r => r.ref) : []),
+      })
+    } else if (didMutate) {
+      lastSeededPromptBySession.delete(sessionId)
     }
     return ok ? finishSuccess() : false
   }

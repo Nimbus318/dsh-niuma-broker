@@ -1082,8 +1082,8 @@ export async function apply(ctx) {
         sources: corePublic.sources.filter(source => !source.revokedAt && !source.id.startsWith(RECORDING_PREFIX)) },
       notifications: coreNotifications,
       intakes: (control.intakes ?? []).filter(item => item.status === 'pending')
-        .slice(-8).reverse().map(({ id, kind, summary, question, data, opportunityId }) => ({
-          id, kind, summary, question, data, opportunityId,
+        .slice(-8).reverse().map(({ id, kind, status, summary, question, data, opportunityId }) => ({
+          id, kind, status, summary, question, data, opportunityId,
           opportunityTitle: control.opportunities.find(job => job.id === (opportunityId ?? data?.opportunityId))?.title,
         })),
       opportunities: visibleOpportunities,

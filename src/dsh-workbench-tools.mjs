@@ -532,9 +532,6 @@ export function registerWorkbenchDshTools({
         locale,
       })
       const snap = inspector.buildJobsSnapshot(locale, res.jobIds)
-      if (typeof inspector.recordComparisonAsked === 'function' && res.askableByJobId) {
-        await inspector.recordComparisonAsked(res.askableByJobId)
-      }
       assertGateUnchanged(gateEpoch)
       return JSON.stringify({
         version: res.version,
@@ -562,7 +559,7 @@ export function registerWorkbenchDshTools({
           missingFlags: item.missingFlags,
           topQuotes: item.quotes.slice(0, 3).map(q => q.text),
         })),
-        instruction: '右侧对照工作台已同步刷新，请先在左侧对话仅用 <=200 字给出结论与取舍。若某岗位 askable 非空且该缺失项会改变结论，可在回复末尾顺带自然问 1 句（用户回答或说还没谈/不知道后，调用 career_broker_note_job_fact 记下）；切勿列清单或问卷式追问。',
+        instruction: '右侧对照工作台已同步刷新，请先在左侧对话仅用 <=200 字给出结论与取舍。若某岗位 askable 非空且该缺失项会改变结论，可在回复末尾顺带自然问 1 句（用户回答或说还没谈/不知道后，调用 career_broker_note_job_fact 记下）；同一对话已问过的问题勿重复，也切勿列清单或问卷式追问。',
       })
     },
   }
