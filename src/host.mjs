@@ -2741,12 +2741,12 @@ export async function apply(ctx) {
       tick().catch(error => ctx.logger?.warn?.('牛马经纪人后台检查未完成: %s', error.message))
       synchronize().catch(() => ctx.logger?.warn?.('牛马经纪人未能记录个人日程同步结果。'))
     }
-    const timerSvc = optionalService('timer')
+    // DSH 0.4 renamed the timer service to std:timer. Resolve optional services through
+    // ctx.get only: reading an uninjected service directly from ctx throws.
+    const timerSvc = optionalService('timer') ?? optionalService('std:timer')
     let stopLoop = null
     if (typeof timerSvc?.interval === 'function') {
       stopLoop = timerSvc.interval(runBackgroundLoop, 5000)
-    } else if (typeof ctx.interval === 'function') {
-      stopLoop = ctx.interval(runBackgroundLoop, 5000)
     } else {
       const timer = setInterval(runBackgroundLoop, 5000)
       timer.unref()

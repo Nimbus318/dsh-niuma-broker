@@ -344,7 +344,7 @@ test('CI workflow tests both DSH versions on Linux for PRs and all three OSes fo
   assert.deepEqual(JSON.parse(matrixOsMatch[1]), ['ubuntu-24.04'])
   assert.deepEqual(JSON.parse(matrixOsMatch[2]), ['windows-2025', 'macos-15', 'ubuntu-24.04'])
   assert.match(smokeBlock, /npm install .*@deepseek-ai\/dsh@0\.2\.2-rc\.5\b/)
-  assert.match(smokeBlock, /npm install .*@deepseek-ai\/dsh@0\.4\.0-alpha\.1\b/)
+  assert.match(smokeBlock, /npm install .*@deepseek-ai\/dsh@0\.4\.0-rc\.1\b/)
   assert.equal((smokeBlock.match(/node scripts\/ci\/smoke-dsh\.mjs\b/g) || []).length, 2)
   assert.match(releaseWorkflow, /uses:\s*\.\/\.github\/workflows\/ci\.yml\b/)
 })

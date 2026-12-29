@@ -96,10 +96,10 @@ jobs:
           archive="$(node scripts/ci/release-archive.mjs "$RUNNER_TEMP/niuma-candidate")"
           node scripts/ci/smoke-dsh.mjs "$archive" "$runtime"
 
-      - name: Smoke latest supported DSH host (0.4.0-alpha.1)
+      - name: Smoke latest supported DSH host (0.4.0-rc.1)
         shell: bash
         run: |
           runtime="$RUNNER_TEMP/niuma-dsh-runtime-ceiling"
-          npm install --prefix "$runtime" --no-audit --no-fund --save-exact @deepseek-ai/dsh@0.4.0-alpha.1
+          npm install --prefix "$runtime" --no-audit --no-fund --save-exact @deepseek-ai/dsh@0.4.0-rc.1
           archive="$(node scripts/ci/release-archive.mjs "$RUNNER_TEMP/niuma-candidate")"
           node scripts/ci/smoke-dsh.mjs "$archive" "$runtime"
