@@ -596,3 +596,71 @@ test('static guard: zero raw localStorage or sessionStorage references remain in
   }
   assert.deepEqual(violations, [], `Found raw browser storage access in: ${violations.join(', ')}`)
 })
+
+test('retired subscriptions remain reversible but never enter the board scan or hide saved history', async t => {
+  const { ProfileStore, mutateProfileDiskState } = await import('../src/profile-store.mjs')
+  const { canFetchOpportunityDetail } = await import('../src/opportunities.mjs')
+  const dir = await mkdtemp(join(tmpdir(), 'niuma-retired-board-'))
+  const harness = createFetchHarness()
+  let dispose
+  t.after(async () => {
+    await dispose?.()
+    await rm(dir, { recursive: true, force: true })
+  })
+  await apply({
+    profileContext: { dir }, connection: harness.connection,
+    llm: { listProviders: () => [], async *stream() {} },
+    get: () => undefined, on() {}, emit() {}, provide() {}, effect(fn) { dispose = fn() },
+  })
+  const storeDir = join(dir, 'career-broker')
+  const retired = { provider: 'microsoft', slug: 'microsoft', company: 'Microsoft' }
+  const enabled = ['google', 'amazon'].map(provider => ({ provider, slug: provider }))
+  const historical = {
+    id: 'microsoft:microsoft:1970393556986960', sourceId: 'microsoft:microsoft',
+    provider: 'microsoft', externalId: '1970393556986960', company: 'Microsoft',
+    title: 'Saved historical posting', location: 'Shanghai, China', jd: 'Original job description',
+    url: 'https://apply.careers.microsoft.com/careers/job/1970393556986960',
+  }
+  await mutateProfileDiskState(storeDir, view => {
+    view.config.boards = [retired, ...enabled]
+    view.opportunities = [historical, { ...historical, id: historical.id + '-unsafe', url: 'https://user:password@example.com/job' }]
+    view.watch.results = [{ sourceId: retired.provider + ':' + retired.slug, status: 'error' }]
+  })
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async endpoint => {
+    const { hostname } = new URL(endpoint)
+    calls.push(hostname)
+    if (hostname === 'www.amazon.jobs') return Response.json({ hits: 1, jobs: [{ id_icims: '1', title: 'Amazon job' }] })
+    assert.equal(hostname, 'www.google.com')
+    const row = ['1', 'Google job', null, [], [], null, null, 'Google', 'en-US', [['Shanghai, China']]]
+    const payload = JSON.stringify([[row], null, 1, 0])
+    return new Response(`<script>AF_initDataCallback({key: 'ds:1', hash: '2', data:${payload}, sideChannel: {}});</script><a href="jobs/results/1-google-job">View</a>`, {
+      headers: { 'content-type': 'text/html' },
+    })
+  })
+  const before = await harness.call('GET', '/api/career-agent/state')
+  assert.deepEqual(before.data.config.boards.map(b => b.provider), ['google', 'amazon'])
+  assert.deepEqual(before.data.watch.results, [])
+  assert.equal(before.data.opportunities.find(j => j.id === historical.id)?.jd, historical.jd)
+  assert.equal(canFetchOpportunityDetail(historical), false)
+
+  const handoff = id => harness.call('POST', '/api/career-agent/action', { action: 'handoff', id, resumeId: 'unavailable-resume' })
+  assert.deepEqual((await handoff(historical.id)).data.result, { url: historical.url, status: 'link_only' })
+  assert.equal((await handoff(historical.id + '-unsafe')).data.ok, false)
+
+  const save = await harness.call('POST', '/api/career-agent/action', { action: 'configure', config: { boards: enabled } })
+  assert.equal(save.data.ok, true)
+  const scan = await harness.call('POST', '/api/career-agent/action', { action: 'run', scope: 'boards' })
+  assert.equal(scan.data.ok, true)
+  assert.deepEqual(calls.sort(), ['www.amazon.jobs', 'www.google.com'])
+
+  const store = new ProfileStore({ dir: storeDir })
+  const raw = await store.readRootRaw()
+  assert.ok(raw.config.boards.some(b => b.provider === retired.provider && b.slug === retired.slug))
+  const after = await harness.call('GET', '/api/career-agent/state')
+  assert.deepEqual(after.data.config.boards.map(b => b.provider), ['google', 'amazon'])
+  assert.equal(after.data.opportunities.find(j => j.id === historical.id)?.jd, historical.jd)
+  assert.equal(after.data.opportunities.find(j => j.id === historical.id)?.closedAt, undefined)
+  assert.ok(after.data.opportunities.some(j => j.sourceId === 'google:google'))
+  assert.ok(after.data.opportunities.some(j => j.sourceId === 'amazon:amazon'))
+})

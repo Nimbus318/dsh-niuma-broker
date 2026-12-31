@@ -54,6 +54,8 @@ test('DSH 0.2.2 & 0.2.3 Fetch main path: route modes, owner check, normal POST, 
   const harness = createFetchHarness()
   let disposeEffect
   let chatAborted = false
+  let timerDelay
+  let timerDisposed = false
 
   const ctx = {
     profileContext: { dir },
@@ -81,7 +83,14 @@ test('DSH 0.2.2 & 0.2.3 Fetch main path: route modes, owner check, normal POST, 
       },
     },
     logger: { warn() {} },
-    get: () => undefined,
+    get(key) {
+      if (key !== 'std:timer') return
+      return { interval(_callback, delay) {
+        timerDelay = delay
+        return () => { timerDisposed = true }
+      } }
+    },
+    get interval() { throw new Error('cannot get property "std:timer" without inject') },
     on() {},
     emit() {},
     provide() {},
@@ -91,8 +100,11 @@ test('DSH 0.2.2 & 0.2.3 Fetch main path: route modes, owner check, normal POST, 
   await apply(ctx)
   t.after(async () => {
     await disposeEffect?.()
+    assert.equal(timerDisposed, true)
     await rm(dir, { recursive: true, force: true })
   })
+
+  assert.equal(timerDelay, 5000)
 
   // 1. All 15 routes registered under /api/career-agent/* with GET=buffered, POST=streaming
   assert.equal(harness.routes.size, FETCH_ROUTES.length)

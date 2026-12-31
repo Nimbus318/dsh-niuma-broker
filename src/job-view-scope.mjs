@@ -22,6 +22,16 @@ export function selectGoalLocationJobs(jobs = [], { intent = null, config = {}, 
   };
 }
 
+export function countOpenJobsBySource(jobs = []) {
+  const counts = new Map();
+  for (const job of jobs) {
+    if (job.closedAt || job.feedback?.status === 'dismissed') continue;
+    const sourceId = String(job.sourceId ?? '').toLowerCase();
+    if (sourceId) counts.set(sourceId, (counts.get(sourceId) ?? 0) + 1);
+  }
+  return counts;
+}
+
 /** Keep explicit insight drill-downs and saved history visible after city targeting. */
 export function selectActiveJobOpportunities(jobs = [], { goalMatchedIds = new Set(), aiOrderMap = null } = {}) {
   return jobs.filter(item => {

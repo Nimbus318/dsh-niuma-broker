@@ -20,7 +20,7 @@ import {
   applyRevokeSourceToCareerState,
   CareerStore,
 } from './career.mjs'
-import { ProfileStore } from './profile-store.mjs'
+import { RETIRED_BOARD_SOURCE_ID, ProfileStore } from './profile-store.mjs'
 import { applyIntentPatch, intentTargetCitiesForConfig } from './search-intent.mjs'
 import { organizeResumeVersions } from './resume-versions.mjs'
 import {
@@ -33,7 +33,7 @@ import {
   observedInputs, resolveSessionProjects, SESSION_SOURCE, WORKSPACE_SCOPE_PREFIX,
 } from './watch.mjs'
 import { HIRING_SCOPES, intakeSearchSources, normalizeHiringScope } from './job-view-scope.mjs'
-import { currentSubscription, findNamedCompanyBoards, hiringScopesFromText, mergeSearchBoards } from './company-boards.mjs'
+import { currentBoardCompany, currentSubscription, findNamedCompanyBoards, hiringScopesFromText, mergeSearchBoards } from './company-boards.mjs'
 import { proposeIntake, READONLY_INTAKE_KINDS } from './intake.mjs'
 import { preferencePatch } from './preference-intake.mjs'
 import { listPersonalTargets, readPersonalAppIcon } from './personal-schedule.mjs'
@@ -621,6 +621,7 @@ export async function apply(ctx) {
     isGeneralResume,
     resumeFor,
     picked,
+    normalizeOpportunityUrl,
     decision,
     string,
     list,
@@ -868,6 +869,7 @@ export async function apply(ctx) {
         const jdSalaryHint = job.listedSalary ? '' : extractSalaryHint(job.jd)
         return {
           ...job,
+          company: currentBoardCompany(job.provider, job.company),
           ...(job.listedSalary
             ? { salaryHint: job.listedSalary, salarySource: 'listed' }
             : (jdSalaryHint ? { salaryHint: jdSalaryHint, salarySource: 'jd' } : {})),
@@ -882,7 +884,7 @@ export async function apply(ctx) {
           interviewNotes: notesByOpp.get(job.id) ?? [],
           jobNote: control.jobNotes?.[job.id] ?? null,
         }
-      }).filter(job => isTrackedJob(job) || isOpenListing(job) || job.interviewNotes.length)
+      }).filter(job => isTrackedJob(job) || isOpenListing(job) || job.interviewNotes.length || job.sourceId === RETIRED_BOARD_SOURCE_ID)
 
       const jobs = sortOpportunitiesForView({
         mappedJobs,
@@ -1088,7 +1090,7 @@ export async function apply(ctx) {
           : item
       )),
       evidence: corePublic.evidence.map(item => ({ ...release(item), sourceName: recordingNames.get(item.sourceId), granted: isEvidenceGranted(core, item) })),
-      config: { ...control.config, ...corePublic.preferences, evidenceExclusions: coreExclusions, mode: corePublic.mode,
+      config: { ...control.config, boards: control.config.boards.map(board => ({ ...board, company: currentBoardCompany(board.provider, board.company) })), ...corePublic.preferences, evidenceExclusions: coreExclusions, mode: corePublic.mode,
         sources: corePublic.sources.filter(source => !source.revokedAt && !source.id.startsWith(RECORDING_PREFIX)) },
       notifications: coreNotifications,
       intakes: (control.intakes ?? []).filter(item => item.status === 'pending')
@@ -1097,7 +1099,11 @@ export async function apply(ctx) {
           opportunityTitle: control.opportunities.find(job => job.id === (opportunityId ?? data?.opportunityId))?.title,
         })),
       opportunities: visibleOpportunities,
-      discoveredCompanies: control.discoveredCompanies ?? null,
+      discoveredCompanies: control.discoveredCompanies ? {
+        ...control.discoveredCompanies,
+        items: (control.discoveredCompanies.items ?? []).filter(item =>
+          `${item.provider}:${String(item.slug).toLowerCase()}` !== RETIRED_BOARD_SOURCE_ID),
+      } : null,
       discoveryDirections: control.discoveryDirections ?? null,
       recordings,
       watch: { ...control.watch, running: run !== null, queued: wakeAt !== null,
@@ -2741,12 +2747,12 @@ export async function apply(ctx) {
       tick().catch(error => ctx.logger?.warn?.('牛马经纪人后台检查未完成: %s', error.message))
       synchronize().catch(() => ctx.logger?.warn?.('牛马经纪人未能记录个人日程同步结果。'))
     }
-    const timerSvc = optionalService('timer')
+    // DSH 0.4 renamed the timer service. Reading a mixed-in ctx.interval can
+    // throw when Cordis requires an explicit injection for that accessor.
+    const timerSvc = optionalService('std:timer') ?? optionalService('timer')
     let stopLoop = null
     if (typeof timerSvc?.interval === 'function') {
       stopLoop = timerSvc.interval(runBackgroundLoop, 5000)
-    } else if (typeof ctx.interval === 'function') {
-      stopLoop = ctx.interval(runBackgroundLoop, 5000)
     } else {
       const timer = setInterval(runBackgroundLoop, 5000)
       timer.unref()

@@ -399,3 +399,199 @@ test('Chinese boards do not fall back to empty-keyword full-site dumps when keyw
   assert.deepEqual(browseQueries, ['']);
   assert.equal(browseRes.opportunities.length, 1);
 });
+
+test('reads and deduplicates paginated Amazon jobs with their descriptions', async () => {
+  const { parseBoardInput } = await import('../src/company-boards.mjs');
+  const amazon = parseBoardInput('https://www.amazon.jobs/en/search');
+  const am = {
+    id_icims: '10639953', title: 'Risk Manager', posted_date: 'December 31, 2026',
+    locations: [
+      JSON.stringify({ normalizedCityName: 'Boston', normalizedStateName: 'Massachusetts', normalizedCountryName: 'United States' }),
+      JSON.stringify({ normalizedCityName: 'Toronto', normalizedCountryName: 'Canada' }),
+    ],
+    description: '<p>Build trust</p>', basic_qualifications: '<p>Audit experience</p>',
+  };
+  const offsets = [];
+  const fetchImpl = async (endpoint, options) => {
+    const url = new URL(endpoint);
+    assert.equal(options.method, 'GET');
+    assert.equal(options.redirect, 'error');
+    offsets.push(Number(url.searchParams.get('offset')));
+    assert.equal(url.hostname, 'www.amazon.jobs');
+    assert.equal(url.searchParams.get('base_query'), 'software engineer');
+    return json({ error: null, jobs: [am], hits: 3 });
+  };
+  const result = await collectOpportunities([amazon, amazon], { fetchImpl, keywords: ['software engineer'] });
+  assert.deepEqual(offsets, [0, 1]);
+  assert.deepEqual(result.results.map(row => [row.status, row.count, row.complete]), [['ok', 1, false]]);
+  const [amJob] = result.opportunities;
+  assert.equal(amJob.publishedAt, '2026-12-31');
+  assert.match(amJob.location, /Boston, Massachusetts, United States \/ Toronto, Canada/);
+  assert.match(amJob.jd, /Build trust\s+Audit experience/);
+  assert.equal(amJob.url, 'https://www.amazon.jobs/en/jobs/10639953');
+});
+
+test('normalizes Amazon team labels without dropping the business-category fallback', async () => {
+  const cases = [
+    [{ title: ' <strong>Devices</strong> ', name: 'Ignored name', label: 'Ignored label' }, 'Devices'],
+    [{ title: ' <p> </p> ', name: 'Platform', label: 'Ignored label' }, 'Platform'],
+    [{ title: null, name: null, label: 'team-hardware-and-eero' }, 'team-hardware-and-eero'],
+    ['  Prime Video  ', 'Prime Video'],
+    [{ title: ' ', name: 7 }, 'aws'],
+    [undefined, 'aws'],
+  ];
+  const jobs = cases.map(([team], index) => ({
+    id_icims: String(index + 1), title: 'Engineer', team, business_category: 'aws',
+  }));
+  const result = await collectOpportunities([{ provider: 'amazon', slug: 'amazon' }], {
+    fetchImpl: async () => json({ hits: jobs.length, jobs }),
+  });
+  assert.equal(result.results[0].status, 'ok');
+  assert.deepEqual(result.opportunities.map(job => job.orgUnit), cases.map(([, expected]) => expected));
+});
+
+test('marks capped scans incomplete and rejects invalid search payloads', async () => {
+  const source = { provider: 'amazon', slug: 'amazon' };
+  let calls = 0;
+  const capped = await collectOpportunities([source], { fetchImpl: async () => {
+    calls += 1;
+    return json({ hits: 10000, jobs: [{ id_icims: String(calls), title: 'Engineer' }] });
+  } });
+  assert.equal(calls, 5);
+  assert.equal(capped.results[0].coverage, 'partial-pagination');
+  assert.equal(capped.results[0].complete, false);
+  const invalid = await collectOpportunities([source], { fetchImpl: async () => json({ hits: 0 }) });
+  assert.equal(invalid.results[0].status, 'error');
+});
+
+test('Google reads only visible Google listings with validated links and advances pagination', async () => {
+  const { parseBoardInput } = await import('../src/company-boards.mjs');
+  const row = (id, company) => [
+    id, 'Engineer', null, [null, '<p>Build systems</p>'], [null, '<p>Qualifications</p>'],
+    null, null, company, 'en-US', [['London, UK'], [' '], [' London, UK '], ['Paris, France']], [null, '<p>Overview</p>'],
+  ];
+  const offsets = [];
+  const result = await collectOpportunities([parseBoardInput('google:google')], {
+    keywords: ['cloud engineer'],
+    fetchImpl: async endpoint => {
+      const url = new URL(endpoint);
+      const page = Number(url.searchParams.get('page'));
+      offsets.push(page);
+      assert.equal(url.searchParams.has('q'), false);
+      const rows = page === 1 ? [row('100', 'Google'), row('200', 'Waymo')] : [row('300', 'Google'), row('400', 'Google')];
+      const links = (page === 1 ? ['100', '200'] : ['300']).map(id => `<a href="jobs/results/${id}-engineer">View</a>`).join('')
+        + (page === 1 ? '<a aria-label="Go to next page" class="nav" href="https://www.google.com/about/careers/applications/jobs/results/?page=2">Next</a>' : '');
+      return new Response(`<script>AF_initDataCallback({key: 'ds:1', hash: '2', data:${JSON.stringify([rows, null, 4, (page - 1) * 2])}, sideChannel: {}});</script>${links}`, {
+        headers: { 'content-type': 'text/html' },
+      });
+    },
+  });
+  assert.deepEqual(offsets, [1, 2]);
+  assert.deepEqual(result.opportunities.map(job => job.externalId), ['100', '300']);
+  assert.equal(result.opportunities[0].location, 'London, UK / Paris, France');
+  assert.match(result.opportunities[0].jd, /Overview\s+Build systems\s+Qualifications/);
+  assert.match(result.opportunities[0].url, /\/jobs\/results\/100-engineer$/);
+  assert.equal(result.results[0].complete, false);
+});
+
+test('official Shanghai searches bring known Google roles into the city scope without upstream profile keywords', async () => {
+  const { selectGoalLocationJobs } = await import('../src/job-view-scope.mjs')
+  const sources = [{ provider: 'google', slug: 'google' }]
+  const intent = { includeCities: ['上海市'] }
+  const googleId = '96291488840721094'
+  const otherGoogleId = '75758916645855942'
+  const googleRow = id => [id, 'Google sales role', null, [null, '<p>Responsibilities</p>'], [null, '<p>Qualifications</p>'],
+    null, null, 'Google', 'en-US', [['Beijing, China'], ['Shanghai, China']]]
+  const googlePages = []
+  const result = await collectOpportunities(sources, {
+    careersIntent: intent,
+    keywords: ['private target keywords'],
+    fetchImpl: async (endpoint) => {
+      const url = new URL(endpoint)
+      assert.equal(url.searchParams.get('location'), 'Shanghai, China')
+      assert.equal(url.searchParams.has('query') || url.searchParams.has('q'), false)
+      assert.equal(url.hostname, 'www.google.com')
+      const page = Number(url.searchParams.get('page'))
+      googlePages.push(page)
+      const id = page === 1 ? googleId : otherGoogleId
+      const next = page === 1 ? '<a href="https://www.google.com/about/careers/applications/jobs/results/?location=Shanghai,+China&amp;page=2" aria-label="Go to next page">Next</a>' : ''
+      return new Response(`<script>AF_initDataCallback({key: 'ds:1', hash: '2', data:${JSON.stringify([[googleRow(id)], null, 2, 1])}, sideChannel: {}});</script><a href="jobs/results/${id}-google-sales-role">View</a>${next}`, {
+        headers: { 'content-type': 'text/html' },
+      })
+    },
+  })
+  assert.deepEqual(googlePages, [1, 2])
+  assert.deepEqual(selectGoalLocationJobs(result.opportunities, { intent }).jobs.map(job => job.externalId),
+    [googleId, otherGoogleId])
+  assert.deepEqual(result.results.map(row => [row.status, row.complete, row.coverage]),
+    [['ok', false, 'partial-location-search']])
+})
+
+test('empty Google and Amazon snapshots cannot close unobserved saved postings', async () => {
+  const { mergeBoards } = await import('../src/host-watch.mjs');
+  for (const provider of ['google', 'amazon']) {
+    const sourceId = `${provider}:${provider}`;
+    const saved = { id: `${sourceId}:saved`, sourceId, provider };
+    const board = await collectOpportunities([{ provider, slug: provider }], {
+      now,
+      fetchImpl: async () => provider === 'amazon' ? json({ jobs: [], hits: 0 }) : googlePage(null, 0),
+    });
+    assert.equal(board.results[0].status, 'ok');
+    assert.equal(board.results[0].coverage, 'partial-empty');
+    assert.equal(board.results[0].complete, false);
+    const profile = { config: { searchTerms: [] }, opportunities: [saved] };
+    mergeBoards(profile, board);
+    assert.deepEqual(profile.opportunities, [saved]);
+  }
+});
+
+function googlePage(rows, total, links = '') {
+  return new Response(`<script>AF_initDataCallback({key: 'ds:1', hash: '2', data:${JSON.stringify([rows, null, total])}, sideChannel: {}});</script>${links}`, {
+    headers: { 'content-type': 'text/html' },
+  });
+}
+
+test('later page failures retain rows and expose warnings without closing other postings', async () => {
+  const { mergeBoards } = await import('../src/host-watch.mjs');
+  for (const [provider, status] of [['amazon', 429], ['google', 503]]) {
+    const sourceId = `${provider}:${provider}`;
+    const saved = { id: `${sourceId}:saved`, sourceId, provider };
+    let calls = 0;
+    const board = await collectOpportunities([{ provider, slug: provider }], {
+      now,
+      fetchImpl: async () => {
+        if (++calls > 1) return new Response('', { status });
+        if (provider === 'amazon') return json({ hits: 2, jobs: [{ id_icims: '123', title: 'Engineer' }] });
+        return googlePage([['123', 'Engineer', null, [], [], null, null, 'Google', 'en-US', [['Shanghai, China']]]], 2,
+          '<a href="jobs/results/123-engineer">View</a><a aria-label="Go to next page" href="https://www.google.com/about/careers/applications/jobs/results/?page=2">Next</a>');
+      },
+    });
+    assert.equal(calls, 2);
+    assert.deepEqual(board.opportunities.map(job => job.externalId), ['123']);
+    assert.equal(board.results[0].complete, false);
+    assert.equal(board.results[0].warning, `HTTP ${status}`);
+    const profile = { config: { searchTerms: [] }, opportunities: [saved] };
+    mergeBoards(profile, board);
+    assert.deepEqual(profile.opportunities.find(job => job.id === saved.id), saved);
+  }
+  const malformed = await collectOpportunities([{ provider: 'google', slug: 'google' }], {
+    fetchImpl: async () => googlePage(null, 1),
+  });
+  assert.equal(malformed.results[0].status, 'error');
+});
+
+test('caller cancellation does not publish an Amazon partial page', async () => {
+  const abort = new AbortController();
+  let calls = 0;
+  const board = await collectOpportunities([{ provider: 'amazon', slug: 'amazon' }], {
+    signal: abort.signal,
+    fetchImpl: async (_url, { signal }) => {
+      if (++calls === 1) return json({ hits: 2, jobs: [{ id_icims: '123', title: 'Engineer' }] });
+      abort.abort();
+      signal.throwIfAborted();
+    },
+  });
+  assert.equal(calls, 2);
+  assert.deepEqual(board.opportunities, []);
+  assert.equal(board.results[0].status, 'error');
+});

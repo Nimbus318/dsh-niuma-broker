@@ -2,7 +2,7 @@ import { JOB_CATEGORIES, selectJobCategoryView } from '../src/job-categories.mjs
 import { normalizePublishedAt, publicationDateText, publicationGroupKey, sortByPublicationDay } from '../src/job-publication.mjs'
 import JobsCategoryFilter from './JobsCategoryFilter.jsx'
 import React from 'react'
-import { DEFAULT_TRIAGE_BATCH_LIMIT, matchesJobFilter, reconcileJobSources, resolveDefaultHiringScope, selectActiveJobOpportunities, selectFilteredTriageJobs, selectGoalLocationJobs, TRIAGE_PROGRESS_CELLS } from '../src/job-view-scope.mjs'
+import { countOpenJobsBySource, DEFAULT_TRIAGE_BATCH_LIMIT, matchesJobFilter, reconcileJobSources, resolveDefaultHiringScope, selectActiveJobOpportunities, selectFilteredTriageJobs, selectGoalLocationJobs, TRIAGE_PROGRESS_CELLS } from '../src/job-view-scope.mjs'
 import { SAVED_STAGE_SET, exposureBucketOf, isSpotlightEligibleJob, localDayKey, recordBatchSkipExposure, selectSpotlightBatch } from '../src/jobs-deck.mjs'
 import { stripCityTokensFromRoleGoal } from '../src/search-intent.mjs'
 import { buildBoardsTogglePatch, formatBoardScanToast } from '../src/automation-toggles.mjs'
@@ -204,7 +204,7 @@ function shortClock(iso, zone, locale = 'zh') {
   }
 }
 
-function WatchTransparencyBar({ state, busy, act, compact = false, activeCompanyKey = '', activeCompanyLabel = '', activeKeyword = '', onToggleCompany, onToggleKeyword, onManageBoards, onEditGoal, onSources }) {
+function WatchTransparencyBar({ state, busy, act, compact = false, activeCompanyKey = '', activeCompanyLabel = '', activeKeyword = '', matchedCountBySource, onToggleCompany, onToggleKeyword, onManageBoards, onEditGoal, onSources }) {
   const { t, locale } = useI18n()
   const [expanded, setExpanded] = React.useState(false)
   const [filtersOpen, setFiltersOpen] = React.useState(false)
@@ -378,6 +378,7 @@ function WatchTransparencyBar({ state, busy, act, compact = false, activeCompany
             const r = resultMap.get(id)
             const liveCount = liveCountBySource.get(id) ?? 0
             const isErr = r?.status === 'error'
+            const matchedCount = matchedCountBySource.get(id) ?? 0
             const preset = boardForSourceId(id)
             const company = (locale === 'en' && b.company === preset?.company && preset?.companyEn) || b.company || b.slug
             const channelBadge = contextualBoardChannelLabel(preset, t, { userScope, boards })
@@ -386,14 +387,14 @@ function WatchTransparencyBar({ state, busy, act, compact = false, activeCompany
             return <button key={id} type="button"
               className={`ca-watch-source is-clickable${isErr ? ' is-error' : ''}${selected ? ' is-selected' : ''}`}
               aria-pressed={selected}
-              title={r?.error || t('jobs.filterCompanyTitle', { company: filterLabel })}
+              title={[r?.error || r?.warning, ['google:google', 'amazon:amazon'].includes(id) && r?.coverage?.startsWith('partial-') && t('boards.partialCoverage'), t('jobs.filterCompanyTitle', { company: filterLabel })].filter(Boolean).join(' · ')}
               onClick={() => onToggleCompany?.(id, filterLabel)}>
               {isErr
                 ? <i className="ca-watch-source-err" aria-hidden="true" />
                 : <CompanyAvatar company={company} domain={b.domain} slug={b.slug} size={14} />}
               <span>{company}</span>
               {channelBadge && <em className="ca-watch-channel-tag">{channelBadge}</em>}
-              {!isErr && (r?.status === 'ok' || liveCount > 0) && <small>{liveCount}</small>}
+              {!isErr && (r?.status === 'ok' || liveCount > 0) && <small>{matchedCount === liveCount ? liveCount : t('boards.currentAndSourceCount', { matched: matchedCount, count: liveCount })}</small>}
               {isErr && <small>{t('jobs.boardErrShort')}</small>}
             </button>
           })}
@@ -829,7 +830,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
       : excludePinnedInAll
         ? activeOpportunities.filter(item => item.feedback?.status !== 'pinned')
         : activeOpportunities
-  const scopedPool = React.useMemo(() => {
+  const commonPool = React.useMemo(() => {
     const base = scopeBase
     const kwNeedle = keywordFilter.trim().toLowerCase()
     const kwAscii = /^[a-z0-9.+#/-]+$/i.test(kwNeedle)
@@ -837,7 +838,6 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
       ? new RegExp(`(?:^|[^a-z0-9])${kwNeedle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[^a-z0-9])`, 'i')
       : null
     return base.filter(item => {
-      if (!matchesJobFilter(item, companyFilter)) return false
       if (aiOrderMap && !aiOrderMap.has(item.id)) return false
       if (kwNeedle) {
         const breakdownText = [...list(item.match?.breakdown), ...list(item.match?.factSignals)].map(r => r?.detail || '').join(' ')
@@ -851,7 +851,8 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
       }
       return true
     })
-  }, [scopeBase, companyFilter, keywordFilter, aiOrderMap, query])
+  }, [scopeBase, keywordFilter, aiOrderMap, query])
+  const scopedPool = React.useMemo(() => commonPool.filter(item => matchesJobFilter(item, companyFilter)), [commonPool, companyFilter])
 
   const bucketCounts = React.useMemo(() => Object.fromEntries(
     PIPELINE_BUCKETS.map(bucket => [
@@ -861,10 +862,10 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
     ]),
   ), [scopedPool, categorySelection, showUnknownCategories])
 
-  const beforeCategoryFilter = React.useMemo(() => {
+  const beforeCompanyFilter = React.useMemo(() => {
     const rows = (viewMode !== 'all' || inDismissedMode || stageFilter === 'all')
-      ? scopedPool.slice()
-      : scopedPool.filter(item => {
+      ? commonPool.slice()
+      : commonPool.filter(item => {
         const bucket = PIPELINE_BUCKETS.find(b => b.id === stageFilter)
         return Boolean(bucket?.stages.has(item.stage ?? item.status ?? 'discovered'))
       })
@@ -872,13 +873,21 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
       rows.sort((a, b) => (aiOrderMap.get(a.id) ?? 9999) - (aiOrderMap.get(b.id) ?? 9999))
     }
     return rows
-  }, [scopedPool, viewMode, inDismissedMode, stageFilter, aiOrderMap])
+  }, [commonPool, viewMode, inDismissedMode, stageFilter, aiOrderMap])
 
+  const beforeCategoryFilter = React.useMemo(() => companyFilter
+    ? beforeCompanyFilter.filter(item => matchesJobFilter(item, companyFilter))
+    : beforeCompanyFilter, [beforeCompanyFilter, companyFilter])
   const categoryView = React.useMemo(
     () => selectJobCategoryView(beforeCategoryFilter, categorySelection, { showUnknown: showUnknownCategories }),
     [beforeCategoryFilter, categorySelection, showUnknownCategories],
   )
   const filtered = viewMode === 'spotlight' ? beforeCategoryFilter : categoryView.triageJobs
+  const matchedCountBySource = React.useMemo(() => countOpenJobsBySource(
+    viewMode === 'spotlight' ? beforeCompanyFilter : companyFilter
+      ? selectJobCategoryView(beforeCompanyFilter, categorySelection, { showUnknown: showUnknownCategories }).triageJobs
+      : categoryView.triageJobs,
+  ), [beforeCompanyFilter, viewMode, companyFilter, categorySelection, showUnknownCategories, categoryView])
   const changeCategories = next => {
     setCategorySelection(next)
     setShowUnknownCategories(false)
@@ -1098,6 +1107,7 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
       activeCompanyKey={companyFilter?.key || ''}
       activeCompanyLabel={companyFilter?.label || ''}
       activeKeyword={keywordFilter}
+      matchedCountBySource={matchedCountBySource}
       onToggleCompany={toggleCompanyFilter}
       onToggleKeyword={toggleKeywordFilter}
       onManageBoards={openBoards}
@@ -1598,6 +1608,10 @@ export default function Jobs({ state, act, busy, focusedJob, inSidebar = false, 
                 excludePinnedInAll ? t('jobs.hidePinnedActive', { count: pinnedOpportunities.length }) : '',
                 stageReasonLabel,
                 companyFilter?.label || '',
+                companyFilter && goalLocation.hasLocationFilter
+                  && opportunities.some(item => matchesJobFilter(item, companyFilter) && !item.closedAt && item.feedback?.status !== 'dismissed')
+                  && !goalMatchedOpportunities.some(item => matchesJobFilter(item, companyFilter) && !item.closedAt && item.feedback?.status !== 'dismissed')
+                  ? t('jobs.emptyLocationGoal') : '',
                 keywordFilter ? t('jobs.keywordFilterChip', { keyword: keywordFilter }) : '',
                 aiFilter?.label || '',
                 query.trim() ? `“${query.trim()}”` : '',

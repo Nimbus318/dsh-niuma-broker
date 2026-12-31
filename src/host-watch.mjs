@@ -1,3 +1,4 @@
+import { normalizeSearchIntent } from './search-intent.mjs'
 import { normalizePublishedAt } from './job-publication.mjs'
 import { createHash } from 'node:crypto'
 import { boardSourceId, canProbeDomesticClosure, collectOpportunities, invalidateOpportunityEvaluations, MAX_SOURCES, mergeListedSalary, probeDomesticOpportunityStatuses, validateBoardSource } from './opportunities.mjs'
@@ -18,12 +19,14 @@ import { pruneJobNotes, hasUserJobNote } from './job-notes.mjs'
 const MINUTE = 60_000
 export const RUN_SCOPES = new Set(['all', 'boards', 'sessions'])
 
-function boardPatrolConfigKey(cfg) {
+function boardPatrolConfigKey(cfg, intent) {
+  const { includeCities, remotePolicy } = normalizeSearchIntent(intent, cfg);
   return JSON.stringify({
     goal: String(cfg?.goal || '').trim(),
     searchTerms: Array.isArray(cfg?.searchTerms) ? cfg.searchTerms : [],
     hiringScope: String(cfg?.hiringScope || ''),
     discoverFromWeb: Boolean(cfg?.discoverFromWeb),
+    includeCities, remotePolicy,
     boards: (cfg?.boards ?? []).map(boardSourceId).sort(),
   })
 }
@@ -312,7 +315,7 @@ export function createHostWatch(deps) {
   }
 
   async function scanBoards(config, signal, core = null) {
-    const patrolConfigKey = boardPatrolConfigKey(config)
+    const patrolConfigKey = boardPatrolConfigKey(config, getControl().intent)
     const sources = config.boards
     let discovered = [], notices = []
     const primaryResume = core ? resumeFor(core.resumes, undefined, core.defaultMasterTrackId) : null
@@ -380,7 +383,8 @@ export function createHostWatch(deps) {
         .filter(job => job?.id && !job.jdPreview && typeof job.jd === 'string' && job.jd.trim().length > 0)
         .map(job => job.id),
     )
-    const result = await collectOpportunities([...sources, ...discovered], { keywords: queryKeywords, existingJdIds, signal })
+    const result = await collectOpportunities([...sources, ...discovered], { keywords: queryKeywords, existingJdIds, signal,
+      careersIntent: normalizeSearchIntent(control.intent, config) })
     const priorityIds = new Set(
       (latestControl.opportunities ?? [])
         .filter(job => {
@@ -573,7 +577,7 @@ export function createHostWatch(deps) {
         await commit(next => {
           if (runSessionScan && session.status === 'fulfilled') Object.assign(next.cursors, session.value.cursors)
           if (runBoardScan && board.status === 'fulfilled') {
-            boardConfigFresh = !board.value.patrolConfigKey || board.value.patrolConfigKey === boardPatrolConfigKey(next.config)
+            boardConfigFresh = !board.value.patrolConfigKey || board.value.patrolConfigKey === boardPatrolConfigKey(next.config, next.intent)
             if (boardConfigFresh) {
               next.watch.queryRotation = ((Number(next.watch.queryRotation) || 0) + 4) % 1000
               next.config.boards = [...new Map([...next.config.boards, ...(board.value.discovered ?? [])]

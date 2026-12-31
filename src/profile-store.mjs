@@ -162,6 +162,13 @@ function normalizeLegacyWatchdogForMigration(raw, defaultConfig) {
   return { state, legacyCalibration }
 }
 
+// Keep the discontinued subscription in the raw profile for rollback, but never activate it.
+export const RETIRED_BOARD_SOURCE_ID = 'microsoft:microsoft'
+
+function isRetiredBoard(board) {
+  return board?.provider === 'microsoft' && String(board.slug).toLowerCase() === 'microsoft'
+}
+
 function emptyRootState(defaultConfig) {
   return {
     schemaVersion: PROFILE_SCHEMA_VERSION,
@@ -410,6 +417,10 @@ export class ProfileStore {
     const evals = withEvals
       ? await this.readEvals(root.evalsRef)
       : { jobMatches: {}, jdProbes: {}, intels: [], marketInsights: {} }
+    const config = structuredClone(root.config)
+    if (Array.isArray(config?.boards)) config.boards = config.boards.filter(board => !isRetiredBoard(board))
+    const watch = structuredClone(root.watch)
+    if (Array.isArray(watch?.results)) watch.results = watch.results.filter(row => row?.sourceId !== RETIRED_BOARD_SOURCE_ID)
     const view = {
       schemaVersion: root.schemaVersion,
       version: 1,
@@ -418,7 +429,7 @@ export class ProfileStore {
       updatedAt: root.updatedAt,
       career: structuredClone(root.career),
       intent: structuredClone(root.intent),
-      config: structuredClone(root.config),
+      config,
       cursors: structuredClone(root.cursors),
       pendingOpportunities: structuredClone(root.pendingOpportunities),
       receipts: structuredClone(root.receipts),
@@ -439,7 +450,7 @@ export class ProfileStore {
         : null,
       pendingBackupErase: Boolean(root.pendingBackupErase),
       pendingBackupScrubIds: Array.isArray(root.pendingBackupScrubIds) ? [...root.pendingBackupScrubIds] : [],
-      watch: structuredClone(root.watch),
+      watch,
       opportunities,
       jobMatches: evals.jobMatches,
       jdProbes: evals.jdProbes,
@@ -507,6 +518,15 @@ export class ProfileStore {
     const normConfig = { ...structuredClone(this.defaultConfig), ...(config || {}) }
     normConfig.targetCities = intentTargetCitiesForConfig(normIntent)
     normConfig.searchTerms = [...normIntent.searchTerms]
+
+    const archivedBoards = (prevRoot?.config?.boards ?? []).filter(isRetiredBoard)
+    if (archivedBoards.length > 0) {
+      normConfig.boards = [...(normConfig.boards ?? []).filter(board => !isRetiredBoard(board)), ...archivedBoards]
+    }
+    const archivedResults = (prevRoot?.watch?.results ?? []).filter(row => row?.sourceId === RETIRED_BOARD_SOURCE_ID)
+    if (archivedResults.length > 0 && rest.watch) {
+      rest.watch = { ...rest.watch, results: [...(rest.watch.results ?? []), ...archivedResults] }
+    }
 
     const rootObj = sanitizeOptionalFields({
       ...rest,

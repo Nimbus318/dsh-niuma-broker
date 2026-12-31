@@ -30,6 +30,16 @@ const publicationFields = new Map([
 ])
 
 export function postingPublication(provider, posting, slug = '') {
+  if (provider === 'amazon') {
+    const raw = posting?.posted_date
+    const date = typeof raw === 'string' && /^[A-Z][a-z]+ \d{1,2}, 20\d{2}$/.test(raw)
+      ? new Date(raw + ' UTC') : null
+    const publishedAt = normalizePublishedAt(date?.toJSON()?.slice(0, 10))
+    const formatted = publishedAt && date.toLocaleDateString('en-US', {
+      month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+    })
+    return publishedAt && formatted === raw ? { publishedAt } : {}
+  }
   const field = publicationFields.get(provider)
   if (!field || (provider === 'jd' && slug === 'campus')) return {}
   const publishedAt = normalizePublishedAt(posting?.[field])

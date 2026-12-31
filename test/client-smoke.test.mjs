@@ -204,7 +204,8 @@ function extractFreeIdentifiers(code) {
       ) {
         found.add(word)
       }
-      prevTok = EXPR_KEYWORDS.has(word) ? 'exprEnd' : JS_KEYWORDS.has(word) ? 'punct' : 'ident'
+      // esbuild can use the contextual word `of` as a local binding, as in `of / width`.
+      prevTok = EXPR_KEYWORDS.has(word) ? 'exprEnd' : JS_KEYWORDS.has(word) && word !== 'of' ? 'punct' : 'ident'
       continue
     }
     if (ch >= '0' && ch <= '9') {
@@ -613,7 +614,7 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
       config: {
         goal: 'AI Infra',
         searchTerms: ['AI Infra'],
-        boards: [{ provider: 'moka', slug: 'deepseek-experienced', company: 'DeepSeek' }],
+        boards: [{ provider: 'moka', slug: 'deepseek-experienced', company: 'DeepSeek' }, { provider: 'amazon', slug: 'amazon', company: 'Amazon' }],
         sources: [],
         sendToModel: false,
       },
@@ -629,6 +630,11 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
           stage: 'discovered',
           receipts: [],
           match: { zone: 'rubric_v2', tier: 'top', mode: 'llm', reason: '高度匹配', rubric: { D: 3, E: 3, L: null, jdEvidence: [{ id: 'J1', text: 'AI Infra' }], resumeEvidence: [{ id: 'R1', text: 'AI Infra' }] } },
+        },
+        {
+          id: 'j-amazon-1', sourceId: 'amazon:amazon', company: 'Amazon',
+          title: 'AI Infra Engineer', location: '上海', stage: 'discovered', receipts: [],
+          match: { zone: 'rubric_v2', tier: 'top', mode: 'llm', rubric: { D: 3, E: 3, L: null } },
         },
         {
           id: 'j-pinned-1',
@@ -729,6 +735,9 @@ test('client runtime smoke mounts main panel and exercises LibrarySheet, Evidenc
     assert.equal(watchCountNode?.props?.children, 1)
     watchChip.props.onClick()
     const filteredRolesTree = renderJobs()
+    const secondChip = findAll(filteredRolesTree, n => n.type === 'button' && String(n.props?.className || '').includes('ca-watch-source'))[1]
+    assert.equal(findAll(secondChip, n => n.type === 'small')[0]?.props?.children, 1)
+    assert.equal(findAll(filteredRolesTree, n => n.props?.['data-job-id'] === 'j-amazon-1').length, 0)
     assert.equal(findAll(filteredRolesTree, n => n.props?.className === 'ca-active-filters').length, 0)
     const listBar = findAll(filteredRolesTree, n => n.props?.className === 'ca-jobs-list-bar')[0]
     const activeChip = findAll(listBar, n => n.type === 'button' && String(n.props?.className || '').includes('ca-filter-chip'))[0]
