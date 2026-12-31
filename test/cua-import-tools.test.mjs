@@ -624,6 +624,7 @@ test('ATS fast-path pre-verify & CUA circuit-breaker handover switch to native s
 
   await apply({
     profileContext: { dir },
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
     connection: harness.connection,
     llm: {
       listProviders: () => [{ id: 'fixture', models: [{ id: 'm1', name: 'm1' }] }],

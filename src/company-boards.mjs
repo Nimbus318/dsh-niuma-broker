@@ -69,6 +69,8 @@ const directory = [
   { provider: 'feishu', slug: 'aisphere__join', company: '爱诗科技', companyEn: 'AIsphere / PixVerse', aliases: ['爱诗', 'AIsphere', 'PixVerse'], domain: 'aishiai.com', region: 'cn', tag: 'PixVerse 视频生成与创作工具', tagEn: 'PixVerse video generation and production tools', keywords: '视频生成 GPU 调度 训练推理混部 video generation GPU scheduling', host: 'aisphere.jobs.feishu.cn/join', tone: 'rose' },
   { ...agibot, slug: 'agirobot__socialrecruitment', hiringScope: 'experienced', host: 'agirobot.jobs.feishu.cn/socialrecruitment' },
   { ...agibot, slug: 'agirobot__campusrecruitment', hiringScope: 'campus', host: 'agirobot.jobs.feishu.cn/campusrecruitment' },
+  { provider: 'google', slug: 'google', company: 'Google', aliases: ['谷歌'], domain: 'google.com', region: 'global', tag: '搜索、云计算与 AI', tagEn: 'Search, cloud and AI', keywords: 'Google 谷歌 Gemini YouTube Android GCP', host: 'www.google.com/about/careers/applications/jobs/results', entranceUrls: ['careers.google.com'], tone: 'blue' },
+  { provider: 'amazon', slug: 'amazon', company: 'Amazon', aliases: ['亚马逊'], domain: 'amazon.com', otherDomains: ['amazon.jobs'], region: 'global', tag: '电子商务与 AWS 云服务', tagEn: 'E-commerce and AWS cloud services', keywords: 'Amazon AWS 亚马逊 云计算 cloud', host: 'www.amazon.jobs/en/search', entranceUrls: ['atoz.amazon/en-us/jobs'], tone: 'amber' },
   { provider: 'greenhouse', slug: 'microsoftcorporation', company: 'Microsoft AI', companyEn: 'Microsoft AI', aliases: ['微软 AI', '微软AI', 'MicrosoftAI'], domain: 'microsoft.ai', region: 'global', tag: 'MAI 系列基础模型', tagEn: 'MAI foundation models', keywords: 'Copilot 推理系统 算力调度 inference systems compute scheduling', host: 'job-boards.greenhouse.io/microsoftcorporation', tone: 'blue' },
   { provider: 'greenhouse', slug: 'coreweave', company: 'CoreWeave', domain: 'coreweave.com', region: 'global', tag: '面向大规模 AI 训练与推理的 GPU 云', tagEn: 'GPU cloud for large-scale training and inference', keywords: 'Kubernetes 集群编排 cluster orchestration GPU 云', host: 'job-boards.greenhouse.io/coreweave', tone: 'indigo' },
   { provider: 'greenhouse', slug: 'nebius', company: 'Nebius', domain: 'nebius.com', region: 'global', tag: 'GPU 云与 Token Factory 推理服务', tagEn: 'GPU cloud and Token Factory inference', keywords: 'HPC 高性能计算 集群 cluster', host: 'job-boards.greenhouse.io/nebius', tone: 'teal' },
@@ -229,9 +231,16 @@ export function mergeSearchBoards(existing, proposed, replacedIds = []) {
 
 export function isValidBoardSlug(provider, slug) {
   if (!providers.has(provider) || typeof slug !== 'string' || !slug.length || slug.length > 100) return false
+  if (provider === 'amazon' || provider === 'google') return boardsById.has(provider + ':' + slug.toLowerCase())
   if (provider === 'moka') return boardsById.has('moka:' + slug.toLowerCase()) || Object.hasOwn(MOKA_PROJECTS, mokaProjectSlug(slug))
   if (provider === 'ashby') return /^[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9][a-z0-9_-]*)*$/i.test(slug)
   return /^[a-z0-9][a-z0-9_-]*$/i.test(slug)
+}
+
+// Keep user-defined names while updating labels saved by the original presets.
+export function currentBoardCompany(provider, company) {
+  if (provider === 'amazon' && company === '亚马逊') return 'Amazon'
+  return company
 }
 
 export function findCompanyBoard(provider, slug) {

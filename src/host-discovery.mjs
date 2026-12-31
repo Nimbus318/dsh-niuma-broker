@@ -1,3 +1,5 @@
+import { selectGoalLocationJobs } from './job-view-scope.mjs'
+import { normalizeSearchIntent } from './search-intent.mjs'
 import { createHash } from 'node:crypto'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
@@ -176,7 +178,7 @@ function serializePreviewCandidate(job, entry, company, inferSite = '') {
 }
 
 async function hydrateAndSerializeCandidates(kept, byId, company, inferSite = '', { maxHydrate = 6 } = {}) {
-  const needHydrate = kept.filter(job => isOpportunityJdIncomplete(job)).slice(0, maxHydrate)
+  const needHydrate = kept.filter(isOpportunityJdIncomplete).slice(0, maxHydrate)
   const hydratedMap = new Map()
   if (needHydrate.length > 0) {
     await Promise.allSettled(needHydrate.map(async job => {
@@ -516,7 +518,7 @@ ${uiLanguageDirective(loc)}`, {
       const scanRes = boardCandidates.length > 0
         ? await collectOpportunities(
             boardCandidates.map(c => ({ provider: c.provider, slug: c.slug, company: c.company, domain: c.domain })),
-            { keywords: filteredDiscoverKeywords },
+            { keywords: filteredDiscoverKeywords, careersIntent: normalizeSearchIntent(currentControl.intent, currentControl.config) },
           ).catch(() => ({ results: [] }))
         : { results: [] }
       const scanMap = new Map((scanRes?.results ?? []).map(r => [r.sourceId, r]))
@@ -738,12 +740,18 @@ ${uiLanguageDirective(loc)}`, {
           sources: [isEn ? `${company} public board` : `${company} 公开招聘板`],
           detail: isEn ? `Fetching & matching live openings from ${company}'s public board…` : `正在直连 ${company} 公开招聘接口并按你的方向筛选…`,
         })
-        const collected = await collectOpportunities([source], { keywords: filteredCompanyKeywords })
+        const careersIntent = normalizeSearchIntent(control.intent, control.config)
+        const collected = await collectOpportunities([source], { keywords: filteredCompanyKeywords, careersIntent })
         const res = collected.results?.[0]
+        const corporateBoard = board.provider === 'google' || board.provider === 'amazon'
+        const coverageStatus = corporateBoard && res?.complete === false
+          ? { coverage: res.coverage, ...(res.warning ? { warning: res.warning } : {}) } : {}
         if (res?.status === 'ok' && collected.opportunities.length > 0) {
-          const { kept, filteredOut, byId } = filterAndRankCompanyCandidates(collected.opportunities, patrolProfile, hasProfile, loc, 10)
+          const regionalBoard = source.provider === 'google'
+          const locationJobs = regionalBoard ? selectGoalLocationJobs(collected.opportunities, { intent: careersIntent, locale: loc }).jobs : collected.opportunities
+          const { kept, filteredOut, byId } = filterAndRankCompanyCandidates(locationJobs, patrolProfile, hasProfile, loc, 10)
           if (previewOnly) {
-            const needHydrateCount = kept.filter(job => isOpportunityJdIncomplete(job)).slice(0, 6).length
+            const needHydrateCount = kept.filter(isOpportunityJdIncomplete).slice(0, 6).length
             if (needHydrateCount > 0) {
               tracker.update('verifying', {
                 detail: isEn ? `Loading full JDs for ${needHydrateCount} matched roles…` : `正在补全 ${needHydrateCount} 个匹配岗位的完整 JD…`,
@@ -763,15 +771,18 @@ ${uiLanguageDirective(loc)}`, {
               careersUrl,
               totalFound: collected.opportunities.length,
               filteredOut,
+              ...(regionalBoard ? { locationCount: locationJobs.length, matchedCount: locationJobs.length - filteredOut } : {}),
               candidates: previewList,
+              ...coverageStatus,
               ...(previewList.length ? {} : {
-                reason: isEn
-                  ? `Found ${collected.opportunities.length} public roles at ${company}, but none matched your resume or target role.`
-                  : `在「${company}」共检出 ${collected.opportunities.length} 个公开岗位，但均与你当前简历和求职方向不对口，未直接导入。`,
+                reason: regionalBoard
+                  ? (isEn ? `${locationJobs.length} roles match your location, and 0 match the additional role criteria.` : `地点匹配 ${locationJobs.length} 岗，叠加求职方向匹配 0 岗。`)
+                  : (isEn ? `Found ${collected.opportunities.length} public roles at ${company}, but none matched your resume or target role.`
+                    : `在「${company}」共检出 ${collected.opportunities.length} 个公开岗位，但均与你当前简历和求职方向不对口，未直接导入。`),
               }),
             }
           }
-          const toCommit = kept.length > 0 ? kept : (hasProfile ? [] : collected.opportunities)
+          const toCommit = regionalBoard && res.coverage === 'partial-location-search' ? locationJobs : kept.length > 0 ? kept : (hasProfile ? [] : collected.opportunities)
           if (toCommit.length > 0) {
             const id = boardSourceId(source)
             await exclusive(async () => {
@@ -791,7 +802,17 @@ ${uiLanguageDirective(loc)}`, {
             })
           }
           tracker.update('ready', { detail: isEn ? `Imported ${toCommit.length} public openings` : `已直连拉取 ${toCommit.length} 个公开岗位` })
-          return { previewOnly: false, imported: toCommit.length, source: 'ats', company }
+          return { previewOnly: false, imported: toCommit.length, source: 'ats', company, ...coverageStatus,
+            ...(regionalBoard ? { totalFound: collected.opportunities.length, locationCount: locationJobs.length, matchedCount: locationJobs.length - filteredOut } : {}),
+          }
+        }
+        if (corporateBoard && res?.complete === false) {
+          tracker.update('ready', { detail: res.warning })
+          return { previewOnly, imported: 0, source: 'ats', company, careersUrl, candidates: [], ...coverageStatus }
+        }
+        if (board.provider === 'google' && res?.status === 'error') {
+          tracker.update('ready', { detail: res.error })
+          return { previewOnly, imported: 0, source: 'ats', company, careersUrl, candidates: [], reason: res.error }
         }
       }
 
@@ -988,12 +1009,12 @@ ${uiLanguageDirective(loc)}`, {
         const source = validateBoardSource({ ...board, company, ...(domain ? { domain } : {}) })
         const { patrolProfile, hasProfile } = await loadCompanyMatchContext(configuredScope)
         let collected = await Promise.race([
-          collectOpportunities([source], { keywords: patrolProfile.expandedQueries }),
+          collectOpportunities([source], { keywords: patrolProfile.expandedQueries, careersIntent: normalizeSearchIntent(getControl().intent, getControl().config) }),
           new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 10_000)),
         ])
-        if (collected?.results?.[0]?.status === 'ok' && collected.opportunities.length === 0 && patrolProfile.expandedQueries.length > 0) {
+        if (collected?.results?.[0]?.status === 'ok' && collected.results[0].coverage !== 'partial-location-search' && collected.opportunities.length === 0 && patrolProfile.expandedQueries.length > 0) {
           collected = await Promise.race([
-            collectOpportunities([source], { keywords: [] }),
+            collectOpportunities([source], { keywords: [], careersIntent: normalizeSearchIntent(getControl().intent, getControl().config) }),
             new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 10_000)),
           ])
         }
@@ -1029,6 +1050,9 @@ ${uiLanguageDirective(loc)}`, {
             }),
           }
         }
+        if (board.provider === 'google' && probeRes?.status === 'error') {
+          return { resolvedMode: 'ats', company, provider: board.provider, slug: board.slug, careersUrl, candidates: [], reason: probeRes.error }
+        }
       } catch {}
     }
 
@@ -1063,12 +1087,12 @@ ${uiLanguageDirective(loc)}`, {
       const source = validateBoardSource({ provider: parsed.provider, slug: parsed.slug, company: boardName, ...(domain ? { domain } : {}) })
       const { patrolProfile, hasProfile, effectiveScope } = await loadCompanyMatchContext(hiringScope, keywords)
       let collected = await Promise.race([
-        collectOpportunities([source], { keywords: patrolProfile.expandedQueries }),
+        collectOpportunities([source], { keywords: patrolProfile.expandedQueries, careersIntent: normalizeSearchIntent(getControl().intent, getControl().config) }),
         new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 12_000)),
       ])
-      if (collected?.results?.[0]?.status === 'ok' && collected.opportunities.length === 0 && patrolProfile.expandedQueries.length > 0) {
+      if (collected?.results?.[0]?.status === 'ok' && collected.results[0].coverage !== 'partial-location-search' && collected.opportunities.length === 0 && patrolProfile.expandedQueries.length > 0) {
         collected = await Promise.race([
-          collectOpportunities([source], { keywords: [] }),
+          collectOpportunities([source], { keywords: [], careersIntent: normalizeSearchIntent(getControl().intent, getControl().config) }),
           new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 12_000)),
         ])
       }
@@ -1079,9 +1103,9 @@ ${uiLanguageDirective(loc)}`, {
           verified: false,
           stagedCount: 0,
           nextAction: 'continue_cua',
-          message: isEn
+          message: parsed.provider === 'google' && probeRes?.status === 'error' ? probeRes.error : (isEn
             ? `Recognized ${parsed.provider} host, but public API returned no openings; continue reading visible postings with CUA.`
-            : `识别到 ${parsed.provider} 招聘平台但公开接口未返回在招列表，请继续使用 CUA 浏览当前页面提取。`,
+            : `识别到 ${parsed.provider} 招聘平台但公开接口未返回在招列表，请继续使用 CUA 浏览当前页面提取。`),
         }
       }
 

@@ -1,11 +1,13 @@
+import { GOOGLE_CAREERS, googlePostingUrl, googleSearchPage } from './google-careers.mjs';
 import { cursorCareerUrl, cursorDirectoryLinks } from './cursor-careers.mjs';
+import { canonicalCityToken, normalizeSearchIntent } from './search-intent.mjs';
 import { postingPublication } from './job-publication.mjs';
 import { classifyPublicPosting } from './posting-hiring-scope.mjs';
 import { alibabaCampusJobUrl, campusAlibaba, campusJd, campusNetease, campusTencent, mihoyoGraduateProjects, neteaseCampusDetail } from './native-hiring.mjs';
 import { ATS_FEISHU_TARGETS, acceptFeishuHiringRow } from './ats-hiring.mjs';
 import { createHash } from 'node:crypto';
 import { normalizeDomain } from './company-domains.mjs';
-import { findCompanyBoard, isValidBoardSlug } from './company-boards.mjs';
+import { currentBoardCompany, findCompanyBoard, isValidBoardSlug } from './company-boards.mjs';
 import { mokaBoardUrl, readMokaJobs, readMokaDetail } from './moka.mjs';
 import { canonicalInterviewRoundKey, interviewGroupKey } from './interview-identity.mjs';
 
@@ -19,10 +21,13 @@ const MAX_DESCRIPTION = 12_000;
 const POSTING_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const RECEIPT_ID = /^[A-Za-z0-9][A-Za-z0-9:_.-]{0,254}$/;
 const PROVIDERS = new Set([
-  'greenhouse', 'ashby', 'lever', 'feishu', 'moka',
+  'greenhouse', 'ashby', 'lever', 'feishu', 'moka', 'amazon', 'google',
   'tencent', 'meituan', 'jd', 'netease',
   'alibaba', 'baidu', 'xiaohongshu', 'bilibili', 'trip', 'mihoyo',
 ]);
+const AMAZON_JOBS = 'https://www.amazon.jobs';
+const CORPORATE_PAGE_LIMIT = 5;
+const CORPORATE_SCAN_MS = 8_000;
 const SOURCES = new Set(['manual', 'email', 'portal']);
 
 const ALIBABA_SOCIAL_ORIGIN = 'https://talent.alibaba.com';
@@ -70,6 +75,8 @@ function canonicalPostingUrl(provider, slug, externalId, publicId, deptCodes) {
     case 'greenhouse': return `https://job-boards.greenhouse.io/${slug}/jobs/${externalId}`;
     case 'ashby': return `https://jobs.ashbyhq.com/${slug}/${externalId}`;
     case 'lever': return `https://jobs.lever.co/${slug}/${externalId}`;
+    case 'google': return googlePostingUrl(externalId, publicId);
+    case 'amazon': return /^\d+$/.test(externalId) ? `${AMAZON_JOBS}/en/jobs/${externalId}` : '';
     case 'moka': return mokaBoardUrl(slug) + '#/job/' + externalId;
     case 'feishu': {
       const target = resolveFeishuTarget(slug);
@@ -101,10 +108,12 @@ export function validateBoardSource(source) {
     throw new TypeError('招聘板平台不受支持或企业代号 (board slug) 格式无效；如刚升级插件请 ⌘Q 完全退出并重启 DeepSeek Harness。');
   }
   const domain = normalizeDomain(source.domain);
+  const defaultCompany = ['amazon', 'google'].includes(source.provider)
+    ? findCompanyBoard(source.provider, source.slug).company : source.slug;
   return {
     provider: source.provider,
     slug: source.slug,
-    company: optionalText(source.company, 'company', 160) || source.slug,
+    company: currentBoardCompany(source.provider, optionalText(source.company, 'company', 160)) || defaultCompany,
     ...(domain ? { domain } : {}),
   };
 }
@@ -444,6 +453,25 @@ function normalizeBoardWorkMode(workplaceType, isRemote = false) {
   return '';
 }
 
+function amazonLocations(posting) {
+  const locations = Array.isArray(posting.locations) ? posting.locations : [];
+  const names = locations.flatMap(entry => {
+    const row = typeof entry === 'string' ? parseEmbeddedLocation(entry) : entry;
+    const name = [row?.normalizedCityName, row?.normalizedStateName, row?.normalizedCountryName]
+      .filter(part => typeof part === 'string' && part).join(', ');
+    return name || [];
+  });
+  return [...new Set(names)].join(' / ') || posting.normalized_location || posting.location;
+}
+
+function parseEmbeddedLocation(value) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
 function normalizePosting(source, posting, checkedAt) {
   if (!posting || typeof posting !== 'object') return null;
   const { provider, slug, company } = source;
@@ -500,6 +528,29 @@ function normalizePosting(source, posting, checkedAt) {
     } else {
       url = canonicalPostingUrl(provider, slug, externalId);
     }
+  } else if (provider === 'google') {
+    externalId = posting.id;
+    publicId = posting.path;
+    url = canonicalPostingUrl(provider, slug, externalId, publicId);
+    if (!url) return null;
+    title = posting.title;
+    location = posting.location;
+    jd = posting.sections.map(section => plainText(section, MAX_DESCRIPTION, true)).filter(Boolean).join('\n\n').slice(0, MAX_DESCRIPTION);
+  } else if (provider === 'amazon') {
+    if (typeof posting.id_icims !== 'string' || !/^\d+$/.test(posting.id_icims)) return null;
+    externalId = posting.id_icims;
+    title = posting.title;
+    location = amazonLocations(posting);
+    const team = posting.team;
+    orgUnit = [team?.title, team?.name, team?.label, team, posting.business_category]
+      .find(value => plainText(value, 200, true));
+    sourceJobCategory = posting.job_category;
+    jd = [
+      plainText(posting.description, MAX_DESCRIPTION, true),
+      plainText(posting.basic_qualifications, MAX_DESCRIPTION, true),
+      plainText(posting.preferred_qualifications, MAX_DESCRIPTION, true),
+    ].filter(Boolean).join('\n\n').slice(0, MAX_DESCRIPTION);
+    url = canonicalPostingUrl(provider, slug, externalId);
   } else if (provider === 'moka') {
     if (typeof posting.id !== 'string' || !POSTING_ID.test(posting.id)) return null;
     externalId = posting.id;
@@ -680,7 +731,8 @@ function normalizePosting(source, posting, checkedAt) {
 class BoardError extends Error {}
 
 async function readBoundedResponse(endpoint, fetchImpl, options, mediaType) {
-  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   const response = await fetchImpl(endpoint, {
     signal,
     method: options.method ?? 'GET',
@@ -742,6 +794,110 @@ function pickSearchQueries(keywords = []) {
     .filter(k => k.length >= 2 && k.length <= 32 && !GENERIC_SKIP_TERMS.has(k.toLowerCase()));
   const unique = [...new Set(cleaned)];
   return unique.length ? unique.slice(0, 6) : [''];
+}
+
+// Upstream location names verified against the public Google search pages.
+const PUBLIC_CAREERS_CITIES = new Map([['上海', 'Shanghai, China']]);
+
+function publicCareersLocation(intent) {
+  const { includeCities, remotePolicy } = normalizeSearchIntent(intent);
+  if (includeCities.length !== 1 || remotePolicy === 'allowed' || remotePolicy === 'only') return '';
+  return PUBLIC_CAREERS_CITIES.get(canonicalCityToken(includeCities[0])) ?? '';
+}
+
+function boardFailure(error) {
+  return error instanceof BoardError ? error.message
+    : error?.name === 'TimeoutError' || error?.name === 'AbortError' ? 'Request timed out' : 'Request failed';
+}
+
+function preserveBoardPages(error, { postings, coverage, signal, deadline }) {
+  if (!postings.length || signal?.aborted || (error?.name === 'AbortError' && !deadline.aborted)) throw error;
+  return { postings, coverage: coverage ?? 'partial-pagination', warning: boardFailure(error) };
+}
+
+async function fetchGoogleBoard(fetchImpl, signal, location) {
+  const deadline = AbortSignal.timeout(CORPORATE_SCAN_MS);
+  const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  const postings = [];
+  const seen = new Set();
+  let coverage = location ? 'partial-location-search' : undefined;
+  let rowCount = 0;
+  let firstTotal;
+  try {
+    for (let page = 1; page <= CORPORATE_PAGE_LIMIT; page += 1) {
+      // Read the public directory without sending profile keywords. Match locally.
+      const params = new URLSearchParams({ page: String(page), ...(location ? { location } : {}) });
+      const html = await readBoundedResponse(`${GOOGLE_CAREERS}?${params}`, fetchImpl, { signal: requestSignal }, 'text/html');
+      const result = googleSearchPage(html);
+      if (!result) throw new BoardError('Google Careers did not provide a readable job list');
+      if (!result.rowCount) {
+        coverage ??= 'partial-empty';
+        break;
+      }
+      firstTotal ??= result.total;
+      if (result.rejected || result.total !== firstTotal || result.postings.some(row => seen.has(row.id))) {
+        coverage ??= 'partial-pagination';
+      }
+      for (const row of result.postings) seen.add(row.id);
+      postings.push(...result.postings);
+      rowCount += result.rowCount;
+      if (rowCount === result.total && !result.nextPage) break;
+      if (result.nextPage !== page + 1 || page === CORPORATE_PAGE_LIMIT) {
+        coverage ??= 'partial-pagination';
+        break;
+      }
+    }
+  } catch (error) {
+    return preserveBoardPages(error, { postings, coverage, signal, deadline });
+  }
+  return { postings, coverage };
+}
+
+async function fetchAmazonBoard(fetchImpl, keywords, signal) {
+  const deadline = AbortSignal.timeout(CORPORATE_SCAN_MS);
+  const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  const queries = pickSearchQueries(keywords);
+  const postings = [];
+  let coverage = queries[0] ? 'partial-keyword-search' : undefined;
+  try {
+    for (const query of queries) {
+      const seen = new Set();
+      let offset = 0;
+      let firstTotal;
+      for (let page = 0; page < CORPORATE_PAGE_LIMIT; page += 1) {
+        const params = new URLSearchParams({ base_query: query, result_limit: '25', offset: String(offset), sort: 'recent' });
+        const body = await fetchJsonBody(`${AMAZON_JOBS}/en/search.json?${params}`, fetchImpl, { signal: requestSignal });
+        if (body?.error) throw new BoardError('Job search failed');
+        const rows = body?.jobs;
+        const total = body?.hits;
+        if (!Array.isArray(rows) || !Number.isSafeInteger(total) || total < 0) {
+          throw new BoardError('Job board did not provide a valid search page');
+        }
+        if (!rows.length) {
+          coverage ??= 'partial-empty';
+          break;
+        }
+        firstTotal ??= total;
+        const priorSize = seen.size;
+        for (const row of rows) {
+          const id = row?.id_icims;
+          if (id != null) seen.add(id);
+        }
+        postings.push(...rows);
+        offset += rows.length;
+        // Repeated rows or shifting totals can come from a moving search index.
+        if (seen.size - priorSize < rows.length || total !== firstTotal) coverage ??= 'partial-pagination';
+        if (offset === total) break;
+        if (offset > total || seen.size === priorSize || page + 1 === CORPORATE_PAGE_LIMIT) {
+          coverage ??= 'partial-pagination';
+          break;
+        }
+      }
+    }
+  } catch (error) {
+    return preserveBoardPages(error, { postings, coverage, signal, deadline });
+  }
+  return { postings, coverage };
 }
 
 async function fetchFeishuPostings(source, fetchImpl, queries) {
@@ -1544,15 +1700,20 @@ async function completeStudentCandidates(rows, source, fetchImpl, checkedAt) {
   return rows.map(row => details.get(row) || row);
 }
 
-async function collectBoard(source, fetchImpl, checkedAt, keywords = [], existingJdIds = undefined, mokaRenderer, feeds, signal) {
+async function collectBoard(source, fetchImpl, checkedAt, keywords = [], existingJdIds = undefined, mokaRenderer, feeds, signal, careersLocation) {
   const sourceId = boardSourceId(source);
   try {
     let postings;
     let coverage;
+    let warning;
     if (source.provider === 'moka') {
       const page = await readMokaJobs(source.slug, pickSearchQueries(keywords), fetchImpl, mokaRenderer, signal);
       postings = page.jobs;
       coverage = page.coverage;
+    } else if (source.provider === 'google') {
+      ({ postings, coverage, warning } = await fetchGoogleBoard(fetchImpl, signal, careersLocation));
+    } else if (source.provider === 'amazon') {
+      ({ postings, coverage, warning } = await fetchAmazonBoard(fetchImpl, keywords, signal));
     } else if (CHINESE_PROVIDERS.has(source.provider)) {
       postings = await fetchChineseBoardPostings(source, fetchImpl, keywords, existingJdIds);
     } else {
@@ -1582,18 +1743,20 @@ async function collectBoard(source, fetchImpl, checkedAt, keywords = [], existin
       if (!posting) rejected += 1;
       else if (!unique.has(posting.id)) unique.set(posting.id, posting);
     }
+    if ((source.provider === 'amazon' || source.provider === 'google') && (!unique.size || rejected)) {
+      coverage ??= unique.size ? 'partial-pagination' : 'partial-empty';
+    }
     return {
       opportunities: [...unique.values()],
-      result: { sourceId, status: 'ok', count: unique.size, rejected, checkedAt, ...(coverage ? { complete: false, coverage } : {}) },
+      result: { sourceId, status: 'ok', count: unique.size, rejected, checkedAt, ...(coverage ? { complete: false, coverage } : {}), ...(warning ? { warning } : {}) },
     };
   } catch (error) {
-    const failure = error instanceof BoardError ? error.message :
-      error?.name === 'TimeoutError' || error?.name === 'AbortError' ? 'Request timed out' : 'Request failed';
+    const failure = boardFailure(error);
     return { opportunities: [], result: { sourceId, status: 'error', error: failure, checkedAt } };
   }
 }
 
-export async function collectOpportunities(sources, { fetchImpl = fetch, now = () => new Date(), keywords = [], existingJdIds, mokaRenderer, signal } = {}) {
+export async function collectOpportunities(sources, { fetchImpl = fetch, now = () => new Date(), keywords = [], existingJdIds, mokaRenderer, signal, careersIntent } = {}) {
   if (!Array.isArray(sources) || sources.length > MAX_SOURCES) {
     throw new TypeError(`Configure at most ${MAX_SOURCES} public job boards.`);
   }
@@ -1605,7 +1768,8 @@ export async function collectOpportunities(sources, { fetchImpl = fetch, now = (
   }
   const checkedAt = new Date(now()).toISOString();
   const feeds = new Map();
-  const boards = await Promise.all([...unique.values()].map(source => collectBoard(source, fetchImpl, checkedAt, keywords, existingJdIds, mokaRenderer, feeds, signal)));
+  const careersLocation = publicCareersLocation(careersIntent);
+  const boards = await Promise.all([...unique.values()].map(source => collectBoard(source, fetchImpl, checkedAt, keywords, existingJdIds, mokaRenderer, feeds, signal, careersLocation)));
   return { opportunities: boards.flatMap(board => board.opportunities), results: boards.map(board => board.result) };
 }
 
@@ -1800,7 +1964,7 @@ function opportunityIdentity(opportunity) {
     ? `${slug === 'aliyun' ? 'https://careers.aliyun.com' : 'https://talent-holding.alibaba.com'}/off-campus/position-detail?positionId=${externalId}`
     : '';
   const verifiedUrl = opportunity.url === expected ? expected : (legacyExpected && opportunity.url === legacyExpected ? legacyExpected : '');
-  if (!url || !verifiedUrl) {
+  if (!expected || !url || !verifiedUrl) {
     throw new TypeError('Invalid public board opportunity.');
   }
   return { provider, slug, externalId, verifiedUrl };

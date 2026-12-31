@@ -5,7 +5,7 @@ import { CopyButton, SideSheet } from './Motion.jsx'
 import CompanyAvatar from './CompanyAvatar.jsx'
 import { contextualBoardChannelLabel, isCnBoard, PROVIDER_LABELS, shortBoardChannelLabel } from './shared.js'
 import { CURATED_BOARDS, CURATED_COMPANIES, boardPosition, boardSearchText, companyBoardChannels, findCompanyBoard, findNamedCompanyBoards, mergeSearchBoards, parseBoardInput } from '../src/company-boards.mjs'
-import { pickChannelForScope, resolveDefaultHiringScope } from '../src/job-view-scope.mjs'
+import { countOpenJobsBySource, pickChannelForScope, resolveDefaultHiringScope, selectGoalLocationJobs } from '../src/job-view-scope.mjs'
 import { getActiveLocale, useI18n } from './i18n.jsx'
 import { buildCuaCollectPrompt } from '../src/cua-prompt.mjs'
 import { captureProfileContext, checkProfileMismatch, isProfileContextCurrent, profileRequestHeaders } from './profile-storage.js'
@@ -21,17 +21,21 @@ function discoveryKey(item) {
   return item.provider && item.slug ? keyOf(item) : `${item.company}-${item.domain}`
 }
 
-function ScanStatus({ scan, liveCount, t }) {
+function ScanStatus({ scan, liveCount, matchedCount, t }) {
   if (scan?.status === 'error') return <Tag tone="danger">{scan.error}</Tag>
   const count = typeof liveCount === 'number' ? liveCount : 0
   if (scan?.status === 'ok' || count > 0) {
-    return <Tag tone="success">{t('boards.jobsCount', { count })}</Tag>
+    return <>
+      <Tag tone="success">{t('boards.locationAndSourceCount', { matched: matchedCount ?? 0, count })}</Tag>
+      {['google:google', 'amazon:amazon'].includes(scan?.sourceId) && scan?.coverage?.startsWith('partial-') && <Tag>{t('boards.partialCoverage')}</Tag>}
+      {scan?.warning && <Tag tone="danger">{scan.warning}</Tag>}
+    </>
   }
   return null
 }
 
 function DrawerBody({ state, busy, act, dismiss, onStartSession, initialTab = 'curated' }) {
-  const { t, isEn } = useI18n()
+  const { t, isEn, locale } = useI18n()
   const uid = React.useId()
   const { config, watch } = state
   const marketRegion = state.marketProfile?.region || (isEn ? 'global' : 'cn')
@@ -181,6 +185,10 @@ function DrawerBody({ state, busy, act, dismiss, onStartSession, initialTab = 'c
               candidates,
               filteredOut: Number(res.filteredOut || 0),
               totalFound: Number(res.totalFound || candidates.length),
+              locationCount: res.locationCount,
+              matchedCount: res.matchedCount,
+              coverage: res.coverage,
+              warning: res.warning,
               selected: new Set(candidates.map((_, idx) => idx)),
             },
           }))
@@ -193,7 +201,7 @@ function DrawerBody({ state, busy, act, dismiss, onStartSession, initialTab = 'c
             delete next[key]
             return next
           })
-          setCompanyHints(cur => ({ ...cur, [key]: { tone: 'note', text: res.reason || t('boards.noJobsFallback') } }))
+          setCompanyHints(cur => ({ ...cur, [key]: { tone: 'note', text: [res.reason, res.warning, res.coverage && t('boards.partialCoverage')].filter(Boolean).join(' · ') || t('boards.noJobsFallback') } }))
         }
       } else {
         setCompanyHints(cur => ({ ...cur, [key]: { tone: 'error', text: reply?.error || t('boards.noJobsFallback') } }))
@@ -325,15 +333,10 @@ function DrawerBody({ state, busy, act, dismiss, onStartSession, initialTab = 'c
   const discovered = state.discoveredCompanies ?? null
   const boardMap = new Map(boards.map(item => [keyOf(item), item]))
   const resultMap = new Map((watch?.results ?? []).map(item => [String(item.sourceId || '').toLowerCase(), item]))
-  const liveCountBySource = React.useMemo(() => {
-    const counts = new Map()
-    for (const item of state.opportunities ?? []) {
-      if (item.closedAt || item.feedback?.status === 'dismissed') continue
-      const sid = String(item.sourceId || '').toLowerCase()
-      if (sid) counts.set(sid, (counts.get(sid) || 0) + 1)
-    }
-    return counts
-  }, [state.opportunities])
+  const liveCountBySource = React.useMemo(() => countOpenJobsBySource(state.opportunities), [state.opportunities])
+  const matchedCountBySource = React.useMemo(() => countOpenJobsBySource(
+    selectGoalLocationJobs(state.opportunities, { intent: state.intent, config, locale }).jobs,
+  ), [state.opportunities, state.intent, config, locale])
   const customBoards = boards.filter(b => !CURATED_BOARDS.some(preset => keyOf(preset) === keyOf(b)))
   const cnTotal = CURATED_COMPANIES.filter(b => b.region === 'cn').length
   const globalTotal = CURATED_COMPANIES.length - cnTotal
@@ -559,7 +562,7 @@ function DrawerBody({ state, busy, act, dismiss, onStartSession, initialTab = 'c
                 <div className="ca-sheet-row-text">
                   <div className="ca-inline">
                     <strong>{displayCompany}</strong>
-                    {activeScanId && <ScanStatus scan={resultMap.get(activeScanId.toLowerCase())} liveCount={liveCountBySource.get(activeScanId.toLowerCase()) ?? 0} t={t} />}
+                    {activeScanId && <ScanStatus scan={resultMap.get(activeScanId.toLowerCase())} liveCount={liveCountBySource.get(activeScanId.toLowerCase()) ?? 0} matchedCount={matchedCountBySource.get(activeScanId.toLowerCase()) ?? 0} t={t} />}
                     {hasSiblingSubscribed && (
                       <button
                         type="button"
@@ -826,6 +829,11 @@ function DrawerBody({ state, busy, act, dismiss, onStartSession, initialTab = 'c
                           <div className="ca-discover-preview-head">
                             <div className="ca-inline">
                               <strong>{t('boards.previewMatchedTitle', { count: prev.candidates.length })}</strong>
+                              {Number.isInteger(prev.locationCount) && <Tag tone="neutral">
+                                {t('boards.previewRegionCounts', { location: prev.locationCount, matched: prev.matchedCount })}
+                              </Tag>}
+                              {prev.coverage && <Tag>{t('boards.partialCoverage')}</Tag>}
+                              {prev.warning && <Tag tone="danger">{prev.warning}</Tag>}
                               {prev.filteredOut > 0 && (
                                 <Tag tone="neutral">{t('boards.previewFilteredTag', { count: prev.filteredOut })}</Tag>
                               )}
@@ -936,7 +944,7 @@ function DrawerBody({ state, busy, act, dismiss, onStartSession, initialTab = 'c
                 <div className="ca-sheet-row-text">
                   <div className="ca-inline">
                     <strong>{board.company || board.slug}</strong>
-                    <ScanStatus scan={scan} liveCount={liveCount} t={t} />
+                    <ScanStatus scan={scan} liveCount={liveCount} matchedCount={matchedCountBySource.get(id) ?? 0} t={t} />
                   </div>
                   <small>{board.domain || id}</small>
                 </div>

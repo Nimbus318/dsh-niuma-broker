@@ -1,3 +1,4 @@
+import { RETIRED_BOARD_SOURCE_ID } from './profile-store.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { resumeEvidenceIds, tailorableResumeLines } from './career.mjs'
 import { prepareApplicationHandoff } from './opportunities.mjs'
@@ -38,6 +39,7 @@ export function createHostResumeActions(deps) {
     isGeneralResume,
     resumeFor,
     picked,
+    normalizeOpportunityUrl,
     decision,
     string,
     list,
@@ -396,6 +398,11 @@ ${resumeEditingLanguageDirective({ uiLocale: loc, resumeText: source, targetText
     const control = getControl()
     const job = picked(control, id)
     if (job.closedAt) throw new Error('岗位已从招聘板撤下。')
+    if (job.sourceId === RETIRED_BOARD_SOURCE_ID) {
+      const url = normalizeOpportunityUrl(job.url)
+      if (!url) throw new Error('没有可用的岗位投递链接。')
+      return { url, status: 'link_only' }
+    }
     const draft = control.drafts.find(row => row.opportunityId === id)
     const core = await store.summary()
     const version = (typeof explicitResumeId === 'string' && explicitResumeId.trim())

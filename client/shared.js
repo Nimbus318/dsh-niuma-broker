@@ -123,6 +123,8 @@ export const PROVIDER_LABELS = Object.freeze({
   trip: '携程官网',
   mihoyo: '米哈游官网',
   moka: 'Moka',
+  google: 'Google Careers',
+  amazon: 'Amazon Jobs',
   greenhouse: 'Greenhouse',
   ashby: 'Ashby',
   lever: 'Lever',

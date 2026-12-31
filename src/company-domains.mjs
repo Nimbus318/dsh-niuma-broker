@@ -79,6 +79,7 @@ export const KNOWN_COMPANY_DOMAINS = Object.freeze({
   google: 'google.com',
   meta: 'meta.com',
   apple: 'apple.com',
+  谷歌: 'google.com',
   microsoft: 'microsoft.com',
   amazon: 'amazon.com',
   airbnb: 'airbnb.com',
